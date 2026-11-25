@@ -4,19 +4,15 @@
  * M4N self-test: native-orientation panel writes (specs display_input.md open
  * question 17, test_images.md DI-17; driver rules from M4 / M4D).
  *
- * The whole 320 x 240 GRAM is written every time (76,800 pixels), in the
- * orientation a MADCTL value selects: with the row/column exchange bit (MV,
- * bit 5) the window is 320 columns x 240 rows, without it 240 x 320.
- * One pass, then a static screen (docs/m4n.md):
- *  1. MADCTL sweep: 8 values (MY bit 7, MX bit 6, MV bit 5), 4 s each: gradient
- *     (red along columns, green along rows), corner markers, a 1-pixel frame on
- *     the outermost GRAM rows / columns, the value as text at address (40, 40)
- *  2. 200 MHz, strobe 1/1/1 (M4D: about 4.65 ms per frame): bar animations,
- *     3 s each, in three write orders: screen order (0xA0), native order
- *     (0x00), native order reversed (0x80); a column band, then a row band
- *  3. beat test, native order: full frames alternating two greys at fixed
- *     periods 15.40 ... 16.40 ms, 4 s each; where the period matches the panel
- *     refresh the tear line stands still
+ * Revision 2 (docs/m4n.md; R1 answered the geometry, the scan axis and the
+ * period). The whole GRAM is written every time, in the orientation MADCTL
+ * selects. Backlight dimmed (PWM, ~30 % on) for the camera.
+ *  1. off-glass stripes, native order 0x00: 8-row stripes in a 4-colour cycle
+ *     with their row number, row 295 white, row 296 magenta (12 s, photo)
+ *  2. slow beat, 200 MHz, strobe 1/1/1: one update per period, a horizontal
+ *     screen bar (a physical-column band) stepped 8 px per update, 8 s each:
+ *     with the scan (0x00) at 16.60 / 16.66 / 16.68 / 16.70 / 16.76 ms, then
+ *     against the scan (0x80) at 16.68 ms
  * A hang in the clock change is recorded in PMU-SRAM; the next boot stays at
  * 48 MHz (the M4D timings at 48 MHz are slower than one refresh, so step 2
  * then shows less). Never touches storage.
@@ -37,11 +33,12 @@
 #include "munix/rk_clk.h"
 #include "munix/panel.h"
 #include "munix/console.h"
+#include "munix/rk_pwm.h"
 
 #define MS K_TICKS_PER_MS
 
 /* ---- PMU-SRAM record ------------------------------------------------------------- */
-#define PERSIST_MAGIC 0x4D344E31u                /* "M4N1" */
+#define PERSIST_MAGIC 0x4D344E32u                /* "M4N2" */
 #define PHASE_PLL     5u
 struct persist { uint32_t magic, boots, code, phase; };
 static volatile struct persist *const persist = (volatile struct persist *)0x03090000u;
@@ -154,64 +151,42 @@ static void label(const char *a, const char *b)
         con_text(40, 124, b, YELLOW, BLACK, 2);
 }
 
-/* ---- 1. MADCTL sweep ------------------------------------------------------------------- */
-static void sweep_screen(uint8_t v)
+/* ---- backlight dimmed for the camera ------------------------------------------------------- */
+static void backlight_dim(uint32_t pclk_hz)
 {
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0300u, 0x0100u);   /* GPIO2_A4 = pwm0_out */
+    rk_pwm_start(0, 0, pclk_hz, 15000u, 700u, 0);             /* DUTY = off time: ~30 % on */
+}
+
+/* ---- 1. off-glass stripes, native order 0x00 (physical row = logical row) ---------------------- */
+static void stripes(void)
+{
+    static const uint16_t cyc[4] = { RED, GREEN, BLUE, WHITE };
     char a[12];
-    set_madctl(v);
-    for (int y = 0; y < gh; y++)
+    set_madctl(0x00);                            /* 240 columns x 320 rows */
+    for (int r = 0; r < gh; r++) {
+        uint16_t c = cyc[(r / 8) & 3];
         for (int x = 0; x < gw; x++)
-            fb[y * gw + x] = (uint16_t)(((x * 31 / (gw - 1)) << 11) | ((y * 63 / (gh - 1)) << 5) | 4u);
-    fb_fill(0, 0, gw - 1, 0, WHITE);             /* 1-pixel frame on the outermost GRAM lines */
-    fb_fill(0, gh - 1, gw - 1, gh - 1, WHITE);
-    fb_fill(0, 0, 0, gh - 1, WHITE);
-    fb_fill(gw - 1, 0, gw - 1, gh - 1, WHITE);
-    fb_fill(2, 2, 25, 25, WHITE);                /* address (0, 0) */
-    fb_fill(gw - 26, 2, gw - 3, 25, YELLOW);     /* (last column, 0) */
-    fb_fill(2, gh - 26, 25, gh - 3, CYAN);       /* (0, last row) */
-    fb_fill(gw - 26, gh - 26, gw - 3, gh - 3, MAGENTA);
-    fb_fill(30, 2, 80, 6, WHITE);                /* arrow along increasing columns */
-    fb_fill(2, 30, 6, 80, WHITE);                /* and along increasing rows */
-    fb_text(40, 40, "MADCTL", WHITE, BLACK, 2);
-    fb_text(40, 60, con_hex(a, v, 2), WHITE, BLACK, 3);
+            fb[r * gw + x] = c;
+    }
+    for (int r = 0; r < gh; r += 8)              /* row number inside each stripe, from column 60 */
+        fb_text(60, r, con_dec(a, (uint32_t)r, 3), BLACK, cyc[(r / 8) & 3], 1);
+    fb_fill(0, 295, gw - 1, 295, WHITE);         /* last visible row (predicted) */
+    fb_fill(0, 296, gw - 1, 296, MAGENTA);       /* first off-glass row (predicted) */
     flush_all();
 }
 
-/* ---- 2. bar animations in three write orders ---------------------------------------------- */
-static uint32_t anim_frames[3][2];
-
-static void animate(uint8_t v, int rowband, uint32_t ms, uint32_t *frames)
-{
-    set_madctl(v);
-    int len = rowband ? gh : gw, bw = 16, pos = 0;
-    fb_fill(0, 0, gw - 1, gh - 1, DGREY);
-    uint32_t n = 0;
-    k_time_t t0 = port_now();
-    while (port_now() - t0 < ms * MS) {
-        int old = pos;
-        pos = (pos + 8) % (len - bw);
-        if (rowband) {
-            fb_fill(0, old, gw - 1, old + bw - 1, DGREY);
-            fb_fill(0, pos, gw - 1, pos + bw - 1, WHITE);
-        } else {
-            fb_fill(old, 0, old + bw - 1, gh - 1, DGREY);
-            fb_fill(pos, 0, pos + bw - 1, gh - 1, WHITE);
-        }
-        flush_all();
-        n++;
-    }
-    *frames = n;
-}
-
-/* ---- 3. beat test ------------------------------------------------------------------------- */
-static const uint16_t beat_p100[6] = { 1540, 1560, 1580, 1600, 1620, 1640 };   /* ms x 100 */
-static uint32_t beat_late[6];
+/* ---- 2. slow beat: a scan-crossing bar stepped once per period --------------------------------- */
+#define BEATS 6
+static const uint16_t beat_p100[BEATS] = { 1660, 1666, 1668, 1670, 1676, 1668 };  /* ms x 100 */
+static const uint8_t beat_mad[BEATS] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x80 };
+static uint32_t beat_late[BEATS];
 
 static void beat(unsigned k)
 {
-    char a[12], b[24];
+    char a[12], b[28];
     int n = 0;
-    const char *q = "BEAT ";
+    const char *q = beat_mad[k] ? "AGAINST " : "WITH ";
     while (*q) b[n++] = *q++;
     con_dec(a, beat_p100[k] / 100u, 2);
     for (q = a; *q;) b[n++] = *q++;
@@ -219,24 +194,32 @@ static void beat(unsigned k)
     con_dec(a, beat_p100[k] % 100u, 2);
     for (q = a; *q;) b[n++] = *q++;
     b[n++] = ' '; b[n++] = 'M'; b[n++] = 'S'; b[n] = 0;
-    label(b, "TEAR STILL = MATCH");
+    label(b, beat_mad[k] ? "WRITE AGAINST SCAN" : "WRITE WITH SCAN");
     k_sleep(1000u * MS);
 
-    set_madctl(0x00);
-    uint32_t period = (uint32_t)beat_p100[k] * 240u;   /* ticks: ms x 100 x 24000 / 100 */
+    set_madctl(beat_mad[k]);                     /* 240 x 320: physical column = screen y */
+    uint32_t period = (uint32_t)beat_p100[k] * 240u;
+    int pos = 0, bw = 24;
     k_time_t t0 = port_now(), next = t0;
     uint32_t i = 0;
-    while (port_now() - t0 < 4000u * MS) {
-        uint16_t c = (i & 1u) ? GREY_B : GREY_A;
-        for (uint32_t j = 0; j < GRAM_PX; j++)
-            fb[j] = c;
+    while (port_now() - t0 < 8000u * MS) {
+        /* dark field, white band across all physical rows (a horizontal screen
+         * bar): every row is the same, so build row 0 and copy it by words */
+        for (int x = 0; x < gw; x++)
+            fb[x] = (x >= pos && x < pos + bw) ? WHITE : DGREY;
+        const uint32_t *src = (const uint32_t *)(const void *)fb;
+        uint32_t *dst = (uint32_t *)(void *)&fb[gw];
+        for (int r = 1; r < gh; r++)
+            for (int w = 0; w < gw / 2; w++)
+                *dst++ = src[w];
         k_time_t now = port_now();
         if (now < next)
             k_sleep((uint32_t)(next - now));
-        else if (i && now - next > MS)          /* slot missed by more than 1 ms (not the first) */
+        else if (i && now - next > MS)
             beat_late[k]++;
         flush_all();
         next += period;
+        pos = (pos + 8) % (gw - bw);
         i++;
     }
 }
@@ -264,8 +247,6 @@ static int pll200(void)
 /* ---- tasks ---------------------------------------------------------------------------------- */
 static uint32_t s_test[512] __attribute__((aligned(8)));
 
-static void put_line(int y, const char *s) { con_text(30, y, s, WHITE, BLACK, 1); }
-
 static void test_entry(void *arg)
 {
     (void)arg;
@@ -273,59 +254,47 @@ static void test_entry(void *arg)
     rk_vop_init();
     panel_init();
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
-    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
+    backlight_dim(24000000u);                    /* pclk 24 MHz under the loader clocks */
     rk_dmac1_init();
     rk_dma_irq(DMA_CH, 1);
-    rk_vop_timing(1, 1, 1);                      /* M4: right at 48 MHz */
-
-    static const uint8_t sweep[8] = { 0x00, 0x40, 0x80, 0xC0, 0x20, 0x60, 0xA0, 0xE0 };
-    for (unsigned i = 0; i < 8; i++) {
-        sweep_screen(sweep[i]);
-        k_sleep(4000u * MS);
-    }
+    rk_vop_timing(1, 1, 1);
 
     int fast = 0;
     if (prev_phase != PHASE_PLL)
         fast = pll200() == RK_CLK_OK;
     else
         pll_result = 0xEEu;
-    rk_vop_timing(1, 1, 1);                      /* M4D: right at 200 MHz too */
+    if (fast)
+        backlight_dim(25000000u);                /* pclk 25 MHz after the switch */
+    rk_vop_timing(1, 1, 1);
 
-    static const uint8_t order[3] = { 0xA0, 0x00, 0x80 };
-    static const char *names[3] = { "SCREEN ORDER A0", "NATIVE ORDER 00", "NATIVE REV 80" };
-    for (unsigned m = 0; m < 3; m++) {
-        label(names[m], "COLUMN BAR, ROW BAR");
-        k_sleep(1000u * MS);
-        animate(order[m], 0, 3000, &anim_frames[m][0]);
-        animate(order[m], 1, 3000, &anim_frames[m][1]);
-    }
-    for (unsigned k = 0; k < 6; k++)
+    label("OFF-GLASS STRIPES", "PHOTO NOW, 12 S");
+    k_sleep(1500u * MS);
+    stripes();
+    k_sleep(12000u * MS);
+
+    for (unsigned k = 0; k < BEATS; k++)
         beat(k);
 
     set_madctl(0xA0);
     rk_vop_timing(4, 16, 4);
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
-    con_text(64, 8, "MUNIX M4N NATIVE ORDER", WHITE, BLACK, 1);
-    put_line(24, "1 MADCTL 00 40 80 C0 20 60 A0 E0");
-    put_line(36, "2 BARS A0 / 00 / 80, FRAMES:");
-    for (unsigned m = 0; m < 3; m++) {
-        int x = con_text(42, 48 + (int)m * 10, con_hex(a, order[m], 2), WHITE, BLACK, 1);
-        x = con_text(x + 12, 48 + (int)m * 10, con_dec(a, anim_frames[m][0], 4), WHITE, BLACK, 1);
-        con_text(x + 12, 48 + (int)m * 10, con_dec(a, anim_frames[m][1], 4), WHITE, BLACK, 1);
-    }
-    put_line(84, "3 BEAT 15.40-16.40 MS, LATE:");
-    for (unsigned k = 0; k < 6; k++)
-        con_text(42 + (int)k * 36, 96, con_dec(a, beat_late[k], 3), WHITE, BLACK, 1);
-    int x = con_text(30, 116, "PLL ", WHITE, BLACK, 1);
-    x = con_text(x, 116, con_hex(a, pll_result, 2), WHITE, BLACK, 1);
-    x = con_text(x, 116, fast ? " 200MHZ" : " 48MHZ", WHITE, BLACK, 1);
-    x = con_text(x, 116, " PREV ", WHITE, BLACK, 1);
-    con_text(x, 116, con_hex(a, prev_code, 2), WHITE, BLACK, 1);
-    x = con_text(30, 128, "DMA ERR ", WHITE, BLACK, 1);
-    x = con_text(x, 128, con_dec(a, dma_errors, 1), WHITE, BLACK, 1);
-    x = con_text(x, 128, " TO ", WHITE, BLACK, 1);
-    con_text(x, 128, con_dec(a, dma_timeouts, 1), WHITE, BLACK, 1);
-    con_text(120, 150, "DONE", WHITE, BLACK, 2);
+    con_text(64, 8, "MUNIX M4N R2", WHITE, BLACK, 1);
+    con_text(30, 24, "1 STRIPES, ROWS 295 WHITE 296 MAGENTA", WHITE, BLACK, 1);
+    con_text(30, 36, "2 BEAT WITH SCAN 16.60 .66 .68 .70 .76", WHITE, BLACK, 1);
+    con_text(30, 46, "  AGAINST SCAN 16.68   LATE:", WHITE, BLACK, 1);
+    for (unsigned k = 0; k < BEATS; k++)
+        con_text(42 + (int)k * 36, 58, con_dec(a, beat_late[k], 3), WHITE, BLACK, 1);
+    int x = con_text(30, 76, "PLL ", WHITE, BLACK, 1);
+    x = con_text(x, 76, con_hex(a, pll_result, 2), WHITE, BLACK, 1);
+    x = con_text(x, 76, fast ? " 200MHZ" : " 48MHZ", WHITE, BLACK, 1);
+    x = con_text(x, 76, " PREV ", WHITE, BLACK, 1);
+    con_text(x, 76, con_hex(a, prev_code, 2), WHITE, BLACK, 1);
+    x = con_text(30, 88, "DMA ERR ", WHITE, BLACK, 1);
+    x = con_text(x, 88, con_dec(a, dma_errors, 1), WHITE, BLACK, 1);
+    x = con_text(x, 88, " TO ", WHITE, BLACK, 1);
+    con_text(x, 88, con_dec(a, dma_timeouts, 1), WHITE, BLACK, 1);
+    con_text(120, 110, "DONE", WHITE, BLACK, 2);
     k_exit();
 }
 

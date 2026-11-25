@@ -28,6 +28,25 @@ order tear less (specs display_input.md open question 17, high priority). It **n
 5. **Summary:** frames drawn per animation, slots missed per beat period (0 expected), PLL result, previous boot
    record, DMA errors and timeouts, `DONE`.
 
+## Revision R2 (current image)
+R1 answered the geometry, the scan axis and direction and the period (see Runs). R2 replaces the sweep and the bars:
+1. **Backlight dimmed** to about 30 % on-time (PWM0, 15 kHz nominal) for the whole run, so the camera does not
+   saturate.
+2. **200 MHz** as before (guarded), strobe 1/1/1.
+3. **Off-glass stripes** (label `OFF-GLASS STRIPES / PHOTO NOW, 12 S`, then 12 s): native order 0x00, every 8-row
+   stripe of physical rows in a red / green / blue / white cycle with its first row number written in it (rotated,
+   reading along the screen's vertical), row 295 white, row 296 magenta. The predicted glass edge is between them, on
+   the screen's left: if magenta is visible, the off-glass derivation is wrong.
+4. **Slow beat** (6 × 8 s, each announced): one update per period, a 24-px horizontal screen bar on dark grey (a band
+   of physical columns across all physical rows) stepped 8 px per update. Written **with the scan** (0x00) at 16.60,
+   16.66, 16.68, 16.70, 16.76 ms, then **against the scan** (0x80) at 16.68 ms. Where an update lands mid-scan the bar
+   is split at the scan position; near the panel's period the split drifts slowly, and with the scan there should be
+   stretches with no split at all (the write starts just after the scan passes physical row 0 and stays ahead of it).
+5. Summary: missed slots per beat (0 expected), PLL, previous boot, DMA errors, `DONE`.
+
+Readout for R2: **240 fps** slow motion of the whole run (about 65 s), plus a sharp, straight-on photo of the stripe
+screen (whole screen, with the left edge clearly in view) and a photo of the summary.
+
 ## Readout
 Film the whole run in **slow motion** (240 fps), about 85 s, from power-on until `DONE`. A photo of the summary at
 the end. The sweep screens are static for 4 s each, so the video is enough for them.
@@ -62,3 +81,14 @@ prediction; the device decides.
   all six segments, independent of our update period (sharp peak; the four-frame camera alias at 16.667 ms shows
   nothing). The test's period range (15.4-16.4 ms) did not include the panel's, so no standing tear appeared. The
   M4 R10 estimate of ~63 Hz was wrong.
+* **R2, 2026-11-25** (image `01a9940b…`, 240 fps video, stripe and summary photos): `DONE`, PLL 00 (200 MHz),
+  previous boot 00, DMA errors and timeouts 0, no missed beat slots. Answers:
+  * **off-glass rows, seen directly:** the stripe labelled 000 sits at the right edge, 288 is the last labelled stripe
+    at the left edge with the white row 295 just visible at the very edge, and no magenta (row 296) shows: physical
+    rows 0..295 visible, 296..319 off-glass;
+  * **beat:** tracking splits that persist over three camera frames (real tears; the panel's own repaint front moves
+    the width in ~15 ms and is not counted): with the scan at 16.68 ms a tear showed in ~5 % of 7.6 s; against the
+    scan at 16.68 ms a fixed split at the right edge, ~16 %; with the scan at 16.66 / 16.70 ms the tear drifted
+    +0.19 / −0.09 screen widths per second (zero at 16.69 ms) and was visible 36 / 43 % of the time; 16.60 / 16.76 ms
+    drifted too fast to track cleanly at 240 fps. Native-order updates paced at the panel's period are close to
+    tear-free; the safe phase cannot be found by the firmware without TE.
