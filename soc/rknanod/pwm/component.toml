@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# PWM output channels (TRM ch21): continuous mode, frequency and duty.
+[component]
+name = "soc-rknanod-pwm"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["pwm"]
+sources = ["pwm.c"]
+include = ["include", "../include"]

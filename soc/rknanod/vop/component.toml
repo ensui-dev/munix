@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# VOP (MCU-LCD controller) on the i8080 bus: pins, clock and reset, bus
+# timing, command / data cycles in byte, two-phase and four-phase modes.
+# MUNIX specs display_input.md § VOP; TRM ch15.
+[component]
+name = "soc-rknanod-vop"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["vop"]
+requires = ["port-soc"]
+sources = ["vop.c"]
+include = ["include", "../include"]
+
+# The VOP's 11 fixed pins (TRM table 15-1, function 1)
+[[pin]]
+pin = "GPIO0_15"
+role = "lcd_csn"
+[[pin]]
+pin = "GPIO0_16"
+role = "lcd_d0"
+[[pin]]
+pin = "GPIO0_17"
+role = "lcd_d1"
+[[pin]]
+pin = "GPIO0_18"
+role = "lcd_d2"
+[[pin]]
+pin = "GPIO0_19"
+role = "lcd_d3"
+[[pin]]
+pin = "GPIO0_20"
+role = "lcd_d4"
+[[pin]]
+pin = "GPIO0_21"
+role = "lcd_d5"
+[[pin]]
+pin = "GPIO0_22"
+role = "lcd_d6"
+[[pin]]
+pin = "GPIO0_23"
+role = "lcd_d7"
+[[pin]]
+pin = "GPIO0_24"
+role = "lcd_wrn"
+[[pin]]
+pin = "GPIO0_25"
+role = "lcd_rs"

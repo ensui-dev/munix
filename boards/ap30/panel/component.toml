@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# AP30 panel: 296x240 RGB565 behind a JD9853-class controller [?] on the VOP's
+# 8-bit i8080 bus. Init sequence as data, window with the 24-column offset.
+# MUNIX specs display_input.md § Panel init sequence, § Window.
+[component]
+name = "board-ap30-panel"
+layer = "board"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["panel"]
+requires = ["vop", "port-soc"]
+sources = ["panel.c"]
+include = ["include"]
+uses = ["lcd_reset"]

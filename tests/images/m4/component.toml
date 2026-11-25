@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M4 self-test: display (MUNIX specs architecture.md § 11 M4; test_images.md T2).
+[component]
+name = "m4"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "pwm", "panel", "console"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "gpio2_14_unknown"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m4_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Text on the panel: own 5x7 font (tools/font5x7.txt), scaled cells, number
+# formatting. For test images and the boot console.
+[component]
+name = "ui-console"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["console"]
+requires = ["panel"]
+sources = ["console.c", "font5x7.c"]
+include = ["include"]

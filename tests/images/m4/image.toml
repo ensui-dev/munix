@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "m4"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/pwm", "boards/ap30/panel", "ui/console",
+              "tests/images/m4"]
+image = "M4.IMG"
+# Like T0, M2 and M3, M4 contains no SD/eMMC access at all.
+mkimage_flags = "--forbid-storage"
