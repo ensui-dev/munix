@@ -39,9 +39,10 @@ tests/images/m2/    M2 self-test image: IPC / notification / timer timings, watc
 tests/images/m3/    M3 self-test image: core B start, probes, echo, exclusives, fault and restart, PD_HIGH
 tests/images/m4/    M4 self-test image: panel bring-up, write modes, byte / half-word order, frame times
 tests/images/m4d/   M4 part 2 image: DMA flushes, CPU time free, tearing, 200 MHz bus timing
+tests/images/m4n/   native-orientation panel writes (DI-17): MADCTL sweep, tearing by write order, refresh beat
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md
 ```
 
 ## Quick start
