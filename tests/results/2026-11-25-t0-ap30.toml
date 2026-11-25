@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T0 "hello" on an AP30: first MUNIX image on real hardware.
+
+[run]
+date = "2026-11-25"
+image = "t0"
+procedure = "docs/t0.md"
+result = "pass"
+
+[build]
+source_commit = "6b4d72b"
+image_file = "T0.IMG"
+image_sha256 = "46ba8bf284681f8a437fea59f6f24a80b3a737d8201675b398e7f30d4dd3e496"
+rebuild = "git checkout 6b4d72b && SOURCE_DATE_EPOCH=1795564800 make"
+written = "first 1 MiB of T0.IMG (image body without the 4-byte CRC), 2048 sectors at loader LBA 0"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (rockusb wl); FW2 kept the official firmware V1.8.3; FW1 restored and verified afterwards"
+core_clock_mhz = 48
+
+[method]
+readout = "backlight blink code filmed with a phone camera (29 fps, 7843 frames); the video is not published"
+decoder = "tools/blinkdecode.py --names t0 --check --json"
+
+[[boot]]
+rounds = 2
+values = { "MPU DREGION" = "0x00", "ICTR INTLINESNUM" = "0x7", "NVIC_IPR read-back" = "0xF8", "CPUID" = "0x412FC230", "boot marker (PMU_SYS_REG3)" = "0x18DF", "core clock MHz" = "0x030" }
+
+[[check]]
+criterion = "MPU DREGION is 0 or 8"
+pass = true
+
+[[check]]
+criterion = "NVIC_IPR read-back = 0xF8 (5 priority bits)"
+pass = true
+
+[[check]]
+criterion = "CPUID is an Arm Cortex-M3"
+pass = true
+
+[[check]]
+criterion = "boot marker 0x18DF (FW1)"
+pass = true
+
+[[check]]
+criterion = "core clock reported (non-zero)"
+pass = true
+
+[[check]]
+criterion = "ICTR INTLINESNUM reported"
+pass = true
+
+[notes]
+text = """
+Booted through the stock loader on the second reset (the button entry leaves one extra loader-mode boot).
+MPU_TYPE.DREGION = 0: the system core has no MPU. ICTR.INTLINESNUM = 7 (NVIC configured for up to 256
+lines; the number actually implemented needs the UART report). CPUID 0x412FC230 = Cortex-M3 r2p0.
+Key actions and the 8 s long-press test were not run (their results are UART-only).
+"""

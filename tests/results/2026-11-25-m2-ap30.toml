@@ -1,0 +1,99 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M2 kernel core self-test on an AP30, including the deliberate watchdog reset.
+
+[run]
+date = "2026-11-25"
+image = "m2"
+procedure = "docs/m2.md"
+result = "pass"
+
+[build]
+source_commit = "5028398"
+image_file = "M2.IMG"
+image_sha256 = "5c9a226f91aba265ee5e627526aaf05880bbda7e880f27011d2332fe9320347d"
+rebuild = "git checkout 5028398 && SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m2/image.toml"
+written = "first 1 MiB of M2.IMG (image body without the 4-byte CRC), 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (rockusb wl); FW2 kept the official firmware V1.8.3; FW1 restored and verified afterwards"
+core_clock_mhz = 48
+
+[method]
+readout = "backlight blink code filmed with a phone camera (29 fps, 17430 frames, about 10 minutes); the video is not published"
+decoder = "tools/blinkdecode.py --names m2 --check --json"
+time_unit = "TIMER ch1 ticks, 24 MHz; each timed value includes two reads of that counter"
+
+[[boot]]
+rounds = 2
+values = { "previous boot record" = "0x00", "boot count" = "0x01", "IPC round trip min (ticks)" = "0x02D6", "IPC round trip avg (ticks)" = "0x02DE", "notify round trip min (ticks)" = "0x018C", "timer lateness max (ticks)" = "0x01F4" }
+derived = { "ipc_round_trip_min_us" = 30.2, "ipc_round_trip_avg_us" = 30.6, "notify_round_trip_min_us" = 16.5, "timer_lateness_max_us" = 20.8 }
+
+[[boot]]
+rounds = 4
+values = { "previous boot record" = "0x13", "boot count" = "0x02", "IPC round trip min (ticks)" = "0x02D6", "IPC round trip avg (ticks)" = "0x02DE", "notify round trip min (ticks)" = "0x018C", "timer lateness max (ticks)" = "0x01E9" }
+derived = { "ipc_round_trip_min_us" = 30.2, "ipc_round_trip_avg_us" = 30.6, "notify_round_trip_min_us" = 16.5, "timer_lateness_max_us" = 20.4 }
+
+[[check]]
+criterion = "boot 1: no fault / stray IRQ / bad reply record (0x00)"
+pass = true
+
+[[check]]
+criterion = "boot 1: IPC round trip min <= 100 us"
+pass = true
+
+[[check]]
+criterion = "boot 1: IPC round trip avg >= min and <= 100 us"
+pass = true
+
+[[check]]
+criterion = "boot 1: notification round trip min < IPC round trip min"
+pass = true
+
+[[check]]
+criterion = "boot 1: timer lateness max <= 100 us"
+pass = true
+
+[[check]]
+criterion = "boot 2: no fault / stray IRQ / bad reply record (0x13)"
+pass = true
+
+[[check]]
+criterion = "boot 2: watchdog record names crit (task 3)"
+pass = true
+
+[[check]]
+criterion = "boot 2: boot count incremented across the watchdog reset"
+pass = true
+
+[[check]]
+criterion = "boot 2: IPC round trip min <= 100 us"
+pass = true
+
+[[check]]
+criterion = "boot 2: IPC round trip avg >= min and <= 100 us"
+pass = true
+
+[[check]]
+criterion = "boot 2: notification round trip min < IPC round trip min"
+pass = true
+
+[[check]]
+criterion = "boot 2: timer lateness max <= 100 us"
+pass = true
+
+[[check]]
+criterion = "watchdog test observed (a boot reports record 0x13)"
+pass = true
+
+[notes]
+text = """
+Boot 1 ran two report rounds; then the watchdog test fired as designed (crit stopped checking in, the
+pre-warning interrupt wrote its record, the second timeout reset the player). The loader booted FW1 again.
+Boot 2 reported record 0x13 (watchdog, task 3 = crit) and boot count 2, so PMU-SRAM keeps its contents
+across a watchdog reset, and it ran four more rounds without a reset. No fault, stray interrupt or bad IPC
+reply was recorded.
+"""
