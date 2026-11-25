@@ -6,14 +6,18 @@ A free, modular nanokernel and firmware for the Rockchip **RKNanoD** (dual Corte
 1 MiB SRAM). First board: the **Hidizs AP30** music player. The SoC layer is kept apart
 from board support, so other RKNanoD boards (next: Snowsky Echo Mini) can follow.
 
-Status: **M0 (build tooling) and M1 (T0 test image)**. Nothing here plays music yet.
+Status: **M0 (build tooling), M1 (T0 test image) and M2 (kernel core)**. T0 and M2 have passed on a device
+(records in [tests/results/](tests/results/)).
+Nothing here plays music yet.
 
 ## Layout
 ```
-arch/armv7m/        own ARMv7-M core-register header (no CMSIS)
+arch/armv7m/        own ARMv7-M core-register header (no CMSIS); kernel CPU port (BASEPRI, PendSV switch)
 soc/rknanod/        SoC layer: register headers (from the TRM), startup, vectors, linker fragment, soc.toml
 boards/ap30/        board.toml: pin roles, never-touch pins, key ladder
-kernel/             placeholder (M2)
+kernel/             kernel core (M2): tasks, O(1) scheduler, notifications, endpoints with priority
+                    inheritance, tickless timers, watchdog check-in (munix/kernel.h, munix/port.h)
+soc/rknanod/kport/  RKNanoD kernel port: monotonic clock (TIMER ch1), deadline (TIMER ch0), watchdog
 sdk/                placeholder, MIT-licensed app SDK (M10)
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
@@ -21,7 +25,10 @@ third_party/        vendored third-party trees; APPROVED.toml = registry of appr
 tools/mkimage.py    RKnanoFW image builder and checker (`build`, `info`)
 tools/tests/        host unit tests (python unittest)
 tests/images/t0/    T0 "hello" image: CPU probes, loader handoff, reset behaviour
-docs/               building.md, t0.md
+tests/images/m2/    M2 self-test image: IPC / notification / timer timings, watchdog test
+tests/host/         kernel core unit tests on a fake port (run by `make test`)
+tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
+docs/               building.md, t0.md, m2.md
 ```
 
 ## Quick start

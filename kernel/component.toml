@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Kernel core (M2): tasks, scheduler, notifications, endpoints, timers, watchdog
+# check-in. Needs a CPU port and a SoC time port (munix/port.h).
+[component]
+name = "kernel"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel"]
+requires = ["port-cpu", "port-soc"]
+sources = ["src/sched.c", "src/ipc.c", "src/time.c"]
+include = ["include"]

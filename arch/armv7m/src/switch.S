@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * PendSV: the context switch (ARMv7-M, no FPU). Runs at the lowest priority,
+ * so it only ever interrupts thread code. On entry the hardware has stacked
+ * R0-R3, R12, LR, PC, xPSR on the task's PSP; this saves R4-R11 below them,
+ * asks the kernel for the next task (k_switch, with the kernel-aware band
+ * masked) and restores that task's R4-R11 and PSP. All tasks run in thread
+ * mode on PSP, so the return always uses EXC_RETURN 0xFFFFFFFD (the very first
+ * switch comes from thread mode on MSP, which is abandoned).
+ *
+ * struct k_task has the saved SP as its first member.
+ */
+    .syntax unified
+    .cpu cortex-m3
+    .thumb
+
+    .section .text.PendSV_Handler, "ax", %progbits
+    .global PendSV_Handler
+    .type PendSV_Handler, %function
+    .thumb_func
+PendSV_Handler:
+    ldr     r2, =k_cur
+    ldr     r1, [r2]                /* r1 = current task (NULL at start) */
+    cbz     r1, 1f
+    mrs     r0, psp
+    stmdb   r0!, {r4-r11}
+    str     r0, [r1]                /* cur->sp */
+1:  ldr     r3, =port_basepri_kernel
+    ldr     r3, [r3]
+    msr     basepri, r3
+    mov     r0, r1
+    bl      k_switch                /* r0 = next task (k_cur updated) */
+    movs    r3, #0
+    msr     basepri, r3
+    ldr     r1, [r0]                /* next->sp */
+    ldmia   r1!, {r4-r11}
+    msr     psp, r1
+    ldr     r3, =port_exc_return
+    ldr     lr, [r3]
+    bx      lr
+    .size PendSV_Handler, . - PendSV_Handler

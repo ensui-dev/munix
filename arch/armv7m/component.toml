@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# ARMv7-M CPU port of the kernel: BASEPRI critical sections, PendSV switch.
+[component]
+name = "arch-armv7m-port"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["port-cpu"]
+requires = ["kernel"]
+sources = ["src/port.c", "src/switch.S"]
+include = ["include"]

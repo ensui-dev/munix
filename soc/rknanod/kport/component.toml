@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# RKNanoD kernel port: monotonic clock (TIMER ch1), deadline (TIMER ch0,
+# IRQ 19), watchdog start and kick.
+[component]
+name = "soc-rknanod-kport"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["port-soc"]
+requires = ["kernel"]
+sources = ["ktime.c"]
+include = ["include", "../include"]
+
+[[irq]]
+line = 19

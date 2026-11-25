@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M2 self-test: kernel core on the device (MUNIX specs, architecture.md § 11, M2).
+[component]
+name = "m2"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc"]
+sources = ["main.c", "blink.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# WDT pre-warning (kernel-unaware band): records the late task, then the
+# second timeout resets.
+[[irq]]
+line = 8
+
+# Survives the watchdog reset: boot counter and the previous boot's record.
+[[buffer]]
+name = "m2_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
