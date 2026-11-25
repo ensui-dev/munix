@@ -6,9 +6,9 @@ A free, modular nanokernel and firmware for the Rockchip **RKNanoD** (dual Corte
 1 MiB SRAM). First board: the **Hidizs AP30** music player. The SoC layer is kept apart
 from board support, so other RKNanoD boards (next: Snowsky Echo Mini) can follow.
 
-Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive)**;
-M4 (display) in progress: VOP, panel, backlight PWM and text console work with CPU writes, DMA flushes to come.
-T0, M2 and M3 have passed on a device (records in [tests/results/](tests/results/)).
+Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive),
+M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock)**.
+T0, M2, M3 and M4 have passed on a device (records in [tests/results/](tests/results/)).
 Nothing here plays music yet.
 
 ## Layout

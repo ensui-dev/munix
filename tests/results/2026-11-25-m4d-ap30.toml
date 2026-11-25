@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M4 part 2 self-test on an AP30: DMA display flushes, CPU time free, tearing, 200 MHz system clock and bus timing.
+
+[run]
+date = "2026-11-25"
+image = "m4d"
+procedure = "docs/m4d.md"
+result = "pass"
+
+[build]
+source_commit = "a0038b5"
+image_file = "M4D.IMG"
+image_sha256 = "ad92676fed1be0618df575a64e4ab0827e6dc4df11d3e3eaac018a1d5d85afa9"
+rebuild = "git checkout a0038b5 && SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m4d/image.toml"
+written = "first 1 MiB of M4D.IMG (image body without the 4-byte CRC), 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (rockusb wl); FW2 kept the official firmware V1.8.3; FW1 restored and verified afterwards"
+core_clock_mhz = 48
+core_clock_mhz_after_switch = 200
+
+[method]
+readout = "results drawn on the panel; 240 fps phone video from power-on (about 19 s of real time) and a photo of the result screen; neither is published"
+time_unit = "TIMER ch1 ticks, 24 MHz, shown on screen in us"
+
+[[boot]]
+rounds = 1
+values = { "previous boot record" = "0x00", "PLL result" = "0x00", "DMA errors" = "0", "DMA timeouts" = "0", "bands A / B / C" = "alike, colours right" }
+derived = { "dma_frame_48mhz_1_1_1_us" = 19281, "dma_frame_48mhz_1_2_1_us" = 22245, "dma_frame_48mhz_1_4_1_us" = 28172, "dma_frame_48mhz_1_8_1_us" = 40028, "cpu_free_during_dma_pct" = 100, "dma_band40_48mhz_us" = 3243, "cpu_frame_48mhz_1_1_1_us" = 20733, "fps_vertical_48mhz" = 48.4, "fps_horizontal_48mhz" = 48.1, "fps_horizontal_band_48mhz" = 247.5, "pll_lock_us" = 82, "sys_clock_mhz_readback" = 200, "busy_loop_speedup_pct" = 300, "cpu_frame_200mhz_1_2_1_us" = 5701, "fps_vertical_200mhz" = 172.0, "dma_frame_200mhz_1_2_1_us" = 5366, "dma_frame_200mhz_1_1_1_us" = 4650, "dma_frame_200mhz_1_4_1_us" = 6796, "dma_frame_200mhz_2_8_2_us" = 11089, "dma_frame_200mhz_4_16_4_us" = 19675 }
+
+[[check]]
+criterion = "result screen readable; bands A, B and C alike"
+pass = true
+
+[[check]]
+criterion = "DMA errors and timeouts 0; previous boot record 00"
+pass = true
+
+[[check]]
+criterion = "four 48 MHz flush times shown, none 0 and none at the 200 ms timeout"
+pass = true
+
+[[check]]
+criterion = "200 MHz step: PLL 00, SYS 200, LOOP well above 100"
+pass = true
+
+[[check]]
+criterion = "at least one 200 MHz patch row right (all five were)"
+pass = true
+
+[notes]
+text = """
+One boot, no reset. The run used the image built from the tree before commit a0038b5; that commit rebuilds the same
+bytes (sha256 above), so the run is the record of the commit.
+Answers (also in the MUNIX specs display_input.md):
+- DMA flushes work in four-phase mode with both word layouts and with 16-bit items in two-phase mode, using the
+  stock DMAC1 settings (32-bit items, bursts of 16, memory on AHB master 2, VOP and LLIs on master 1, request 14).
+- At 48 MHz a DMA frame takes as long as CPU stores (the bus is the limit); a low-priority task kept its full rate
+  during the flush (code in SYSRAM1, frame buffer in SYSRAM0).
+- The 48 -> 200 MHz switch with the stock PLL factors (24 / 6 x 100, / 1 / 2) and order worked; lock 82 us. A busy
+  loop ran 3.0x faster (the extra SRAM response cycle takes part of the 4.17x).
+- VOP_MCU_TIMING counts hclk at both clocks (one hclk per byte per rwpw step); every tested 200 MHz setting drew
+  correctly, 1/1/1 included (about 33 ns per byte), so the stock 1/2/1 has margin.
+- Tearing in every animation of the 240 fps video: a vertical bar breaks along a horizontal line, a horizontal bar
+  into vertically offset pieces; the panel scans along screen columns, across the row-by-row writes. Visible LCD
+  response-time ghosting.
+Deliberate differences from stock: APB divider / 8 at 200 MHz (stock / 4) to keep the watchdog timeout; VOP timing
+4/16/4 during the switch (stock writes 1/2/1 before it).
+"""
