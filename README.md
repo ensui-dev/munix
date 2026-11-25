@@ -6,8 +6,8 @@ A free, modular nanokernel and firmware for the Rockchip **RKNanoD** (dual Corte
 1 MiB SRAM). First board: the **Hidizs AP30** music player. The SoC layer is kept apart
 from board support, so other RKNanoD boards (next: Snowsky Echo Mini) can follow.
 
-Status: **M0 (build tooling), M1 (T0 test image) and M2 (kernel core)**. T0 and M2 have passed on a device
-(records in [tests/results/](tests/results/)).
+Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive)**.
+T0 and M2 have passed on a device (records in [tests/results/](tests/results/)); M3 has not run on a device yet.
 Nothing here plays music yet.
 
 ## Layout
@@ -18,6 +18,9 @@ boards/ap30/        board.toml: pin roles, never-touch pins, key ladder
 kernel/             kernel core (M2): tasks, O(1) scheduler, notifications, endpoints with priority
                     inheritance, tickless timers, watchdog check-in (munix/kernel.h, munix/port.h)
 soc/rknanod/kport/  RKNanoD kernel port: monotonic clock (TIMER ch1), deadline (TIMER ch0), watchdog
+soc/rknanod/coreb/  core-B control from core A (M3): PD_HIGH power, load, start, kill switch, mailbox doorbell
+coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
+                    control block, SPSC rings)
 sdk/                placeholder, MIT-licensed app SDK (M10)
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
@@ -26,9 +29,10 @@ tools/mkimage.py    RKnanoFW image builder and checker (`build`, `info`)
 tools/tests/        host unit tests (python unittest)
 tests/images/t0/    T0 "hello" image: CPU probes, loader handoff, reset behaviour
 tests/images/m2/    M2 self-test image: IPC / notification / timer timings, watchdog test
-tests/host/         kernel core unit tests on a fake port (run by `make test`)
+tests/images/m3/    M3 self-test image: core B start, probes, echo, exclusives, fault and restart, PD_HIGH
+tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md
+docs/               building.md, t0.md, m2.md, m3.md
 ```
 
 ## Quick start

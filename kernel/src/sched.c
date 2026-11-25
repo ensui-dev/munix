@@ -297,6 +297,22 @@ void k_wd_checkin(void)
     port_crit_exit(c);
 }
 
+static struct k_timer wd_wake;                  /* no task, no bits: only wakes WFI */
+
+void k_wd_kick_interval(uint32_t ticks)
+{
+    uint32_t c = port_crit_enter();
+    timer_remove(&wd_wake);
+    if (ticks) {
+        wd_wake.task = 0;
+        wd_wake.bits = 0;
+        wd_wake.period = ticks;
+        wd_wake.deadline = port_now() + ticks;
+        timer_insert(&wd_wake);
+    }
+    port_crit_exit(c);
+}
+
 int k_wd_all_ok(k_time_t now)
 {
     for (unsigned i = 0; i < ntasks; i++) {

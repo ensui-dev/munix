@@ -187,6 +187,50 @@ class GenChecks(unittest.TestCase):
         self.assertGreaterEqual(len(cm.exception.errors), 2)
 
 
+class CoreB(unittest.TestCase):
+    """Components with core = "b" build into their own ELF."""
+
+    def resolve(self, comps):
+        return gen.resolve(copy.deepcopy(SOC), copy.deepcopy(BOARD), comps, copy.deepcopy(PRODUCT))
+
+    def exec_comp(self, **kw):
+        c = comp("ex", provides=["coreb-exec"], **kw)
+        c["component"].update(layer="coreb-exec", core="b", ldscript="exec.ld", sources=["exec.c"])
+        return c
+
+    def errors(self, comps):
+        with self.assertRaises(gen.GenError) as cm:
+            self.resolve(comps)
+        return cm.exception.errors
+
+    def test_core_b_component_resolves_and_is_split(self):
+        cfg = self.resolve([self.exec_comp(), comp("a", requires=["coreb-exec"])])
+        mk = gen.emit_sources_mk(cfg, ["coreb/exec", "tests/a"], ".")
+        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c\n", mk)
+        self.assertIn("GEN_COREB_LD := coreb/exec/exec.ld\n", mk)
+        self.assertNotIn("coreb/exec/exec.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
+
+    def test_core_b_needs_coreb_layer_and_ldscript(self):
+        c = self.exec_comp()
+        c["component"]["layer"] = "test"
+        self.assertTrue(any("go together" in e for e in self.errors([c])))
+        c = self.exec_comp()
+        del c["component"]["ldscript"]
+        self.assertTrue(any("needs an ldscript" in e for e in self.errors([c])))
+        c = comp("x")
+        c["component"]["layer"] = "coreb-exec"
+        self.assertTrue(any("go together" in e for e in self.errors([c])))
+
+    def test_core_b_claims_rejected(self):
+        errs = self.errors([self.exec_comp(irq=[{"line": 9}])])
+        self.assertTrue(any("not supported for core B" in e for e in errs), errs)
+
+    def test_bad_core_value(self):
+        c = comp("x")
+        c["component"]["core"] = "c"
+        self.assertTrue(any("core must be" in e for e in self.errors([c])))
+
+
 class RealManifests(unittest.TestCase):
     """The checked-in T0 product must resolve, and its outputs must hold the
     loader rules."""
@@ -201,6 +245,14 @@ class RealManifests(unittest.TestCase):
         h = gen.emit_config_h(cfg)
         self.assertIn("BOARD_PIN_POWERHOLD ((2u << 5) | 6u)", h)
         self.assertIn("#define CFG_T0_LOADER_REBOOT 0", h)
+
+    def test_m3_product(self):
+        soc, board, comps, product, dirs = gen.load_product(
+            os.path.join(ROOT, "tests/images/m3/image.toml"), ROOT)
+        cfg = gen.resolve(soc, board, comps, product)
+        mk = gen.emit_sources_mk(cfg, dirs, ROOT)
+        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c soc/rknanod/src/libc.c\n", mk)
+        self.assertIn("soc/rknanod/coreb/exec_blob.S", mk)
 
 
 if __name__ == "__main__":

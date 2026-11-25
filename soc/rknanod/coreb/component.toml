@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Core-B control from core A (specs dualcore.md § Interfaces): PD_HIGH power,
+# load, start, hold (kill switch), hardware status, and the mailbox doorbell.
+# Embeds the core-B executive binary.
+[component]
+name = "soc-rknanod-coreb"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["coreb-ctl"]
+requires = ["port-soc", "coreb-exec"]
+sources = ["coreb.c", "exec_blob.S"]
+include = ["include", "../include", "../../../coreb/include"]

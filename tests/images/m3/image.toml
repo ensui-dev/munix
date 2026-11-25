@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "m3"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "coreb/exec", "soc/rknanod/coreb", "tests/images/m3"]
+image = "M3.IMG"
+# Like T0 and M2, M3 contains no SD/eMMC access at all.
+mkimage_flags = "--forbid-storage"
+
+# The top 4 KiB of the code range hold the SYSRAM1 test word of the
+# cross-core exclusives test (DC-2).
+[image]
+code_limit = 0x03087000

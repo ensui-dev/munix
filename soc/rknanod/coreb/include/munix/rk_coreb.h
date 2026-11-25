@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Core-B control from core A (specs dualcore.md § Behaviour 1-2, § Interfaces).
+ *
+ * Typical start:  rk_mbox_init(); rk_coreb_power_on(); rk_coreb_set_clock();
+ *                 rk_coreb_load(); rk_coreb_ctrl_init(); rk_coreb_release();
+ *                 then wait for the READY event (B->A doorbell ch0).
+ * Kill switch:    rk_coreb_hold() (reset) always works, whatever core B does.
+ *
+ * Not thread-safe: one owner task drives core B. Times are TIMER ch1 ticks.
+ */
+#ifndef MUNIX_RK_COREB_H
+#define MUNIX_RK_COREB_H
+
+#include <stdint.h>
+#include "munix/coreb_proto.h"
+
+#define RK_COREB_ESTATE   (-1)  /* wrong state (e.g. core B not held) */
+#define RK_COREB_ETIMEOUT (-2)
+#define RK_COREB_EVERIFY  (-3)  /* read-back after the copy differs */
+#define RK_COREB_ESIZE    (-4)
+
+/* GRF_SOC_STATUS1, core B: bit 0 sleeping, 1 sleepdeep, 2 lockup, 3 halted */
+#define RK_COREB_HW_LOCKUP 0x4u
+
+/* Mailbox: clock on, reset pulsed, both INTEN registers 0, status cleared. */
+void rk_mbox_init(void);
+/* Ring core B: DSB, then CMD, then DAT of A->B channel ch. */
+void rk_mbox_ring(unsigned ch, uint32_t cmd, uint32_t dat);
+/* B->A side, owned by core A: enable / acknowledge channel ch. */
+void rk_mbox_enable(unsigned ch);
+void rk_mbox_ack(unsigned ch);
+
+/* PD_HIGH on (polls PMU_PWRDN_ST), its clocks on (core B's bus clock
+ * included), infrastructure resets released, core B, HIFIACC and DMAC2 held
+ * in reset. *took = ticks spent
+ * waiting for the power domain (0 if it was already on). */
+int rk_coreb_power_on(uint32_t timeout, uint32_t *took);
+/* Core B held, PD_HIGH resets asserted and clocks gated, domain powered down.
+ * HIGHRAM contents are lost. */
+int rk_coreb_power_off(uint32_t timeout, uint32_t *took);
+int rk_coreb_powered(void);
+/* Gate / ungate only the HIGHRAM bank clocks (core B must be held). */
+void rk_coreb_gate_ram(int off);
+
+/* Core B clock: the PLL output divided down to at most max_hz (divider 1..8);
+ * core B must be held. Returns the resulting frequency, 0 if unknown. */
+uint32_t rk_coreb_set_clock(uint32_t max_hz);
+
+/* Kill switch: assert core B's reset. Its bus clock stays on while PD_HIGH
+ * is powered: HIGHRAM and the mailbox status logic need it. */
+void rk_coreb_hold(void);
+int rk_coreb_held(void);
+/* Copy the embedded executive into its slot and verify it (core B held). */
+int rk_coreb_load(void);
+uint32_t rk_coreb_exec_size(void);
+/* Fresh control block: magic, ABI, clocks, empty rings, test addresses 0. */
+struct coreb_ctrl *rk_coreb_ctrl_init(uint32_t core_b_hz);
+/* Clear both mailbox status registers, wait 5 us, release core B. */
+void rk_coreb_release(void);
+uint32_t rk_coreb_hw_status(void);
+
+static inline struct coreb_ctrl *rk_coreb_ctrl(void)
+{
+    return (struct coreb_ctrl *)COREB_CTRL_ADDR;
+}
+
+#endif

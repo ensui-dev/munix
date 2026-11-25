@@ -91,5 +91,31 @@ class Rounds(unittest.TestCase):
         self.assertFalse(all(p for _, p in bd.check_t0([(bad, 1)])))
 
 
+M3 = [n for _, n in bd.NAMES["m3"]]
+M3_GOOD = [0x00, 0x00, 0x00, 0x0, 0x00, 0x1, 0x0, 0x02, 0x0400, 0x5DC0, 0xFFF, 0x000, 0x412FC230, 0x00, 0x17,
+           0x00A0, 0x03E8, 0x0300, 0x0310, 0x01, 0x06, 0x2000]
+
+
+class M3Checks(unittest.TestCase):
+    def test_m3_round_trip_and_checks(self):
+        runs = bd.runs_from_signal(encode(M3_GOOD, M3) * 2, FPS)
+        rounds, _ = bd.decode_rounds(runs, bd.NAMES["m3"])
+        boots = bd.boots_of(rounds)
+        self.assertEqual(boots, [(M3_GOOD, 2)])
+        ok = bd.check_m3(boots)
+        self.assertTrue(all(p for _, p in ok), ok)
+
+    def test_m3_failures(self):
+        bad = list(M3_GOOD)
+        bad[1] = 0x64                                   # READY timeout, core B locked up
+        bad[20] = 0x03                                  # HardFault instead of UsageFault
+        fails = [c for c, p in bd.check_m3([(bad, 1)]) if not p]
+        self.assertEqual(len(fails), 3, fails)
+        hung = list(M3_GOOD)
+        hung[2], hung[4] = 0x31, 0x08                   # a boot hung filling HIGHRAM
+        fails = [c for c, p in bd.check_m3([(hung, 1)]) if not p]
+        self.assertEqual(len(fails), 2, fails)
+
+
 if __name__ == "__main__":
     unittest.main()

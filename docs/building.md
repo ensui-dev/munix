@@ -46,6 +46,11 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
 * **`component.toml`** (one per directory): name, layer, `origin` (`"own"` or
   `"third-party"`), SPDX licence, sources, include dirs, `requires`/`provides`, board roles it `uses` (exclusive), raw `[[pin]]`, `[[irq]]`,
   `[[dma]]` claims, `[[buffer]]` placements (`load = false` = NOLOAD), typed `[options.*]`.
+  A **core-B component** (`core = "b"`, layer `coreb-exec`, `ldscript = "<file>"`) is compiled
+  with `-DMUNIX_CORE_B` and linked into its own ELF (`build/<product>/coreb/coreb_exec.elf`,
+  same post-link check). Its binary `coreb_exec.bin` is embedded in the core-A image by an
+  `.incbin` (`soc/rknanod/coreb/exec_blob.S`). Pin, IRQ, DMA, buffer and option claims are
+  not supported for core B yet.
 * **product `image.toml`**: board, component list, output image name, mkimage flags,
   option overrides (`"t0.loader_reboot" = true`), optional shrinking of `[image]` limits.
 

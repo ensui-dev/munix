@@ -224,6 +224,26 @@ static void test_create_limits(void)
     CHECK(stacks[0][0] == 0x57AC57ACu);
 }
 
+/* The wake-only timer bounds every sleep, keeps its period and touches no task. */
+static void test_wd_kick_interval(void)
+{
+    reset();
+    struct k_task *a = mk(0, "a", 5);
+    CHECK(fake_switch() == a);
+    k_wd_kick_interval(500);
+    CHECK(fake_deadline == 500);
+    fake_advance(500);
+    CHECK(fake_deadline == 1000);
+    CHECK(a->notify_pending == 0);
+    CHECK(!fake_switch_pending);
+    k_sleep(2000);                              /* a long sleep: the wake timer comes first */
+    CHECK(fake_deadline == 1000);
+    fake_advance(500);
+    CHECK(fake_deadline == 1500);
+    k_wd_kick_interval(0);
+    CHECK(fake_deadline == 2500);               /* only a's sleep is left */
+}
+
 int main(void)
 {
     test_scheduler();
@@ -234,6 +254,7 @@ int main(void)
     test_ipc_queue_order();
     test_watchdog();
     test_create_limits();
+    test_wd_kick_interval();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

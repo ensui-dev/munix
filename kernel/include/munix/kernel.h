@@ -155,6 +155,11 @@ void k_wd_register(struct k_task *t, uint32_t period);
 void k_wd_checkin(void);
 /* 1 if every critical task checked in within its period (idle task use). */
 int k_wd_all_ok(k_time_t now);
+/* Wake the CPU at least every `ticks` (0 = off), so the idle task gets to kick
+ * the hardware watchdog even when no task wakes up for longer than its
+ * timeout (tickless idle would otherwise sleep through it). Set it below the
+ * hardware watchdog period whenever that watchdog runs. */
+void k_wd_kick_interval(uint32_t ticks);
 
 /* ---- port hook: the context switch asks for the next task ---------------- */
 struct k_task *k_switch(struct k_task *cur);

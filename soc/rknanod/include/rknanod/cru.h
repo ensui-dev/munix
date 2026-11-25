@@ -50,6 +50,17 @@
 #define CLK_PCLK_GPIO0      0x94u
 #define CLK_PCLK_GPIO1      0x95u
 #define CLK_IRAM(n)         (0x70u + (n)) /* SYSRAM0 bank gates, n = 0..7 */
+/* core B and PD_HIGH (specs dualcore.md § Core B control; TRM ch3.7) */
+#define CLK_HCLK_CAL_CORE   0x02u /* core B bus clock */
+#define CLK_HDRAM(n)        (0x30u + (n)) /* HIGHRAM1 bank gates, n = 0..7 */
+#define CLK_HDRAM_IF        0x38u
+#define CLK_HIRAM(n)        (0x40u + (n)) /* HIGHRAM0 bank gates, n = 0..3 */
+#define CLK_HIRAM_IF        0x48u
+#define CLK_HCLK_HIGH       0x49u
+#define CLK_HIGH_MATRIX     0x4Au
+#define CLK_HCLK_HIGH_DMA   0x4Bu /* DMAC2 */
+#define CLK_ASYNC_BRG       0x4Cu
+#define CLK_PCLK_MAILBOX    0x92u
 
 /* Reset ids */
 #define RST_UART1           0x08u
@@ -59,6 +70,14 @@
 #define RST_SARADC          0x16u
 #define RST_PWM0            0x17u
 #define RST_WDT             0x1Fu
+#define RST_MAILBOX         0x1Eu
+#define RST_HIGH_MATRIX     0x20u
+#define RST_HIGHRAM1        0x21u
+#define RST_HIGHRAM0        0x22u
+#define RST_HIFI            0x23u
+#define RST_CAL_CORE        0x32u /* core B; asserted after power-on */
+#define RST_ASYNC_BRG       0x36u
+#define RST_DMA2            0x37u
 #define RST_GPIO0           0x28u
 #define RST_GPIO1           0x29u
 

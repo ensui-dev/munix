@@ -37,6 +37,21 @@ class KernelHost(unittest.TestCase):
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn(" 0 failures", run.stdout)
 
+    def test_coreb_ring(self):
+        """The core A <-> core B rings (coreb_proto.h), incl. a two-thread run."""
+        assert CC
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, "test_coreb_ring")
+            base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-g", "-pthread",
+                    "-Icoreb/include", "tests/host/test_coreb_ring.c", "-o", exe]
+            # no TSan: it cannot model the fences around volatile indices. This
+            # checks the ring logic under real concurrency, not the Arm memory model.
+            r = subprocess.run(base, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            run = subprocess.run([exe], cwd=ROOT, capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn(" 0 failures", run.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

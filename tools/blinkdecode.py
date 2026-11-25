@@ -10,7 +10,7 @@ dark gap (4 s) after the list. This tool finds the blinking area in the video by
 (the pixels whose brightness varies most), so the frames are never shown or stored as
 pictures, and prints the decoded values.
 
-  python3 -I tools/blinkdecode.py VIDEO [--names t0|m2] [--json] [--check]
+  python3 -I tools/blinkdecode.py VIDEO [--names t0|m2|m3] [--json] [--check]
 
 Needs ffmpeg on the PATH; only the Python standard library otherwise.
 """
@@ -29,6 +29,16 @@ NAMES = {
     "m2": [("previous boot record", 2), ("boot count", 2), ("IPC round trip min (ticks)", 4),
            ("IPC round trip avg (ticks)", 4), ("notify round trip min (ticks)", 4),
            ("timer lateness max (ticks)", 4)],
+    "m3": [("previous boot record", 2), ("failed step / core-B status", 2),
+           ("first hang point", 2), ("hang detail (bank)", 1), ("skipped phases", 2),
+           ("CLKSEL0[15:12] at entry", 1), ("PD_HIGH on at entry", 1), ("mailbox probe bits", 2),
+           ("PD_HIGH power-down (ticks)", 4), ("PD_HIGH power-up (ticks)", 4),
+           ("HIGHRAM banks kept, clocks gated", 3), ("HIGHRAM banks kept, power down", 3),
+           ("core B CPUID", 8), ("core B MPU DREGION", 2), ("core B GRF_CPU_ID / ICTR", 2),
+           ("start to READY (ticks)", 4), ("heartbeat ms per 1000 ms", 4),
+           ("echo round trip min (ticks)", 4), ("echo round trip avg (ticks)", 4),
+           ("exclusives bits", 2), ("core B fault exception", 2),
+           ("restart to READY (ticks)", 4)],
 }
 
 W, H = 36, 64          # frames are scaled down to this before analysis
@@ -167,7 +177,7 @@ def boots_of(rounds):
     return out
 
 
-# ---- pass criteria per test image (docs/t0.md, docs/m2.md) ---------------------------------
+# ---- pass criteria per test image (docs/t0.md, docs/m2.md, docs/m3.md) ---------------------------------
 US = 24     # ticks per microsecond (TIMER ch1, 24 MHz)
 
 
@@ -209,7 +219,32 @@ def check_m2(boots):
     return res
 
 
-CHECKS = {"t0": check_t0, "m2": check_m2}
+def check_m3(boots):
+    res = []
+    for vals, _ in boots:
+        (rec, step_hw, hang, _hang_detail, skip, _clksel, _pd_on, _mbox, _pd_down, _pd_up,
+         _kept_g, _kept_off, cpuid, mpu, id_ictr, ready, hb, echo_min, echo_avg, excl, fault,
+         restart) = vals
+        res.append((f"previous boot clean (record 0x{rec:02X})", rec >> 4 == 0))
+        res.append((f"no boot hung in the tests (first hang point 0x{hang:02X})", hang == 0))
+        res.append((f"no phase skipped (mask 0x{skip:02X})", skip == 0))
+        res.append((f"every step completed (failed step {step_hw >> 4:X})", step_hw >> 4 == 0))
+        res.append(("core B not locked up", not step_hw & 0x4))
+        res.append(("core B CPUID is an Arm Cortex-M3", cpuid & 0xFF0FFFF0 == 0x410FC230))
+        res.append(("core B reads GRF_CPU_ID = 1", id_ictr >> 4 == 1))
+        res.append(("core B MPU DREGION is 0 or 8", mpu in (0x00, 0x08)))
+        res.append(("start to READY under 2.7 ms", ready < 0xFFFF))
+        res.append(("heartbeat 900-1100 ms per 1000 ms (core-B clock as computed)",
+                    900 <= hb <= 1100))
+        res.append(("echo round trip min <= 100 us", echo_min <= 100 * US))
+        res.append(("echo round trip avg >= min and <= 100 us", echo_min <= echo_avg <= 100 * US))
+        res.append(("exclusives control: STREX succeeds without a core-B store", bool(excl & 1)))
+        res.append((f"deliberate fault reported as UsageFault (exception 0x{fault:02X})", fault == 6))
+        res.append(("restart to READY under 2.7 ms", restart < 0xFFFF))
+    return res
+
+
+CHECKS = {"t0": check_t0, "m2": check_m2, "m3": check_m3}
 
 
 def main(argv=None):

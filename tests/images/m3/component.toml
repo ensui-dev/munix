@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M3 self-test: core B (MUNIX specs architecture.md § 11, M3; test_images.md T1).
+[component]
+name = "m3"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "coreb-ctl"]
+sources = ["main.c", "../m2/blink.c"]
+include = [".", "../m2"]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+# B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
+[[irq]]
+line = 9
+
+[[irq]]
+line = 11
+
+# Survives a reset: boot counter and the previous boot's record.
+[[buffer]]
+name = "m3_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# Cross-core exclusives test words (DC-2), one per RAM block; SYSRAM0 is .bss.
+[[buffer]]
+name = "m3_x_pmusram"
+region = "PMUSRAM"
+base = 0x03091000
+size = 0x100
+
+[[buffer]]
+name = "m3_x_sysram1"
+region = "SYSRAM1"
+base = 0x03087000
+size = 0x100

@@ -15,6 +15,7 @@ GEN     := $(BUILD)/gen
 CROSS   ?= arm-none-eabi-
 CC      := $(CROSS)gcc
 OBJDUMP := $(CROSS)objdump
+OBJCOPY := $(CROSS)objcopy
 SIZE    := $(CROSS)size
 PYTHON  ?= python3 -I
 
@@ -59,6 +60,39 @@ $(BUILD)/obj/%.S.o: %.S
 # Third-party sources compile from build/<p>/vendor/<name>/ (patches applied);
 # the stamp rules come from sources.mk.
 $(OBJS): | $(GEN_VENDOR_STAMPS)
+
+# Core B (optional): components with core = "b" link into their own ELF; its
+# binary is embedded in the core-A image by an .incbin (coreb_exec.bin, found
+# through -I$(BUILD)/coreb), so every core-A assembler object depends on it.
+ifneq ($(strip $(GEN_COREB_SRCS)),)
+COREB_DIR  := $(BUILD)/coreb
+COREB_OBJS := $(patsubst %,$(COREB_DIR)/obj/%.o,$(GEN_COREB_SRCS))
+COREB_INCS := -I$(GEN) -Iarch/armv7m/include $(addprefix -I,$(GEN_COREB_INCS))
+COREB_ELF  := $(COREB_DIR)/coreb_exec.elf
+COREB_BIN  := $(COREB_DIR)/coreb_exec.bin
+
+$(COREB_DIR)/obj/%.c.o: %.c $(GEN)/config.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -DMUNIX_CORE_B $(COREB_INCS) -MMD -MP -c $< -o $@
+
+$(COREB_DIR)/obj/%.S.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) -DMUNIX_CORE_B $(COREB_INCS) -c $< -o $@
+
+$(COREB_ELF): $(COREB_OBJS) $(GEN_COREB_LD) tools/linkcheck.py
+	$(CC) $(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
+		-Wl,-Map,$(COREB_DIR)/coreb_exec.map -T $(GEN_COREB_LD) $(COREB_OBJS) -o $@
+	$(PYTHON) tools/linkcheck.py --map $(COREB_DIR)/coreb_exec.map $(COREB_OBJS)
+	$(SIZE) $@
+	$(OBJDUMP) -d $@ > $(COREB_DIR)/coreb_exec.lst
+
+$(COREB_BIN): $(COREB_ELF)
+	$(OBJCOPY) -O binary -j .text $< $@
+
+ASFLAGS += -I$(COREB_DIR)
+$(filter %.S.o,$(OBJS)): $(COREB_BIN)
+-include $(COREB_OBJS:.o=.d)
+endif
 
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).

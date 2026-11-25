@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Core-B executive (specs architecture.md § 3.3-3.4): runs on core B from
+# HIGHRAM0, talks to core A through the control block and its rings.
+# Built as its own ELF (core = "b"); core A embeds the binary.
+[component]
+name = "coreb-exec"
+layer = "coreb-exec"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["coreb-exec"]
+sources = ["exec.c", "../../soc/rknanod/src/libc.c"]   # memset/memcpy GCC may emit
+include = ["../include", "../../soc/rknanod/include"]
+ldscript = "exec.ld"
