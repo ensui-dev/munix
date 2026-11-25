@@ -22,6 +22,8 @@ soc/rknanod/kport/  RKNanoD kernel port: monotonic clock (TIMER ch1), deadline (
 soc/rknanod/coreb/  core-B control from core A (M3): PD_HIGH power, load, start, kill switch, mailbox doorbell
 soc/rknanod/vop/    VOP (i8080 LCD bus) driver (M4): modes, timing, FIFO drain before mode changes
 soc/rknanod/pwm/    PWM driver (M4): backlight
+soc/rknanod/dmac/   DMAC1 driver (M4): memory-to-peripheral transfers, linked-list chaining
+soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM response cycles
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
@@ -36,9 +38,10 @@ tests/images/t0/    T0 "hello" image: CPU probes, loader handoff, reset behaviou
 tests/images/m2/    M2 self-test image: IPC / notification / timer timings, watchdog test
 tests/images/m3/    M3 self-test image: core B start, probes, echo, exclusives, fault and restart, PD_HIGH
 tests/images/m4/    M4 self-test image: panel bring-up, write modes, byte / half-word order, frame times
+tests/images/m4d/   M4 part 2 image: DMA flushes, CPU time free, tearing, 200 MHz bus timing
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md
 ```
 
 ## Quick start

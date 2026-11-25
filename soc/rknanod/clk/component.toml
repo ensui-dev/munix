@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# System clock change (PLL, core and APB dividers, SRAM response cycles).
+# MUNIX specs platform.md § Behaviour 2; TRM ch3.6-3.10.
+[component]
+name = "soc-rknanod-clk"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["clk"]
+requires = ["port-soc"]
+sources = ["clk.c"]
+include = ["include", "../include"]

@@ -1,0 +1,157 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * DMAC1 driver. Registers and programming model: RKNanoD TRM V1.0 ch8.3
+ * (DesignWare AHB DMAC layout); stock transfer settings for the display:
+ * MUNIX specs display_input.md § DMAC1 (memory on AHB master 2, peripheral on
+ * master 1, source software handshake, destination hardware handshake, FIFO
+ * mode and flow-control mode set; LLIs on master 1). The last LLI ends the
+ * chain with LLP = 0 and its LLP enables cleared, as the TRM asks (the stock
+ * driver leaves them set and relies on LLP = 0, which the TRM also accepts).
+ */
+#include <stdint.h>
+#include "armv7m.h"
+#include "rknanod/cru.h"
+#include "munix/port.h"
+#include "munix/rk_dmac.h"
+
+#define B           RK_DMAC1_BASE
+#define CH(c, off)  DMAC_REG(B, DMAC_CH(c) + (off))
+#define MEM_MASTER  1u                          /* AHB master 2: memory side of a transfer */
+#define PER_MASTER  0u                          /* AHB master 1: peripheral side */
+#define LLI_MASTER  0u                          /* LLIs fetched through master 1, as stock (LMS 0) */
+
+void rk_dmac1_init(void)
+{
+    cru_gate(CLK_HCLK_DMA, 0);
+    cru_reset(RST_SYSDMA, 1);
+    for (volatile int i = 0; i < 100; i++) {
+    }
+    cru_reset(RST_SYSDMA, 0);
+    cpu_dsb();
+    DMAC_REG(B, DMAC_CFG_REG) = 0;
+    DMAC_REG(B, DMAC_CHEN_REG) = 0xFF00u;       /* all channels off */
+    static const uint16_t masks[] = { DMAC_MASK_TFR, DMAC_MASK_BLOCK, DMAC_MASK_SRCTRAN,
+                                      DMAC_MASK_DSTTRAN, DMAC_MASK_ERR };
+    static const uint16_t clears[] = { DMAC_CLEAR_TFR, DMAC_CLEAR_BLOCK, DMAC_CLEAR_SRCTRAN,
+                                       DMAC_CLEAR_DSTTRAN, DMAC_CLEAR_ERR };
+    for (unsigned i = 0; i < sizeof masks / sizeof masks[0]; i++) {
+        DMAC_REG(B, masks[i]) = 0xFF00u;        /* write-enable all, mask all */
+        DMAC_REG(B, clears[i]) = 0xFFu;
+    }
+    DMAC_REG(B, DMAC_CFG_REG) = 1u;
+    cpu_dsb();
+}
+
+int rk_dma_busy(unsigned ch)
+{
+    return (DMAC_REG(B, DMAC_CHEN_REG) >> ch) & 1u;
+}
+
+int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
+                     struct rk_dma_lli *lli, unsigned lli_max)
+{
+    if (ch >= RK_DMA_CHANNELS || !items || p->request > 15u || p->width > 2u || p->msize > 7u)
+        return RK_DMA_EINVAL;
+    if (rk_dma_busy(ch))
+        return RK_DMA_EBUSY;
+    uint32_t nblk = (items + RK_DMA_BLOCK_MAX - 1u) / RK_DMA_BLOCK_MAX;
+    if (nblk > 1u && (!lli || nblk > lli_max))
+        return RK_DMA_EINVAL;
+
+    uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(p->width) | DMAC_CTL_SRC_WIDTH(p->width) |
+                   DMAC_CTL_DINC_FIXED | DMAC_CTL_DST_MSIZE(p->msize) | DMAC_CTL_SRC_MSIZE(p->msize) |
+                   DMAC_CTL_TT_M2P | DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER);
+    uintptr_t s = (uintptr_t)src;
+    uint32_t bytes_per_item = 1u << p->width;
+
+    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_HS_SEL_SRC;  /* source: software handshake, dest: hardware */
+    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
+                          DMAC_CFG_HI_DEST_PER(p->request);
+
+    if (nblk == 1u) {
+        CH(ch, DMAC_SAR) = s;
+        CH(ch, DMAC_DAR) = p->dst;
+        CH(ch, DMAC_LLP) = 0;
+        CH(ch, DMAC_CTL_LO) = ctl;
+        CH(ch, DMAC_CTL_HI) = DMAC_CTL_HI_BLOCK_TS(items);
+    } else {
+        for (uint32_t i = 0; i < nblk; i++) {
+            uint32_t n = items > RK_DMA_BLOCK_MAX ? RK_DMA_BLOCK_MAX : items;
+            int last = i + 1u == nblk;
+            lli[i].sar = s;
+            lli[i].dar = p->dst;
+            lli[i].llp = last ? 0u : ((uint32_t)(uintptr_t)&lli[i + 1u] | LLI_MASTER);
+            lli[i].ctl_lo = ctl | (last ? 0u : DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN);
+            lli[i].ctl_hi = DMAC_CTL_HI_BLOCK_TS(n);
+            s += n * bytes_per_item;
+            items -= n;
+        }
+        cpu_dsb();                              /* LLIs in RAM before the DMAC fetches them */
+        CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)&lli[0] | LLI_MASTER;
+        CH(ch, DMAC_CTL_LO) = ctl | DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN;
+        CH(ch, DMAC_CTL_HI) = 0;
+    }
+    cpu_dsb();
+    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
+    cpu_dsb();
+    return RK_DMA_OK;
+}
+
+void rk_dma_abort(unsigned ch)
+{
+    if (!rk_dma_busy(ch))
+        return;
+    CH(ch, DMAC_CFG_LO) |= DMAC_CFG_CH_SUSP;
+    k_time_t t0 = port_now();
+    while (!(CH(ch, DMAC_CFG_LO) & DMAC_CFG_FIFO_EMPTY) && port_now() - t0 < 24000u) {
+    }
+    DMAC_REG(B, DMAC_CHEN_REG) = 0x100u << ch;
+    t0 = port_now();
+    while (rk_dma_busy(ch) && port_now() - t0 < 24000u) {
+    }
+    CH(ch, DMAC_CFG_LO) &= ~DMAC_CFG_CH_SUSP;
+}
+
+int rk_dma_wait_poll(unsigned ch, uint32_t timeout)
+{
+    k_time_t t0 = port_now();
+    while (rk_dma_busy(ch)) {
+        if (DMAC_REG(B, DMAC_RAW_ERR) & (1u << ch)) {
+            rk_dma_abort(ch);
+            DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+            return RK_DMA_EERROR;
+        }
+        if (port_now() - t0 > timeout) {
+            rk_dma_abort(ch);
+            return RK_DMA_ETIMEOUT;
+        }
+    }
+    int err = (DMAC_REG(B, DMAC_RAW_ERR) >> ch) & 1u;
+    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+    return err ? RK_DMA_EERROR : RK_DMA_OK;
+}
+
+void rk_dma_irq(unsigned ch, int on)
+{
+    uint32_t v = (0x100u << ch) | (on ? 1u << ch : 0u);
+    DMAC_REG(B, DMAC_MASK_TFR) = v;
+    DMAC_REG(B, DMAC_MASK_ERR) = v;
+    cpu_dsb();
+}
+
+uint32_t rk_dma_take(void)
+{
+    uint32_t tfr = DMAC_REG(B, DMAC_STATUS_TFR) & 0xFFu;
+    uint32_t err = DMAC_REG(B, DMAC_STATUS_ERR) & 0xFFu;
+    DMAC_REG(B, DMAC_CLEAR_TFR) = tfr;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = tfr;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = err;
+    cpu_dsb();
+    return tfr | (err << 8);
+}

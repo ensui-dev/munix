@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * DMAC1 driver: memory-to-peripheral transfers with linked-list chaining
+ * (MUNIX specs platform.md § DMA controllers, display_input.md § DMAC1;
+ * RKNanoD TRM V1.0 ch8).
+ *
+ * One transfer = items of `width` bytes from incrementing memory to a fixed
+ * peripheral FIFO register, flow control by the DMAC, the peripheral's
+ * hardware handshake on `request`. Transfers longer than one block
+ * (RK_DMA_BLOCK_MAX items) are chained through caller-provided LLIs.
+ * Completion: poll rk_dma_busy() / rk_dma_wait_poll(), or enable the
+ * channel's interrupt (IRQ 6) and call rk_dma_take() from the handler.
+ */
+#ifndef MUNIX_RK_DMAC_H
+#define MUNIX_RK_DMAC_H
+
+#include <stdint.h>
+#include "rknanod/dmac.h"
+
+#define RK_DMA_CHANNELS   6u
+#define RK_DMA_BLOCK_MAX  4080u          /* items per block: a whole number of 16-item bursts */
+#define RK_DMA_IRQ        6u
+
+#define RK_DMA_W8   0u
+#define RK_DMA_W16  1u
+#define RK_DMA_W32  2u
+
+#define RK_DMA_OK        0
+#define RK_DMA_EBUSY    (-1)
+#define RK_DMA_EINVAL   (-2)
+#define RK_DMA_ETIMEOUT (-3)
+#define RK_DMA_EERROR   (-4)
+
+/* Linked-list item as the DMAC reads it (no status write-back). */
+struct rk_dma_lli {
+    uint32_t sar, dar, llp, ctl_lo, ctl_hi;
+};
+
+struct rk_dma_m2p {
+    uintptr_t dst;        /* peripheral FIFO register */
+    unsigned request;     /* handshake line 0..14 (14 = VOP) */
+    unsigned width;       /* RK_DMA_W8/16/32 on both sides */
+    unsigned msize;       /* burst code: 0 = 1, 1 = 4, 2 = 8, 3 = 16 items */
+};
+
+/* Clock on, reset pulse, controller enabled, all channel interrupts masked. */
+void rk_dmac1_init(void);
+
+/* Start a transfer. `lli` must hold ceil(items / RK_DMA_BLOCK_MAX) entries
+ * when items > RK_DMA_BLOCK_MAX (may be NULL otherwise) and stay untouched
+ * until the transfer is done. */
+int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
+                     struct rk_dma_lli *lli, unsigned lli_max);
+
+int rk_dma_busy(unsigned ch);
+/* Busy-wait until done: RK_DMA_OK, RK_DMA_ETIMEOUT (channel aborted) or
+ * RK_DMA_EERROR. Timeout in TIMER ch1 ticks. */
+int rk_dma_wait_poll(unsigned ch, uint32_t timeout);
+/* Transfer-complete and error interrupts of one channel on / off. */
+void rk_dma_irq(unsigned ch, int on);
+/* For the IRQ 6 handler: completed channels in bits 7:0, errored channels in
+ * bits 15:8; both cleared. */
+uint32_t rk_dma_take(void);
+/* Stop a channel (suspend, wait for its FIFO to empty, disable). */
+void rk_dma_abort(unsigned ch);
+
+#endif

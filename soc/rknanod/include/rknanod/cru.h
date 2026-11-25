@@ -62,6 +62,7 @@
 #define CLK_ASYNC_BRG       0x4Cu
 #define CLK_PCLK_MAILBOX    0x92u
 #define CLK_HCLK_VOP        0x7Fu /* TRM hclk_lcdc (CLKGATE7 bit 15) */
+#define CLK_HCLK_DMA        0x7Du /* DMAC1 (CLKGATE7 bit 13) */
 
 /* Reset ids */
 #define RST_UART1           0x08u
@@ -73,6 +74,7 @@
 #define RST_WDT             0x1Fu
 #define RST_MAILBOX         0x1Eu
 #define RST_LCDC            0x0Du /* VOP */
+#define RST_SYSDMA          0x10u /* DMAC1 */
 #define RST_HIGH_MATRIX     0x20u
 #define RST_HIGHRAM1        0x21u
 #define RST_HIGHRAM0        0x22u

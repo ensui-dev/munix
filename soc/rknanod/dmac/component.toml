@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# DMAC1 (DesignWare AHB DMAC, 6 channels): memory-to-peripheral transfers with
+# linked-list chaining. MUNIX specs platform.md § DMA controllers; TRM ch8.
+[component]
+name = "soc-rknanod-dmac"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["dmac"]
+requires = ["port-soc"]
+sources = ["dmac.c"]
+include = ["include", "../include"]
