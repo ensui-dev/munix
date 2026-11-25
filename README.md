@@ -7,7 +7,7 @@ A free, modular nanokernel and firmware for the Rockchip **RKNanoD** (dual Corte
 from board support, so other RKNanoD boards (next: Snowsky Echo Mini) can follow.
 
 Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive)**.
-T0 and M2 have passed on a device (records in [tests/results/](tests/results/)); M3 has not run on a device yet.
+T0, M2 and M3 have passed on a device (records in [tests/results/](tests/results/)).
 Nothing here plays music yet.
 
 ## Layout

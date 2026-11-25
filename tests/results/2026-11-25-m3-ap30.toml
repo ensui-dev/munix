@@ -1,0 +1,117 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M3 core-B self-test on an AP30: executive start, probes, rings, exclusives, fault and restart, PD_HIGH.
+
+[run]
+date = "2026-11-25"
+image = "m3"
+procedure = "docs/m3.md"
+result = "pass"
+
+[build]
+source_commit = "8d121ad"
+image_file = "M3.IMG"
+image_sha256 = "74a3a66d9cc4bee4062c698ceb0d837e42795114e535a72e3aa77f7f467c37b8"
+rebuild = "git checkout 8d121ad && SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3/image.toml"
+written = "first 1 MiB of M3.IMG (image body without the 4-byte CRC), 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (rockusb wl); FW2 kept the official firmware V1.8.3; FW1 restored and verified afterwards"
+core_clock_mhz = 48
+
+[method]
+readout = "backlight blink code filmed with a phone camera (23 fps, 14528 frames, about 10.5 minutes); the video is not published"
+decoder = "tools/blinkdecode.py --names m3 --check --json"
+time_unit = "TIMER ch1 ticks, 24 MHz"
+
+[[boot]]
+rounds = 2
+values = { "previous boot record" = "0x00", "failed step / core-B status" = "0x02", "first hang point" = "0x00", "hang detail (bank)" = "0x0", "skipped phases" = "0x00", "CLKSEL0[15:12] at entry" = "0x0", "PD_HIGH on at entry" = "0x1", "mailbox probe bits" = "0x44", "PD_HIGH power-down (ticks)" = "0x0021", "PD_HIGH power-up (ticks)" = "0x0079", "HIGHRAM banks kept, clocks gated" = "0xFFF", "HIGHRAM banks kept, power down" = "0x000", "core B CPUID" = "0x412FC230", "core B MPU DREGION" = "0x00", "core B GRF_CPU_ID / ICTR" = "0x17", "start to READY (ticks)" = "0x0365", "heartbeat ms per 1000 ms" = "0x03E8", "echo round trip min (ticks)" = "0x03F4", "echo round trip avg (ticks)" = "0x0406", "exclusives bits" = "0x01", "core B fault exception" = "0x06", "restart to READY (ticks)" = "0x1BAC" }
+derived = { "pd_high_power_down_us" = 1.4, "pd_high_power_up_us" = 5.0, "start_to_ready_us" = 36.2, "echo_round_trip_min_us" = 42.2, "echo_round_trip_avg_us" = 42.9, "restart_to_ready_us" = 295.2 }
+
+[[check]]
+criterion = "previous boot clean (record 0x00)"
+pass = true
+
+[[check]]
+criterion = "no boot hung in the tests (first hang point 0x00)"
+pass = true
+
+[[check]]
+criterion = "no phase skipped (mask 0x00)"
+pass = true
+
+[[check]]
+criterion = "every step completed (failed step 0)"
+pass = true
+
+[[check]]
+criterion = "core B not locked up"
+pass = true
+
+[[check]]
+criterion = "core B CPUID is an Arm Cortex-M3"
+pass = true
+
+[[check]]
+criterion = "core B reads GRF_CPU_ID = 1"
+pass = true
+
+[[check]]
+criterion = "core B MPU DREGION is 0 or 8"
+pass = true
+
+[[check]]
+criterion = "start to READY under 2.7 ms"
+pass = true
+
+[[check]]
+criterion = "heartbeat 900-1100 ms per 1000 ms (core-B clock as computed)"
+pass = true
+
+[[check]]
+criterion = "echo round trip min <= 100 us"
+pass = true
+
+[[check]]
+criterion = "echo round trip avg >= min and <= 100 us"
+pass = true
+
+[[check]]
+criterion = "exclusives control: STREX succeeds without a core-B store"
+pass = true
+
+[[check]]
+criterion = "deliberate fault reported as UsageFault (exception 0x06)"
+pass = true
+
+[[check]]
+criterion = "restart to READY under 2.7 ms"
+pass = true
+
+[notes]
+text = """
+One boot: progress marks 1-10 once, then two identical report rounds, no reset.
+Answers: core B is a Cortex-M3 r2p0 like core A and has no MPU either (DREGION 0). LDREX/STREX is not
+atomic across the cores: STREX succeeded after core B stored to the word, in HIGHRAM1, SYSRAM0, SYSRAM1 and
+PMU-SRAM (no global exclusive monitor). PD_HIGH was powered at entry; HIGHRAM kept all 12 banks with their
+clocks gated for 1 ms and lost all of them across a 10 ms power-down. Mailbox probe with core B in reset
+(bits 0x44): CMD/DAT keep their values and write-1 clears, but no write raised a status bit, and core A
+writing the B->A side did not raise it; with core B running the doorbells work in both directions. The
+PD_HIGH times are as reported by PMU_PWRDN_ST.
+
+Earlier runs the same day, images built from the uncommitted tree (not reproducible from a commit), kept
+because they found the bugs fixed in 8d121ad:
+1. M3.IMG 400516ef...: mailbox probed before PD_HIGH was powered. Backlight steady for 81 s, no watchdog
+   reset: the mailbox access with PD_HIGH off stalls the bus past the watchdog.
+2. 376d985a...: PD_HIGH first, progress marks. Marks 1-3, then a watchdog reset loop: the first core-A store
+   to HIGHRAM never completed.
+3. 997f74e1...: hang points in PMU-SRAM. First hang 0x31 bank 0 (HIGHRAM0 fill), then the executive copy;
+   CLKSEL0[15:12] = 0 at entry (core-B clock = PLL / 1), so the clock divider was not the cause.
+4. e2dec8ed...: core B bus clock (hclk_cal_core) kept on while PD_HIGH is up, as the stock firmware does.
+   Every step passed (same answers as above), but the player reset after each report round: tickless idle
+   slept 3 s through the 1.4 s watchdog. Fixed with k_wd_kick_interval().
+"""
