@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t0"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "tests/images/t0"]
+image = "T0.IMG"
+# T0 must contain no SD/eMMC access at all (test_images.md § Common design).
+mkimage_flags = "--forbid-storage"
+
+[options]
+# "t0.loader_reboot" = true

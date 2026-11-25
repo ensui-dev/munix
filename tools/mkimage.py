@@ -1,0 +1,454 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""Build and verify RKnanoFW images for the RKNanoD IDB boot loader.
+
+Written from the MUNIX project's own format notes (ap30-re docs/formats.md
+§ 1-2, docs/loader.md `TryBoot`, specs platform.md § RKnanoFW image):
+
+  header (0x200)       magic "RKnanoFW" at +0x1F8, u32 size at +0x1F4
+                       (= offset of the header copy), six groups of
+                       u32 count + {u32 offset, u32 size}[max]
+                       (stage 4, font 10, gbk 5, strtbl 10, imageres 10, unk 10)
+  stage[3] blob        u32 base, u32 count, count x 8 x u32 records
+                       {code_va, code_pa, code_sz, data_va, data_pa, data_sz,
+                        bss_pa, bss_sz}, *_va = base + offset in the blob
+  zeros to the next 8 KiB boundary = header.size
+  header copy (0x200)  must equal the header byte for byte (the loader checks)
+  zeros to (size + 0x104000) & ~0xFFFFF
+  RKCRC32 (u32 LE)     poly 0x04C10DB7, init 0, MSB first, no final XOR;
+                       not checked by the loader, kept correct anyway
+
+The loader copies records 0..2 (code, data, zeroed bss) and boots through the
+vector table at the start of section 0 data (0x03004000).
+
+  mkimage.py build --elf t0.elf --out T0.IMG [--forbid-storage]
+  mkimage.py info T0.IMG [--forbid-storage]
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import os
+import struct
+import sys
+
+HEADER_SIZE = 0x200
+MAGIC = b"RKnanoFW"
+OFF_MAGIC, OFF_SIZE, OFF_PAD = 0x1F8, 0x1F4, 0x1F0
+GROUPS = (("stage", 4), ("font", 10), ("gbk", 5), ("strtbl", 10), ("imageres", 10), ("unk", 10))
+GROUP_BASE = 0x50
+UNK6 = bytes([0x00, 0x00, 0x10, 0x32, 0x54, 0x76])
+COPY_ALIGN = 0x2000
+RECORD_WORDS = 8
+NRECORDS = 3
+
+# RKNanoD / IDB loader constraints (specs memory_map.md, platform.md)
+STAGE3_BASE = 0x03050000
+VECTORS = 0x03004000
+RAM = [("SYSRAM0", 0x03000000, 0x03050000), ("SYSRAM1", 0x03050000, 0x03090000),
+       ("PMUSRAM", 0x03090000, 0x030A0000)]
+LOADER_OWNED = [("LOADER_CODE", 0x0304A000, 0x03050000), ("LOADER_DATA", 0x03088000, 0x03090000)]
+SLOT_SIZE = 0x1C00000
+# Records 1 and 2 are empty; their addresses point at a scratch spot in
+# SYSRAM0 that the image never uses at boot, in case the loader touches a
+# minimum amount of memory even for a zero size (unverified behaviour).
+EMPTY_SCRATCH = 0x03040000
+STORAGE_MMIO = (0x60020000, 0x60040000)   # SDMMC and eMMC controllers
+
+
+def group_offset(name: str) -> int:
+    off = GROUP_BASE
+    for g, n in GROUPS:
+        if g == name:
+            return off
+        off += 4 + 8 * n
+    raise KeyError(name)
+
+
+assert group_offset("stage") + 4 + 8 * 3 == 0x6C   # stage[3].offset, as the loader reads it
+assert group_offset("unk") + 4 + 8 * 10 == OFF_PAD
+
+
+# --------------------------------------------------------------------------
+# RKCRC32
+
+def _crc_table():
+    t = []
+    for i in range(256):
+        c = i << 24
+        for _ in range(8):
+            c = ((c << 1) ^ 0x04C10DB7) if c & 0x80000000 else (c << 1)
+        t.append(c & 0xFFFFFFFF)
+    return t
+
+
+_CRC_TABLE = _crc_table()
+
+
+def rkcrc32(data: bytes, crc: int = 0) -> int:
+    t = _CRC_TABLE
+    for b in data:
+        crc = ((crc << 8) & 0xFFFFFFFF) ^ t[((crc >> 24) ^ b) & 0xFF]
+    return crc
+
+
+def rkcrc32_bitwise(data: bytes) -> int:
+    """Reference implementation (one bit at a time), used by the tests."""
+    crc = 0
+    for b in data:
+        crc ^= b << 24
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x04C10DB7) if crc & 0x80000000 else (crc << 1)
+            crc &= 0xFFFFFFFF
+    return crc
+
+
+# --------------------------------------------------------------------------
+# ELF32 (little-endian ARM) reader: only what is needed to collect sections
+
+SHT_PROGBITS, SHT_NOBITS = 1, 8
+SHF_ALLOC, SHF_EXECINSTR = 0x2, 0x4
+
+
+def read_elf_sections(blob: bytes):
+    if blob[:4] != b"\x7fELF" or blob[4] != 1 or blob[5] != 1:
+        raise ValueError("not a 32-bit little-endian ELF file")
+    (e_type, e_machine, _v, e_entry, _phoff, e_shoff, _flags, _ehsize, _phes, _phnum,
+     e_shentsize, e_shnum, e_shstrndx) = struct.unpack_from("<HHIIIIIHHHHHH", blob, 16)
+    if e_machine != 40:
+        raise ValueError("not an ARM ELF file")
+    shdrs = [struct.unpack_from("<IIIIIIIIII", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    strtab = shdrs[e_shstrndx]
+    names = blob[strtab[4]:strtab[4] + strtab[5]]
+    out = []
+    for name, typ, flags, addr, off, size, *_ in shdrs:
+        if not flags & SHF_ALLOC or size == 0:
+            continue
+        nm = names[name:names.index(b"\0", name)].decode()
+        data = blob[off:off + size] if typ != SHT_NOBITS else None
+        out.append({"name": nm, "addr": addr, "size": size, "data": data,
+                    "exec": bool(flags & SHF_EXECINSTR)})
+    return e_entry, out
+
+
+def read_elf_data_ranges(blob: bytes):
+    """Absolute [start, end) ranges marked as data ($d mapping symbols, ARM
+    ELF ABI) inside executable sections: literal pools, tables, rodata."""
+    (_t, _m, _v, _e, _ph, e_shoff, _f, _eh, _phes, _phn, e_shentsize, e_shnum,
+     _shstr) = struct.unpack_from("<HHIIIIIHHHHHH", blob, 16)
+    shdrs = [struct.unpack_from("<IIIIIIIIII", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    marks = {}                                  # section index -> [(addr, is_data)]
+    for sh in shdrs:
+        if sh[1] != 2:                          # SHT_SYMTAB
+            continue
+        strtab = shdrs[sh[6]]
+        for k in range(sh[5] // 16):
+            st_name, st_value, _sz, _info, _oth, st_shndx = struct.unpack_from("<IIIBBH", blob, sh[4] + 16 * k)
+            o = strtab[4] + st_name
+            name = blob[o:blob.index(b"\0", o)]
+            if name[:2] in (b"$d", b"$t", b"$a") and (len(name) == 2 or name[2:3] == b"."):
+                marks.setdefault(st_shndx, []).append((st_value & ~1, name[:2] == b"$d"))
+    ranges = []
+    for idx, ms in marks.items():
+        if idx >= len(shdrs) or not shdrs[idx][2] & SHF_EXECINSTR:
+            continue
+        end = shdrs[idx][3] + shdrs[idx][5]
+        ms.sort()
+        for (a, is_d), nxt in zip(ms, ms[1:] + [(end, False)]):
+            if is_d:
+                ranges.append((a, nxt[0]))
+    # whole non-executable allocated sections (rodata) count as data too
+    for sh in shdrs:
+        if sh[2] & SHF_ALLOC and not sh[2] & SHF_EXECINSTR and sh[1] == SHT_PROGBITS:
+            ranges.append((sh[3], sh[3] + sh[5]))
+    return sorted(ranges)
+
+
+def split_sections(sections):
+    """-> (code_base, code_bytes, data_base, data_bytes, bss_base, bss_size)."""
+    code = [s for s in sections if s["data"] is not None and s["addr"] >= STAGE3_BASE]
+    data = [s for s in sections if s["data"] is not None and s["addr"] < STAGE3_BASE]
+    bss = [s for s in sections if s["data"] is None]
+
+    def join(parts, what):
+        if not parts:
+            raise ValueError(f"no {what} sections")
+        parts = sorted(parts, key=lambda s: s["addr"])
+        base, buf = parts[0]["addr"], bytearray()
+        for s in parts:
+            gap = s["addr"] - (base + len(buf))
+            if gap < 0:
+                raise ValueError(f"overlapping {what} sections at {s['addr']:#x}")
+            if gap > 0x1000:
+                raise ValueError(f"{what} sections are not contiguous (gap {gap:#x} before {s['name']})")
+            buf += bytes(gap) + s["data"]
+        return base, bytes(buf)
+
+    cb, cd = join(code, "code")
+    db, dd = join(data, "data")
+    if bss:
+        bss = sorted(bss, key=lambda s: s["addr"])
+        bb = bss[0]["addr"]
+        bsz = bss[-1]["addr"] + bss[-1]["size"] - bb
+    else:
+        bb, bsz = db + len(dd), 0
+    return cb, cd, db, dd, bb, bsz
+
+
+# --------------------------------------------------------------------------
+# build
+
+def bcd(v: int) -> int:
+    out, shift = 0, 0
+    while True:
+        out |= (v % 10) << shift
+        v //= 10
+        shift += 4
+        if not v:
+            return out
+
+
+def make_header(stage3_len: int, size: int, date: datetime.date, version=(0, 0, 1),
+                vendor="MUNIX", model="MUNIX image") -> bytes:
+    h = bytearray(HEADER_SIZE)
+    struct.pack_into("<HBB", h, 0, bcd(date.year), bcd(date.day), bcd(date.month))
+    struct.pack_into("<HHH", h, 4, *(bcd(v) for v in version))
+    h[0x0A:0x10] = UNK6
+    h[0x10:0x30] = vendor.encode()[:31].ljust(32, b"\0")
+    h[0x30:0x50] = model.encode()[:31].ljust(32, b"\0")
+    so = group_offset("stage")
+    struct.pack_into("<I", h, so, 4)
+    for i in range(3):
+        struct.pack_into("<II", h, so + 4 + 8 * i, HEADER_SIZE, 0)
+    struct.pack_into("<II", h, so + 4 + 8 * 3, HEADER_SIZE, stage3_len)
+    struct.pack_into("<I", h, group_offset("unk"), 1)      # one (0, 0) entry, as in stock images
+    struct.pack_into("<I", h, OFF_SIZE, size)
+    h[OFF_MAGIC:OFF_MAGIC + 8] = MAGIC
+    return bytes(h)
+
+
+def make_stage3(code_pa, code, data_pa, data, bss_pa, bss_sz) -> bytes:
+    table = 8 + NRECORDS * RECORD_WORDS * 4
+    code_off = table
+    data_off = (code_off + len(code) + 15) & ~15
+    end_off = data_off + len(data)
+    blob = bytearray(end_off)
+    struct.pack_into("<II", blob, 0, STAGE3_BASE, NRECORDS)
+    struct.pack_into("<8I", blob, 8, STAGE3_BASE + code_off, code_pa, len(code),
+                     STAGE3_BASE + data_off, data_pa, len(data), bss_pa, bss_sz)
+    for r in (1, 2):
+        struct.pack_into("<8I", blob, 8 + r * 32, STAGE3_BASE + end_off, EMPTY_SCRATCH, 0,
+                         STAGE3_BASE + end_off, EMPTY_SCRATCH, 0, EMPTY_SCRATCH, 0)
+    blob[code_off:code_off + len(code)] = code
+    blob[data_off:data_off + len(data)] = data
+    return bytes(blob)
+
+
+def build_image(stage3: bytes, date=None, **hdr) -> bytes:
+    if date is None:
+        sde = os.environ.get("SOURCE_DATE_EPOCH")
+        date = (datetime.datetime.fromtimestamp(int(sde), datetime.timezone.utc).date()
+                if sde else datetime.date.today())
+    end = HEADER_SIZE + len(stage3)
+    size = (end + COPY_ALIGN - 1) & ~(COPY_ALIGN - 1)
+    total = (size + 0x104000) & ~0xFFFFF
+    header = make_header(len(stage3), size, date, **hdr)
+    img = bytearray(total)
+    img[0:HEADER_SIZE] = header
+    img[HEADER_SIZE:end] = stage3
+    img[size:size + HEADER_SIZE] = header
+    return bytes(img) + struct.pack("<I", rkcrc32(img))
+
+
+# --------------------------------------------------------------------------
+# verify
+
+def in_any(a0, a1, ranges):
+    return any(r0 <= a0 and a1 <= r1 for _, r0, r1 in ranges)
+
+
+def verify(img: bytes, forbid_storage=False, data_ranges=None):
+    """Return (errors, info lines). data_ranges (absolute addresses, from the
+    ELF's $d mapping symbols) makes the storage check exact; without it the
+    check is a heuristic and reports hits as info, not errors."""
+    errs, info = [], []
+    if len(img) < 2 * HEADER_SIZE + 4:
+        return ["file too small"], info
+    hdr = img[:HEADER_SIZE]
+    if hdr[OFF_MAGIC:OFF_MAGIC + 8] != MAGIC:
+        errs.append("header magic 'RKnanoFW' missing at +0x1F8")
+    size = struct.unpack_from("<I", hdr, OFF_SIZE)[0]
+    info.append(f"header.size (copy offset) {size:#x}")
+    if size % COPY_ALIGN:
+        errs.append(f"header.size {size:#x} not 8 KiB aligned")
+    if size + HEADER_SIZE > len(img) - 4:
+        errs.append("header copy beyond end of file")
+    elif img[size:size + HEADER_SIZE] != hdr:
+        errs.append("header copy at header.size differs from the header")
+    expect_total = ((size + 0x104000) & ~0xFFFFF) + 4
+    if len(img) != expect_total:
+        errs.append(f"file length {len(img):#x}, padding rule expects {expect_total:#x}")
+    crc_stored = struct.unpack_from("<I", img, len(img) - 4)[0]
+    crc = rkcrc32(img[:-4])
+    info.append(f"RKCRC32 stored {crc_stored:#010x} computed {crc:#010x}")
+    if crc != crc_stored:
+        errs.append("RKCRC32 mismatch")
+    if len(img) > SLOT_SIZE:
+        errs.append(f"image {len(img):#x} larger than one firmware slot ({SLOT_SIZE:#x})")
+    y, d, m = struct.unpack_from("<HBB", hdr, 0)
+    vmaj, vmin, vrev = struct.unpack_from("<HHH", hdr, 4)
+    info.append(f"date {y:04x}-{m:02x}-{d:02x}  version {vmaj:x}.{vmin:x}.{vrev:x}  "
+                f"vendor {hdr[0x10:0x30].rstrip(bytes(1)).decode(errors='replace')!r}  "
+                f"model {hdr[0x30:0x50].rstrip(bytes(1)).decode(errors='replace')!r}")
+    so = group_offset("stage")
+    scount = struct.unpack_from("<I", hdr, so)[0]
+    s_off, s_len = struct.unpack_from("<II", hdr, 0x6C)
+    info.append(f"stage count {scount}, stage[3] offset {s_off:#x} size {s_len:#x}")
+    if scount < 4:
+        errs.append("stage group count < 4: no stage[3]")
+    if s_off < HEADER_SIZE or s_off + s_len > size:
+        errs.append("stage[3] outside [header end, header.size)")
+        return errs, info
+    st = img[s_off:s_off + s_len]
+    if len(st) < 8:
+        errs.append("stage[3] too short")
+        return errs, info
+    base, count = struct.unpack_from("<II", st, 0)
+    info.append(f"stage3 base {base:#x}, {count} records")
+    if count < NRECORDS:
+        errs.append(f"stage3 has {count} records; the loader copies records 0..2, supply 3")
+    if 8 + 32 * count > len(st):
+        errs.append("stage3 record table exceeds the blob")
+        return errs, info
+    loaded = []
+    sec0 = None
+    for r in range(min(count, NRECORDS)):
+        cva, cpa, csz, dva, dpa, dsz, bpa, bsz = struct.unpack_from("<8I", st, 8 + 32 * r)
+        info.append(f"  record {r}: code va {cva:#x} pa {cpa:#x} sz {csz:#x} | data va {dva:#x} "
+                    f"pa {dpa:#x} sz {dsz:#x} | bss pa {bpa:#x} sz {bsz:#x}")
+        for what, va, sz in (("code", cva, csz), ("data", dva, dsz)):
+            if sz and not (0 <= va - base and va - base + sz <= len(st)):
+                errs.append(f"record {r} {what}: file range va {va:#x}+{sz:#x} outside stage3")
+        for what, pa, sz in (("code", cpa, csz), ("data", dpa, dsz), ("bss", bpa, bsz)):
+            if not sz:
+                continue
+            loaded.append((f"record {r} {what}", pa, pa + sz))
+            if not in_any(pa, pa + sz, RAM):
+                errs.append(f"record {r} {what} {pa:#x}-{pa + sz:#x} not inside one RAM block")
+            for name, l0, l1 in LOADER_OWNED:
+                if pa < l1 and l0 < pa + sz:
+                    errs.append(f"record {r} {what} {pa:#x}-{pa + sz:#x} overlaps loader-owned "
+                                f"{name} {l0:#x}-{l1:#x}")
+        if r == 0:
+            sec0 = (cva, cpa, csz, dva, dpa, dsz)
+    loaded.sort(key=lambda t: t[1])
+    for a, b in zip(loaded, loaded[1:]):
+        if b[1] < a[2]:
+            errs.append(f"{a[0]} and {b[0]} overlap")
+    if sec0:
+        cva, cpa, csz, dva, dpa, dsz = sec0
+        if cpa != STAGE3_BASE:
+            errs.append(f"section 0 code at {cpa:#x}, expected {STAGE3_BASE:#x}")
+        if dpa != VECTORS:
+            errs.append(f"section 0 data at {dpa:#x}: the vector table must be at {VECTORS:#x}")
+        if dsz < 8:
+            errs.append("section 0 data too small for a vector table")
+        else:
+            sp, reset = struct.unpack_from("<II", st, dva - base)
+            info.append(f"vector table at {dpa:#x}: SP {sp:#x}, reset {reset:#x}")
+            if not (0x03000000 < sp <= 0x030A0000) or sp & 7:
+                errs.append(f"initial SP {sp:#x} not 8-byte aligned inside RAM")
+            if not reset & 1:
+                errs.append(f"reset vector {reset:#x} is not a Thumb address")
+            if not (cpa <= (reset & ~1) < cpa + csz):
+                errs.append(f"reset vector {reset:#x} not inside section 0 code")
+        if forbid_storage and csz:
+            code = st[cva - base:cva - base + csz]
+            # literal pools are word aligned (Thumb LDR literal uses Align(PC, 4));
+            # MOVW/MOVT-built addresses are not detected (limitation)
+            hits = [cpa + i for i in range(0, len(code) - 3, 4)
+                    if STORAGE_MMIO[0] <= struct.unpack_from("<I", code, i)[0] < STORAGE_MMIO[1]]
+            if data_ranges is not None:
+                hits = [h for h in hits if any(a <= h and h + 4 <= b for a, b in data_ranges)]
+            where = ", ".join(hex(h) for h in hits[:8])
+            if hits and data_ranges is not None:
+                errs.append(f"SD/eMMC controller address in a literal pool/rodata at {where} (--forbid-storage)")
+            elif hits:
+                info.append(f"storage check (heuristic, no ELF): word(s) in the storage range at {where}; "
+                            "rerun with --elf to classify code vs literal data")
+            else:
+                info.append("no SD/eMMC controller address in section 0 code"
+                            + (" (literal pools from ELF mapping symbols)" if data_ranges is not None else ""))
+    return errs, info
+
+
+# --------------------------------------------------------------------------
+# CLI
+
+def cmd_build(a):
+    with open(a.elf, "rb") as f:
+        elf = f.read()
+    entry, secs = read_elf_sections(elf)
+    cb, cd, db, dd, bb, bsz = split_sections(secs)
+    stage3 = make_stage3(cb, cd, db, dd, bb, bsz)
+    date = datetime.date.fromisoformat(a.date) if a.date else None
+    version = tuple(int(x) for x in a.version.split("."))
+    img = build_image(stage3, date=date, version=version, vendor=a.vendor, model=a.model)
+    errs, info = verify(img, a.forbid_storage, read_elf_data_ranges(elf))
+    if errs:
+        for e in errs:
+            print(f"mkimage: error: {e}", file=sys.stderr)
+        return 1
+    with open(a.out, "wb") as f:
+        f.write(img)
+    print(f"mkimage: wrote {a.out}: {len(img):#x} bytes; code {len(cd):#x} @ {cb:#x}, "
+          f"data {len(dd):#x} @ {db:#x}, bss {bsz:#x} @ {bb:#x}")
+    return 0
+
+
+def cmd_info(a):
+    with open(a.image, "rb") as f:
+        img = f.read()
+    ranges = None
+    if a.elf:
+        with open(a.elf, "rb") as f:
+            ranges = read_elf_data_ranges(f.read())
+    errs, info = verify(img, a.forbid_storage, ranges)
+    print(f"{a.image}: {len(img):#x} bytes")
+    for line in info:
+        print("  " + line)
+    for e in errs:
+        print("  ERROR: " + e)
+    print("  verdict: " + ("OK, all loader constraints met" if not errs else f"{len(errs)} error(s)"))
+    return 1 if errs else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="RKnanoFW image builder / checker")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="ELF -> RKnanoFW image")
+    b.add_argument("--elf", required=True)
+    b.add_argument("--out", required=True)
+    b.add_argument("--date", help="header date YYYY-MM-DD (default: SOURCE_DATE_EPOCH, else today)")
+    b.add_argument("--version", default="0.0.1")
+    b.add_argument("--vendor", default="MUNIX")
+    b.add_argument("--model", default="MUNIX image")
+    b.add_argument("--forbid-storage", action="store_true",
+                   help="fail if section 0 code contains an SD/eMMC controller address")
+    b.set_defaults(fn=cmd_build)
+    i = sub.add_parser("info", aliases=["verify"], help="parse and check an image")
+    i.add_argument("image")
+    i.add_argument("--forbid-storage", action="store_true")
+    i.add_argument("--elf", help="the ELF the image was built from (exact literal-pool storage check)")
+    i.set_defaults(fn=cmd_info)
+    a = ap.parse_args(argv)
+    try:
+        return a.fn(a)
+    except (OSError, ValueError, struct.error) as e:
+        print(f"mkimage: error: {e}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

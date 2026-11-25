@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T0 "hello": core-A probes and loader handoff (MUNIX specs, test_images.md § T0).
+[component]
+name = "t0"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors"]
+sources = ["main.c", "console.c", "blink.c", "keys.c", "probes.c", "actions.c", "fault.c", "timebase.c"]
+include = ["."]
+# Exclusive use of these board roles
+uses = ["powerhold", "power_key", "backlight", "bt_power", "console_tx", "key_ladder"]
+
+# T0 polls everything; it enables no interrupt line and uses no DMA.
+
+# PMU-SRAM persistence block (survives soft resets [EM]; what else keeps it
+# is what T0 measures).
+[[buffer]]
+name = "t0_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# Stack for action B (SYSRAM0 gating map), which must not touch SYSRAM0.
+[[buffer]]
+name = "t0_b_stack"
+region = "PMUSRAM"
+base = 0x03090400
+size = 0xC00
+align = 8
+
+[options.loader_reboot]
+type = "bool"
+default = false
+doc = "Key A reboots into loader USB mode (PMU_SYS_REG3 = 0xFFFF18AF + SYSRESETREQ). Off by default (user decision pending)."
+
+[options.rom_dump]
+type = "bool"
+default = true
+doc = "Key START streams the 16 KiB boot ROM as hex on the UART (store the capture outside git)."

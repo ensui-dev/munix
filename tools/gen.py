@@ -1,0 +1,1145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""MUNIX build-time configuration generator.
+
+Reads a product manifest (TOML) that names a board and a list of components,
+resolves them against the SoC description, checks every resource claim, and
+writes into the output directory:
+
+  config.h     board pins and roles, key ladder, buffers, options
+  image.ld     linker script: memory regions, fixed buffers, asserts
+  sources.mk   sources, include dirs and per-product flags for make
+  memory.txt   memory report (regions, budgets, buffers)
+  licences.txt per-component licence and provenance report
+  NOTICE.generated  notices of every component in the image (--notice)
+
+The build fails (exit status 1) on: two owners for one pin, IRQ line, DMA
+channel or request; a claim on a never-touch pin; any loaded region or
+buffer overlapping the loader-owned RAM; a buffer outside its region or in a
+forbidden range; a region over budget; a missing provider; a provenance or
+licence violation (D-003, D-003a, D-012: see "provenance" below).
+
+Helpers for vendored trees (third_party/<name>/):
+  gen.py --hash-vendor DIR          print the tree hash for third_party/APPROVED.toml
+  gen.py --apply-vendor DIR DEST    copy DIR to DEST and apply DIR/patches/*
+
+Only the Python standard library is used (tomllib, Python >= 3.11).
+"""
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+
+LAYERS = ("hal", "kernel", "soc-driver", "device-driver", "board", "service",
+          "coreb-exec", "app-runtime", "codec-module", "app", "test", "sdk")
+
+
+class GenError(Exception):
+    """Raised with every problem found, one per line."""
+
+    def __init__(self, errors):
+        self.errors = list(errors)
+        super().__init__("\n".join(self.errors))
+
+
+# --------------------------------------------------------------------------
+# helpers
+
+_PIN_NUM = re.compile(r"^GPIO(\d)_(\d{1,2})$")
+_PIN_PORT = re.compile(r"^GPIO(\d)_([A-D])([0-7])$")
+
+
+def parse_pin(name: str):
+    """'GPIO2_16' or 'GPIO2_C0' -> (bank, number). Raises ValueError."""
+    m = _PIN_NUM.match(name)
+    if m:
+        bank, num = int(m.group(1)), int(m.group(2))
+    else:
+        m = _PIN_PORT.match(name)
+        if not m:
+            raise ValueError(f"bad pin name {name!r}")
+        bank = int(m.group(1))
+        num = "ABCD".index(m.group(2)) * 8 + int(m.group(3))
+    if num > 31:
+        raise ValueError(f"bad pin number in {name!r}")
+    return bank, num
+
+
+def pin_str(pin) -> str:
+    return f"GPIO{pin[0]}_{pin[1]}"
+
+
+def overlaps(a0, a1, b0, b1) -> bool:
+    """Half-open ranges [a0, a1) and [b0, b1) intersect."""
+    return a0 < b1 and b0 < a1
+
+
+def c_ident(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9]", "_", s).upper()
+
+
+@dataclass
+class Buffer:
+    owner: str
+    name: str
+    region: str
+    size: int
+    base: int | None = None
+    load: bool = False
+    align: int = 4
+
+
+@dataclass
+class Config:
+    """Result of a successful resolution."""
+    product: dict
+    soc: dict
+    board: dict
+    components: list
+    image: dict
+    pins: dict = field(default_factory=dict)        # (bank,num) -> (owner, role)
+    roles_used: dict = field(default_factory=dict)  # role -> component
+    irqs: dict = field(default_factory=dict)
+    dma: dict = field(default_factory=dict)
+    buffers: list = field(default_factory=list)
+    options: dict = field(default_factory=dict)     # "comp.opt" -> value
+
+
+# --------------------------------------------------------------------------
+# provenance and licences (D-003, D-003a, D-012, D-013)
+#
+# Every component declares `origin = "own"` or `origin = "third-party"`.
+# Third-party components also declare upstream, version, licence, decision,
+# tests and vendor_dir, and must be registered in third_party/APPROVED.toml
+# with the hash of their vendored tree. A registry entry whose `layers` name a
+# kernel-side layer is the D-012 approval for that layer.
+
+# Layer classes. Kernel side (D-012) = everything linked into the MUNIX image
+# plus the core-B executive. Test images link the SoC layer into a device
+# image, so they count as kernel side too. Codec modules are built and loaded
+# separately (own licence, D-003); apps are separate binaries on the MIT SDK.
+LAYER_CLASS = {
+    "hal": "kernel-side", "kernel": "kernel-side", "soc-driver": "kernel-side",
+    "device-driver": "kernel-side", "board": "kernel-side", "service": "kernel-side",
+    "coreb-exec": "kernel-side", "app-runtime": "kernel-side", "test": "kernel-side",
+    "codec-module": "module",
+    "app": "app",
+    "sdk": "sdk",
+}
+KERNEL_SIDE_LAYERS = frozenset(k for k, v in LAYER_CLASS.items() if v == "kernel-side")
+assert set(LAYER_CLASS) == set(LAYERS)
+
+# Permissive licences that can be combined with GPL-2.0-only code.
+_PERMISSIVE = ("MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "0BSD", "MIT-0")
+_COPYLEFT = ("GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-later",
+             "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later")
+
+# The licence matrix: layer class -> origin -> SPDX ids allowed.
+#   own code: GPL-2.0-only with the MUNIX module exception (D-003); SDK MIT
+#   (D-003a). Own module / app code may also be Apache-2.0 or MIT, e.g. glue
+#   around an Apache-2.0 library, which GPL-2.0-only code cannot be combined with.
+#   third-party on the kernel side: GPL-2.0-compatible permissive licences only.
+#   Third-party GPL code does not carry our exception, so linking it into the
+#   kernel image would take the exception away from every app and module.
+#   Modules and apps are separate programs (the exception): any licence there,
+#   subject to the per-unit compatibility check below. The SDK stays pure MIT.
+LICENCE_MATRIX = {
+    "kernel-side": {"own": ("GPL-2.0-only",), "third-party": _PERMISSIVE},
+    "module":      {"own": ("GPL-2.0-only", "Apache-2.0", "MIT"),
+                    "third-party": _PERMISSIVE + ("Apache-2.0",) + _COPYLEFT},
+    "app":         {"own": ("GPL-2.0-only", "MIT", "Apache-2.0"),
+                    "third-party": _PERMISSIVE + ("Apache-2.0",) + _COPYLEFT},
+    "sdk":         {"own": ("MIT",), "third-party": ("MIT",)},
+}
+# Rejected in every layer, whatever the origin.
+LICENCE_REJECTED = {
+    "GPL-2.0": "deprecated SPDX id: write GPL-2.0-only or GPL-2.0-or-later",
+}
+# Licences that cannot be combined with GPL-2.0-only code in one linked unit (D-003).
+GPL2_ONLY_INCOMPATIBLE = frozenset(("Apache-2.0", "GPL-3.0-only", "GPL-3.0-or-later",
+                                    "LGPL-3.0-only", "LGPL-3.0-or-later"))
+# Full names (NOTICE text) of every SPDX id the matrix allows somewhere.
+LICENCE_NAMES = {
+    "GPL-2.0-only": "GNU General Public License v2.0 only",
+    "Apache-2.0": "Apache License 2.0", "MIT": "MIT License",
+    "BSD-2-Clause": "BSD 2-Clause License", "BSD-3-Clause": "BSD 3-Clause License",
+    "ISC": "ISC License", "Zlib": "zlib License", "0BSD": "BSD Zero Clause License",
+    "MIT-0": "MIT No Attribution",
+    "GPL-2.0-or-later": "GNU General Public License v2.0 or later",
+    "GPL-3.0-only": "GNU General Public License v3.0 only",
+    "GPL-3.0-or-later": "GNU General Public License v3.0 or later",
+    "LGPL-2.1-only": "GNU Lesser General Public License v2.1 only",
+    "LGPL-2.1-or-later": "GNU Lesser General Public License v2.1 or later",
+    "LGPL-3.0-only": "GNU Lesser General Public License v3.0 only",
+    "LGPL-3.0-or-later": "GNU Lesser General Public License v3.0 or later",
+}
+KNOWN_SPDX = frozenset(LICENCE_NAMES) | frozenset(LICENCE_REJECTED)
+assert all(i in LICENCE_NAMES for v in LICENCE_MATRIX.values() for ids in v.values() for i in ids)
+
+ORIGINS = ("own", "third-party")
+THIRD_PARTY_KEYS = ("upstream", "version", "licence", "decision", "tests", "vendor_dir")
+REGISTRY_KEYS = ("name", "decision", "version", "sha256", "layers")
+REGISTRY_PATH = "third_party/APPROVED.toml"
+VENDOR_ROOT = "third_party"
+# Include dirs every compile gets from the Makefile (not from a component).
+GLOBAL_INCLUDES = {"arch/armv7m/include": "GPL-2.0-only"}
+# Headers generated into build/<p>/gen (GPL-2.0-only headers).
+GENERATED_HEADERS = ("config.h",)
+OWN_COPYRIGHT = "Copyright (c) the MUNIX contributors"
+MODULE_EXCEPTION_NAME = "MUNIX module and application exception"
+MODULE_EXCEPTION_FILE = "LICENSES/exceptions/MUNIX-module-exception.txt"
+
+_DECISION = re.compile(r"^D-\d{3}[a-z]?$")
+_URL = re.compile(r"^(https?|git|ssh)://\S+$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def spdx_alternatives(expr: str):
+    """'A OR B AND C' -> [['A'], ['B', 'C']] (AND binds tighter; no
+    parentheses, no WITH, no '+'). Raises ValueError on anything else."""
+    if not isinstance(expr, str) or not expr.strip():
+        raise ValueError("empty licence expression")
+    if any(t in expr for t in ("(", ")", " WITH ", "+")):
+        raise ValueError(f"unsupported SPDX expression {expr!r} (use plain ids, AND, OR)")
+    alts = []
+    for alt in expr.split(" OR "):
+        ids = [i.strip() for i in alt.split(" AND ")]
+        if any(not i or " " in i for i in ids):
+            raise ValueError(f"malformed SPDX expression {expr!r}")
+        alts.append(ids)
+    return alts
+
+
+def licence_check(expr: str, layer: str, origin: str):
+    """Check an SPDX expression against the licence matrix. Returns
+    (errors, elected): elected = the first allowed OR alternative (ids)."""
+    try:
+        alts = spdx_alternatives(expr)
+    except ValueError as e:
+        return [str(e)], None
+    errs = [f"unknown SPDX licence id {i!r}" for ids in alts for i in ids if i not in KNOWN_SPDX]
+    if errs:
+        return errs, None
+    cls = LAYER_CLASS.get(layer)
+    if cls is None or origin not in ORIGINS:
+        return [], None   # reported elsewhere
+    allowed = LICENCE_MATRIX[cls][origin]
+    for ids in alts:
+        if all(i in allowed for i in ids):
+            return [], ids
+    for ids in alts:
+        for i in ids:
+            if i in LICENCE_REJECTED:
+                return [f"licence {expr!r} rejected: {LICENCE_REJECTED[i]}"], None
+    return [f"licence {expr!r} not allowed for {origin} code in layer {layer!r} "
+            f"(class {cls} allows {', '.join(allowed)})"], None
+
+
+def unit_of(meta: dict) -> str:
+    """The linked unit a component belongs to: every kernel-side component is
+    linked into the kernel image; a module or app is its own unit unless its
+    manifest names one (`unit = "<name>"`), so several components can form one
+    module binary."""
+    if LAYER_CLASS.get(meta.get("layer")) == "kernel-side":
+        return "kernel image"
+    return meta.get("unit") or meta.get("name", "?")
+
+
+def check_unit_compat(components) -> list:
+    """GPL-2.0-only code and GPL-2.0-only-incompatible licences (Apache-2.0,
+    GPLv3, LGPLv3) must not be linked into the same unit (D-003)."""
+    units: dict = {}
+    for c in components:
+        meta = c.get("component", {})
+        if not meta.get("licence"):
+            continue
+        _, elected = licence_check(meta["licence"], meta.get("layer"), meta.get("origin"))
+        if elected:
+            units.setdefault(unit_of(meta), []).append((meta.get("name", "?"), elected))
+    errors = []
+    for unit, members in sorted(units.items()):
+        gpl2 = [n for n, ids in members if "GPL-2.0-only" in ids]
+        bad = [(n, i) for n, ids in members for i in ids if i in GPL2_ONLY_INCOMPATIBLE]
+        if gpl2 and bad:
+            errors.append(f"unit {unit!r}: GPL-2.0-only ({', '.join(gpl2)}) cannot be linked with "
+                          + ", ".join(f"{n} ({i})" for n, i in bad) + " (D-003)")
+    return errors
+
+
+def check_manifest_provenance(meta: dict):
+    """Pure manifest checks: origin, third-party fields, licence matrix."""
+    cname = meta.get("name", "?")
+    errors = []
+    origin = meta.get("origin")
+    if origin not in ORIGINS:
+        return [f"{cname}: origin must be \"own\" or \"third-party\", got {origin!r}"]
+    if origin == "third-party":
+        for k in THIRD_PARTY_KEYS:
+            v = meta.get(k)
+            if not isinstance(v, str) or not v.strip():
+                errors.append(f"{cname}: third-party component needs {k!r}")
+        up, dec, vd = meta.get("upstream"), meta.get("decision"), meta.get("vendor_dir")
+        if isinstance(up, str) and up and not _URL.match(up):
+            errors.append(f"{cname}: upstream {up!r} is not a URL")
+        if isinstance(dec, str) and dec and not _DECISION.match(dec):
+            errors.append(f"{cname}: decision {dec!r} is not a decision id like 'D-013'")
+        if isinstance(vd, str) and vd:
+            parts = vd.strip("/").split("/")
+            if len(parts) != 2 or parts[0] != VENDOR_ROOT or parts[1] in ("", ".", ".."):
+                errors.append(f"{cname}: vendor_dir {vd!r} must be {VENDOR_ROOT}/<name>")
+    lic = meta.get("licence")
+    if lic:   # a missing licence is reported by resolve()
+        errs, _ = licence_check(lic, meta.get("layer"), origin)
+        errors.extend(f"{cname}: {e}" for e in errs)
+    return errors
+
+
+# ---- vendored trees -------------------------------------------------------
+
+VENDOR_HASH_MAGIC = b"munix-vendor-tree-v1\0"
+VENDORIGNORE = ".vendorignore"
+
+
+def _vendorignore(d):
+    """Patterns from DIR/.vendorignore: one shell-style pattern per line
+    (fnmatch, '*' also matches '/'), '#' starts a comment line; a pattern
+    matches a file's relative POSIX path or any of its leading directories."""
+    try:
+        with open(os.path.join(d, VENDORIGNORE), encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return []
+    return [ln.strip().rstrip("/") for ln in lines
+            if ln.strip() and not ln.lstrip().startswith("#")]
+
+
+def _ignored(rel, patterns):
+    if rel == VENDORIGNORE or rel == "patches" or rel.startswith("patches/"):
+        return False    # the ignore file and the patch series are always hashed
+    parts = rel.split("/")
+    for i in range(1, len(parts) + 1):
+        prefix = "/".join(parts[:i])
+        if any(fnmatch.fnmatchcase(prefix, p) for p in patterns):
+            return True
+    return False
+
+
+def vendor_files(d):
+    """Sorted relative POSIX paths of the regular files of a vendored tree,
+    minus .vendorignore matches. Symlinks and special files are errors."""
+    if not os.path.isdir(d):
+        raise GenError([f"vendor tree {d!r} does not exist"])
+    patterns = _vendorignore(d)
+    out, errors = [], []
+    for dirpath, dirnames, filenames in os.walk(d):
+        reldir = os.path.relpath(dirpath, d).replace(os.sep, "/")
+        reldir = "" if reldir == "." else reldir + "/"
+        keep = []
+        for n in sorted(dirnames):
+            if os.path.islink(os.path.join(dirpath, n)):
+                errors.append(f"{d}: symlink {reldir + n!r} in a vendored tree")
+            elif not _ignored(reldir + n, patterns):
+                keep.append(n)
+        dirnames[:] = keep
+        for n in filenames:
+            full, rel = os.path.join(dirpath, n), reldir + n
+            if _ignored(rel, patterns):
+                continue
+            if os.path.islink(full) or not os.path.isfile(full):
+                errors.append(f"{d}: {rel!r} is not a regular file")
+                continue
+            out.append(rel)
+    if errors:
+        raise GenError(errors)
+    return sorted(out, key=lambda r: r.encode("utf-8"))
+
+
+def vendor_hash(d):
+    """Deterministic sha256 of a vendored tree: a fixed magic, then for each
+    file in byte order of its relative POSIX path: path, NUL, decimal length,
+    NUL, contents. Independent of mtimes, modes, walk order and host OS."""
+    h = hashlib.sha256(VENDOR_HASH_MAGIC)
+    for rel in vendor_files(d):
+        with open(os.path.join(d, *rel.split("/")), "rb") as f:
+            data = f.read()
+        h.update(rel.encode("utf-8") + b"\0" + str(len(data)).encode() + b"\0")
+        h.update(data)
+    return h.hexdigest()
+
+
+def vendor_patches(d):
+    """The patch series of a vendored tree (patches/*.patch|*.diff), in apply order."""
+    pd = os.path.join(d, "patches")
+    if not os.path.isdir(pd):
+        return []
+    return sorted(os.path.join(pd, n) for n in os.listdir(pd) if n.endswith((".patch", ".diff")))
+
+
+def apply_vendor(src, dst, patch_cmd="patch"):
+    """Copy a vendored tree (without patches/ and ignored files) to dst and
+    apply its patch series there (patch -p1). The tree is never edited in place."""
+    files = vendor_files(src)
+    if os.path.isdir(dst):
+        shutil.rmtree(dst)
+    os.makedirs(dst)
+    for rel in files:
+        if rel.startswith("patches/"):
+            continue
+        target = os.path.join(dst, *rel.split("/"))
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(os.path.join(src, *rel.split("/")), target)
+    for p in vendor_patches(src):
+        r = subprocess.run([patch_cmd, "-p1", "--batch", "--forward", "--silent",
+                            "-d", dst, "-i", os.path.abspath(p)],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            raise GenError([f"{p}: patch failed: {(r.stdout + r.stderr).strip()}"])
+    with open(os.path.join(dst, ".applied"), "w") as f:
+        f.write(vendor_hash(src) + "\n")
+
+
+# ---- registry and file-level checks ----------------------------------------
+
+def _under(path, d):
+    path, d = os.path.normpath(os.path.abspath(path)), os.path.normpath(os.path.abspath(d))
+    return path == d or path.startswith(d + os.sep)
+
+
+def load_registry(root):
+    """third_party/APPROVED.toml -> {name: entry}. A missing file = empty registry."""
+    path = os.path.join(root, REGISTRY_PATH)
+    try:
+        data = load_toml(path)
+    except FileNotFoundError:
+        return {}
+    return parse_registry(data)
+
+
+def parse_registry(data):
+    errors, reg = [], {}
+    for e in data.get("approved", []):
+        n = e.get("name", "?")
+        for k in REGISTRY_KEYS:
+            if k not in e:
+                errors.append(f"{REGISTRY_PATH}: entry {n!r} lacks {k!r}")
+        if not _SHA256.match(str(e.get("sha256", ""))):
+            errors.append(f"{REGISTRY_PATH}: entry {n!r}: sha256 must be 64 lower-case hex digits")
+        if not _DECISION.match(str(e.get("decision", ""))):
+            errors.append(f"{REGISTRY_PATH}: entry {n!r}: bad decision id {e.get('decision')!r}")
+        for lay in e.get("layers", []):
+            if lay not in LAYERS:
+                errors.append(f"{REGISTRY_PATH}: entry {n!r}: unknown layer {lay!r}")
+        if n in reg:
+            errors.append(f"{REGISTRY_PATH}: entry {n!r} listed twice")
+        reg[n] = e
+    if errors:
+        raise GenError(errors)
+    return reg
+
+
+_INCLUDE = re.compile(r'^\s*#\s*include\s*([<"])([^>"]+)[>"]', re.M)
+
+
+def check_provenance(components, comp_dirs, root, registry, hasher=None):
+    """File-level provenance checks; returns a list of errors.
+
+    * third-party: registered in APPROVED.toml with the same decision and
+      version, its layer allowed there, the vendored tree hash matching;
+      sources and include dirs inside vendor_dir; test-evidence notes present.
+      A kernel-side layer without an entry = no approved D-012 exception.
+    * own: no source or include dir inside third_party/.
+    * SDK (D-003a): no include dir, required provider or #include that
+      reaches a non-MIT component, the global GPL include dirs or a
+      generated header.
+    """
+    hasher = hasher or vendor_hash
+    errors = []
+    vroot = os.path.join(root, VENDOR_ROOT)
+    hashes = {}
+    info = []   # (meta, dir, abs include dirs)
+    for c, d in zip(components, comp_dirs):
+        meta = c.get("component", {})
+        info.append((meta, d, [os.path.normpath(os.path.join(d, i)) for i in meta.get("include", [])]))
+
+    for meta, d, incs in info:
+        cname, layer, origin = meta.get("name", "?"), meta.get("layer"), meta.get("origin")
+        paths = [("source", os.path.join(d, s)) for s in meta.get("sources", [])] + \
+                [("include dir", i) for i in incs]
+        if origin == "own":
+            for what, p in paths:
+                if _under(p, vroot):
+                    errors.append(f"{cname}: own component has {what} "
+                                  f"{os.path.relpath(p, root)!r} inside {VENDOR_ROOT}/")
+            continue
+        vd = meta.get("vendor_dir")
+        if origin != "third-party" or not isinstance(vd, str) or not vd:
+            continue    # reported by check_manifest_provenance
+        vdir = os.path.join(root, vd)
+        for what, p in paths:
+            if not _under(p, vdir):
+                errors.append(f"{cname}: {what} {os.path.relpath(p, root)!r} is outside "
+                              f"vendor_dir {vd!r}")
+        tests = meta.get("tests")
+        if isinstance(tests, str) and tests and not os.path.isfile(os.path.join(root, tests)):
+            errors.append(f"{cname}: test-evidence notes {tests!r} not found")
+        entry = registry.get(cname)
+        if entry is None:
+            if layer in KERNEL_SIDE_LAYERS:
+                errors.append(f"{cname}: third-party code in kernel-side layer {layer!r} "
+                              f"without an approved exception in {REGISTRY_PATH} (D-012)")
+            else:
+                errors.append(f"{cname}: third-party component not registered in "
+                              f"{REGISTRY_PATH} (pinned version and tree hash required)")
+            continue
+        for k in ("decision", "version"):
+            if entry.get(k) != meta.get(k):
+                errors.append(f"{cname}: {k} {meta.get(k)!r} does not match "
+                              f"{REGISTRY_PATH} ({entry.get(k)!r})")
+        if layer not in entry.get("layers", []):
+            errors.append(f"{cname}: layer {layer!r} not allowed by {REGISTRY_PATH} "
+                          f"(allowed: {', '.join(entry.get('layers', [])) or 'none'})")
+        try:
+            if vdir not in hashes:
+                hashes[vdir] = hasher(vdir)
+        except GenError as e:
+            errors.extend(f"{cname}: {m}" for m in e.errors)
+            continue
+        if hashes[vdir] != entry.get("sha256"):
+            errors.append(f"{cname}: vendored tree {vd!r} hash {hashes[vdir]} does not match "
+                          f"{REGISTRY_PATH} ({entry.get('sha256')}); local changes belong "
+                          f"in {vd}/patches/")
+
+    # ---- SDK purity (D-003a)
+    foreign = []   # (abs dir, owner, licence) the SDK must not reach
+    for meta, d, incs in info:
+        if meta.get("licence") != "MIT":
+            for x in incs + [os.path.normpath(d)]:
+                foreign.append((x, meta.get("name", "?"), meta.get("licence")))
+    for g, lic in GLOBAL_INCLUDES.items():
+        foreign.append((os.path.normpath(os.path.join(root, g)), g, lic))
+    providers = {}
+    for meta, _, _ in info:
+        for p in meta.get("provides", []) + [meta.get("name")]:
+            providers.setdefault(p, meta)
+
+    def foreign_owner(path):
+        for fdir, owner, lic in foreign:
+            if _under(path, fdir):
+                return owner, lic
+        return None
+
+    all_incs = [i for _, _, ii in info for i in ii] + \
+        [os.path.normpath(os.path.join(root, g)) for g in GLOBAL_INCLUDES]
+    for meta, d, incs in info:
+        if meta.get("layer") != "sdk":
+            continue
+        cname = meta.get("name", "?")
+        for i in incs:
+            hit = foreign_owner(i)
+            if hit:
+                errors.append(f"{cname}: SDK include dir {os.path.relpath(i, root)!r} lies in "
+                              f"{hit[0]} ({hit[1]}); the SDK must stay MIT (D-003a)")
+        for req in meta.get("requires", []):
+            prov = providers.get(req)
+            if prov is not None and prov.get("licence") != "MIT":
+                errors.append(f"{cname}: SDK requires {req!r} from {prov.get('name')} "
+                              f"({prov.get('licence')}); the SDK must stay MIT (D-003a)")
+        search = incs + [i for i in all_incs if i not in incs]
+        for dirpath, _, filenames in os.walk(d):
+            for n in sorted(filenames):
+                if not n.endswith((".h", ".c", ".S", ".s")):
+                    continue
+                full = os.path.join(dirpath, n)
+                rel = os.path.relpath(full, root)
+                with open(full, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                for kind, name in _INCLUDE.findall(text):
+                    dirs = ([dirpath] if kind == '"' else []) + search
+                    found = None
+                    for sd in dirs:
+                        cand = os.path.normpath(os.path.join(sd, name))
+                        if os.path.isfile(cand):
+                            found = cand
+                            break
+                    if found is None:
+                        if name in GENERATED_HEADERS:
+                            errors.append(f"{rel}: SDK file includes the generated GPL-2.0-only "
+                                          f"header {name!r} (D-003a)")
+                        continue
+                    hit = foreign_owner(found)
+                    if hit:
+                        errors.append(f"{rel}: SDK file includes {name!r} from {hit[0]} "
+                                      f"({hit[1]}); the SDK must stay MIT (D-003a)")
+    return errors
+
+
+def notice_missing(notice_text, components):
+    """Problems with the repo NOTICE: the own copyright line, and every
+    licence of an own component named in full."""
+    out = []
+    if OWN_COPYRIGHT not in notice_text:
+        out.append(f"NOTICE lacks {OWN_COPYRIGHT!r}")
+    for c in components:
+        meta = c.get("component", {})
+        if meta.get("origin") != "own":
+            continue
+        try:
+            alts = spdx_alternatives(meta.get("licence", ""))
+        except ValueError:
+            continue
+        for ids in alts:
+            for i in ids:
+                name = LICENCE_NAMES.get(i, i)
+                if name not in notice_text:
+                    out.append(f"NOTICE does not name the {name} ({i}) of own component "
+                               f"{meta.get('name', '?')}")
+    return out
+
+
+# --------------------------------------------------------------------------
+# resolution and checks (pure: works on already-parsed dicts, for unit tests)
+
+def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
+    errors: list[str] = []
+    s = soc.get("soc", {})
+    irq_lines = int(s.get("irq_lines", 0))
+    nbanks = int(s.get("gpio_banks", 0))
+    memories = {m["name"]: m for m in soc.get("memory", [])}
+    loader = soc.get("loader_owned", [])
+    forbidden = soc.get("forbidden", [])
+
+    # ---- image layout (SoC defaults, product may only shrink) ----------
+    image = dict(soc.get("image", {}))
+    for k, v in product.get("image", {}).items():
+        if k not in image:
+            errors.append(f"product: unknown image key {k!r}")
+            continue
+        if k in ("data_limit", "code_limit") and v > image[k]:
+            errors.append(f"product: image.{k} = {v:#x} exceeds the SoC limit {image[k]:#x}")
+        image[k] = v
+    loaded_ranges = []
+    if image:
+        loaded_ranges = [("code", image["code_base"], image["code_limit"]),
+                         ("data+bss", image["data_base"], image["data_limit"])]
+        for what, a0, a1 in loaded_ranges:
+            if a1 <= a0:
+                errors.append(f"image: empty {what} range {a0:#x}-{a1:#x}")
+            for lo in loader:
+                if overlaps(a0, a1, lo["base"], lo["end"]):
+                    errors.append(
+                        f"image: loaded {what} range {a0:#x}-{a1:#x} overlaps "
+                        f"loader-owned {lo['name']} {lo['base']:#x}-{lo['end']:#x}")
+        if image["vectors"] != image["data_base"]:
+            errors.append("image: the vector table must start section 0 data")
+        if image["vectors"] & 0xFF:
+            errors.append("image: vector table not 256-byte aligned")
+
+    # ---- board pins ------------------------------------------------------
+    bonded = board.get("board", {}).get("bonded", {})
+    never = {}
+    for name, why in board.get("board", {}).get("never_touch", {}).items():
+        try:
+            never[parse_pin(name)] = why
+        except ValueError as e:
+            errors.append(f"board: never_touch: {e}")
+
+    def check_pin(name, who):
+        try:
+            p = parse_pin(name)
+        except ValueError as e:
+            errors.append(f"{who}: {e}")
+            return None
+        if p[0] >= nbanks:
+            errors.append(f"{who}: {name}: no GPIO bank {p[0]} on this SoC")
+            return None
+        limit = bonded.get(f"gpio{p[0]}")
+        if limit is not None and p[1] >= limit:
+            errors.append(f"{who}: {name} is not bonded on this board's package")
+            return None
+        if p in never:
+            errors.append(f"{who}: {name} is never-touch ({never[p]})")
+            return None
+        return p
+
+    pins: dict = {}
+    roles: dict = {}
+    for entry in board.get("pin", []):
+        p = check_pin(entry["pin"], "board")
+        role = entry["role"]
+        if role in roles:
+            errors.append(f"board: role {role!r} defined twice")
+        if p is None:
+            continue
+        if p in pins:
+            errors.append(f"board: pin {pin_str(p)} has two roles: "
+                          f"{pins[p][1]!r} and {role!r}")
+            continue
+        pins[p] = ("board", role)
+        roles[role] = dict(entry, _pin=p)
+    for entry in board.get("adc", []):
+        role = entry["role"]
+        if role in roles:
+            errors.append(f"board: role {role!r} defined twice")
+        roles[role] = dict(entry)
+
+    # ---- components --------------------------------------------------------
+    names = set()
+    provided = set()
+    for c in components:
+        meta = c.get("component", {})
+        cname = meta.get("name", "?")
+        if cname in names:
+            errors.append(f"component {cname!r} listed twice")
+        names.add(cname)
+        if meta.get("layer") not in LAYERS:
+            errors.append(f"{cname}: unknown layer {meta.get('layer')!r}")
+        if not meta.get("licence"):
+            errors.append(f"{cname}: no SPDX licence")
+        errors.extend(check_manifest_provenance(meta))
+        provided.update(meta.get("provides", []))
+        provided.add(cname)
+    errors.extend(check_unit_compat(components))
+
+    roles_used: dict = {}
+    irqs: dict = {}
+    dma: dict = {}
+    buffers: list[Buffer] = []
+    options: dict = {}
+    dma_ctl = {d["controller"]: d for d in soc.get("dma", [])}
+    overrides = dict(product.get("options", {}))
+
+    for c in components:
+        meta = c.get("component", {})
+        cname = meta.get("name", "?")
+        for req in meta.get("requires", []):
+            if req not in provided:
+                errors.append(f"{cname}: requires {req!r}, which no component provides")
+        for role in meta.get("uses", []):
+            if role not in roles:
+                errors.append(f"{cname}: uses unknown board role {role!r}")
+            elif role in roles_used:
+                errors.append(f"{cname}: role {role!r} already used by {roles_used[role]}")
+            else:
+                roles_used[role] = cname
+        for entry in c.get("pin", []):
+            p = check_pin(entry["pin"], cname)
+            if p is None:
+                continue
+            if p in pins:
+                owner, role = pins[p]
+                errors.append(f"{cname}: pin {pin_str(p)} already claimed by "
+                              f"{owner} (role {role!r})")
+                continue
+            pins[p] = (cname, entry.get("role", "?"))
+        for entry in c.get("irq", []):
+            line = entry["line"]
+            if not 0 <= line < irq_lines:
+                errors.append(f"{cname}: IRQ {line} out of range 0..{irq_lines - 1}")
+            elif line in irqs:
+                errors.append(f"{cname}: IRQ {line} already claimed by {irqs[line]}")
+            else:
+                irqs[line] = cname
+        for entry in c.get("dma", []):
+            ctl = entry["controller"]
+            if ctl not in dma_ctl:
+                errors.append(f"{cname}: unknown DMA controller {ctl!r}")
+                continue
+            d = dma_ctl[ctl]
+            ch, rq = entry.get("channel"), entry.get("request")
+            if ch is not None:
+                if not 0 <= ch < d["channels"]:
+                    errors.append(f"{cname}: {ctl} channel {ch} out of range")
+                elif (ctl, "ch", ch) in dma:
+                    errors.append(f"{cname}: {ctl} channel {ch} already claimed by "
+                                  f"{dma[(ctl, 'ch', ch)]}")
+                else:
+                    dma[(ctl, "ch", ch)] = cname
+            if rq is not None:
+                if not 0 <= rq < d["requests"]:
+                    errors.append(f"{cname}: {ctl} request {rq} out of range")
+                elif (ctl, "rq", rq) in dma:
+                    errors.append(f"{cname}: {ctl} request {rq} already claimed by "
+                                  f"{dma[(ctl, 'rq', rq)]}")
+                else:
+                    dma[(ctl, "rq", rq)] = cname
+        for entry in c.get("buffer", []):
+            buffers.append(Buffer(owner=cname, name=entry["name"],
+                                  region=entry["region"], size=int(entry["size"]),
+                                  base=entry.get("base"),
+                                  load=bool(entry.get("load", False)),
+                                  align=int(entry.get("align", 4))))
+        for oname, spec in c.get("options", {}).items():
+            key = f"{cname}.{oname}"
+            val = overrides.pop(key, spec.get("default"))
+            typ = spec.get("type", "bool")
+            if typ == "bool" and not isinstance(val, bool):
+                errors.append(f"option {key}: expected bool, got {val!r}")
+            if typ == "int" and (isinstance(val, bool) or not isinstance(val, int)):
+                errors.append(f"option {key}: expected int, got {val!r}")
+            options[key] = val
+    for key in overrides:
+        errors.append(f"product: option {key!r} matches no component option")
+
+    # ---- buffers: placement and overlap ------------------------------------
+    cursor = {}
+    names_seen = set()
+    for b in buffers:
+        tag = f"{b.owner}: buffer {b.name!r}"
+        if b.name in names_seen:
+            errors.append(f"{tag}: name used twice")
+        names_seen.add(b.name)
+        m = memories.get(b.region)
+        if m is None:
+            errors.append(f"{tag}: unknown region {b.region!r}")
+            continue
+        r0, r1 = m["base"], m["base"] + m["size"]
+        if b.load and m.get("loadable", True) is False:
+            errors.append(f"{tag}: region {b.region} cannot hold loaded data")
+        if b.size <= 0:
+            errors.append(f"{tag}: size must be positive")
+            continue
+        if b.base is None:
+            start = cursor.get(b.region, r0)
+            start = (start + b.align - 1) & ~(b.align - 1)
+            b.base = start
+        if b.base % b.align:
+            errors.append(f"{tag}: base {b.base:#x} not aligned to {b.align}")
+        if b.base < r0 or b.base + b.size > r1:
+            errors.append(f"{tag}: {b.base:#x}+{b.size:#x} outside region {b.region}")
+        cursor[b.region] = max(cursor.get(b.region, r0), b.base + b.size)
+        for fz in forbidden:
+            if overlaps(b.base, b.base + b.size, fz["base"], fz["end"]):
+                errors.append(f"{tag}: overlaps forbidden {fz['name']}")
+        if b.load:
+            for lo in loader:
+                if overlaps(b.base, b.base + b.size, lo["base"], lo["end"]):
+                    errors.append(f"{tag}: loaded buffer overlaps loader-owned "
+                                  f"{lo['name']} {lo['base']:#x}-{lo['end']:#x}")
+        else:
+            for what, a0, a1 in loaded_ranges + (
+                    [("stack", image["stack_base"], image["stack_top"])] if image else []):
+                if overlaps(b.base, b.base + b.size, a0, a1):
+                    errors.append(f"{tag}: NOLOAD buffer overlaps the image {what} range")
+    placed = sorted([b for b in buffers if b.base is not None], key=lambda b: b.base)
+    for a, b in zip(placed, placed[1:]):
+        if overlaps(a.base, a.base + a.size, b.base, b.base + b.size):
+            errors.append(f"buffers {a.owner}:{a.name} and {b.owner}:{b.name} overlap")
+    for rname, m in memories.items():
+        used = sum(b.size for b in buffers if b.region == rname)
+        if used > m["size"]:
+            errors.append(f"region {rname}: buffers use {used:#x} of {m['size']:#x}")
+
+    if errors:
+        raise GenError(errors)
+    return Config(product=product, soc=soc, board=board, components=components,
+                  image=image, pins=pins, roles_used=roles_used, irqs=irqs,
+                  dma=dma, buffers=buffers, options=options)
+
+
+# --------------------------------------------------------------------------
+# output
+
+HDR_C = "/* SPDX-License-Identifier: GPL-2.0-only */\n/* Copyright (c) the MUNIX contributors */\n"
+GEN_NOTE = "/* GENERATED by tools/gen.py from the product, board and component manifests. Do not edit. */\n"
+
+
+def emit_config_h(cfg: Config) -> str:
+    b = cfg.board.get("board", {})
+    out = [HDR_C, GEN_NOTE, "#ifndef MUNIX_GEN_CONFIG_H\n#define MUNIX_GEN_CONFIG_H\n\n"]
+    out.append(f'#define MUNIX_PRODUCT "{cfg.product["product"]["name"]}"\n')
+    out.append(f'#define MUNIX_BOARD "{b.get("name", "?")}"\n')
+    out.append(f'#define MUNIX_SOC "{cfg.soc["soc"]["name"]}"\n\n')
+    disp = b.get("display")
+    if disp:
+        out.append(f"#define BOARD_DISPLAY_W {disp['w']}\n#define BOARD_DISPLAY_H {disp['h']}\n\n")
+    out.append("/* Board pin roles: GPIO_PIN(bank, n) = bank << 5 | n */\n")
+    for entry in cfg.board.get("pin", []):
+        bank, num = parse_pin(entry["pin"])
+        ident = c_ident(entry["role"])
+        used = cfg.roles_used.get(entry["role"])
+        out.append(f"#define BOARD_PIN_{ident} (({bank}u << 5) | {num}u)"
+                   f"  /* {entry['pin']}{', used by ' + used if used else ''} */\n")
+        if "active" in entry:
+            out.append(f"#define BOARD_{ident}_ACTIVE_HIGH {1 if entry['active'] == 'high' else 0}\n")
+    for entry in cfg.board.get("adc", []):
+        out.append(f"#define BOARD_ADC_{c_ident(entry['role'])} {entry['channel']}u\n")
+    ladder = cfg.board.get("keys", {}).get("ladder")
+    if ladder:
+        keys = []
+        for lo, hi, k in ladder["ranges"]:
+            if k not in keys:
+                keys.append(k)
+        out.append("\n/* Key ladder (ADC codes, inclusive ranges) */\n")
+        out.append("enum board_key {\n    KEY_NONE = 0,\n")
+        for i, k in enumerate(keys, 1):
+            out.append(f"    KEY_{c_ident(k)} = {i},\n")
+        out.append(f"    KEY_COUNT = {len(keys) + 1}\n}};\n")
+        out.append(f"#define BOARD_KEY_RELEASED {ladder['released']}u\n")
+        out.append(f"#define BOARD_KEY_LADDER_N {len(ladder['ranges'])}u\n")
+        out.append("#define BOARD_KEY_LADDER_INIT { \\\n")
+        for lo, hi, k in ladder["ranges"]:
+            out.append(f"    {{ {lo}u, {hi}u, KEY_{c_ident(k)} }}, \\\n")
+        out.append("}\n")
+        names = ", ".join(f'"{k}"' for k in keys)
+        out.append(f'#define BOARD_KEY_NAMES_INIT {{ "NONE", {names} }}\n')
+        lk = cfg.board.get("keys", {}).get("loader_key")
+        if lk:
+            out.append(f"#define BOARD_LOADER_KEY KEY_{c_ident(lk)}\n")
+    out.append("\n/* Image layout */\n")
+    for k, v in cfg.image.items():
+        out.append(f"#define CFG_IMAGE_{c_ident(k)} {v:#x}u\n")
+    out.append("\n/* Buffers */\n")
+    for buf in cfg.buffers:
+        ident = c_ident(buf.name)
+        out.append(f"#define CFG_BUF_{ident}_BASE {buf.base:#010x}u\n")
+        out.append(f"#define CFG_BUF_{ident}_SIZE {buf.size:#x}u\n")
+    out.append("\n/* Options */\n")
+    for key, val in cfg.options.items():
+        v = (1 if val else 0) if isinstance(val, bool) else val
+        out.append(f"#define CFG_{c_ident(key)} {v}\n")
+    out.append("\n#endif\n")
+    return "".join(out)
+
+
+def emit_linker(cfg: Config, sections_ld: str) -> str:
+    im = cfg.image
+    out = [f"/* SPDX-License-Identifier: GPL-2.0-only */\n/* Copyright (c) the MUNIX contributors */\n",
+           GEN_NOTE, "\nENTRY(Reset_Handler)\n\nMEMORY\n{\n",
+           f"    CODE (rx)  : ORIGIN = {im['code_base']:#010x}, LENGTH = {im['code_limit'] - im['code_base']:#x}\n",
+           f"    DATA (rw)  : ORIGIN = {im['data_base']:#010x}, LENGTH = {im['data_limit'] - im['data_base']:#x}\n",
+           "}\n\n",
+           f"__stack_base = {im['stack_base']:#010x};\n",
+           f"__stack_top = {im['stack_top']:#010x};\n"]
+    for buf in cfg.buffers:
+        out.append(f"__buf_{c_ident(buf.name).lower()} = {buf.base:#010x}; "
+                   f"/* {buf.size:#x} bytes, {'loaded' if buf.load else 'NOLOAD'} */\n")
+    out.append(f"\nINCLUDE {sections_ld}\n\n")
+    out.append(f"ASSERT(ADDR(.text) == {im['code_base']:#x}, \"section 0 code must start at the stage3 base\")\n")
+    out.append(f"ASSERT(ADDR(.data) == {im['vectors']:#x}, \"the vector table must start section 0 data\")\n")
+    out.append(f"ASSERT(__bss_end <= {im['data_limit']:#x}, \"data + bss reach the loader-owned RAM\")\n")
+    out.append(f"ASSERT(ADDR(.text) + SIZEOF(.text) <= {im['code_limit']:#x}, \"code reaches the loader-owned RAM\")\n")
+    return "".join(out)
+
+
+def _mk_path(p):
+    return p.replace(" ", "\\ ")
+
+
+def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | None = None) -> str:
+    """Sources and include dirs for make. Third-party sources and include dirs
+    are compiled from vendor_out/<name>/, a copy of the vendored tree with its
+    patch series applied (rules emitted here), never from third_party/."""
+    out = ["# GENERATED by tools/gen.py. Do not edit.\n"]
+    srcs, incs, stamps, rules = [], [], [], []
+    for c, d in zip(cfg.components, comp_dirs):
+        meta = c["component"]
+        csrcs = [os.path.join(d, s) for s in meta.get("sources", [])]
+        cincs = [os.path.join(d, i) for i in meta.get("include", [])]
+        if meta.get("origin") == "third-party" and vendor_out is not None:
+            vdir = os.path.join(root, meta["vendor_dir"])
+            vbuild = os.path.join(vendor_out, os.path.basename(meta["vendor_dir"].rstrip("/")))
+            rebase = lambda p: os.path.join(vbuild, os.path.relpath(p, vdir))  # noqa: E731
+            csrcs, cincs = [rebase(p) for p in csrcs], [rebase(p) for p in cincs]
+            stamp = os.path.relpath(os.path.join(vbuild, ".applied"), root)
+            deps = [os.path.relpath(os.path.join(vdir, *r.split("/")), root)
+                    for r in vendor_files(vdir)]
+            stamps.append(stamp)
+            rules.append(f"{stamp}: {' '.join(_mk_path(x) for x in deps)}\n"
+                         f"\t$(PYTHON) tools/gen.py --apply-vendor "
+                         f"{os.path.relpath(vdir, root)} {os.path.relpath(vbuild, root)}\n")
+            if csrcs:
+                rules.append(" ".join(os.path.relpath(x, root) for x in csrcs) + f": {stamp} ;\n")
+        srcs += [os.path.relpath(x, root) for x in csrcs]
+        incs += [os.path.relpath(x, root) for x in cincs]
+    out.append("GEN_SRCS := " + " ".join(srcs) + "\n")
+    out.append("GEN_INCS := " + " ".join(incs) + "\n")
+    out.append(f"GEN_IMAGE := {cfg.product['product'].get('image', 'IMAGE.IMG')}\n")
+    out.append(f"GEN_MKIMAGE_FLAGS := {cfg.product['product'].get('mkimage_flags', '')}\n")
+    out.append("GEN_VENDOR_STAMPS := " + " ".join(stamps) + "\n")
+    out += rules
+    return "".join(out)
+
+
+def emit_memory_report(cfg: Config) -> str:
+    im = cfg.image
+    out = ["MUNIX memory report (generated)\n", f"product {cfg.product['product']['name']}, "
+           f"board {cfg.board['board']['name']}\n\n", "Image (loaded by the IDB loader):\n"]
+    out.append(f"  stack     {im['stack_base']:#010x}-{im['stack_top']:#010x}  not loaded\n")
+    out.append(f"  data+bss  {im['data_base']:#010x}-{im['data_limit']:#010x}  vector table first\n")
+    out.append(f"  code      {im['code_base']:#010x}-{im['code_limit']:#010x}\n\n")
+    out.append("Loader-owned (never loaded):\n")
+    for lo in cfg.soc.get("loader_owned", []):
+        out.append(f"  {lo['name']:<12} {lo['base']:#010x}-{lo['end']:#010x}\n")
+    out.append("\nBuffers:\n")
+    for b in sorted(cfg.buffers, key=lambda b: b.base):
+        out.append(f"  {b.owner + ':' + b.name:<28} {b.region:<8} {b.base:#010x}-{b.base + b.size:#010x}"
+                   f"  {'loaded' if b.load else 'NOLOAD'}\n")
+    out.append("\nPins:\n")
+    for p, (owner, role) in sorted(cfg.pins.items()):
+        user = cfg.roles_used.get(role)
+        out.append(f"  {pin_str(p):<9} {role:<18} {owner}{' -> ' + user if user else ''}\n")
+    if cfg.irqs:
+        out.append("\nIRQ lines:\n" + "".join(f"  {k:>2} {v}\n" for k, v in sorted(cfg.irqs.items())))
+    return "".join(out)
+
+
+def emit_licences(cfg: Config) -> str:
+    """Per-component licence and provenance report (D-003 § 8.4)."""
+    out = ["Licence report (generated)\n",
+           f"product {cfg.product['product']['name']}\n\n",
+           f"  {'component':<24} {'origin':<12} {'layer':<14} {'licence':<22} provenance\n"]
+    for c in cfg.components:
+        m = c["component"]
+        _, elected = licence_check(m["licence"], m.get("layer"), m.get("origin"))
+        lic = m["licence"]
+        if elected and " OR " in lic:
+            lic += f" (elected: {' AND '.join(elected)})"
+        if m.get("origin") == "third-party":
+            prov = (f"{m.get('upstream')} @ {m.get('version')}, {m.get('decision')}, "
+                    f"vendored in {m.get('vendor_dir')}, tests: {m.get('tests')}")
+        else:
+            prov = "own (the MUNIX contributors)"
+        out.append(f"  {m['name']:<24} {m.get('origin', '?'):<12} {m.get('layer', '?'):<14} "
+                   f"{lic:<22} {prov}\n")
+    used = sorted({i for c in cfg.components
+                   for ids in spdx_alternatives(c["component"]["licence"]) for i in ids})
+    out.append("\nLicences in this image: " + ", ".join(used) + "\n")
+    return "".join(out)
+
+
+_NOTICE_FILES = ("NOTICE", "NOTICE.txt", "NOTICE.md")
+_LICENCE_FILES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "LICENCE", "LICENCE.txt")
+
+
+def emit_notice(cfg: Config, root: str) -> str:
+    """NOTICE text for one built image: the own components' notice, then
+    every third-party component with its upstream NOTICE file verbatim."""
+    own = [c["component"] for c in cfg.components if c["component"].get("origin") == "own"]
+    third = [c["component"] for c in cfg.components if c["component"].get("origin") == "third-party"]
+    out = [f"MUNIX {cfg.product['product']['name']}: notices (GENERATED by tools/gen.py)\n",
+           "=" * 72 + "\n\n"]
+    if own:
+        out.append(f"{OWN_COPYRIGHT}\n\n"
+                   "This product includes software developed by the MUNIX contributors:\n")
+        for m in own:
+            ids = [i for alt in spdx_alternatives(m["licence"]) for i in alt]
+            names = " / ".join(f"{LICENCE_NAMES.get(i, i)} (LICENSES/{i}.txt)" for i in ids)
+            out.append(f"  {m['name']} ({m.get('layer')}): {names}\n")
+        if any("GPL-2.0-only" in alt for m in own for alt in spdx_alternatives(m["licence"])):
+            out.append(f"\nThe GPL-2.0-only parts are covered by the {MODULE_EXCEPTION_NAME}\n"
+                       f"({MODULE_EXCEPTION_FILE}): separately built applications and codec\n"
+                       "modules that use only the documented module interface may carry any licence.\n")
+        out.append("\n")
+    for m in third:
+        vdir = os.path.join(root, m["vendor_dir"])
+        out.append("-" * 72 + "\n")
+        out.append(f"{m['name']} {m.get('version')}\n  upstream: {m.get('upstream')}\n"
+                   f"  licence:  {m['licence']}\n  decision: {m.get('decision')}\n")
+        lic_file = next((f for f in _LICENCE_FILES if os.path.isfile(os.path.join(vdir, f))), None)
+        if lic_file:
+            out.append(f"  licence text: {m['vendor_dir']}/{lic_file}\n")
+        patches = vendor_patches(vdir) if os.path.isdir(vdir) else []
+        if patches:
+            out.append(f"  modified by the MUNIX contributors: {len(patches)} patch(es) in "
+                       f"{m['vendor_dir']}/patches/\n")
+        for nf in _NOTICE_FILES:
+            path = os.path.join(vdir, nf)
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    out.append(f"\n  {m['vendor_dir']}/{nf}:\n")
+                    out += [f"    {ln}\n" for ln in f.read().splitlines()]
+                break
+        out.append("\n")
+    return "".join(out)
+
+
+# --------------------------------------------------------------------------
+# file loading
+
+def load_toml(path):
+    with open(path, "rb") as f:
+        return tomllib.load(f)
+
+
+def load_product(path, root):
+    product = load_toml(path)
+    p = product.get("product", {})
+    board_path = os.path.join(root, p["board"])
+    board = load_toml(board_path)
+    soc_name = board["board"]["soc"]
+    soc = load_toml(os.path.join(root, "soc", soc_name, "soc.toml"))
+    comp_dirs = [os.path.join(root, d) for d in p.get("components", [])]
+    components = [load_toml(os.path.join(d, "component.toml")) for d in comp_dirs]
+    return soc, board, components, product, comp_dirs
+
+
+def write_if_changed(path, text):
+    try:
+        with open(path) as f:
+            if f.read() == text:
+                return
+    except FileNotFoundError:
+        pass
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("product", nargs="?", help="product manifest (TOML)")
+    ap.add_argument("--out", help="output directory")
+    ap.add_argument("--notice", help="NOTICE output (default: <out>/NOTICE.generated)")
+    ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--hash-vendor", metavar="DIR", help="print the tree hash of a vendored tree")
+    ap.add_argument("--apply-vendor", nargs=2, metavar=("DIR", "DEST"),
+                    help="copy a vendored tree to DEST and apply its patches/")
+    args = ap.parse_args(argv)
+    try:
+        if args.hash_vendor:
+            print(vendor_hash(args.hash_vendor))
+            return 0
+        if args.apply_vendor:
+            apply_vendor(*args.apply_vendor)
+            return 0
+        if not args.product or not args.out:
+            ap.error("a product manifest and --out are required")
+        soc, board, comps, product, dirs = load_product(args.product, args.root)
+        cfg = resolve(soc, board, comps, product)
+        errors = check_provenance(comps, dirs, args.root, load_registry(args.root))
+        with open(os.path.join(args.root, "NOTICE"), encoding="utf-8") as f:
+            errors += notice_missing(f.read(), comps)
+        if errors:
+            raise GenError(errors)
+    except GenError as e:
+        for line in e.errors:
+            print(f"gen: error: {line}", file=sys.stderr)
+        return 1
+    except (OSError, KeyError, tomllib.TOMLDecodeError) as e:
+        print(f"gen: error: {e}", file=sys.stderr)
+        return 1
+    os.makedirs(args.out, exist_ok=True)
+    sections = os.path.relpath(os.path.join(args.root, "soc", soc["soc"]["name"], "ld", "sections.ld"),
+                               args.root)
+    vendor_out = os.path.join(os.path.dirname(os.path.abspath(args.out)), "vendor")
+    write_if_changed(os.path.join(args.out, "config.h"), emit_config_h(cfg))
+    write_if_changed(os.path.join(args.out, "image.ld"), emit_linker(cfg, sections))
+    write_if_changed(os.path.join(args.out, "sources.mk"),
+                     emit_sources_mk(cfg, dirs, args.root, vendor_out))
+    write_if_changed(os.path.join(args.out, "memory.txt"), emit_memory_report(cfg))
+    write_if_changed(os.path.join(args.out, "licences.txt"), emit_licences(cfg))
+    write_if_changed(args.notice or os.path.join(args.out, "NOTICE.generated"),
+                     emit_notice(cfg, args.root))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

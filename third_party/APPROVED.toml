@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Registry of vendored third-party trees (CONTRIBUTING.md, "Own code by default
+# on the kernel side"; decisions D-012, D-013). tools/gen.py checks every
+# component with origin = "third-party" against this file:
+#   * an entry with the component's name must exist (for a kernel-side layer
+#     the entry is the approved D-012 exception; without it the build fails);
+#   * decision and version must equal the component manifest's;
+#   * the component's layer must be listed in `layers`;
+#   * sha256 must equal the tree hash of the component's vendor_dir
+#     (third_party/<name>/, patches/ included), printed by
+#         python3 -I tools/gen.py --hash-vendor third_party/<name>
+#
+# Example (not an approval):
+#
+# [[approved]]
+# name = "example"                 # component name
+# decision = "D-0xx"               # decision record granting the exception
+# version = "v1.2.3"               # upstream tag or commit, as in component.toml
+# sha256 = "<64 hex digits from --hash-vendor>"
+# layers = ["codec-module"]        # layers the component may be built in
+
+approved = []

@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) the MUNIX contributors
+# Objects kept for the AAC-LC-only link test (paths under build/). Everything else they reference is stubbed.
+decoder/ixheaacd_api.o
+decoder/ixheaacd_aacdecoder.o
+decoder/ixheaacd_aac_imdct.o
+decoder/ixheaacd_aac_rom.o
+decoder/ixheaacd_aac_tns.o
+decoder/ixheaacd_adts_crc_check.o
+decoder/ixheaacd_basic_funcs.o
+decoder/ixheaacd_basic_ops.o
+decoder/ixheaacd_bitbuffer.o
+decoder/ixheaacd_block.o
+decoder/ixheaacd_channel.o
+decoder/ixheaacd_common_initfuncs.o
+decoder/ixheaacd_common_rom.o
+decoder/ixheaacd_dsp_fft32x32s.o
+decoder/ixheaacd_headerdecode.o
+decoder/ixheaacd_huff_tools.o
+decoder/ixheaacd_hufftables.o
+decoder/ixheaacd_initfuncs.o
+decoder/ixheaacd_latmdemux.o
+decoder/ixheaacd_longblock.o
+decoder/ixheaacd_pns_js_thumb.o
+decoder/ixheaacd_rom.o
+decoder/ixheaacd_spectrum_dec.o
+decoder/ixheaacd_stereo.o
+decoder/ixheaacd_tns.o
+decoder/x86/ixheaacd_function_selector_x86.o
+# LC long/short window overlap-add and output path
+decoder/ixheaacd_lpfuncs.o
+# raw_data_block element dispatch (DSE, element tags, channel mask)
+decoder/ixheaacd_common_lpfuncs.o
+# error concealment (frame repeat / fade) for corrupt frames
+decoder/ixheaacd_aac_ec.o
+decoder/ixheaacd_ec_rom.o

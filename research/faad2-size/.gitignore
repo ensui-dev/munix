@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# faad2 is GPL-2.0-or-later: the downloaded tree and build output never go into git.
+/upstream/
+/build/

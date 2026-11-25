@@ -1,0 +1,46 @@
+MUNIX module and application exception, version 1.0 (draft)
+
+Status: DRAFT, 2026-11-25. Not yet reviewed by a lawyer. It must be reviewed before the
+first public release; until then it states the project's intent (decision D-003).
+
+This exception is an additional permission granted by the copyright holders of MUNIX
+("the MUNIX contributors") for every file of MUNIX that carries the licence identifier
+"GPL-2.0-only". It is modelled on the note that accompanies the Linux kernel's licence
+and on the linking exceptions of the GNU Classpath and GCC runtime libraries.
+
+1. Definitions.
+
+   "MUNIX" means the files of the MUNIX project licensed under the GNU General Public
+   License, version 2 only, and any work based on them under that licence.
+
+   "Kernel image" means the program loaded and started by the boot loader that contains
+   MUNIX code, together with everything statically linked into it.
+
+   "Module interface" means the interfaces MUNIX documents for separately built programs:
+   the MUNIX SDK, the codec-module and application binary interfaces (load format, entry
+   points, call and message conventions, shared-memory and mailbox protocols) and the
+   header files that define them.
+
+   "Independent module" means a program, such as an application or a codec module, that
+   is built separately from the kernel image, is loaded or started by MUNIX at run time,
+   communicates with MUNIX only through the module interface, and contains no MUNIX code
+   other than the header files and small inline functions of the module interface.
+
+2. Permission. As a special exception to the GNU General Public License, version 2, you
+   may distribute an independent module, alone or together with MUNIX, under terms of
+   your choice. Neither loading and running an independent module by MUNIX (on the same
+   processor core or another, in the same address space or not) nor its use of the module
+   interface makes it a work based on MUNIX. You may also combine MUNIX with independent
+   modules licensed under terms that are not compatible with the GNU General Public
+   License, version 2, and distribute the combination, provided that MUNIX itself is
+   distributed under the GNU General Public License, version 2.
+
+3. What stays under the GPL. This exception does not apply to:
+   a. MUNIX itself or any modification of it;
+   b. code compiled or linked into the kernel image (for example drivers, board support
+      and services), which forms a work based on MUNIX;
+   c. code that uses interfaces of MUNIX other than the module interface.
+
+4. Modified versions. If you modify MUNIX, you may extend this exception to your version,
+   but you are not obliged to. If you do not wish to do so, delete this exception
+   statement from your version.

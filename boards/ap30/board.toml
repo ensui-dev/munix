@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Board support data: Hidizs AP30 (RKNanoD-G, LFBGA121).
+# Values from the MUNIX specs: platform.md (platform pins, boot handoff),
+# display_input.md (key ladder, power key, wheel, backlight), peripherals.md
+# (serial console), audio.md (audio GPIOs), test_images.md (never-touch list).
+# Roles marked "[?]" are not confirmed on the device yet.
+
+[board]
+name = "hidizs-ap30"
+soc = "rknanod"
+package = "LFBGA121"
+display = { w = 296, h = 240, format = "rgb565" }
+
+# Bonded GPIOs on LFBGA121 (RKNanoD datasheet V1.8, LFBGA121 pin table):
+# GPIO0_A0..D1, GPIO1_A0..B3, GPIO2_A0..C1.
+[board.bonded]
+gpio0 = 26
+gpio1 = 12
+gpio2 = 18
+
+# Pins nothing may claim or drive (recovery and charging depend on them).
+[board.never_touch]
+GPIO0_14 = "USB data switch: loader mode needs the USB lines on the RKNanoD"
+GPIO1_0  = "charge control"
+
+# Board-owned pin roles. Components refer to roles (exclusive use), never to
+# these pins directly; a raw pin claim on any of them is a conflict.
+[[pin]]
+pin = "GPIO2_6"
+role = "powerhold"
+dir = "out"
+active = "high"
+note = "keeps the supply on; low = power off (VBUS still holds the board)"
+
+[[pin]]
+pin = "GPIO2_5"
+role = "power_key"
+dir = "in"
+active = "high"
+note = "PLAYON; also triggers the external ~8 s hard reset"
+
+[[pin]]
+pin = "GPIO2_4"
+role = "backlight"
+dir = "out"
+active = "high"
+note = "PWM0 ch0 in stock; plain GPIO high = lit (polarity is spec question DI-6)"
+
+[[pin]]
+pin = "GPIO2_7"
+role = "bt_power"
+dir = "out"
+active = "high"
+note = "Bluetooth module power; driven low so console text reaches no powered receiver"
+
+[[pin]]
+pin = "GPIO2_16"
+role = "console_tx"
+dir = "out"
+note = "UART1A TX, 115200 8N1 as the loader leaves it; also the BT module's RX"
+
+[[pin]]
+pin = "GPIO2_17"
+role = "bt_uart_rx"
+dir = "in"
+note = "UART1A RX = BT module TX; unused while the module is off"
+
+[[pin]]
+pin = "GPIO2_15"
+role = "lcd_reset"
+dir = "out"
+note = "also JTAG0 TCK while force_jtag = 1"
+
+[[pin]]
+pin = "GPIO2_14"
+role = "gpio2_14_unknown"
+note = "JTAG0 TMS; board role unknown [?] (DI-11, AU-A1)"
+
+[[pin]]
+pin = "GPIO2_0"
+role = "wheel_a"
+dir = "in"
+
+[[pin]]
+pin = "GPIO2_9"
+role = "wheel_b"
+dir = "in"
+
+[[pin]]
+pin = "GPIO2_12"
+role = "dac_i2c_scl"
+note = "I2C1 route C"
+
+[[pin]]
+pin = "GPIO2_13"
+role = "dac_i2c_sda"
+
+[[pin]]
+pin = "GPIO2_1"
+role = "dac_mute"
+note = "[?] AU-A1"
+
+[[pin]]
+pin = "GPIO2_2"
+role = "dac_power"
+note = "[?] AU-A1"
+
+[[pin]]
+pin = "GPIO1_4"
+role = "amp_enable"
+note = "[?] AU-A1"
+
+[[pin]]
+pin = "GPIO0_12"
+role = "usb_audio_sel"
+note = "only as stock drives it for RK playback (low); [?] US-2"
+
+[[pin]]
+pin = "GPIO2_8"
+role = "hp_detect_a"
+dir = "in"
+
+[[pin]]
+pin = "GPIO0_13"
+role = "hp_detect_b"
+dir = "in"
+
+[[pin]]
+pin = "GPIO0_11"
+role = "card_detect"
+dir = "in"
+
+[[pin]]
+pin = "GPIO2_3"
+role = "charge_full"
+dir = "in"
+
+[[pin]]
+pin = "GPIO2_10"
+role = "rtc_i2c_scl"
+note = "I2C0 route A"
+
+[[pin]]
+pin = "GPIO2_11"
+role = "rtc_i2c_sda"
+
+[[adc]]
+channel = 1
+role = "key_ladder"
+
+[[adc]]
+channel = 0
+role = "battery"
+
+# SAR-ADC channel 1 ladder (display_input.md § Key ladder). D-pad Right is the
+# loader key (0 V slot) and must never be an action key.
+[keys.ladder]
+released = 950
+ranges = [
+  [0,   69,  "RIGHT"],
+  [100, 183, "UP"],
+  [200, 309, "LEFT"],
+  [320, 429, "DOWN"],
+  [442, 559, "SELECT"],
+  [560, 679, "START"],
+  [700, 849, "B"],
+  [850, 949, "A"],
+]
+
+[keys]
+loader_key = "RIGHT"

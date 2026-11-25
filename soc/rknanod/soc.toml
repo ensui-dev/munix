@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# RKNanoD SoC description for tools/gen.py.
+# Sources: RKNanoD TRM V1.0 (ch2.1 address map, ch2.3 interrupts, ch2.4 DMA,
+# ch12 SRAM); MUNIX specs memory_map.md / platform.md for the loader rules.
+
+[soc]
+name = "rknanod"
+cpu = "cortex-m3"
+irq_lines = 41            # TRM table 2-1
+priority_bits = 5
+
+# Pins bonded per bank on the board's package are listed by the board; the SoC
+# only bounds the numbering (3 banks x 32).
+gpio_banks = 3
+
+[[memory]]
+name = "SYSRAM0"
+base = 0x03000000
+size = 0x50000
+
+[[memory]]
+name = "SYSRAM1"
+base = 0x03050000
+size = 0x40000
+
+[[memory]]
+name = "PMUSRAM"
+base = 0x03090000
+size = 0x10000
+
+[[memory]]
+name = "HIGHRAM0"         # PD_HIGH only; never part of a loaded section
+base = 0x01000000
+size = 0x20000
+loadable = false
+
+[[memory]]
+name = "HIGHRAM1"
+base = 0x01020000
+size = 0x40000
+loadable = false
+
+# Owned by the IDB boot loader while it loads the image. Loaded bytes (code,
+# data, zeroed bss) must never fall here; NOLOAD buffers may.
+[[loader_owned]]
+name = "LOADER_CODE"
+base = 0x0304A000
+end  = 0x03050000
+
+[[loader_owned]]
+name = "LOADER_DATA"
+base = 0x03088000
+end  = 0x03090000
+
+# Never touched at all (stock reboot flag area at the top of PMU-SRAM).
+[[forbidden]]
+name = "PMUSRAM_TOP_FLAG"
+base = 0x0309FFF0
+end  = 0x030A0000
+
+# Fixed by the loader: section 0 code at the stage3 base, section 0 data
+# starting with the vector table.
+[image]
+stage3_base   = 0x03050000
+code_base     = 0x03050000
+code_limit    = 0x03088000   # end of SYSRAM1 below LOADER_DATA
+vectors       = 0x03004000
+data_base     = 0x03004000
+data_limit    = 0x0304A000   # data + bss must end below LOADER_CODE
+stack_base    = 0x03000000
+stack_top     = 0x03004000
+slot_size     = 0x1C00000    # 28 MiB per firmware slot
+records       = 3            # stage3 records the loader copies (0..2)
+
+[[dma]]
+controller = "dmac1"
+channels = 6
+requests = 15                # TRM table 2-2: 0..14
+
+[[dma]]
+controller = "dmac2"
+channels = 2
+requests = 2

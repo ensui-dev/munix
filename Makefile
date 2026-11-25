@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Top-level build. `make` builds the T0 image; `make test` runs the host tests.
+# Provenance: gen.py checks origins, licences and vendored-tree hashes before
+# anything is compiled; linkcheck.py checks the map after every link.
+#   make PRODUCT=tests/images/t0/image.toml     (default product)
+#   make check-fwtool FWTOOL=/path/to/fwtool.py (optional black-box cross-check)
+
+PRODUCT ?= tests/images/t0/image.toml
+NAME    := $(notdir $(patsubst %/,%,$(dir $(PRODUCT))))
+BUILD   := build/$(NAME)
+GEN     := $(BUILD)/gen
+
+CROSS   ?= arm-none-eabi-
+CC      := $(CROSS)gcc
+OBJDUMP := $(CROSS)objdump
+SIZE    := $(CROSS)size
+PYTHON  ?= python3 -I
+
+ARCHFLAGS := -mcpu=cortex-m3 -mthumb
+CFLAGS    := $(ARCHFLAGS) -Os -g -std=c11 -ffreestanding -nostdlib -fno-common \
+             -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
+             -Wno-unused-parameter
+ASFLAGS   := $(ARCHFLAGS) -g
+LDFLAGS   := $(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections \
+             -Wl,-Map,$(BUILD)/$(NAME).map -Wl,--no-warn-rwx-segments
+LDLIBS    :=
+
+all: image
+
+# Inputs of the generator: manifests, the third-party registry and the
+# vendored trees it hashes, the repo NOTICE it checks.
+MANIFESTS := $(shell find . -name component.toml -not -path './build/*' 2>/dev/null) \
+             $(wildcard boards/*/board.toml soc/*/soc.toml)
+VENDORED  := $(shell find third_party -type f 2>/dev/null)
+
+# Generated configuration (GNU make re-reads sources.mk once it is built)
+$(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(BUILD)/NOTICE.generated &: $(PRODUCT) tools/gen.py \
+		NOTICE $(MANIFESTS) $(VENDORED)
+	@mkdir -p $(GEN)
+	$(PYTHON) tools/gen.py $(PRODUCT) --out $(GEN) --notice $(BUILD)/NOTICE.generated
+
+-include $(GEN)/sources.mk
+
+INCS  := -I$(GEN) -Iarch/armv7m/include $(addprefix -I,$(GEN_INCS))
+OBJS  := $(patsubst %,$(BUILD)/obj/%.o,$(GEN_SRCS))
+ELF   := $(BUILD)/$(NAME).elf
+IMAGE := $(BUILD)/$(GEN_IMAGE)
+
+$(BUILD)/obj/%.c.o: %.c $(GEN)/config.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(INCS) -MMD -MP -c $< -o $@
+
+$(BUILD)/obj/%.S.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(ASFLAGS) $(INCS) -c $< -o $@
+
+# Third-party sources compile from build/<p>/vendor/<name>/ (patches applied);
+# the stamp rules come from sources.mk.
+$(OBJS): | $(GEN_VENDOR_STAMPS)
+
+# Link, then the post-link provenance check: every input in the map must be an
+# object built from a declared component source (no libgcc/libc/crt pulls).
+$(ELF): $(OBJS) $(GEN)/image.ld tools/linkcheck.py
+	$(CC) $(LDFLAGS) -T $(GEN)/image.ld $(OBJS) $(LDLIBS) -o $@
+	$(PYTHON) tools/linkcheck.py --map $(BUILD)/$(NAME).map $(OBJS)
+	$(SIZE) $@
+	$(OBJDUMP) -d $@ > $(BUILD)/$(NAME).lst
+
+$(IMAGE): $(ELF) tools/mkimage.py
+	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS)
+	$(PYTHON) tools/mkimage.py info $@ --elf $< $(GEN_MKIMAGE_FLAGS)
+	sha256sum $@ | tee $@.sha256
+
+image: $(IMAGE) $(BUILD)/NOTICE.generated
+
+test:
+	$(PYTHON) -m unittest discover -s tools/tests -v
+
+check-fwtool: $(IMAGE)
+	@test -n "$(FWTOOL)" || (echo "set FWTOOL=/path/to/fwtool.py"; exit 1)
+	$(PYTHON) $(FWTOOL) info $(IMAGE)
+
+clean:
+	rm -rf build
+
+.PHONY: all image test check-fwtool clean
+.DELETE_ON_ERROR:
+-include $(OBJS:.o=.d)

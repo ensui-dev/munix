@@ -1,0 +1,28 @@
+MUNIX licensing
+
+Copyright (c) the MUNIX contributors
+
+MUNIX is free software. Each file states its licence in an SPDX-License-Identifier line.
+
+* Kernel, SoC layer, drivers, board support, system services, the core-B executive, test
+  images, tools and documentation: GNU General Public License, version 2 only
+  (SPDX "GPL-2.0-only", text in LICENSES/GPL-2.0-only.txt).
+
+  NOTE: the GPL-2.0-only files of MUNIX are covered by an additional permission, the
+  MUNIX module and application exception (LICENSES/exceptions/MUNIX-module-exception.txt).
+  Applications and codec modules that are built separately and use MUNIX only through its
+  documented module interface (the SDK and the module ABI) are not works based on MUNIX
+  and may carry any licence. Changes to MUNIX itself, and code linked into the kernel
+  image, stay under the GPL. The exception is a draft until reviewed by a lawyer.
+
+* SDK (sdk/: public application headers, libsys, application linker script, mkapp):
+  MIT License (LICENSES/MIT.txt).
+
+* research/libxaac/: Apache License 2.0 (LICENSES/Apache-2.0.txt). These study files are
+  built together with the Apache-2.0 libxaac sources, which are not compatible with
+  GPL-2.0-only, so they keep libxaac's licence. They are never part of a kernel image.
+
+* third_party/: each vendored tree keeps its own upstream licence (see its UPSTREAM.md).
+
+Only version 2 of the GPL applies to MUNIX, not later versions.
+Contributions are accepted under the Developer Certificate of Origin 1.1 (CONTRIBUTING.md).

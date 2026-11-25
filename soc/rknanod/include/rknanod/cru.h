@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * CRU: clocks and resets. Source: RKNanoD TRM V1.0 ch3.7.
+ * Every register except APLL_CON2 and the STCLK/GLB registers carries a
+ * per-bit write mask in bits 31:16. Gates and resets are numbered
+ * id = register index * 16 + bit (MUNIX specs, platform.md).
+ */
+#ifndef MUNIX_RKNANOD_CRU_H
+#define MUNIX_RKNANOD_CRU_H
+
+#include <stdint.h>
+#include "armv7m.h"
+#include "rknanod/memmap.h"
+
+#define CRU_APLL_CON0       0x00u
+#define CRU_APLL_CON1       0x04u
+#define CRU_APLL_CON2       0x08u
+#define CRU_MODE_CON        0x10u
+#define CRU_CLKSEL_CON(n)   (0x14u + 4u * (n)) /* n = 0..12 */
+#define CRU_FRACDIV_CON0    0x50u
+#define CRU_FRACDIV_CON1    0x54u
+#define CRU_CLKGATE_CON(n)  (0x80u + 4u * (n)) /* n = 0..9, 1 = clock off */
+#define CRU_SOFTRST_CON(n)  (0xC0u + 4u * (n)) /* n = 0..3, 1 = in reset */
+#define CRU_STCLK_CON0      0xE0u
+#define CRU_STCLK_CON1      0xE4u
+#define CRU_GLB_SRST_FST    0xF4u
+#define CRU_GLB_CNT_TH      0xF8u
+
+#define CRU_GLB_SRST_MAGIC  0xFDB9u
+
+#define CRU_REG(off)        REG32(RK_CRU_BASE + (off))
+#define RK_MASKED(mask, val) (((uint32_t)(mask) << 16) | ((val) & (mask)))
+
+/* Gate ids */
+#define CLK_TIMER0          0x0Bu
+#define CLK_TIMER1          0x0Cu
+#define CLK_SARADC          0x0Au
+#define CLK_UART1           0x1Du
+#define CLK_PMU_RAM_IF      0x56u
+#define CLK_PMU_RAM0        0x57u
+#define CLK_PMU_RAM1        0x58u
+#define CLK_PCLK_GPIO2      0x54u
+#define CLK_HCLK_BOOTROM    0x79u
+#define CLK_PCLK_UART1      0x89u
+#define CLK_PCLK_TIMER      0x8Eu
+#define CLK_PCLK_WDT        0x8Fu
+#define CLK_PCLK_PWM0       0x90u
+#define CLK_PCLK_SARADC     0x93u
+#define CLK_PCLK_GPIO0      0x94u
+#define CLK_PCLK_GPIO1      0x95u
+#define CLK_IRAM(n)         (0x70u + (n)) /* SYSRAM0 bank gates, n = 0..7 */
+
+/* Reset ids */
+#define RST_UART1           0x08u
+#define RST_BOOTROM         0x0Au
+#define RST_TIMER0          0x14u
+#define RST_TIMER1          0x15u
+#define RST_SARADC          0x16u
+#define RST_PWM0            0x17u
+#define RST_WDT             0x1Fu
+#define RST_GPIO0           0x28u
+#define RST_GPIO1           0x29u
+
+static inline void cru_gate(unsigned id, int off)
+{
+    uint32_t bit = 1u << (id & 15u);
+    CRU_REG(CRU_CLKGATE_CON(id >> 4)) = (bit << 16) | (off ? bit : 0u);
+}
+static inline int cru_gated(unsigned id)
+{
+    return (CRU_REG(CRU_CLKGATE_CON(id >> 4)) >> (id & 15u)) & 1u;
+}
+static inline void cru_reset(unsigned id, int assert)
+{
+    uint32_t bit = 1u << (id & 15u);
+    CRU_REG(CRU_SOFTRST_CON(id >> 4)) = (bit << 16) | (assert ? bit : 0u);
+}
+static inline int cru_in_reset(unsigned id)
+{
+    return (CRU_REG(CRU_SOFTRST_CON(id >> 4)) >> (id & 15u)) & 1u;
+}
+
+#endif

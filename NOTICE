@@ -1,0 +1,8 @@
+MUNIX
+Copyright (c) the MUNIX contributors
+
+This product includes software developed by the MUNIX contributors.
+Kernel, SoC layer, drivers, board support, services, tools: GNU General Public License v2.0 only
+(LICENSES/GPL-2.0-only.txt), with the MUNIX module and application exception
+(LICENSES/exceptions/MUNIX-module-exception.txt). See COPYING.
+SDK (sdk/): MIT License (LICENSES/MIT.txt).

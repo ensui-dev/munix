@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Output sections of an RKNanoD image (included by the generated script,
+ * which defines the CODE and DATA memory regions and the stack symbols).
+ * LMA = VMA everywhere: the IDB loader copies section 0 code and data to
+ * their run addresses and zeroes bss; mkimage turns the ELF into stage3.
+ */
+SECTIONS
+{
+    .text : {
+        KEEP(*(.text.vectors))      /* must be first: 0x03050000 */
+        *(.text.reset)
+        *(.text .text.*)
+        *(.rodata .rodata.*)
+        . = ALIGN(4);
+    } > CODE
+
+    .data : {
+        KEEP(*(.vectors))           /* must be first: 0x03004000 */
+        *(.data .data.*)
+        . = ALIGN(4);
+    } > DATA
+
+    .bss (NOLOAD) : {
+        __bss_start = .;
+        *(.bss .bss.*)
+        *(COMMON)
+        . = ALIGN(4);
+        __bss_end = .;
+    } > DATA
+
+    /DISCARD/ : {
+        *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*)
+    }
+}

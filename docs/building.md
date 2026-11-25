@@ -1,0 +1,136 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# Building MUNIX
+
+## Requirements
+* `arm-none-eabi-gcc` (any recent release; tested with 16.2), GNU make.
+* Python >= 3.11 (standard library only: `tomllib`, `unittest`).
+
+## Commands
+| Command | Result |
+|---|---|
+| `make` | builds the default product `tests/images/t0/image.toml` into `build/t0/` |
+| `make PRODUCT=<path>/image.toml` | builds another product |
+| `make test` | host unit tests (`tools/tests/`) |
+| `make check-fwtool FWTOOL=<path>/fwtool.py` | optional black-box cross-check with an external RKnanoFW parser |
+| `make clean` | removes `build/` |
+
+For reproducible header dates set `SOURCE_DATE_EPOCH` (otherwise the image header carries
+today's date; the boot loader ignores it).
+
+## What happens
+```
+products/…/image.toml ─┐
+boards/<b>/board.toml ─┤
+soc/<s>/soc.toml ──────┼─ tools/gen.py ──> build/<p>/gen/{config.h, image.ld, sources.mk,
+*/component.toml ──────┤  (resource and            memory.txt, licences.txt}
+third_party/APPROVED ──┤   provenance checks)      build/<p>/NOTICE.generated
+NOTICE ────────────────┘
+third_party/<n>/ + patches/ ── gen.py --apply-vendor ──> build/<p>/vendor/<n>/
+sources (from components) ── arm-none-eabi-gcc ──> build/<p>/<p>.elf (+ .map, .lst)
+<p>.map ── tools/linkcheck.py (post-link provenance check)
+<p>.elf ── tools/mkimage.py build ──> build/<p>/<IMAGE>.IMG ── mkimage.py info (pre-flight)
+```
+Compiler flags: `-mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib`, `-Wall -Wextra
+-Werror`, garbage-collected sections; linked with `-nostdlib -nostartfiles` and **no libraries at all**: no libgcc, no libc. The
+few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are our own, in
+`soc/rknanod/src/` (D-012: kernel-side code is 100 % our own).
+
+## Manifests
+* **`soc/<soc>/soc.toml`**: IRQ line count, RAM blocks, the **loader-owned RAM**
+  (0x0304A000-0x0304FFFF and 0x03088000-0x0308FFFF) and forbidden ranges, the fixed image
+  layout (code at 0x03050000, data starting with the vector table at 0x03004000), DMA
+  controllers.
+* **`boards/<board>/board.toml`**: bonded pins, **never-touch pins** (GPIO0_14, GPIO1_0 on the
+  AP30), board pin roles (`powerhold`, `backlight`, …), ADC channels, key ladder.
+* **`component.toml`** (one per directory): name, layer, `origin` (`"own"` or
+  `"third-party"`), SPDX licence, sources, include dirs, `requires`/`provides`, board roles it `uses` (exclusive), raw `[[pin]]`, `[[irq]]`,
+  `[[dma]]` claims, `[[buffer]]` placements (`load = false` = NOLOAD), typed `[options.*]`.
+* **product `image.toml`**: board, component list, output image name, mkimage flags,
+  option overrides (`"t0.loader_reboot" = true`), optional shrinking of `[image]` limits.
+
+## Checks done by `gen.py` (build fails on any)
+* a pin claimed twice (by two components, or a component and a board role), a pin that is
+  never-touch, unbonded on the package, or badly named; a board pin with two roles;
+* a board role used by two components, or an unknown role;
+* an IRQ line claimed twice or out of range; a DMA channel or request claimed twice, out
+  of range, or on an unknown controller;
+* a loaded image range or loaded buffer overlapping loader-owned RAM; a product trying to
+  raise `data_limit`/`code_limit`; any buffer in a forbidden range, outside its region,
+  overlapping another buffer or the image ranges; a region over budget;
+* a missing provider, an unknown option override, a component without licence;
+* any provenance or licence violation (next section).
+
+## Provenance and licences (D-003, D-003a, D-012, D-013)
+Layers are `hal`, `kernel`, `soc-driver`, `device-driver`, `board`, `service`, `coreb-exec`,
+`app-runtime`, `test` (**kernel side**: linked into a device image or the core-B executive),
+`codec-module` (built and loaded separately), `app`, `sdk`. The classes and the licence matrix
+are one table each in `tools/gen.py` (`LAYER_CLASS`, `LICENCE_MATRIX`).
+
+| Layer class | own code | third-party code |
+|---|---|---|
+| kernel side | GPL-2.0-only | MIT, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, 0BSD, MIT-0 |
+| codec-module, app | GPL-2.0-only, Apache-2.0 or MIT | the above + Apache-2.0, GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-*, LGPL-2.1-*, LGPL-3.0-* |
+| sdk | MIT | MIT |
+
+Own code is GPL-2.0-only with the MUNIX module exception (D-003, `COPYING`). Kernel-side
+third-party code must be permissive and GPL-2.0-compatible: third-party GPL code would not
+carry our exception. **Per-unit compatibility:** all kernel-side components form one unit
+(the kernel image); a module or app is its own unit, or the one named by `unit = "<name>"`
+in its manifest. A unit must not mix GPL-2.0-only with Apache-2.0, GPL-3.0-* or LGPL-3.0-*.
+The deprecated id `GPL-2.0` is rejected everywhere; unknown SPDX ids are rejected; `A OR B` picks the first allowed alternative (shown in `licences.txt`), `A AND B`
+needs both; parentheses and `WITH` are not supported.
+
+A third-party component also declares `upstream` (URL), `version` (tag or commit),
+`licence`, `decision` (e.g. `"D-013"`), `tests` (repo path of the test-evidence notes) and
+`vendor_dir` (`third_party/<name>`). `gen.py` then requires:
+* an entry for it in **`third_party/APPROVED.toml`** with the same `decision` and `version`,
+  its layer in `layers`, and `sha256` equal to the hash of the vendored tree. For a kernel-side
+  layer this entry *is* the D-012 exception; without it the build fails;
+* all its sources and include dirs inside `vendor_dir`; own components have none inside
+  `third_party/`;
+* the test-evidence notes file to exist.
+
+**Tree hash** (`python3 -I tools/gen.py --hash-vendor third_party/<name>`): sha256 over the
+magic `munix-vendor-tree-v1\0`, then for each regular file in byte order of its relative
+POSIX path: `path NUL length NUL contents`. Modes, mtimes and walk order do not matter;
+symlinks are errors. The only exclusions are the shell-style patterns in an optional
+`third_party/<name>/.vendorignore` (`*` also matches `/`; a pattern matching a directory
+excludes everything below it); `.vendorignore` itself and `patches/` are always hashed.
+
+**Local changes** live only as a patch series in `third_party/<name>/patches/*.patch`
+(`patch -p1`, applied in name order). The build copies the tree to `build/<p>/vendor/<name>/`,
+applies the series there and compiles from the copy; editing the vendored files in place
+changes the hash and fails the build.
+
+**SDK purity (D-003a):** an `sdk` component may not have an include dir inside a non-MIT
+component, `requires` something a non-MIT component provides, or `#include` a header that
+resolves into a non-MIT component, `arch/armv7m/include` or the generated `config.h`.
+
+**Notices:** `licences.txt` lists every component with origin, layer, licence and provenance;
+`build/<p>/NOTICE.generated` holds the own copyright and, per third-party component, upstream,
+version, licence, patch count and its upstream `NOTICE` verbatim. The build also fails if the
+repo `NOTICE` lacks the own copyright line or the full name of a licence used by an own
+component.
+
+## Check done by `tools/linkcheck.py` (after every link)
+Every input named in the GNU ld map (archive members, `LOAD` lines, input sections) must be
+one of the objects built from declared component sources. An archive (libgcc, libc, …), a
+startup file (`crt0.o`) or any other object fails the build and the ELF is deleted. Only ld's
+own `linker stubs` are allowed.
+
+## Checks done by `mkimage.py info` (also run at the end of `build`)
+* magic `RKnanoFW` at +0x1F8; `header.size` 8 KiB aligned; header copy at `header.size`
+  byte-identical; file length = `((size + 0x104000) & ~0xFFFFF) + 4`; RKCRC32 correct;
+  image no larger than one 28 MiB slot;
+* stage group count ≥ 4, stage[3] inside the body; stage3 with ≥ 3 records; every record's
+  file range inside stage3;
+* every loaded byte (code, data, zeroed bss of records 0-2) inside one RAM block and
+  **outside the loader-owned RAM**; no two loaded ranges overlap;
+* section 0 code at 0x03050000, section 0 data at 0x03004000 = vector table; initial SP
+  8-byte aligned inside RAM; reset vector odd (Thumb) and inside section 0 code;
+* with `--forbid-storage`: no SD/eMMC controller base address (0x60020000-0x6003FFFF) as a
+  literal-pool or rodata word in section 0 code. Exact when `--elf` is given (the ELF's `$d`
+  mapping symbols separate literal data from instructions; `make` does this); without the
+  ELF, word-aligned hits are only reported as a heuristic note. MOVW/MOVT-built addresses
+  are not detected.

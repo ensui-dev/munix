@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[component]
+name = "soc-rknanod-start"
+layer = "hal"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["startup", "vectors"]
+sources = ["src/startup.S", "src/vectors.c", "src/libc.c", "src/udivmod.c"]
+include = ["include"]
