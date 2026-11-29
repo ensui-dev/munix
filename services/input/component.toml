@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Input service (M5): key ladder, Power key (PLAYON) and volume wheel -> event
+# queue + lossless wheel detents. Owns the SAR-ADC and SysTick.
+# MUNIX specs display_input.md § Interfaces (Input service), § Key ladder,
+# § Power key, § Volume wheel.
+[component]
+name = "input"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["input"]
+requires = ["kernel", "port-soc", "adc"]
+sources = ["input.c"]
+include = ["include"]
+uses = ["power_key", "wheel_a", "wheel_b"]

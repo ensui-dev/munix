@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M5b on an AP30: input service (event queue, lossless wheel), power-off by the key and by unplugging on the
+# charge screen, charge screen, 4.4 mm detect with the stock pull-ups.
+
+[run]
+date = "2026-11-29"
+image = "m5b"
+procedure = "docs/m5b.md"
+result = "pass (M5 criteria met); three image defects found and fixed after the run (not re-run on the device)"
+
+[build]
+source_commit = "the commit that adds this file; the run used the image before the two fixes (see notes)"
+image_file = "M5B.IMG"
+image_sha256 = "3e504066ad8dd6e777119772a3bf8a5fc397b72402359b8076db964e94d0c46e"
+image_sha256_fixed = "a323c118110aac20816e031e7b29300d2f98f13631d835b4a0a8f8912684d7d5"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m5b/image.toml (gives the fixed image)"
+written = "first 1 MiB of M5B.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3; FW1 restored afterwards from the official V1.8.3 FW1"
+core_clock_mhz = 48
+
+[method]
+readout = "screen photos after each step (24); photos are not published"
+
+[[check]]
+criterion = "every key: PRESS with its name and SHORT REL; the Up hold gives LONG, REPEATs, LONG REL"
+pass = true
+
+[[check]]
+criterion = "wheel: +15 for one slow turn, INVALID 0, DROP 0"
+pass = true
+
+[[check]]
+criterion = "fast spin: no lost step"
+pass = true
+note = "INVALID 0; the detent count equals the x4 count / 2 (-74 detents, x4 +148); the number of physical clicks in the fast spin was not counted, so -30 for two turns could not be checked"
+
+[[check]]
+criterion = "wheel press: no VOL change from pressing"
+pass = "partial"
+note = "MASKED 2, but turns made while the wheel stayed pressed got through after the 100 ms edge window; fixed (mask while PLAYON is high)"
+
+[[check]]
+criterion = "charge screen with USB at boot; unplugging on it powers off"
+pass = true
+
+[[check]]
+criterion = "holding the wheel 2 s without USB powers off"
+pass = true
+
+[[check]]
+criterion = "the next boot shows PREV 50"
+pass = false
+note = "not a power-off failure: each boot after a power-off was a cold boot (BOOT 1, record magic gone): PMU-SRAM does not keep its contents when the board loses power. The criterion was wrong."
+
+[notes]
+text = """
+One run (R1), image 3e504066..., cable in until step 6. No reset during the monitored parts.
+
+Input service. All 8 keys gave PRESS and SHORT REL with the right name (hold 110-170 ms). The press decision at 20 ms
+records the code at the first steady sample of the final slot: Up 136-138, Down 404, Left 278, Right 0, Select 541,
+Start 661, B 824, A 929, all inside their ranges but 15-95 codes above the settled codes of M5 (121 ... 853): the code
+is still falling inside the slot at 20 ms. Up held 1.68 s: LONG at 0.4 s, then REPEAT about every 120 ms, LONG REL
+1680 ms. A held 3.6 s: LONG, REPEATs, counters cleared at 3 s. Power (wheel press) events: PRESS, LONG, REPEATs.
+DROP 0, GLITCH 0, ADC ERR 0 throughout.
+
+Wheel. One slow turn up = +15 detents, one per click (X4 -30); endless (no end stop, 15 detents per turn; user note).
+Fast spins down: -11, -13, -18, -26, -3, -2, -1 = -74 detents with X4 +148 (from -30 to +118) and INVALID 0: no step
+lost against the decoder; the physical click count of the fast spins was not counted. VOL clamps at 0 as intended.
+
+Wheel press. Pressing and turning while pressed: MASKED 2, but 1-2 detents still reached VOL (logged after the
+release). Cause: detents were dropped only for 100 ms after each PLAYON edge. Fix: dropped while PLAYON is high and
+for 100 ms after (fixed image a323c118..., emulator-checked, not run on the device).
+
+Power. Holding the wheel 2 s with USB in: "USB PRESENT: CHARGE SCREEN INSTEAD" (stock rule). Defect: with the key
+still down the power-off request fired again every 100 ms (two in the log at 151.5 / 151.6, and the user's extra
+photos taken while holding wheel + Right for loader entry show the charge screen stuck half drawn: cleared and
+redrawn every 100 ms until the 8 s hardware reset). Fix: one request per hold (fixed image a323c118...). Unplugging on the
+charge screen: off after 2 s (screen dark). Holding the wheel 2 s without USB: GOODBYE, then off when the key was let
+go. After each power-off the next boot was cold: PREV 00, BOOT 1 (the PMU-SRAM record and its magic were gone), so
+the board really lost power and PMU-SRAM does not survive a power-off (it does survive resets: M2-M5).
+
+Charge screen. CHARGING with USB (GPIO2_3 = 0), 4 bars, 4234-4262 mV with USB in (level 4), 4140-4158 mV just after
+unplugging; the charge screen showed at boot with USB, a wheel tap switched to the monitor and back.
+
+4.4 mm detect, second try with the stock pull-ups on GPIO2_8 and GPIO0_13: nothing logged on insertion (no GPIO0-2
+input change, no ADC 2-7 change); the 3.5 mm plug logged GPIO0_13 0>1 / 1>0 as before. HPA (GPIO2_8) stays 1.
+ADC5 kept wandering (about 145-270) as in M5 R2.
+
+Charge screen title flickered (user): it was cleared and redrawn every 100 ms; now redrawn only when it changes
+(fixed image a323c118...).
+"""

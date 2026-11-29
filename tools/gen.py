@@ -907,6 +907,14 @@ def emit_config_h(cfg: Config) -> str:
         lk = cfg.board.get("keys", {}).get("loader_key")
         if lk:
             out.append(f"#define BOARD_LOADER_KEY KEY_{c_ident(lk)}\n")
+    kcfg = cfg.board.get("keys", {})
+    if "wheel_steps_per_detent" in kcfg:
+        out.append(f"#define BOARD_WHEEL_STEPS_PER_DETENT {int(kcfg['wheel_steps_per_detent'])}\n")
+    if "wheel_up_sign" in kcfg:
+        sign = int(kcfg["wheel_up_sign"])
+        if sign not in (-1, 1):
+            raise SystemExit("board.toml: keys.wheel_up_sign must be -1 or 1")
+        out.append(f"#define BOARD_WHEEL_UP_SIGN ({sign})\n")
     out.append("\n/* Image layout */\n")
     for k, v in cfg.image.items():
         out.append(f"#define CFG_IMAGE_{c_ident(k)} {v:#x}u\n")

@@ -39,7 +39,7 @@ pin = "GPIO2_5"
 role = "power_key"
 dir = "in"
 active = "high"
-note = "PLAYON; also triggers the external ~8 s hard reset"
+note = "PLAYON = the wheel press (measured M5); also triggers the external ~8 s hard reset"
 
 [[pin]]
 pin = "GPIO2_4"
@@ -171,3 +171,7 @@ ranges = [
 
 [keys]
 loader_key = "RIGHT"
+# Volume wheel (display_input.md § Volume wheel, measured M5 2026-11-29): one detent = 2 steps of a x4
+# decoder (A = low bit); turning "volume up" counts negative, so the up sign is -1.
+wheel_steps_per_detent = 2
+wheel_up_sign = -1
