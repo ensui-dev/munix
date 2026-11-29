@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# SAR-ADC (10 bit, 8 channels): blocking single conversions, polled.
+# MUNIX specs platform.md § SAR-ADC; TRM ch17.
+[component]
+name = "soc-rknanod-adc"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["adc"]
+requires = ["port-soc"]
+sources = ["adc.c"]
+include = ["include", "../include"]

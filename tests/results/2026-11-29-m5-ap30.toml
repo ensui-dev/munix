@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M5 input and power monitor on an AP30: key ladder timing, wheel quadrature, Power key (PLAYON), USB status,
+# charger and detect pins, battery voltage, power-off by POWERHOLD.
+
+[run]
+date = "2026-11-29"
+image = "m5"
+procedure = "docs/m5.md"
+result = "pass with open points (4.4 mm detect not found; return from power-off not observed)"
+
+[build]
+source_commit = "the commit that adds this file (R2 image)"
+image_file = "M5.IMG"
+image_sha256 = "ed6b56c737c73634a1d11479a4e21ccec5847516c20a696046f7779c90182e3c"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m5/image.toml"
+written = "first 1 MiB of M5.IMG (image body without the 4-byte CRC), 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (rockusb wl); FW2 kept the official firmware V1.8.3; FW1 restored afterwards from the official V1.8.3 image (see notes)"
+core_clock_mhz = 48
+
+[method]
+readout = "results drawn on the panel (live values and a 16-line log); phone photos after each step; photos are not published"
+time_unit = "ms from the 1 ms sampler loop; wheel by SysTick at 10 kHz and by GPIO2 edge interrupts"
+
+[[boot]]
+rounds = 2
+values = { "previous boot record" = "0x00", "TICK" = 10000, "ADC timeouts" = 0, "ADC flag misses" = 0 }
+derived = { "detents_per_turn" = 15, "x4_steps_per_detent" = 2, "edges_per_detent" = "one on each phase", "key_settle_ms_max" = 13, "min_wheel_edge_us" = 2 }
+
+[[check]]
+criterion = "every key shows its name; codes inside its ladder range; T and B shown for every press"
+pass = true
+note = "R2 (R1 named keys from a too-early slot, see notes)"
+
+[[check]]
+criterion = "ADC TO and FLAG stay 0"
+pass = true
+
+[[check]]
+criterion = "TICK about 10000"
+pass = true
+
+[[check]]
+criterion = "INVALID 0 after the normal-pace 10 clicks"
+pass = true
+
+[[check]]
+criterion = "POLL EA = IRQ EA and POLL EB = IRQ EB after the slow tests"
+pass = false
+note = "the edge interrupts also count contact bounce (edges 2 us apart); a finding, not a defect"
+
+[[check]]
+criterion = "power-off without the cable switches the board off; the next boot shows PREV 50"
+pass = "partial"
+note = "R2: POWER OFF ran and the screen went dark with no STILL ON line; the next boot was not photographed before FW1 was restored"
+
+[notes]
+text = """
+R1 (image ba4a4329..., built from the uncommitted tree before the key fix) and R2 (ed6b56c7..., this commit), one
+session each, cable in except the USB and power-off steps. No reset during either run (PREV 00, BOOT 1).
+
+Keys (ladder, SAR-ADC channel 1, 1 ms sampling). The code does not step to the key's level: while a key goes down it
+ramps through higher slots and settles 0-13 ms after leaving "released" (T: Right 0, A 0, Up 5, B 6, Left 8,
+Down 11, Select 13, Start 13 ms); 5-13 slot changes per press counting the release. R1 named each press after the first
+slot that stayed 3 samples, which was often a higher key on the way down (Down read as START, B as A). R2 takes the
+lowest slot that stays 3 samples: all 8 named right. Settled codes (min): Right 0, Up 121, Left 242, Down 365-366,
+Select 487, Start 608-609, B 731, A 853-854, all inside the board.toml ranges; A is 3-4 codes above its lower edge 850.
+
+Wheel (A = GPIO2_0, B = GPIO2_9, pulls off). One detent moves each phase once: 2 steps of a x4 decoder. 5 detents
+"volume up" = -10 (sign follows our decode table), a full turn = 15 detents = -30, two runs of 10 detents at a normal
+pace = -20 and -20. The 10 kHz sampler lost no step, also in fast spins (INVALID 0 throughout). Contacts bounce: up to
+7 A edges (39 B edges once) in one detent at 10 kHz, edges down to 2 us apart, and the edge interrupts counted 3-5x
+the sampler's edges. The stock x2 rule (step on each change of A, direction from A = B) gave net 10 for 10 detents
+(12 one way, 22 the other): one stock step per detent. A slow detent sometimes logs as two bursts 0.1-0.3 s apart.
+
+Power key. The wheel press is PLAYON (GPIO2_5, high = pressed): 3 short presses (301, 400, 343 ms) and a 3.57 s hold
+logged. No other place on the case changed it. USB insertion did not raise it (1 ms sampling).
+
+USB and charger. GRF_SOC_USB_STATUS[3:0] = 0xE with the cable in; on unplug it steps E > C > 8 > 0 within about
+1 ms (bit 1 first, then 2, then 3); the reverse on plug-in; bit 0 never set. GPIO2_3 (named "charge full") reads 0
+with the cable in and 1 without it, changing in the same millisecond as the USB bits. Battery (mean of 16, code x
+5000 / 1024): 3912-3930 mV (R1) and 4013-4017 mV (R2) with the cable in, 3789-3803 mV without.
+
+Detect pins (pulls as the loader leaves them). microSD: GPIO0_11 = 1 empty, 0 with a card. 3.5 mm: GPIO0_13 = 0
+empty, 1 with a plug. 4.4 mm: no change on GPIO2_8, nor (R2) on any other GPIO0-2 input bit or on SAR-ADC channels
+2-7. ADC5 drifted between about 230 and 320 for the first 15 s of R2, then stayed; ADC3 changed once at start
+(floating inputs, presumably).
+
+Power-off (R2, cable out, hold B 3 s): "POWER OFF" logged, backlight and panel off, record 0x50, POWERHOLD low;
+the screen stayed dark (no "STILL ON 1S LATER" restore). R1's hold-B was read as A (the key bug) and cleared the
+counters instead.
+
+Session note: the FW1 read at the start of this session held the M4N test image (header "MUNIX m4n"): FW1 had not
+been restored after the M4N run of 2026-11-25. FW1 was restored at the end from the first 0xE000 sectors of the
+official HIFIYF23.IMG (V1.8.3), not from that read.
+"""

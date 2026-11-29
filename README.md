@@ -24,6 +24,7 @@ soc/rknanod/vop/    VOP (i8080 LCD bus) driver (M4): modes, timing, FIFO drain b
 soc/rknanod/pwm/    PWM driver (M4): backlight
 soc/rknanod/dmac/   DMAC1 driver (M4): memory-to-peripheral transfers, linked-list chaining
 soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM response cycles
+soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
@@ -40,9 +41,10 @@ tests/images/m3/    M3 self-test image: core B start, probes, echo, exclusives, 
 tests/images/m4/    M4 self-test image: panel bring-up, write modes, byte / half-word order, frame times
 tests/images/m4d/   M4 part 2 image: DMA flushes, CPU time free, tearing, 200 MHz bus timing
 tests/images/m4n/   native-orientation panel writes (DI-17): MADCTL sweep, tearing by write order, refresh beat
+tests/images/m5/    live input and power monitor (T3): ladder timing, wheel poll vs edge IRQ, PLAYON, VBUS, battery, power-off
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md
 ```
 
 ## Quick start
