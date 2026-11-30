@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Cirrus Logic CS43198 DAC: control-port access (I2C), identification, headphone detect. Audio power-up, clocks and
+# playback come with M7b. Source: CS43198 data sheet DS1156F2 (ch. 4.4.1, 4.12, 7); MUNIX specs audio.md.
+[component]
+name = "cs43198"
+layer = "device-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["dac"]
+requires = ["i2c", "port-soc", "kernel"]
+sources = ["cs43198.c"]
+include = ["include"]

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# I2C masters I2C0..I2C2, polled; pin routes A/B/C. TRM ch22, ch4 (GRF_IOMUX_CON).
+[component]
+name = "soc-rknanod-i2c"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["i2c"]
+requires = ["port-soc", "clk", "kernel"]
+sources = ["i2c.c"]
+include = ["include", "../include"]

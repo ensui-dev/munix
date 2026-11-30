@@ -90,12 +90,13 @@ dir = "in"
 
 [[pin]]
 pin = "GPIO2_12"
-role = "dac_i2c_scl"
-note = "I2C1 route C"
+role = "dac_i2c_sda"
+note = "I2C1 route C SDA (GPIO2B4, TRM 22.5)"
 
 [[pin]]
 pin = "GPIO2_13"
-role = "dac_i2c_sda"
+role = "dac_i2c_scl"
+note = "I2C1 route C SCL (GPIO2B5, TRM 22.5)"
 
 [[pin]]
 pin = "GPIO2_1"

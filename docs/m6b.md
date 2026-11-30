@@ -40,10 +40,12 @@ volume: name, size, runs, CRC32, read speed.
 * DMA works (no "DMA FAILED"), with its KB/s next to PIO's.
 
 ## Emulator pre-check
-Without `--strict`: ap30emu does not model the hosts' DMA requests yet (it warns, and the image falls back to PIO).
-Everything else passed: map and guard answers, the internal volume (MBR + FAT32) mounted, a FAT32 card from a host
-folder listed with long names, a 3 MB file's CRC equal to the host's. The display DMA (M4D) still runs clean with
-`--strict` after the DMAC change.
+Without `--strict` at first: ap30emu did not model the hosts' DMA requests yet (it warned, and the image fell back
+to PIO). Everything else passed: map and guard answers, the internal volume (MBR + FAT32) mounted, a FAT32 card from
+a host folder listed with long names, a 3 MB file's CRC equal to the host's. The display DMA (M4D) still runs clean
+with `--strict` after the DMAC change. Later on 2026-11-30, with ap30emu's model of the hosts' DMA handshake, M6b
+runs clean with `--strict`: DONE, no DMA fallback, the file CRC equal to the host's. The emulated DMA rate is about
+13-18 % above the device's, because the card model has no read latency between blocks.
 
 ## Runs
 R1, 2026-11-30, **pass** (`tests/results/2026-11-30-m6b-ap30.toml`). REFUSED 0. Map and every guard answer as
