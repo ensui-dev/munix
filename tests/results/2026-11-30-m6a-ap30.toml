@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M6a storage read-only on an AP30: internal chip protocol and registers, loader host state, ST-5 content,
+# PIO throughput, CRC of the FW2 slot; microSD identification and throughput.
+
+[run]
+date = "2026-11-30"
+image = "m6a"
+procedure = "docs/m6a.md"
+result = "pass"
+
+[build]
+source_commit = "the commit that adds this file"
+image_file = "M6A.IMG"
+image_sha256 = "8d3d5962489130091194e90ef1cc4a46e88bfab6ea2170bdbbae18f7bd3a612f"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m6a/image.toml"
+written = "first 1 MiB of M6A.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3; left with the 8 s hardware reset into loader mode; FW1 restored afterwards from the official V1.8.3 FW1"
+core_clock_mhz = 48
+microsd = "512 GB class card (CID MID 0x9F, OID 'TI', PNM 'SD512'), exFAT/NTFS partition (type 0x07)"
+
+[method]
+readout = "7 result pages photographed; photos are not published"
+
+[[boot]]
+rounds = 1
+values = { "previous boot record" = "0x00", "refused commands" = 0 }
+
+[[check]]
+criterion = "REFUSED 0; no reset"
+pass = true
+
+[[check]]
+criterion = "internal flash identified; FW1 header and IDB magic found"
+pass = true
+
+[[check]]
+criterion = "FW2 slot CRC32 = official V1.8.3 (9F2ADBFA); FW1 first 1 MiB = M6A.IMG (CF766295)"
+pass = true
+
+[[check]]
+criterion = "throughput table per mode, internal and microSD"
+pass = true
+
+[notes]
+text = """
+One run (R1). Everything read, nothing written (no write command exists in the image).
+
+ST-1, internal chip: SD protocol (answers CMD55), SD physical layer 2.0 (CMD8 echo), OCR 0x80FF8000 -> CCS = 0:
+standard capacity, BYTE addressing (not SDHC block addressing as the spec guessed); CSD structure 1.0
+(CSD 007F0032 535A80EF EEBBFF9F 168000BF), 983 040 sectors = 480 MiB. CID C855AA41 50505344 C8000331 1DAA5547:
+MID 0xC8, OID 0x55AA, PNM "APPSD", PRV 0xC8, PSN 0x0003311D, MDT 0xA55. RCA 0x2147. SCR 02A50000 00000000
+(SD_SPEC 2, bus widths 1 and 4). SD status bytes 9-15: 00 02 04 60 00 40 5A. 4-bit and the CMD6 switch to High
+Speed both accepted. IDB copy 0 (physical 64): magic 0xFCDC8C3B, "NANO", system zone 60 MiB.
+
+EMMC host as the loader left it: CTRL 0x10 (global IRQ enable), CLKDIV 0, CLKENA 0x10001 (low-power gating on),
+CTYPE 0 (1-bit), STATUS 0x8906, FIFOTH 0x300F0010 (stock value), PWREN 1, TMOUT 0xFFFFFF40; CRU CLKSEL7 0x8007:
+EMMC from the 24 MHz crystal, divider 1 -> the loader reads the internal card at 24 MHz, 1-bit; SDMMC field
+PLL / 8. CLKGATE1 / CLKGATE6 0x0000 (all on).
+
+ST-5: physical 0x0000-0x003F holds only empty sectors: 53 all-zero and 11 all-0xFF (sector 0 starts FF FF ...);
+CRC32 per 8 sectors F154670A 46E4B8D5, then C71C0011 x 6 (= 8 zero sectors). Physical 0x1C00-0x1FFF: all 1024
+sectors 0xFF (DEAB7E4E per 128 = erased). No hidden data in either range.
+
+ST-3 / AU-A9, PIO (polled, core 48 MHz). Internal: 400 kHz 1-bit CMD17 13.16 ms, CMD18 x 8 85.5 ms (46 KB/s);
+24 MHz 4-bit CMD17 185 us, CMD18 KB/s 6980 / 10015 / 10348 / 10326 for 8 / 64 / 256 / 1024 sectors; 48 MHz 4-bit
+HS CMD17 160 us, 7782 / 10253 / 10594 / 10587. FW2 slot CRC: 28 MiB in 2701 ms = 10611 KB/s. The rate is the same at
+24 and 48 MHz card clock: PIO at a 48 MHz core is the limit, not the card or the bus. microSD: 400 kHz CMD17
+11.19 ms; 24 MHz 4-bit CMD17 905 us, 2904 / 7481 / 7046 / 8863 KB/s; HS CMD17 730 us, 2928 / 7590 / 8738 / 8669 KB/s.
+
+microSD: SD 2.0, CCS 1 (SDXC), OCR 0xC0FF8000, RCA 0x0001, CID 9F544953 44353132 61557003 AA0197ED (MID 0x9F, OID
+"TI", PNM "SD512", PRV 0x61, PSN 0x557003AA, MDT 0x197), 977 131 520 sectors (477 115 MiB); MBR: one partition,
+type 0x07, start 65536.
+
+The image exits with both cards back in the idle state (CMD0); the run was left with the 8 s hardware reset.
+"""

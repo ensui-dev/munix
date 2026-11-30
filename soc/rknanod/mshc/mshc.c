@@ -1,0 +1,353 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * SD/MMC host controllers, read-only, polled PIO. See munix/rk_mshc.h.
+ * Register layout and command word: MUNIX specs storage.md § Registers that matter (TRM ch10.4); clock change
+ * procedure: storage.md § Clocks and resets (TRM ch10.5.1).
+ *
+ * Every function that touches a controller register is named mshc_*: the image check (mkimage --storage-in)
+ * proves that no other code holds a controller address.
+ */
+#include <stdint.h>
+#include "armv7m.h"
+#include "rknanod/cru.h"
+#include "rknanod/grf.h"
+#include "munix/port.h"
+#include "munix/rk_clk.h"
+#include "munix/rk_mshc.h"
+
+#define MS K_TICKS_PER_MS
+
+/* registers */
+#define R_CTRL     0x00u
+#define R_PWREN    0x04u
+#define R_CLKDIV   0x08u
+#define R_CLKSRC   0x0Cu
+#define R_CLKENA   0x10u
+#define R_TMOUT    0x14u
+#define R_CTYPE    0x18u
+#define R_BLKSIZ   0x1Cu
+#define R_BYTCNT   0x20u
+#define R_INTMASK  0x24u
+#define R_CMDARG   0x28u
+#define R_CMD      0x2Cu
+#define R_RESP0    0x30u
+#define R_RINTSTS  0x44u
+#define R_STATUS   0x48u
+#define R_FIFOTH   0x4Cu
+#define R_FIFO     0x200u
+
+/* CMD word */
+#define C_RESP       (1u << 6)
+#define C_LONG       (1u << 7)
+#define C_CRC        (1u << 8)
+#define C_DATA       (1u << 9)
+#define C_WRITE      (1u << 10)                  /* never set: cleared on every store */
+#define C_WAITPRV    (1u << 13)
+#define C_STOP       (1u << 14)
+#define C_INIT       (1u << 15)
+#define C_UPDCLK     (1u << 21)
+#define C_HOLD       (1u << 29)
+#define C_START      (1u << 31)
+
+/* RINTSTS */
+#define I_RE    (1u << 1)
+#define I_CD    (1u << 2)
+#define I_DTO   (1u << 3)
+#define I_RXDR  (1u << 5)
+#define I_RCRC  (1u << 6)
+#define I_DCRC  (1u << 7)
+#define I_RTO   (1u << 8)
+#define I_DRTO  (1u << 9)
+#define I_HTO   (1u << 10)
+#define I_FRUN  (1u << 11)
+#define I_HLE   (1u << 12)
+#define I_SBE   (1u << 13)
+#define I_ACD   (1u << 14)
+#define I_EBE   (1u << 15)
+#define I_DERR  (I_DCRC | I_DRTO | I_HTO | I_FRUN | I_SBE | I_EBE)
+
+#define XTAL_HZ 24000000u
+
+static uint32_t refused;
+static uint32_t cur_hz[2] = { 400000u, 400000u };
+static uint8_t cur_width[2] = { 1, 1 };
+
+static inline uintptr_t mshc_base(unsigned id)
+{
+    return id == MSHC_EMMC ? 0x60030000u : 0x60020000u;
+}
+#define RG(id, off) (*(volatile uint32_t *)(mshc_base(id) + (off)))
+
+static int mshc_wait_clear(unsigned id, uint32_t off, uint32_t bits, uint32_t ms)
+{
+    k_time_t end = port_now() + (k_time_t)ms * MS;
+    while (RG(id, off) & bits)
+        if (port_now() > end)
+            return MSHC_ETIMEOUT;
+    return MSHC_OK;
+}
+
+/* the only store to the CMD register */
+static void mshc_cmd_store(unsigned id, uint32_t w)
+{
+    RG(id, R_CMD) = w & ~C_WRITE;
+}
+
+static int mshc_clock_update(unsigned id)
+{
+    for (int tries = 0; tries < 3; tries++) {
+        RG(id, R_RINTSTS) = I_HLE;
+        mshc_cmd_store(id, C_START | C_UPDCLK | C_WAITPRV);
+        if (mshc_wait_clear(id, R_CMD, C_START, 50) == MSHC_OK && !(RG(id, R_RINTSTS) & I_HLE))
+            return MSHC_OK;
+    }
+    return MSHC_ETIMEOUT;
+}
+
+void mshc_snapshot(unsigned id, struct mshc_regs *r)
+{
+    r->cru_clksel7 = CRU_REG(CRU_CLKSEL_CON(7));
+    r->cru_gate1 = CRU_REG(CRU_CLKGATE_CON(1));
+    r->cru_gate6 = CRU_REG(CRU_CLKGATE_CON(6));
+    unsigned h = id == MSHC_EMMC ? CLK_HCLK_EMMC : CLK_HCLK_SDMMC;
+    if (cru_gated(h)) {                          /* bus clock off: registers not readable */
+        r->ctrl = r->pwren = r->clkdiv = r->clksrc = r->clkena = r->tmout = 0xFFFFFFFFu;
+        r->ctype = r->blksiz = r->intmask = r->status = r->fifoth = r->rintsts = 0xFFFFFFFFu;
+        return;
+    }
+    r->ctrl = RG(id, R_CTRL);
+    r->pwren = RG(id, R_PWREN);
+    r->clkdiv = RG(id, R_CLKDIV);
+    r->clksrc = RG(id, R_CLKSRC);
+    r->clkena = RG(id, R_CLKENA);
+    r->tmout = RG(id, R_TMOUT);
+    r->ctype = RG(id, R_CTYPE);
+    r->blksiz = RG(id, R_BLKSIZ);
+    r->intmask = RG(id, R_INTMASK);
+    r->status = RG(id, R_STATUS);
+    r->fifoth = RG(id, R_FIFOTH);
+    r->rintsts = RG(id, R_RINTSTS);
+}
+
+uint32_t mshc_set_clock(unsigned id, uint32_t hz)
+{
+    if (!hz)
+        return 0;
+    (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);   /* data not busy */
+    RG(id, R_CLKENA) = 0;
+    if (mshc_clock_update(id))
+        return 0;
+    uint32_t src_xtal, div, clkdiv, actual;
+    if (hz <= XTAL_HZ) {                         /* 24 MHz crystal, CRU divider 1, MSHC divider */
+        src_xtal = 1u;
+        div = 0;
+        clkdiv = hz >= XTAL_HZ ? 0u : (XTAL_HZ + 2u * hz - 1u) / (2u * hz);
+        actual = clkdiv ? XTAL_HZ / (2u * clkdiv) : XTAL_HZ;
+    } else {                                     /* PLL, CRU divider so that the card clock <= hz */
+        uint32_t pll = rk_clk_pll_now_hz();
+        if (!pll)
+            return 0;
+        src_xtal = 0;
+        div = (pll + hz - 1u) / hz - 1u;
+        if (div > 31u)
+            div = 31u;
+        clkdiv = 0;
+        actual = pll / (div + 1u);
+    }
+    uint32_t v = (src_xtal << 7) | div;
+    if (id == MSHC_EMMC)
+        CRU_REG(CRU_CLKSEL_CON(7)) = RK_MASKED(0x9F00u, v << 8);
+    else
+        CRU_REG(CRU_CLKSEL_CON(7)) = RK_MASKED(0x009Fu, v);
+    RG(id, R_CLKSRC) = 0;
+    RG(id, R_CLKDIV) = clkdiv;
+    if (mshc_clock_update(id))
+        return 0;
+    RG(id, R_CLKENA) = 1u;                       /* card 0 clock on, no low-power gating */
+    if (mshc_clock_update(id))
+        return 0;
+    cur_hz[id & 1u] = actual;
+    return actual;
+}
+
+void mshc_set_width(unsigned id, unsigned bits)
+{
+    RG(id, R_CTYPE) = bits == 4u ? 1u : 0u;
+    cur_width[id & 1u] = (uint8_t)(bits == 4u ? 4u : 1u);
+}
+
+/* after a data error or timeout: stop the card sending (CMD12) and empty the FIFO */
+/* CMD12 STOP_TRANSMISSION (R1b) after a multi-block read */
+static void mshc_stop(unsigned id)
+{
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+    RG(id, R_CMDARG) = 0;
+    mshc_cmd_store(id, C_START | C_HOLD | C_RESP | C_CRC | C_STOP | 12u);
+    (void)mshc_wait_clear(id, R_CMD, C_START, 50);
+    k_time_t end = port_now() + 50u * MS;
+    while (!(RG(id, R_RINTSTS) & (I_CD | I_RTO)) && port_now() < end) {
+    }
+    (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+}
+
+static void mshc_abort(unsigned id, int multi)
+{
+    RG(id, R_CTRL) = RG(id, R_CTRL) | 6u;        /* FIFO + DMA reset */
+    (void)mshc_wait_clear(id, R_CTRL, 6u, 10);
+    if (multi)
+        mshc_stop(id);
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+}
+
+int mshc_init(unsigned id)
+{
+    if (id == MSHC_EMMC) {
+        /* the loader left the internal flash's host clocked and its pins muxed: no pin or CRU reset change */
+        cru_gate(CLK_HCLK_EMMC, 0);
+        cru_gate(CLK_EMMC, 0);
+    } else {
+        cru_gate(CLK_HCLK_SDMMC, 0);
+        cru_gate(CLK_SDMMC, 0);
+        cru_reset(RST_SDMMC, 0);                 /* release only, never assert */
+        /* GPIO1_A5..A7 (CMD, CLK, D0), GPIO1_B0..B2 (D1..D3): function 1; GPIO1_A0..A4 / B3 untouched */
+        GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0xFC00u, 0x5400u);
+        GRF_REG(GRF_IOMUX(1, 1)) = RK_MASKED(0x003Fu, 0x0015u);
+    }
+    RG(id, R_CTRL) = 7u;                         /* controller, FIFO, DMA reset; global IRQ off (polled) */
+    if (mshc_wait_clear(id, R_CTRL, 7u, 50))
+        return MSHC_ETIMEOUT;
+    RG(id, R_INTMASK) = 0;
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+    RG(id, R_FIFOTH) = (3u << 28) | (15u << 16) | 16u;   /* burst 16, RX watermark 15, TX 16 (stock) */
+    RG(id, R_TMOUT) = 0xFFFFFFFFu;
+    RG(id, R_CTYPE) = 0;
+    cur_width[id & 1u] = 1;
+    /* 1 = card power on: the stock driver writes 1 to switch a card on and 0 to switch it off (storage.md,
+       AP30 SDC_Power); no power cycle here */
+    RG(id, R_PWREN) = 1u;
+    return mshc_set_clock(id, 400000u) ? MSHC_OK : MSHC_ETIMEOUT;
+}
+
+/* allow-list: test_images.md § T4 safety */
+static int mshc_allowed(const struct mshc_cmd *c)
+{
+    if (c->app)                                  /* ACMD6 bus width, ACMD13 SD status, ACMD41 OCR, ACMD51 SCR */
+        return c->idx == 6u || c->idx == 13u || c->idx == 41u || c->idx == 51u;
+    switch (c->idx) {
+    case 0: case 1: case 2: case 3: case 7: case 8: case 9: case 10:
+    case 12: case 13: case 16: case 17: case 18: case 55:
+        return 1;
+    case 6:                                      /* SD SWITCH_FUNC only; on MMC it writes EXT_CSD */
+        return c->is_sd;
+    default:                                     /* above all CMD24/25, 27, 28/29, 32/33/38, 42, 56 */
+        return 0;
+    }
+}
+
+uint32_t mshc_refused(void) { return refused; }
+
+int mshc_cmd(unsigned id, struct mshc_cmd *c)
+{
+    if (!mshc_allowed(c)) {
+        refused++;
+        return MSHC_EREFUSED;
+    }
+    if (c->blksz && (!c->buf || ((uintptr_t)c->buf & 3u) || !c->nblk || (c->blksz & 3u)))
+        return MSHC_EPARAM;
+
+    uint32_t w = C_START | C_HOLD | (c->idx & 0x3Fu);
+    if (c->resp != MSHC_R_NONE)
+        w |= C_RESP;
+    if (c->resp == MSHC_R_LONG)
+        w |= C_LONG;
+    if (c->resp == MSHC_R_SHORT || c->resp == MSHC_R_LONG)
+        w |= C_CRC;
+    if (c->init)
+        w |= C_INIT;
+    if (!c->app && c->idx == 12u)
+        w |= C_STOP;
+    else
+        w |= C_WAITPRV;
+    if (c->blksz) {
+        w |= C_DATA;                             /* read: the write-direction bit stays clear */
+        /* CMD18 ends with our own CMD12 after the data (the stock driver's way; no auto-stop) */
+        RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;     /* FIFO reset */
+        (void)mshc_wait_clear(id, R_CTRL, 2u, 10);
+        RG(id, R_BLKSIZ) = c->blksz;
+        RG(id, R_BYTCNT) = (uint32_t)c->blksz * c->nblk;
+    }
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+    RG(id, R_CMDARG) = c->arg;
+    mshc_cmd_store(id, w);
+
+    if (mshc_wait_clear(id, R_CMD, C_START, 50)) {
+        c->rintsts = RG(id, R_RINTSTS);
+        return MSHC_ETIMEOUT;
+    }
+    k_time_t end = port_now() + 200u * MS;
+    uint32_t st;
+    while (!((st = RG(id, R_RINTSTS)) & (I_CD | I_RTO)))
+        if (port_now() > end) {
+            c->rintsts = st;
+            return MSHC_ETIMEOUT;
+        }
+    c->rintsts = st;
+    if (st & I_RTO)
+        return MSHC_ETIMEOUT;
+    if ((w & C_CRC) && (st & I_RCRC))
+        return MSHC_ECRC;
+    if (st & I_RE)
+        return MSHC_ECRC;
+    c->r[0] = RG(id, R_RESP0);
+    c->r[1] = RG(id, R_RESP0 + 4u);
+    c->r[2] = RG(id, R_RESP0 + 8u);
+    c->r[3] = RG(id, R_RESP0 + 12u);
+
+    if (c->blksz) {
+        volatile uint32_t *fifo = (volatile uint32_t *)(mshc_base(id) + R_FIFO);
+        uint32_t *p = (uint32_t *)c->buf;
+        uint32_t left = (uint32_t)c->blksz * c->nblk / 4u;
+        /* twice the bus time at the current clock and width, plus 200 ms (SD read access <= 100 ms) */
+        uint32_t bus_ms = (uint32_t)((uint64_t)c->blksz * c->nblk * 8u * 1000u /
+                                     ((uint64_t)cur_hz[id & 1u] * cur_width[id & 1u])) + 1u;
+        uint32_t lim = 200u + 2u * bus_ms;
+        if (lim > 1000u)                         /* stay below the 1.4 s watchdog: callers keep runs short */
+            lim = 1000u;
+        end = port_now() + lim * MS;
+        int multi = !c->app && c->idx == 18u;
+        for (;;) {
+            st = RG(id, R_RINTSTS);
+            if (st & I_DERR) {
+                c->rintsts = st;
+                mshc_abort(id, multi);
+                return MSHC_EDATA;
+            }
+            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu;
+            while (n-- && left) {
+                *p++ = *fifo;
+                left--;
+            }
+            if (st & I_RXDR)
+                RG(id, R_RINTSTS) = I_RXDR;
+            if ((st & I_DTO) && !((RG(id, R_STATUS) >> 17) & 0x1FFFu))
+                break;
+            if (port_now() > end) {
+                c->rintsts = st;
+                mshc_abort(id, multi);
+                return MSHC_ETIMEOUT;
+            }
+        }
+        c->rintsts = RG(id, R_RINTSTS);
+        if (multi)
+            mshc_stop(id);
+        if (left) {
+            mshc_abort(id, multi);
+            return MSHC_EDATA;
+        }
+    }
+    if (!c->app && (c->idx == 7u || c->idx == 12u))   /* R1b: wait while the card holds D0 low */
+        (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);
+    return MSHC_OK;
+}
