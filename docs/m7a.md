@@ -86,7 +86,7 @@ R2, 2026-11-30, **pass** for the bring-up and the line test (image sha256 1442f9
 inconclusive. ID before the lines NAK (DAC unpowered); after the controller reset the ID read **43 19 80, REV A1,
 SUBREV 06** on the first attempt (+20 ms after the lines). SCL / SDA high at entry, after the I2C mux and after the
 lines; no bus recovery was needed, the controller reset after the NAK was enough. Reads used the TRX form. Register
-dump = the data sheet's reset values: CLK CTRL 06, ASP SPRATE 01, POWER DOWN FE, XTAL BIAS 04, OUT FS 30, PCM FILTER
+dump = the data sheet's reset values except PCM FILTER (0x0A read, 0x02 in the data sheet: reserved bit 3 set): CLK CTRL 06, ASP SPRATE 01, POWER DOWN FE, XTAL BIAS 04, OUT FS 30, PCM FILTER
 0A, PCM VOL A / B 78, CLASS H 1E, HP DETECT 04, HP STATUS 00, INT STATUS 1 / 2 00, INT MASK 1 FF.
 Line test: GPIO1_4, GPIO2_14, GPIO2_1 low for 150 ms: the DAC still answers and keeps the marker; **GPIO2_2 low: the
 DAC stops answering (NAK) and comes back with its reset value, so GPIO2_2 switches the DAC's supply (or holds

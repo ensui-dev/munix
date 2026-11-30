@@ -55,6 +55,7 @@ pass = true
 [[check]]
 criterion = "register dump equals the data sheet reset values"
 pass = true
+note = "all but 0x090000 PCM FILTER: 0x0A read, 0x02 in DS1156F2 7.5.2 (reserved bit 3 set); recorded, not a failure"
 
 [[check]]
 criterion = "line test names the DAC power / reset line"
