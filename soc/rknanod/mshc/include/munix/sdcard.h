@@ -14,6 +14,7 @@ struct sd_card {
     unsigned host;                               /* MSHC_SDMMC / MSHC_EMMC */
     uint8_t present, is_sd, is_mmc, sd_v2, ccs;  /* ccs: block addressing */
     uint8_t width, hs;                           /* 1 / 4; High Speed switched */
+    uint8_t dma;                                 /* 1 = sd_read moves data through DMAC1 (mshc_use_dma) */
     uint32_t ocr, rca;
     uint32_t cid[4], csd[4];                     /* response words, [0] = bits 31:0 */
     uint8_t scr[8];                              /* big-endian as sent by the card */

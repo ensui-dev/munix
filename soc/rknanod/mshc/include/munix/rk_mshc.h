@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * SD/MMC host controllers (DesignWare-style MSHC): SDMMC (microSD) and EMMC (internal flash), READ-ONLY.
+ * SD/MMC host controllers (DesignWare-style MSHC): SDMMC (microSD) and EMMC (internal flash), READ-ONLY;
+ * data by PIO or through DMAC1.
  * MUNIX specs storage.md § [SoC] hardware, test_images.md § T4 safety; TRM ch10, ch11.
  *
  * Safety: there is no write path. Every command goes through one encoder that
@@ -33,6 +34,7 @@ struct mshc_cmd {
     uint8_t resp;                                /* enum mshc_resp */
     uint8_t init;                                /* 1 = send the 80 initialisation clocks first (CMD0) */
     uint8_t is_sd;                               /* the card answered CMD55 (CMD6 is refused otherwise) */
+    uint8_t dma;                                 /* data through DMAC1 (mshc_use_dma) instead of PIO */
     uint32_t arg;
     uint16_t blksz;                              /* data read: block size; 0 = no data */
     uint32_t nblk;
@@ -54,5 +56,8 @@ uint32_t mshc_set_clock(unsigned id, uint32_t hz);
 void mshc_set_width(unsigned id, unsigned bits); /* 1 or 4 */
 int mshc_cmd(unsigned id, struct mshc_cmd *c);
 uint32_t mshc_refused(void);                     /* count of refused commands */
+/* DMAC1 channel for data reads (requests 12 SDMMC / 13 EMMC), or -1 for PIO only. The caller has initialised
+   DMAC1 (rk_dmac1_init). Transfers must be whole 64-byte bursts (sectors are). */
+void mshc_use_dma(int channel);
 
 #endif

@@ -49,6 +49,7 @@
 #define DMAC_CTL_SRC_MSIZE(m)   ((uint32_t)(m) << 14)
 #define DMAC_CTL_TT_M2P         (1u << 20)            /* memory to peripheral, DMAC flow control */
 #define DMAC_CTL_TT_M2M         (0u << 20)
+#define DMAC_CTL_TT_P2M         (2u << 20)            /* peripheral to memory, DMAC flow control */
 #define DMAC_CTL_DMS(m)         ((uint32_t)(m) << 23) /* 0 master 1, 1 master 2 */
 #define DMAC_CTL_SMS(m)         ((uint32_t)(m) << 25)
 #define DMAC_CTL_LLP_DST_EN     (1u << 27)

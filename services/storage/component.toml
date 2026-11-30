@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Storage service, read-only part (M6): partition maps with the write guard,
+# FAT32 + exFAT reader with cluster runs. Portable C (host-tested:
+# tools/tests/test_storage_host.py). MUNIX specs storage.md § Interfaces.
+[component]
+name = "storage"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["part", "fs"]
+requires = []
+sources = ["part.c", "fs.c"]
+include = ["include"]

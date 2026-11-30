@@ -48,10 +48,11 @@ int rk_dma_busy(unsigned ch)
     return (DMAC_REG(B, DMAC_CHEN_REG) >> ch) & 1u;
 }
 
-int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
-                     struct rk_dma_lli *lli, unsigned lli_max)
+/* one transfer: mem = the incrementing memory side, per = the fixed peripheral FIFO */
+static int dma_start(unsigned ch, int to_mem, uintptr_t per, unsigned request, unsigned width,
+                     unsigned msize, uintptr_t mem, uint32_t items, struct rk_dma_lli *lli, unsigned lli_max)
 {
-    if (ch >= RK_DMA_CHANNELS || !items || p->request > 15u || p->width > 2u || p->msize > 7u)
+    if (ch >= RK_DMA_CHANNELS || !items || request > 15u || width > 2u || msize > 7u)
         return RK_DMA_EINVAL;
     if (rk_dma_busy(ch))
         return RK_DMA_EBUSY;
@@ -59,22 +60,25 @@ int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, u
     if (nblk > 1u && (!lli || nblk > lli_max))
         return RK_DMA_EINVAL;
 
-    uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(p->width) | DMAC_CTL_SRC_WIDTH(p->width) |
-                   DMAC_CTL_DINC_FIXED | DMAC_CTL_DST_MSIZE(p->msize) | DMAC_CTL_SRC_MSIZE(p->msize) |
-                   DMAC_CTL_TT_M2P | DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER);
-    uintptr_t s = (uintptr_t)src;
-    uint32_t bytes_per_item = 1u << p->width;
+    uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(width) | DMAC_CTL_SRC_WIDTH(width) |
+                   DMAC_CTL_DST_MSIZE(msize) | DMAC_CTL_SRC_MSIZE(msize);
+    if (to_mem)
+        ctl |= DMAC_CTL_SINC_FIXED | DMAC_CTL_TT_P2M | DMAC_CTL_SMS(PER_MASTER) | DMAC_CTL_DMS(MEM_MASTER);
+    else
+        ctl |= DMAC_CTL_DINC_FIXED | DMAC_CTL_TT_M2P | DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER);
+    uint32_t bytes_per_item = 1u << width;
 
     DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_HS_SEL_SRC;  /* source: software handshake, dest: hardware */
+    /* memory side: software handshake; peripheral side: its hardware request line */
+    CH(ch, DMAC_CFG_LO) = to_mem ? DMAC_CFG_HS_SEL_DST : DMAC_CFG_HS_SEL_SRC;
     CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
-                          DMAC_CFG_HI_DEST_PER(p->request);
+                          (to_mem ? DMAC_CFG_HI_SRC_PER(request) : DMAC_CFG_HI_DEST_PER(request));
 
     if (nblk == 1u) {
-        CH(ch, DMAC_SAR) = s;
-        CH(ch, DMAC_DAR) = p->dst;
+        CH(ch, DMAC_SAR) = to_mem ? per : mem;
+        CH(ch, DMAC_DAR) = to_mem ? mem : per;
         CH(ch, DMAC_LLP) = 0;
         CH(ch, DMAC_CTL_LO) = ctl;
         CH(ch, DMAC_CTL_HI) = DMAC_CTL_HI_BLOCK_TS(items);
@@ -82,12 +86,12 @@ int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, u
         for (uint32_t i = 0; i < nblk; i++) {
             uint32_t n = items > RK_DMA_BLOCK_MAX ? RK_DMA_BLOCK_MAX : items;
             int last = i + 1u == nblk;
-            lli[i].sar = s;
-            lli[i].dar = p->dst;
+            lli[i].sar = to_mem ? per : mem;
+            lli[i].dar = to_mem ? mem : per;
             lli[i].llp = last ? 0u : ((uint32_t)(uintptr_t)&lli[i + 1u] | LLI_MASTER);
             lli[i].ctl_lo = ctl | (last ? 0u : DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN);
             lli[i].ctl_hi = DMAC_CTL_HI_BLOCK_TS(n);
-            s += n * bytes_per_item;
+            mem += n * bytes_per_item;
             items -= n;
         }
         cpu_dsb();                              /* LLIs in RAM before the DMAC fetches them */
@@ -99,6 +103,18 @@ int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, u
     DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
     cpu_dsb();
     return RK_DMA_OK;
+}
+
+int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
+                     struct rk_dma_lli *lli, unsigned lli_max)
+{
+    return dma_start(ch, 0, p->dst, p->request, p->width, p->msize, (uintptr_t)src, items, lli, lli_max);
+}
+
+int rk_dma_p2m_start(unsigned ch, const struct rk_dma_p2m *p, void *dst, uint32_t items,
+                     struct rk_dma_lli *lli, unsigned lli_max)
+{
+    return dma_start(ch, 1, p->src, p->request, p->width, p->msize, (uintptr_t)dst, items, lli, lli_max);
 }
 
 void rk_dma_abort(unsigned ch)
