@@ -30,6 +30,8 @@ uint32_t rk_clk_pll_hz(const struct rk_clk_cfg *c);
 uint32_t rk_clk_pll_now_hz(void);
 /* Current system core clock (Hz) from the CRU registers. */
 uint32_t rk_clk_sys_hz(void);
+/* Current pclk_logic (Hz): the APB clock of the peripheral blocks (I2C, UART, I2S, ...). */
+uint32_t rk_clk_pclk_hz(void);
 /* Switch the system core to a new PLL setting. lock_ticks (may be NULL): time
  * from PLL power-up to lock, in TIMER ch1 ticks. */
 int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks);

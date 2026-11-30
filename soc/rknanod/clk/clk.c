@@ -68,6 +68,12 @@ uint32_t rk_clk_sys_hz(void)
     return rk_clk_pll_hz(&c) / ((sel0 & 7u) + 1u);
 }
 
+uint32_t rk_clk_pclk_hz(void)
+{
+    /* pclk_logic = hclk (= the system core clock) / 2^CLKSEL1[9:8] (TRM ch3, CRU_CLKSEL1_CON) */
+    return rk_clk_sys_hz() >> ((CRU_REG(CRU_CLKSEL_CON(1)) >> 8) & 3u);
+}
+
 int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks)
 {
     uint32_t pll = rk_clk_pll_hz(c);

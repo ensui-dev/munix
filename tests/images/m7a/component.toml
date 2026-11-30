@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M7a: CS43198 bring-up, silent (MUNIX specs test_images.md § T5 step 1 and part of step 9; audio.md: AU-A1, AU-A5).
+[component]
+name = "m7a"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel", "hp_detect_a", "hp_detect_b"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m7a_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100

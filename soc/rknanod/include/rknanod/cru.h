@@ -67,6 +67,7 @@
 #define CLK_EMMC            0x19u /* clk_emmc (CLKGATE1 bit 9) */
 #define CLK_HCLK_SDMMC      0x6Bu /* hclk_sdmmc (CLKGATE6 bit 11) */
 #define CLK_HCLK_EMMC       0x6Cu /* hclk_emmc (CLKGATE6 bit 12) */
+#define CLK_PCLK_I2C(n)     (0x83u + (n)) /* pclk_i2c0..2 (CLKGATE8 bits 3..5) */
 
 /* Reset ids */
 #define RST_UART1           0x08u
@@ -79,6 +80,7 @@
 #define RST_MAILBOX         0x1Eu
 #define RST_LCDC            0x0Du /* VOP */
 #define RST_SYSDMA          0x10u /* DMAC1 */
+#define RST_I2C(n)          (0x1Au + (n)) /* i2c0..2 (SOFTRST1 bits 10..12) */
 #define RST_SDMMC           0x11u /* TRM sdmmc; the stock driver releases it for both hosts (storage.md) */
 #define RST_HIGH_MATRIX     0x20u
 #define RST_HIGHRAM1        0x21u

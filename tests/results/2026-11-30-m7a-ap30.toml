@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M7a silent DAC bring-up on an AP30: I2C1C master, CS43198 identification, power-line test, headphone detect.
+
+[run]
+date = "2026-11-30"
+image = "m7a"
+procedure = "docs/m7a.md"
+result = "pass"
+
+[build]
+source_commit = "the commit that adds this file"
+image_file = "M7A.IMG"
+image_sha256 = "d0c0d3bc1536f900e3f498602775864368ad62eb91912ae44c56cd549a189eee"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m7a/image.toml"
+written = "first 1 MiB of M7A.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3; left with the 8 s hardware reset into loader mode; FW1 restored afterwards from the official V1.8.3 FW1"
+core_clock_mhz = 48
+headphones = "attached to the plugs, not worn; DAC output and amp left off (silent image)"
+
+[method]
+readout = "4 result pages photographed; photos are not published"
+
+[[run_history]]
+run = "R1"
+result = "fail"
+image_sha256 = "cc3a72b6..."
+note = "ID after the power lines timed out: the I2C block was not reset after the expected NAK of the unpowered DAC"
+
+[[run_history]]
+run = "R2"
+result = "pass (bring-up, line test); headphone detect inconclusive"
+image_sha256 = "1442f9e8..."
+note = "bare plugs, no load; the change log flooded with the level-like unplug bit"
+
+[[run_history]]
+run = "R3"
+result = "pass"
+image_sha256 = "d0c0d3bc1536f900e3f498602775864368ad62eb91912ae44c56cd549a189eee"
+note = "headphones on the plugs; change log restricted to changes and plug events"
+
+[[check]]
+criterion = "no reset, no bus recovery needed, SCL / SDA high at entry, after the mux and after power-up"
+pass = true
+
+[[check]]
+criterion = "CS43198 identifies (43 19 8x) after the stock power sequence"
+pass = true
+
+[[check]]
+criterion = "register dump equals the data sheet reset values"
+pass = true
+
+[[check]]
+criterion = "line test names the DAC power / reset line"
+pass = true
+
+[[check]]
+criterion = "headphone detect: which input sees which jack"
+pass = true
+
+[notes]
+text = """
+ID 43 19 80, REV A1, SUBREV 06, 7-bit address 0x33 on I2C1C (GPIO2_13 SCL, GPIO2_12 SDA) at 100 kHz, TRX read form.
+Before the power lines the DAC NAKs (unpowered at boot: the loader leaves GPIO2_1 / 2_2 / 2_14 / 1_4 as inputs
+reading 0, GPIO0_12 reads 1, GRF_IOMUX_CON 0).
+Registers: 010006 06, 01000B 01, 020000 FE, 020052 04, 080000 30, 090000 0A, 090001 78, 090002 78, 0B0000 1E,
+0D0000 04, 0D0001 00, 0F0000 00, 0F0001 00, 0F0010 FF.
+Line test (each line low 150 ms, marker 0x02 in HP_DETECT): GPIO1_4, GPIO2_14, GPIO2_1: ACK, marker kept;
+GPIO2_2: NAK, marker back to the reset value 0x04, so GPIO2_2 switches the DAC's supply or holds its reset.
+Headphone detect (HP_DETECT 0xC0): HP_STATUS 0x20 in all polls with either jack loaded; one sticky plug event at
+enable only; the sticky unplug bit re-sets on every read while unplugged (level-like). GPIO0_13 = 3.5 mm detect,
+1 = plugged; GPIO2_8 stays 1 with the 4.4 mm plug in. The DAC's detect input is not on either jack; the 4.4 mm
+detect is still unknown.
+"""
