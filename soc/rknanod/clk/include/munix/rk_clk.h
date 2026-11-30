@@ -36,4 +36,13 @@ uint32_t rk_clk_pclk_hz(void);
  * from PLL power-up to lock, in TIMER ch1 ticks. */
 int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks);
 
+/* Audio clock (specs audio.md § Audio clock tree; TRM 9.3.1, ch3.7): the ACODEC PLL from the 24 MHz oscillator,
+ * clk_acodec_pll = the PLL (CRU MODE_CON bit 5), clk_i2s1 = PLL / 5 (CLKSEL3). Rates: 44.1, 48, 88.2, 96, 176.4,
+ * 192 kHz, with the stock per-rate PLL settings. Returns clk_i2s1 in Hz (the I2S MCLK, 256 or 128 fs), 0 for an
+ * unsupported rate. lock_us (may be NULL): time from PLL power-up to the output enable; 0 when the PLL setting was
+ * unchanged. */
+uint32_t rk_clk_audio_set(uint32_t fs, uint32_t *lock_us);
+/* the four PLL setting registers as written (PLLCFG1..4 in bytes 0..3), for reports */
+uint32_t rk_clk_audio_regs(void);
+
 #endif

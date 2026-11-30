@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M7b first sound on an AP30: I2S1 + DMA ring + CS43198 at six rates, measured rate, reclock times, audio-line roles.
+
+[run]
+date = "2026-11-30"
+image = "m7b"
+procedure = "docs/m7b.md"
+result = "pass"
+
+[build]
+source_commit = "the commit that adds this file"
+image_file = "M7B.IMG"
+image_sha256 = "4904125aacb56e4cc2bffad2d5df298ee6f51a84e05d87a905527e6fe0ccb7ef"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m7b/image.toml"
+written = "first 1 MiB of M7B.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3; left with the 8 s hardware reset into loader mode; FW1 restored afterwards from the official V1.8.3 FW1"
+core_clock_mhz = 48
+headphones = "earphones on the 3.5 mm plug, not worn; later also on the 4.4 mm jack"
+
+[method]
+readout = "pages photographed; tone and line effects judged by ear; photos are not published"
+
+[[check]]
+criterion = "sound at 44.1, 48, 88.2, 96, 176.4 and 192 kHz, no reset"
+pass = true
+
+[[check]]
+criterion = "measured rate within 100 ppm at 44.1 / 48 / 88.2 / 96 / 192 kHz"
+pass = true
+
+[[check]]
+criterion = "no underruns, no stopped ring, no DAC ASP error bits"
+pass = true
+
+[[check]]
+criterion = "power-down with PDN_DONE, DAC NAK after GPIO2_2 = 0"
+pass = false
+note = "not exercised in R1"
+
+[notes]
+text = """
+Measured (steady 2 s windows, crystal-locked method, noise about +-15 ppm): 44100.5 (+12), 48000.4 (+8),
+88198.7 (-13), 96000.7 (+8), 176400 -> 177606.1 (+6837 ppm, +0.68 %), 192001.3 (+7). The stock 176.4 kHz PLL entry
+(VCO 564.48 MHz) runs 0.68 % fast on this unit.
+Reclock: stop 81, PLL 5, start 38, output on 16 = 137-138 ms (146 ms for 48 kHz).
+Line test by ear: GPIO1_4 low silences (amp enable, active high); GPIO2_14 high: no change; GPIO2_1 high silences
+(mute); GPIO0_12 high silences (source switch). DAC ACK OK during all flips.
+4.4 mm and 3.5 mm play the same signal at the same time.
+"""

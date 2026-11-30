@@ -29,6 +29,14 @@
 
 #define CRU_GLB_SRST_MAGIC  0xFDB9u
 
+/* MODE_CON bit 5: clk_acodec_pll from the ACODEC PLL (1) or the 24 MHz oscillator (0) */
+#define CRU_MODE_ACODEC_PLL (1u << 5)
+/* CLKSEL3: I2S1 clock (TRM ch3.7) */
+#define CRU_I2S1_PLL_ACODEC (1u << 15)    /* i2s1_pll_sel: ACODEC PLL */
+#define CRU_I2S1_OUT_12M    (1u << 12)    /* i2s1_out_sel: 12 MHz on the CLK pin instead of clk_i2s1 */
+#define CRU_I2S1_SRC(x)     ((uint32_t)(x) << 8) /* 0 PLL, 1 fractional divider, 2 12 MHz */
+#define CRU_I2S1_DIV(n)     ((uint32_t)((n) - 1u) & 0x7Fu)
+
 #define CRU_REG(off)        REG32(RK_CRU_BASE + (off))
 #define RK_MASKED(mask, val) (((uint32_t)(mask) << 16) | ((val) & (mask)))
 
@@ -68,6 +76,13 @@
 #define CLK_HCLK_SDMMC      0x6Bu /* hclk_sdmmc (CLKGATE6 bit 11) */
 #define CLK_HCLK_EMMC       0x6Cu /* hclk_emmc (CLKGATE6 bit 12) */
 #define CLK_PCLK_I2C(n)     (0x83u + (n)) /* pclk_i2c0..2 (CLKGATE8 bits 3..5) */
+/* audio (specs audio.md § I2S controller; TRM ch3.7) */
+#define CLK_ACODEC          0x0Eu /* clk_acodec */
+#define CLK_I2S1_SRC        0x10u
+#define CLK_I2S1_OUT        0x12u
+#define CLK_I2S1            0x13u
+#define CLK_PCLK_I2S1       0x82u
+#define CLK_PCLK_ACODEC     0x96u
 
 /* Reset ids */
 #define RST_UART1           0x08u
@@ -81,6 +96,7 @@
 #define RST_LCDC            0x0Du /* VOP */
 #define RST_SYSDMA          0x10u /* DMAC1 */
 #define RST_I2C(n)          (0x1Au + (n)) /* i2c0..2 (SOFTRST1 bits 10..12) */
+#define RST_I2S1            0x04u
 #define RST_SDMMC           0x11u /* TRM sdmmc; the stock driver releases it for both hosts (storage.md) */
 #define RST_HIGH_MATRIX     0x20u
 #define RST_HIGHRAM1        0x21u

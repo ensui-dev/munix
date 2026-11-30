@@ -134,3 +134,76 @@ int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks)
     delay_us(10);
     return RK_CLK_OK;
 }
+
+/* ---- audio clock ------------------------------------------------------------------------------------------------ */
+#define ACODEC(off)      REG32(RK_ACODEC_BASE + (off))
+#define PLLCFG(n)        (0x200u + 4u * (n))
+#define CFG0_CLKIN_SYS   (2u << 3)               /* PLL input = system clock (24 MHz) */
+#define CFG0_OUTDIV_EN   (1u << 2)
+#define CFG5_RESET       (1u << 2)
+#define CFG5_PWD         (1u << 0)
+
+struct audio_pll {
+    uint32_t fs;
+    uint32_t pll_hz;         /* clk_acodec_pll */
+    uint8_t cfg1, cfg2, cfg3; /* POSDIV bits 2:0, POSDIV bits 10:3, PREDIV */
+    uint8_t outdiv;          /* PLLCFG4[7:4] divider code: 3 = /5, 9 = /3, 0xA = /6 */
+};
+/* Per-rate PLL settings as the stock firmware uses them (specs audio.md § Audio clock tree, stock rate table
+ * [AP30]): VCO = 24 MHz * POSDIV / PREDIV, PLL out = VCO / (divider of the code); clk_i2s1 = PLL out / 5. */
+static const struct audio_pll audio_plls[] = {
+    { 44100u, 56448000u, 0x06u, 0x24u, 0x19u, 0x3u },    /* VCO 282.24 MHz / 5 */
+    { 48000u, 61440000u, 0x00u, 0x30u, 0x19u, 0xAu },    /* VCO 368.64 MHz / 6 */
+    { 88200u, 56448000u, 0x06u, 0x24u, 0x19u, 0x3u },
+    { 96000u, 122880000u, 0x00u, 0x30u, 0x19u, 0x9u },   /* VCO 368.64 MHz / 3 */
+    { 176400u, 112896000u, 0x04u, 0x49u, 0x19u, 0x3u },  /* VCO 564.48 MHz / 5 */
+    { 192000u, 122880000u, 0x00u, 0x30u, 0x19u, 0x9u },
+};
+#define I2S1_CRU_DIV 5u
+static const struct audio_pll *audio_cur;
+
+uint32_t rk_clk_audio_regs(void)
+{
+    return (ACODEC(PLLCFG(1)) & 0xFFu) | (ACODEC(PLLCFG(2)) & 0xFFu) << 8 | (ACODEC(PLLCFG(3)) & 0xFFu) << 16 |
+           (ACODEC(PLLCFG(4)) & 0xFFu) << 24;
+}
+
+uint32_t rk_clk_audio_set(uint32_t fs, uint32_t *lock_us)
+{
+    const struct audio_pll *p = 0;
+    for (unsigned i = 0; i < sizeof audio_plls / sizeof audio_plls[0]; i++)
+        if (audio_plls[i].fs == fs)
+            p = &audio_plls[i];
+    if (lock_us)
+        *lock_us = 0;
+    if (!p)
+        return 0;
+    cru_gate(CLK_PCLK_ACODEC, 0);
+    cru_gate(CLK_ACODEC, 0);
+    if (!audio_cur || audio_cur->cfg1 != p->cfg1 || audio_cur->cfg2 != p->cfg2 || audio_cur->cfg3 != p->cfg3 ||
+        audio_cur->outdiv != p->outdiv) {
+        /* TRM 9.3.1 order: output divider off, reset, input = 24 MHz, dividers, power up and release reset,
+           wait, output divider on. The wait is 5 ms as stock (TRM: >= 200 us). */
+        ACODEC(PLLCFG(0)) &= ~CFG0_OUTDIV_EN;
+        ACODEC(PLLCFG(5)) |= CFG5_RESET;
+        ACODEC(PLLCFG(0)) = (ACODEC(PLLCFG(0)) & ~(3u << 3)) | CFG0_CLKIN_SYS;
+        ACODEC(PLLCFG(1)) = p->cfg1;
+        ACODEC(PLLCFG(2)) = p->cfg2;
+        ACODEC(PLLCFG(3)) = p->cfg3;
+        ACODEC(PLLCFG(4)) = (ACODEC(PLLCFG(4)) & 0x0Fu) | (uint32_t)p->outdiv << 4;
+        cpu_dsb();
+        k_time_t t0 = port_now();
+        ACODEC(PLLCFG(5)) &= ~CFG5_PWD;
+        ACODEC(PLLCFG(5)) &= ~CFG5_RESET;
+        delay_us(5000u);
+        ACODEC(PLLCFG(0)) |= CFG0_OUTDIV_EN;
+        cpu_dsb();
+        if (lock_us)
+            *lock_us = (uint32_t)((port_now() - t0) / TICKS_PER_US);
+        audio_cur = p;
+    }
+    CRU_REG(CRU_MODE_CON) = RK_MASKED(CRU_MODE_ACODEC_PLL, CRU_MODE_ACODEC_PLL);
+    CRU_REG(CRU_CLKSEL_CON(3)) = RK_MASKED(0x937Fu, CRU_I2S1_PLL_ACODEC | CRU_I2S1_SRC(0) | CRU_I2S1_DIV(I2S1_CRU_DIV));
+    cpu_dsb();
+    return p->pll_hz / I2S1_CRU_DIV;
+}

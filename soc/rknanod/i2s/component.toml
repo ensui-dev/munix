@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# I2S1 transmitter, master mode, DMA fed; pins on route A. TRM ch13, ch4 (GRF_IOMUX_CON bit 13).
+[component]
+name = "soc-rknanod-i2s"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["i2s"]
+requires = ["port-soc", "clk"]
+sources = ["i2s.c"]
+include = ["include", "../include"]
