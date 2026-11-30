@@ -26,6 +26,7 @@ soc/rknanod/pwm/    PWM driver (M4): backlight
 soc/rknanod/dmac/   DMAC1 driver (M4): memory-to-peripheral transfers, linked-list chaining
 soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM response cycles
 soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
+soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): READ-ONLY, command allow-list, polled PIO
 services/input/     input service (M5): ladder / Power key / wheel -> event queue, lossless wheel detents
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
@@ -45,9 +46,10 @@ tests/images/m4d/   M4 part 2 image: DMA flushes, CPU time free, tearing, 200 MH
 tests/images/m4n/   native-orientation panel writes (DI-17): MADCTL sweep, tearing by write order, refresh beat
 tests/images/m5/    live input and power monitor (T3): ladder timing, wheel poll vs edge IRQ, PLAYON, VBUS, battery, power-off
 tests/images/m5b/   M5 part 2: input service monitor, power-off by the key, charge screen, 4.4 mm detect with pull-ups
+tests/images/m6a/   storage read-only (T4): SD vs MMC, registers, ST-5 reads, PIO throughput, FW2 CRC
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md
 ```
 
 ## Quick start

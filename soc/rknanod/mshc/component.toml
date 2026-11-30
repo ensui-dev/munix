@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# SD/MMC hosts (SDMMC = microSD, EMMC = internal flash) and the SD/MMC card
+# layer: READ-ONLY, polled PIO, command allow-list, no write path.
+# MUNIX specs storage.md, test_images.md § T4; TRM ch10, ch11.
+[component]
+name = "soc-rknanod-mshc"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["mshc", "sdcard"]
+requires = ["port-soc", "clk", "kernel"]
+sources = ["mshc.c", "sdcard.c"]
+include = ["include", "../include"]

@@ -26,6 +26,8 @@ struct rk_clk_cfg {
 
 /* PLL output (Hz) for a configuration, 0 if invalid. */
 uint32_t rk_clk_pll_hz(const struct rk_clk_cfg *c);
+/* Current PLL output (Hz) from the CRU registers, 0 if the PLL is bypassed. */
+uint32_t rk_clk_pll_now_hz(void);
 /* Current system core clock (Hz) from the CRU registers. */
 uint32_t rk_clk_sys_hz(void);
 /* Switch the system core to a new PLL setting. lock_ticks (may be NULL): time

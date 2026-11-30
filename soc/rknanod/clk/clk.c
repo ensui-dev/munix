@@ -43,6 +43,18 @@ uint32_t rk_clk_pll_hz(const struct rk_clk_cfg *c)
     return (uint32_t)(vco / c->postdiv1 / c->postdiv2);
 }
 
+uint32_t rk_clk_pll_now_hz(void)
+{
+    uint32_t con0 = CRU_REG(CRU_APLL_CON0), con1 = CRU_REG(CRU_APLL_CON1);
+    if (!(CRU_REG(CRU_MODE_CON) & MODE_PLL))
+        return 0;
+    struct rk_clk_cfg c = {
+        .refdiv = (uint8_t)(con1 & 0x3Fu), .postdiv1 = (uint8_t)((con0 >> 12) & 7u),
+        .postdiv2 = (uint8_t)((con1 >> 6) & 7u), .fbdiv = (uint16_t)(con0 & 0xFFFu),
+    };
+    return rk_clk_pll_hz(&c);
+}
+
 uint32_t rk_clk_sys_hz(void)
 {
     uint32_t mode = CRU_REG(CRU_MODE_CON), sel0 = CRU_REG(CRU_CLKSEL_CON(0));

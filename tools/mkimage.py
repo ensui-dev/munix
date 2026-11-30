@@ -165,6 +165,27 @@ def read_elf_data_ranges(blob: bytes):
     return sorted(ranges)
 
 
+def read_elf_functions(blob: bytes):
+    """[(start, end, name)] for every STT_FUNC symbol with a size."""
+    (_t, _m, _v, _e, _ph, e_shoff, _f, _eh, _phes, _phn, e_shentsize, e_shnum,
+     _shstr) = struct.unpack_from("<HHIIIIIHHHHHH", blob, 16)
+    shdrs = [struct.unpack_from("<IIIIIIIIII", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    out = []
+    for sh in shdrs:
+        if sh[1] != 2:                          # SHT_SYMTAB
+            continue
+        strtab = shdrs[sh[6]]
+        for k in range(sh[5] // 16):
+            st_name, st_value, st_size, st_info, _oth, _shndx = struct.unpack_from("<IIIBBH", blob, sh[4] + 16 * k)
+            if st_info & 0xF != 2 or not st_size:   # STT_FUNC
+                continue
+            o = strtab[4] + st_name
+            name = blob[o:blob.index(b"\0", o)].decode("ascii", "replace")
+            a = st_value & ~1
+            out.append((a, a + st_size, name))
+    return sorted(out)
+
+
 def split_sections(sections):
     """-> (code_base, code_bytes, data_base, data_bytes, bss_base, bss_size)."""
     code = [s for s in sections if s["data"] is not None and s["addr"] >= STAGE3_BASE]
@@ -268,7 +289,7 @@ def in_any(a0, a1, ranges):
     return any(r0 <= a0 and a1 <= r1 for _, r0, r1 in ranges)
 
 
-def verify(img: bytes, forbid_storage=False, data_ranges=None):
+def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, functions=None):
     """Return (errors, info lines). data_ranges (absolute addresses, from the
     ELF's $d mapping symbols) makes the storage check exact; without it the
     check is a heuristic and reports hits as info, not errors."""
@@ -363,6 +384,34 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None):
                 errs.append(f"reset vector {reset:#x} is not a Thumb address")
             if not (cpa <= (reset & ~1) < cpa + csz):
                 errs.append(f"reset vector {reset:#x} not inside section 0 code")
+        if storage_in and csz:
+            # storage image (T4 / M6): controller addresses may sit only in the literal pools of the storage
+            # driver's own functions (name prefix), so no other code can reach the SD/eMMC registers
+            code = st[cva - base:cva - base + csz]
+            if data_ranges is None or functions is None:
+                errs.append("--storage-in needs --elf (exact literal-pool and function check)")
+            else:
+                hits = [cpa + i for i in range(0, len(code) - 3, 4)
+                        if STORAGE_MMIO[0] <= struct.unpack_from("<I", code, i)[0] < STORAGE_MMIO[1]
+                        and any(a <= cpa + i and cpa + i + 4 <= b for a, b in data_ranges)]
+                bad, owners = [], set()
+                for h in hits:
+                    f = next((n for a, b, n in functions if a <= h < b), None)
+                    if f is None or not f.startswith(storage_in):
+                        bad.append(f"{h:#x} ({f or 'no function'})")
+                    else:
+                        owners.add(f)
+                if bad:
+                    errs.append("SD/eMMC controller address outside the storage driver: " + ", ".join(bad[:8]))
+                else:
+                    info.append(f"SD/eMMC controller addresses only in {storage_in}* functions: "
+                                + (", ".join(sorted(owners)) or "none"))
+                dsect = st[dva - base:dva - base + dsz] if dsz else b""
+                dh = [dpa + i for i in range(0, len(dsect) - 3, 4)
+                      if STORAGE_MMIO[0] <= struct.unpack_from("<I", dsect, i)[0] < STORAGE_MMIO[1]]
+                if dh:
+                    errs.append("SD/eMMC controller address in initialised data at "
+                                + ", ".join(hex(h) for h in dh[:8]))
         if forbid_storage and csz:
             code = st[cva - base:cva - base + csz]
             # literal pools are word aligned (Thumb LDR literal uses Align(PC, 4));
@@ -395,7 +444,7 @@ def cmd_build(a):
     date = datetime.date.fromisoformat(a.date) if a.date else None
     version = tuple(int(x) for x in a.version.split("."))
     img = build_image(stage3, date=date, version=version, vendor=a.vendor, model=a.model)
-    errs, info = verify(img, a.forbid_storage, read_elf_data_ranges(elf))
+    errs, info = verify(img, a.forbid_storage, read_elf_data_ranges(elf), a.storage_in, read_elf_functions(elf))
     if errs:
         for e in errs:
             print(f"mkimage: error: {e}", file=sys.stderr)
@@ -410,11 +459,13 @@ def cmd_build(a):
 def cmd_info(a):
     with open(a.image, "rb") as f:
         img = f.read()
-    ranges = None
+    ranges = funcs = None
     if a.elf:
         with open(a.elf, "rb") as f:
-            ranges = read_elf_data_ranges(f.read())
-    errs, info = verify(img, a.forbid_storage, ranges)
+            blob = f.read()
+        ranges = read_elf_data_ranges(blob)
+        funcs = read_elf_functions(blob)
+    errs, info = verify(img, a.forbid_storage, ranges, a.storage_in, funcs)
     print(f"{a.image}: {len(img):#x} bytes")
     for line in info:
         print("  " + line)
@@ -436,11 +487,14 @@ def main(argv=None):
     b.add_argument("--model", default="MUNIX image")
     b.add_argument("--forbid-storage", action="store_true",
                    help="fail if section 0 code contains an SD/eMMC controller address")
+    b.add_argument("--storage-in", metavar="PREFIX",
+                   help="storage image: SD/eMMC addresses allowed only in functions named PREFIX*")
     b.set_defaults(fn=cmd_build)
     i = sub.add_parser("info", aliases=["verify"], help="parse and check an image")
     i.add_argument("image")
     i.add_argument("--forbid-storage", action="store_true")
     i.add_argument("--elf", help="the ELF the image was built from (exact literal-pool storage check)")
+    i.add_argument("--storage-in", metavar="PREFIX")
     i.set_defaults(fn=cmd_info)
     a = ap.parse_args(argv)
     try:
