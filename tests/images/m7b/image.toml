@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "m7b"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/i2c", "soc/rknanod/i2s",
+              "soc/rknanod/dmac", "boards/ap30/panel", "ui/console", "services/input", "drivers/cs43198",
+              "tests/images/m7b"]
+image = "M7B.IMG"
+# No flash access at all: no SD/eMMC controller address may appear anywhere.
+mkimage_flags = "--storage-in mshc_"

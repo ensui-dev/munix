@@ -29,7 +29,8 @@ soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): READ-ONLY, command allow-list, PIO or DMAC1
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
-drivers/cs43198/    CS43198 DAC: control port, identification, headphone detect (M7)
+soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins (M7)
+drivers/cs43198/    CS43198 DAC: control port, identification, headphone detect, playback set-up and power (M7)
 services/input/     input service (M5): ladder / Power key / wheel -> event queue, lossless wheel detents
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
@@ -52,9 +53,10 @@ tests/images/m5b/   M5 part 2: input service monitor, power-off by the key, char
 tests/images/m6a/   storage read-only (T4): SD vs MMC, registers, ST-5 reads, PIO throughput, FW2 CRC
 tests/images/m6b/   storage part 2: partition map + guard, FAT32 / exFAT listings, file CRC, DMA vs PIO
 tests/images/m7a/   DAC bring-up, silent (T5): ID over I2C, audio-line test, live headphone detect
+tests/images/m7b/   first sound (T5): sine at six rates, measured rate, reclock times, line test, power-down
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md
 ```
 
 ## Quick start

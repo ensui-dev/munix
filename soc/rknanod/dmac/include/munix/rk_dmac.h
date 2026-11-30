@@ -42,6 +42,8 @@ struct rk_dma_m2p {
     unsigned request;     /* handshake line 0..14 (14 = VOP) */
     unsigned width;       /* RK_DMA_W8/16/32 on both sides */
     unsigned msize;       /* burst code: 0 = 1, 1 = 4, 2 = 8, 3 = 16 items */
+    unsigned swap_masters; /* 0: memory on AHB master 2, peripheral on master 1 (VOP, as stock);
+                              1: memory on master 1, peripheral on master 2 (I2S1, as stock) */
 };
 
 struct rk_dma_p2m {
@@ -63,6 +65,17 @@ int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, u
 /* Peripheral-to-memory, same rules as rk_dma_m2p_start (destination increments). */
 int rk_dma_p2m_start(unsigned ch, const struct rk_dma_p2m *p, void *dst, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max);
+
+/* Memory-to-peripheral ring: `items` split into `nblk` equal blocks (items / nblk <= RK_DMA_BLOCK_MAX, divisible),
+ * one LLI per block, the last LLI pointing back to the first, so the channel loops over the buffer until
+ * rk_dma_abort(). Every finished block sets the channel's raw block bit (rk_dma_block_take). `lli` must hold
+ * nblk entries and stay untouched while the ring runs. */
+int rk_dma_m2p_ring(unsigned ch, const struct rk_dma_m2p *p, const void *buf, uint32_t items,
+                    struct rk_dma_lli *lli, unsigned nblk);
+/* 1 if the channel finished a block since the last call (raw block status, cleared) */
+int rk_dma_block_take(unsigned ch);
+/* current source address of a running channel (where the DMAC reads now) */
+uint32_t rk_dma_src_now(unsigned ch);
 
 int rk_dma_busy(unsigned ch);
 /* Busy-wait until done: RK_DMA_OK, RK_DMA_ETIMEOUT (channel aborted) or

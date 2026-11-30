@@ -117,6 +117,57 @@ int rk_dma_p2m_start(unsigned ch, const struct rk_dma_p2m *p, void *dst, uint32_
     return dma_start(ch, 1, p->src, p->request, p->width, p->msize, (uintptr_t)dst, items, lli, lli_max);
 }
 
+int rk_dma_m2p_ring(unsigned ch, const struct rk_dma_m2p *p, const void *buf, uint32_t items,
+                    struct rk_dma_lli *lli, unsigned nblk)
+{
+    if (ch >= RK_DMA_CHANNELS || !lli || !nblk || !items || items % nblk || items / nblk > RK_DMA_BLOCK_MAX ||
+        p->request > 15u || p->width > 2u || p->msize > 7u)
+        return RK_DMA_EINVAL;
+    if (rk_dma_busy(ch))
+        return RK_DMA_EBUSY;
+    uint32_t n = items / nblk, step = n << p->width;
+    uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(p->width) | DMAC_CTL_SRC_WIDTH(p->width) |
+                   DMAC_CTL_DST_MSIZE(p->msize) | DMAC_CTL_SRC_MSIZE(p->msize) | DMAC_CTL_DINC_FIXED |
+                   DMAC_CTL_TT_M2P | DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN |
+                   (p->swap_masters ? DMAC_CTL_DMS(MEM_MASTER) | DMAC_CTL_SMS(PER_MASTER)
+                                    : DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER));
+    uintptr_t mem = (uintptr_t)buf;
+    for (unsigned i = 0; i < nblk; i++) {
+        lli[i].sar = (uint32_t)(mem + i * step);
+        lli[i].dar = (uint32_t)p->dst;
+        lli[i].llp = (uint32_t)(uintptr_t)&lli[(i + 1u) % nblk] | LLI_MASTER;
+        lli[i].ctl_lo = ctl;
+        lli[i].ctl_hi = DMAC_CTL_HI_BLOCK_TS(n);
+    }
+    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_HS_SEL_SRC;
+    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
+                          DMAC_CFG_HI_DEST_PER(p->request);
+    cpu_dsb();                                  /* LLIs in RAM before the DMAC fetches them */
+    CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)&lli[0] | LLI_MASTER;
+    CH(ch, DMAC_CTL_LO) = ctl;
+    CH(ch, DMAC_CTL_HI) = 0;
+    cpu_dsb();
+    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
+    cpu_dsb();
+    return RK_DMA_OK;
+}
+
+int rk_dma_block_take(unsigned ch)
+{
+    if (!(DMAC_REG(B, DMAC_RAW_BLOCK) & (1u << ch)))
+        return 0;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    return 1;
+}
+
+uint32_t rk_dma_src_now(unsigned ch)
+{
+    return CH(ch, DMAC_SAR);
+}
+
 void rk_dma_abort(unsigned ch)
 {
     if (!rk_dma_busy(ch))
