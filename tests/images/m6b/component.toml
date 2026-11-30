@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M6b: storage read-only, part 2: partition map + write guard, FAT32 / exFAT
+# listings, file CRC, DMA vs PIO (MUNIX specs test_images.md § T4; storage.md).
+[component]
+name = "m6b"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "mshc", "sdcard", "dmac", "part", "fs"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m6b_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# 256 sectors (128 KiB), test_images.md § T4 Size / placement
+[[buffer]]
+name = "m6b_sectors"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x20000

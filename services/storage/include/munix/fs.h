@@ -1,0 +1,78 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * FAT32 and exFAT, read-only (M6): mount, directory listing with long names, cluster runs ("extents") per file,
+ * reads by extent. MUNIX specs storage.md § Interfaces (fs); Microsoft's published FAT32 (fatgen103) and exFAT
+ * specifications for the on-disk formats. Portable C, no kernel calls: host-tested.
+ *
+ * The block device is a callback reading whole 512-byte sectors at absolute LBAs. 512-byte sectors only.
+ */
+#ifndef MUNIX_FS_H
+#define MUNIX_FS_H
+
+#include <stdint.h>
+
+#define FS_OK        0
+#define FS_EIO      (-1)                         /* the device read failed */
+#define FS_EFORMAT  (-2)                         /* not FAT32 / exFAT, or an inconsistent structure */
+#define FS_ERANGE   (-3)                         /* a cluster or sector outside the volume */
+#define FS_ENOSPC   (-4)                         /* more extents than the caller's array */
+
+#define FS_FAT32 1
+#define FS_EXFAT 2
+
+#define FS_ATTR_DIR  0x10u
+#define FS_NAME_MAX  255                         /* ASCII (non-ASCII shown as '?'), NUL-terminated */
+
+typedef int (*fs_read_fn)(void *ctx, uint32_t lba, uint32_t n, void *buf);
+
+struct fs_vol {
+    fs_read_fn read;
+    void *ctx;
+    uint8_t type;
+    uint32_t start, sectors;                     /* the volume on the device */
+    uint32_t spc;                                /* sectors per cluster */
+    uint32_t fat_lba, fat_sectors;
+    uint32_t data_lba;                           /* cluster 2 */
+    uint32_t clusters;                           /* data clusters */
+    uint32_t root;                               /* root directory cluster */
+    char label[12];
+    uint32_t fat_cached;                         /* FAT sector in fat_buf, 0xFFFFFFFF = none */
+    uint32_t fat_buf[128];
+};
+
+struct fs_entry {
+    char name[FS_NAME_MAX + 1];
+    uint8_t attr;
+    uint8_t contiguous;                          /* exFAT NoFatChain: one run of ceil(size / cluster) clusters */
+    uint32_t cluster;                            /* first cluster, 0 = empty */
+    uint64_t size;
+};
+
+struct fs_dir {
+    struct fs_vol *v;
+    uint32_t cluster;                            /* current cluster */
+    uint32_t sec;                                /* sector within the cluster */
+    uint32_t off;                                /* byte within the sector */
+    uint8_t contiguous;
+    uint32_t left;                               /* contiguous: clusters left after the current one */
+    uint8_t end;
+    uint32_t buf_lba;
+    uint32_t buf[128];
+};
+
+struct fs_extent { uint32_t lba, sectors; };
+
+int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors);
+/* cluster 0 = the root directory; contiguous / size for an exFAT NoFatChain directory (from its entry) */
+int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir);
+/* 1 = an entry, 0 = end, < 0 = error. Skips deleted entries, '.' / '..' and volume labels. */
+int fs_readdir(struct fs_dir *d, struct fs_entry *e);
+/* the file's cluster runs as device sectors (coalesced); *n = runs written; FS_ENOSPC if max was too small
+   (then *n = max and *total = the runs needed) */
+int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, uint32_t max, uint32_t *n,
+               uint32_t *total);
+/* next cluster in the FAT, 0xFFFFFFFF at the end of the chain */
+int fs_next_cluster(struct fs_vol *v, uint32_t c, uint32_t *next);
+
+#endif

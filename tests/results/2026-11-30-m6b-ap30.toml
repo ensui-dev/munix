@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M6b storage read-only on an AP30: partition map and write-guard answers, FAT32 / exFAT mount and listing,
+# PIO vs DMA throughput, a file read through its cluster runs and checked against the PC.
+
+[run]
+date = "2026-11-30"
+image = "m6b"
+procedure = "docs/m6b.md"
+result = "pass"
+
+[build]
+source_commit = "the commit that adds this file"
+image_file = "M6B.IMG"
+image_sha256 = "b750ad416cbc72293987b2b80d221181bfde4974b41cd29e5b11f72bd2a6dd3c"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m6b/image.toml"
+written = "first 1 MiB of M6B.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3; left with the 8 s hardware reset into loader mode; FW1 restored afterwards from the official V1.8.3 FW1"
+core_clock_mhz = 48
+microsd = "the 512 GB exFAT card from M6a (MBR, one partition type 0x07 at 65536)"
+
+[method]
+readout = "5 result pages photographed; photos are not published. microSD file CRC32 computed on the PC with Python zlib"
+
+[[boot]]
+rounds = 1
+values = { "previous boot record" = "0x00", "refused commands" = 0 }
+
+[[check]]
+criterion = "REFUSED 0; no reset"
+pass = true
+
+[[check]]
+criterion = "map FW1 0x2000 / FW2 0x11000 / CFG 0x20000 / USER 0x84000; guard denies < 0x2000 (also UPDATE) and the slots without UPDATE, allows CFG / USER"
+pass = true
+
+[[check]]
+criterion = "internal user volume (FAT32) and microSD (exFAT) mounted and listed"
+pass = true
+
+[[check]]
+criterion = "microSD file CRC32 equals the PC's (a 33121 B text file: A96FD3D1 on both)"
+pass = true
+
+[[check]]
+criterion = "DMA works, KB/s shown next to PIO"
+pass = true
+
+[notes]
+text = """
+One run (R1). Everything read, nothing written (no write command exists in the image). Both cards 4-bit at 48 MHz
+(High Speed).
+
+Partition map from IDB copy 0 (system zone 60 MiB): FW1 0x002000, FW2 0x011000, system end 0x020000, CFG
+0x020000-0x084000, USER 0x084000-0x0F0000; the user area starts with an MBR whose P1 is type 0x0B at +64.
+Write-guard answers (answers only): 0x000000 +1 UPDATE DENY; 0x000040 +1 UPDATE DENY; 0x001FF0 +32 UPDATE DENY;
+0x002000 +16 NORMAL DENY; 0x002000 +16 UPDATE ALLOW; 0x011000 +1 NORMAL DENY; 0x020000 +16 NORMAL ALLOW;
+0x084000 +8 NORMAL ALLOW. microSD MBR: P1 type 0x07 at 65536.
+
+Internal user volume: FAT32 at physical 540736 (0x84040), 215 MiB, cluster 512 B x 435456; root holds one entry,
+the directory "System Volume Information" (written by a PC). Largest file in root or first folder:
+System Volume Information/IndexerVolumeGuid, 76 B, 1 run, CRC32 5EEC8883, 74 KB/s (one-sector file: latency).
+
+microSD: exFAT at 65536, 477083 MiB, cluster 256 KiB x 1908204; root 16 entries, the first 13 shown (the image's
+display limit): 13 directories. Largest file in root: a text file (name not recorded), 33121 B, 1 run, CRC32 A96FD3D1 (= PC), 4620 KB/s.
+
+Throughput, 2 MiB as 16 reads of 256 sectors (CMD18 + CMD12), core 48 MHz:
+internal PIO 10635 KB/s, DMA 19756 KB/s; microSD PIO 8523 KB/s, DMA 18929 KB/s. DMA (DMAC1 request 13 / 12,
+32-bit, burst 16 words, LLI chain) roughly doubles the rate and frees the CPU during the transfer; PIO stays the
+CPU-bound floor measured in M6a.
+"""

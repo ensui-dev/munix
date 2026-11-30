@@ -10,6 +10,6 @@ layer = "soc-driver"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["mshc", "sdcard"]
-requires = ["port-soc", "clk", "kernel"]
+requires = ["port-soc", "clk", "kernel", "dmac"]
 sources = ["mshc.c", "sdcard.c"]
 include = ["include", "../include"]

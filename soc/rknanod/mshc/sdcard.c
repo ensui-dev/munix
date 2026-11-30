@@ -230,7 +230,7 @@ int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
     if (!c->present || !n || lba >= c->sectors || n > c->sectors - lba)
         return MSHC_EPARAM;
     struct mshc_cmd m = { .idx = (uint8_t)(n == 1u ? 17 : 18), .resp = MSHC_R_SHORT,
-                          .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf };
+                          .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf, .dma = c->dma };
     return run(c, &m);
 }
 

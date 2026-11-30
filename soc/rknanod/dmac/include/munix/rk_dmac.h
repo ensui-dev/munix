@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * DMAC1 driver: memory-to-peripheral transfers with linked-list chaining
+ * DMAC1 driver: memory-to-peripheral and peripheral-to-memory transfers with linked-list chaining
  * (MUNIX specs platform.md § DMA controllers, display_input.md § DMAC1;
  * RKNanoD TRM V1.0 ch8).
  *
@@ -44,6 +44,13 @@ struct rk_dma_m2p {
     unsigned msize;       /* burst code: 0 = 1, 1 = 4, 2 = 8, 3 = 16 items */
 };
 
+struct rk_dma_p2m {
+    uintptr_t src;        /* peripheral FIFO register */
+    unsigned request;     /* handshake line 0..14 (12 = SDMMC, 13 = eMMC) */
+    unsigned width;       /* RK_DMA_W8/16/32 on both sides */
+    unsigned msize;       /* burst code: 0 = 1, 1 = 4, 2 = 8, 3 = 16 items */
+};
+
 /* Clock on, reset pulse, controller enabled, all channel interrupts masked. */
 void rk_dmac1_init(void);
 
@@ -51,6 +58,10 @@ void rk_dmac1_init(void);
  * when items > RK_DMA_BLOCK_MAX (may be NULL otherwise) and stay untouched
  * until the transfer is done. */
 int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
+                     struct rk_dma_lli *lli, unsigned lli_max);
+
+/* Peripheral-to-memory, same rules as rk_dma_m2p_start (destination increments). */
+int rk_dma_p2m_start(unsigned ch, const struct rk_dma_p2m *p, void *dst, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max);
 
 int rk_dma_busy(unsigned ch);
