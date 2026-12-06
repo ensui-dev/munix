@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M7d on an AP30: ACODEC microphone probe with the LICFG4 input power switches on, raw RX words shown.
+
+[run]
+date = "2026-12-06"
+image = "m7d"
+procedure = "docs/m7d.md"
+result = "pass"
+
+[build]
+source_commit = "the commit that adds this file"
+image_file = "M7D.IMG"
+image_sha256 = "ca8da164a75e7fe2c622836ee8ecc2bdc2950a4b2995471445f2cee839f7c3b9"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m7d/image.toml"
+written = "first 1 MiB of M7D.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3"
+core_clock_mhz = 48
+headphones = "earphones on the 3.5 mm plug, not worn; DAC muted (B) during the probe"
+
+[method]
+readout = "pages photographed; taps next to the capsule and voice / blowing for each setting, two full passes; photos are not published"
+
+[[check]]
+criterion = "LICFG4 read before the first write"
+pass = true
+note = "L4 WAS 33: mic amps and input muxes powered down after reset, as the SDK facts say; M7c ran with them off"
+
+[[check]]
+criterion = "ADC data depends on the input once LICFG4 is cleared"
+pass = true
+note = "mic DC -164 000 / +224 000 counts at +20 dB, -485 000 / +559 000 at +30 dB (x3 = the 10 dB step); line 1 / 2 DC +22 300 / +2 500; the M7c words did not change between settings"
+
+[[check]]
+criterion = "mic probe: a finding, not a pass condition"
+pass = true
+note = "no setting follows taps or voice; no DC change between 2.5 and 3.3 V bias (see notes)"
+
+[notes]
+text = """
+RXDR 0x40020028, 167 windows, OVR 0, NODATA 0, ADC rate 47985-48009 Hz. RTCFG2 was 0x07 (reference off) before the
+probe. LICFG4 reads back 0x00 on mic settings and 0x30 on line settings (mux on, mic amps off), 0x33 is written at
+probe off. RAW words are right-justified 24-bit samples in the low 24 bits (for example 00FD86D5 / 00037401 =
+-162 091 / +226 305, matching the DC), one channel per word, alternating: the M7c bit layout was right.
+Per setting (L / R, RMS / loudest peak in dBFS, DC in counts; slot order can swap between captures):
+1 mic diff +20, bias 3.0 V: -75 / -5 (first pass) or 0 (second pass), -164 000; -74, +224 000
+2 mic diff +30, bias 3.0 V: -67 .. -75 / -56, -485 000; -65 .. -71 / -57, +556 000 .. +559 000
+3 mic SE +20, bias 2.5 V: -75 / -68, +152 000; -81 .. -87 / -66, -105 000
+4 mic SE +20, bias 3.3 V: -84 / -69, +151 800 or -105 000 (swapped); -85 / -68, -105 900 or +152 000
+5 line 1: -84 / -80, +22 300; -92 / -79, +2 500 .. +2 700
+6 line 2: -89 .. -92 / -80 .. -81, +2 400 .. +2 500; -82 / -80, +22 100 (swapped)
+RMS -150 on screen means AC below the probe's resolution (it squares v / 16), not a real level.
+Taps next to the capsule and voice raised no level on any setting: at +30 dB the loudest peak stays 10-11 dB above the
+RMS, the crest of plain noise. The only near-full-scale peaks (-5 and 0 dBFS) come when setting 1 starts, both passes:
+the mic amps powering up (LICFG4 0x30 -> 0x00), not the taps. Settings 3 and 4 differ only in the bias code and give
+the same DC: no biased load on the mic inputs, or the bias output is not powered (no enable bit is known, TRM or SDK).
+Reading: the ACODEC input path works (inputs, boost, mux, ADC, I2S TX, I2S0 RX), and no working microphone is on its
+MIC1 / MIC2 inputs [measured]. Most likely the capsule belongs to another chip [inferred]; an unbiased electret on
+these inputs is not ruled out. N16 / N14 confirm.
+Side finding: the I2S0 receiver starts on either word of the frame (left / right swap between captures); a driver
+should align the start to LRCK (start RX before the ACODEC transmitter, or check the first word's slot).
+"""

@@ -56,9 +56,10 @@ tests/images/m6b/   storage part 2: partition map + guard, FAT32 / exFAT listing
 tests/images/m7a/   DAC bring-up, silent (T5): ID over I2C, audio-line test, live headphone detect
 tests/images/m7b/   first sound (T5): sine at six rates, measured rate, reclock times, line test, power-down
 tests/images/m7c/   M7 finish (T5): 10-minute soak, power-down / power-up, ACODEC ADC microphone probe
+tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw RX words: microphone probe, second try
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md
 ```
 
 ## Quick start
