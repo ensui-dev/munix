@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# ACODEC analogue input side: reference, ADC, input mux, mic boost, the ACODEC's I2S transmitter (to I2S0).
+# TRM ch9. The PLL part of the block stays in soc/rknanod/clk.
+[component]
+name = "soc-rknanod-acodec"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["acodec_adc"]
+requires = ["port-soc", "clk"]
+sources = ["acodec.c"]
+include = ["include", "../include"]

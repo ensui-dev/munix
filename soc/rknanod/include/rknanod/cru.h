@@ -82,6 +82,9 @@
 #define CLK_I2S1_OUT        0x12u
 #define CLK_I2S1            0x13u
 #define CLK_PCLK_I2S1       0x82u
+#define CLK_I2S0_SRC        0x14u /* G1_4 */
+#define CLK_I2S0            0x16u /* G1_6 */
+#define CLK_PCLK_I2S0       0x81u
 #define CLK_PCLK_ACODEC     0x96u
 
 /* Reset ids */
@@ -97,6 +100,7 @@
 #define RST_SYSDMA          0x10u /* DMAC1 */
 #define RST_I2C(n)          (0x1Au + (n)) /* i2c0..2 (SOFTRST1 bits 10..12) */
 #define RST_I2S1            0x04u
+#define RST_I2S0            0x03u
 #define RST_SDMMC           0x11u /* TRM sdmmc; the stock driver releases it for both hosts (storage.md) */
 #define RST_HIGH_MATRIX     0x20u
 #define RST_HIGHRAM1        0x21u

@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M7c on an AP30: 10-minute soak of the M7b stream, audio power-down / power-up twice, ACODEC ADC microphone probe.
+
+[run]
+date = "2026-12-06"
+image = "m7c"
+procedure = "docs/m7c.md"
+result = "partial"
+
+[build]
+source_commit = "the commit that adds this file"
+image_file = "M7C.IMG"
+image_sha256 = "95c71233b1b9d4cfcb4b5ef550803b332926c6883bfa3b251bade03f3044bc5f"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m7c/image.toml"
+written = "first 1 MiB of M7C.IMG, 2048 sectors at loader LBA 0, header written last"
+compiler = "arm-none-eabi-gcc, -Os"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only; FW2 kept the official firmware V1.8.3"
+core_clock_mhz = 48
+headphones = "earphones on the 3.5 mm plug, not worn"
+
+[method]
+readout = "pages photographed; tone judged by ear; photos are not published"
+
+[[check]]
+criterion = "soak: 10 minutes at 48 kHz with no underrun, no stopped ring, no DAC ASP error bit, no click by ear"
+pass = true
+note = "SOAK 10:01 UNDER 0 STOPS 0 ASP 00 DROPPED 0, log 'SOAK 10 MIN AT 48000: CLEAN'; I2C 2460 transfers, 0 NAK, 0 timeouts"
+
+[[check]]
+criterion = "soak: measured rate within 100 ppm"
+pass = false
+note = "single 2 s windows ranged -79 .. +120 ppm in the soak and -107 .. +63 ppm after the power-ups; the clock chain is the M7b one (+8 ppm there), so this is the reading's spread, not the clock (see notes)"
+
+[[check]]
+criterion = "power cycle: PDN_DONE seen, DAC NAK after GPIO2_2 = 0, stream plays again after power-up; twice"
+pass = true
+note = "both cycles: PDN_DONE YES 0 ms, DAC NOW NAK (one NAK per cycle, as expected), power-up: DAC ID 43 19 80 rev A1, setup OK, XTAL 0 ms, PDN A6, PLAYING AGAIN"
+
+[[check]]
+criterion = "mic probe: a finding, not a pass condition"
+pass = true
+note = "data flows, nothing follows the input; inconclusive on the microphone (see notes)"
+
+[notes]
+text = """
+Rate reading spread: the method is the M7b one (DMA read position against TIMER, 2 s windows), but M7b's readings sat
+within +-15 ppm. The read position moves in DMA bursts of 8 frames (167 us at 48 kHz, 83 ppm of a 2 s window); with
+M7c's extra work per loop the poll no longer keeps a fixed phase to the bursts, so each window end can land a burst
+apart [inferred]. Fix for later images: average over longer windows or interpolate inside the burst.
+
+Mic probe at 48 kHz, DAC muted (B), taps next to the capsule and voice / blowing for each setting:
+RXDR found at 0x40020028; 731 capture windows, OVR 0, NODATA 0; ADC rate (rough) 48000-48005 Hz. REF (RTCFG2) was
+0x07 before the probe. Register read-back: ADCCFG0 0x18 (both ADC channels powered), ADCCFG1 0x00 (unmuted), LICFG0/1/2
+0x4A 3A 66 (diff, bias code 4), 0x4A 0A 66 (single-ended), 0x7A 0A 66 (bias code 7 = 3.3 V).
+Every setting, mic or line, +20 or +30 dB boost, read the same: one slot DC +25 375 .. +25 681 counts, RMS -62 dBFS,
+peak -57 dBFS; the other slot DC -1 .. -2, RMS -87 / -88 dBFS, peak -57 dBFS. Which slot is "left" changes from one
+setting to the next (the receiver starts on either word). Peaks of -5 dBFS appear only in the first capture after the
+ADC switched on (setting 1, both runs). Taps and voice raised neither RMS nor peak on any setting.
+Reading: the content does not depend on the input (mic vs line), the boost (+20 vs +30 dB) or the bias code
+(2.5 vs 3.3 V: DC within the spread between settings), so it is not analogue front-end noise. Either the ACODEC's
+analogue input path is not running (an enable the TRM does not describe), or the receiver reads the ADC words wrongly
+(bit position, slot). The probe therefore says nothing about who owns the capsule. Next: N16 (continuity from the capsule
+to the MIC balls or the ALC5686) and N14 (USB DAC mode capture terminal); in a later image, raw RXDR words in hex.
+"""
