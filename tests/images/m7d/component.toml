@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M7d: M7c with the ACODEC input power switches (LICFG4) on and raw RX words shown: microphone probe, second try (AU-A15).
+[component]
+name = "m7d"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac", "i2s", "dmac", "acodec_adc"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m7d_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100

@@ -1,0 +1,59 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# M7d: microphone probe, second try (AU-A15)
+
+M7c R1 read the same words from every ACODEC input: mic or line, +20 or +30 dB, 2.5 or 3.3 V bias, taps and voice
+or silence (`docs/m7c.md` § Runs). The Rockchip SDK facts compiled by ap30-re (specs audio.md § Internal ACODEC,
+[SDK, not AP30-confirmed]) explain one likely cause: **LICFG4 (0x190) holds the power-down bits of the mic amps
+(bits 5 / 4) and the input muxes (bits 1 / 0), 1 = off**. The TRM prints this register as a copy of LICFG3, so M7c
+never wrote it. If those bits are set after reset, no input reaches the ADC.
+
+M7d is the M7c image with two changes:
+* **LICFG4 written** (user decision 2026-12-06: the one exception to "undocumented bits are never written"). Mic
+  settings clear all four bits (0x00); line settings clear the mux bits only (0x30). After a mic bias change the
+  driver waits 50 ms before LICFG1 / LICFG4, as the SDK does. Probe off writes 0x33 (the SDK's exit value).
+* **More on page 4:** LICFG4 as found before the first write ("L4 WAS"), LICFG3 / LICFG4 live, and the first four raw
+  RX words of the last capture window in hex ("RAW"), to see the bit layout of the ADC words.
+
+Settings 1 and 2 now use the SDK's bias code 6 (3.0 V); 3 and 4 stay 2.5 V and 3.3 V single-ended (the bias
+discriminator); 5 and 6 are line 1 and 2. ADCHPF and the noise gate stay off (the SDK turns both on; they would hide
+the DC and quiet signals this probe looks for). Soak, power cycle, keys and pages are M7c's.
+
+## Procedure
+1. **Earphones on the 3.5 mm plug, not in or on the ears.** Nothing on the 4.4 mm jack.
+2. Loader mode, write M7D to FW1, `rk reset`.
+3. B (mute the tone), Right three times (page 4).
+4. Press A: setting 1. Photograph page 4 straight away (L4 WAS, RAW). Wait 2 s, tap the case next to the capsule
+   (side B, by the gold 4.4 mm jack), then speak or blow near it for 3 s. Photograph page 4.
+5. A for the next setting, the same each time, through all six. Photograph page 2 at the end.
+6. Leave with the 8 s wheel hold, cable in, D-pad Right held; restore FW1.
+
+## Reading
+* **L4 WAS:** 0x33 (or any set bit) means the inputs were off in M7c, which explains R1. 0x00 means LICFG4 was not
+  the cause.
+* **Level follows taps / voice** on a mic setting: the capsule is on that ACODEC input. A DC step between settings 3
+  and 4: the bias is live with something connected.
+* **Settings now differ, nothing follows taps:** the input path works and the capsule is elsewhere (or unbiased); N16
+  / N14 then decide.
+* **Still identical:** look at RAW. A sample in the upper bits with the low byte zero would mean the words are
+  stored left-aligned and M7c's sign extension reads the wrong bits.
+
+## Emulator pre-check
+`--headless --until 22s`, B, page 4, A through all six settings: no reset, only the known I2S1 interrupt warning.
+LICFG4 reads back 0x00 on mic settings and 0x30 on line settings, "L4 WAS 00" (the emulator's reset value; the device
+decides), RAW shows the emulator's stand-in noise words, OVR 0, ADC rate about 48 kHz. Image sha256
+ca8da164a75e7fe2c622836ee8ecc2bdc2950a4b2995471445f2cee839f7c3b9.
+
+## Runs
+R1, 2026-12-06, **pass** (image sha256 ca8da164...): two full passes through the six settings, taps and voice each
+time, DAC muted. Full record: `tests/results/2026-12-06-m7d-ap30.toml`.
+* **L4 WAS 33:** after reset the mic amps and input muxes are powered down, as the SDK facts say. That explains M7c R1.
+* **The input path works:** with LICFG4 cleared the words depend on the setting. Mic DC about -164 000 / +224 000
+  counts at +20 dB and three times that at +30 dB (the 10 dB step); line inputs DC +22 300 / +2 500, noise -80 ..
+  -95 dBFS. RAW shows right-justified 24-bit samples, one channel per word: the M7c bit layout was right.
+* **No microphone on MIC1 / MIC2:** taps and voice raised nothing on any setting (peaks stay at the crest of plain
+  noise), and 2.5 vs 3.3 V bias gives the same DC. The only full-scale peaks come when setting 1 starts (mic amps
+  powering up). Most likely the capsule is on another chip [inferred]; an unbiased electret here is not ruled out
+  (no bias enable is known). N16 / N14 confirm.
+* Side findings: the receiver starts on either word of the frame (left / right swap between captures); "RMS -150"
+  is the display floor of the probe's v / 16 arithmetic, not a level.

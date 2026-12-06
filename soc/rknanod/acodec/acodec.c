@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * ACODEC input side. See munix/rk_acodec.h. Registers and flow: RKNanoD TRM V1.0 ch9.
+ * ACODEC input side. See munix/rk_acodec.h. Registers and flow: RKNanoD TRM V1.0 ch9; LICFG4 (power-down bits the
+ * TRM misprints as a copy of LICFG3) and the bias settle time from ap30-re specs audio.md § Internal ACODEC [SDK].
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -22,6 +23,7 @@
 #define LICFG0        0x180u
 #define LICFG1        0x184u
 #define LICFG2        0x188u
+#define LICFG4        0x190u
 #define I2SCKM        0x240u
 #define I2STXCR0      0x260u
 #define I2STXCR1      0x264u
@@ -39,6 +41,8 @@
 #define DIG_I2STX_EN    (1u << 4)
 #define CK_ADC          (1u << 5)
 #define CK_I2STX        (1u << 4)
+#define LI4_MIC_PD      (3u << 4)        /* LICFG4: mic amp L / R power-down (1 = off) [SDK] */
+#define LI4_MUX_PD      (3u << 0)        /* LICFG4: input mux L / R power-down (1 = off) [SDK] */
 
 uint32_t rk_acodec_reg(uint32_t off) { return A(off); }
 
@@ -60,21 +64,27 @@ void rk_acodec_ref_off(void)
     cpu_dsb();
 }
 
-static void set_inputs(const struct rk_adc_cfg *c)
+/* bias voltage, then (mic) 50 ms for the bias to settle, then source, gain and the input power switches [SDK order] */
+static void set_inputs(const struct rk_adc_cfg *c, rk_acodec_sleep_fn sleep_us)
 {
     uint32_t b = c->boost & 3u;
-    A(LICFG0) = (uint32_t)(c->micbias_sel & 7u) << 4 | b << 2 | b;
     uint32_t s = c->src & 3u;
+    A(LICFG0) = (uint32_t)(c->micbias_sel & 7u) << 4 | b << 2 | b;
+    cpu_dsb();
+    if (c->in_power && s == RK_ADC_SRC_MIC)
+        sleep_us(50000u);
     A(LICFG1) = (c->mic_diff ? 3u << 4 : 0u) | s << 2 | s;
     uint32_t g = c->mux_gain & 15u;
     A(LICFG2) = g << 4 | g;
+    if (c->in_power)
+        A(LICFG4) = s == RK_ADC_SRC_MIC ? 0u : LI4_MIC_PD;   /* mux on; mic amps only for the mic source */
     cpu_dsb();
 }
 
 void rk_acodec_adc_on(const struct rk_adc_cfg *c, rk_acodec_sleep_fn sleep_us)
 {
     A(ADCCFG1) = A(ADCCFG1) | ADC_MUTE_LR;
-    set_inputs(c);
+    set_inputs(c, sleep_us);
     A(VCTL) = (A(VCTL) & ~VCTL_ADC_MASK) | VCTL_ADC_FADE;
     A(ALC0) = 0;
     A(ADCNG) = 0;
@@ -102,9 +112,15 @@ void rk_acodec_adc_input(const struct rk_adc_cfg *c, rk_acodec_sleep_fn sleep_us
 {
     A(ADCCFG1) = A(ADCCFG1) | ADC_MUTE_LR;
     sleep_us(2000u);
-    set_inputs(c);
+    set_inputs(c, sleep_us);
     sleep_us(2000u);
     A(ADCCFG1) = A(ADCCFG1) & ~ADC_MUTE_LR;
+    cpu_dsb();
+}
+
+void rk_acodec_inputs_off(void)
+{
+    A(LICFG4) = LI4_MIC_PD | LI4_MUX_PD;
     cpu_dsb();
 }
 

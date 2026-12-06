@@ -193,12 +193,12 @@ static void soak_reset(void)
 struct probe_set { const char *name; struct rk_adc_cfg c; };
 /* fs_shift / mck_div are filled in for the rate */
 static const struct probe_set psets[] = {
-    { "MIC DIF +20", { RK_ADC_SRC_MIC, 1, 2, 6, 4, 0, 0 } },
-    { "MIC DIF +30", { RK_ADC_SRC_MIC, 1, 3, 6, 4, 0, 0 } },
-    { "MIC SE +20", { RK_ADC_SRC_MIC, 0, 2, 6, 4, 0, 0 } },
-    { "MIC SE +20 3V3", { RK_ADC_SRC_MIC, 0, 2, 6, 7, 0, 0 } },   /* = 3 with the bias code at 3.3 V */
-    { "LINE 1", { RK_ADC_SRC_LINE1, 0, 0, 6, 4, 0, 0 } },
-    { "LINE 2", { RK_ADC_SRC_LINE2, 0, 0, 6, 4, 0, 0 } },
+    { "MIC DIF +20", { RK_ADC_SRC_MIC, 1, 2, 6, 4, 0, 0, 0 } },
+    { "MIC DIF +30", { RK_ADC_SRC_MIC, 1, 3, 6, 4, 0, 0, 0 } },
+    { "MIC SE +20", { RK_ADC_SRC_MIC, 0, 2, 6, 4, 0, 0, 0 } },
+    { "MIC SE +20 3V3", { RK_ADC_SRC_MIC, 0, 2, 6, 7, 0, 0, 0 } },   /* = 3 with the bias code at 3.3 V */
+    { "LINE 1", { RK_ADC_SRC_LINE1, 0, 0, 6, 4, 0, 0, 0 } },
+    { "LINE 2", { RK_ADC_SRC_LINE2, 0, 0, 6, 4, 0, 0, 0 } },
 };
 #define NPSETS (sizeof psets / sizeof psets[0])
 struct chan_stat { int32_t min, max, mean; uint32_t rms; int32_t db10; };

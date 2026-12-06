@@ -9,6 +9,9 @@
  *
  * TRM gaps: no MICBIAS power bit is described (only the voltage, LICFG0[6:4]); LICFG4 is printed as a copy of
  * LICFG3; I2STXCMD shows TXS at bit 1 and TXC (clear, high active) at bit 0, which this driver follows.
+ * LICFG4 per the Rockchip SDK facts in ap30-re specs audio.md [SDK, not AP30-confirmed]: bits 5 / 4 = mic amp L / R
+ * power-down, bits 1 / 0 = input mux L / R power-down, 1 = off. Written only when in_power is set (user decision
+ * 2026-12-06: the one exception to "no undocumented bits").
  */
 #ifndef MUNIX_RK_ACODEC_H
 #define MUNIX_RK_ACODEC_H
@@ -27,6 +30,7 @@ struct rk_adc_cfg {
     uint8_t micbias_sel;/* mic bias voltage code 0..7 = 1.5 .. 3.3 V (whether bias is on is not documented) */
     uint8_t fs_shift;   /* ADC rate = family base (8 / 11.025 / 12 kHz) << fs_shift, 0..4 */
     uint8_t mck_div;    /* I2S SCLK divider: pll_clk_div / SCLK - 1 (64 SCLK per frame) */
+    uint8_t in_power;   /* drive the LICFG4 input power switches [SDK] (and wait 50 ms after a mic bias change) */
 };
 
 typedef void (*rk_acodec_sleep_fn)(uint32_t us);
@@ -40,6 +44,8 @@ void rk_acodec_adc_on(const struct rk_adc_cfg *c, rk_acodec_sleep_fn sleep_us);
 void rk_acodec_adc_input(const struct rk_adc_cfg *c, rk_acodec_sleep_fn sleep_us);
 /* ADC path off (mute, ADC and I2S TX off, clocks off, analogue power down); the reference stays on */
 void rk_acodec_adc_off(void);
+/* mic amps and input muxes powered down (LICFG4 = 0x33, as the SDK's exit) [SDK]; for in_power users */
+void rk_acodec_inputs_off(void);
 void rk_acodec_ref_off(void);
 /* register read for the screen (offset from the block base) */
 uint32_t rk_acodec_reg(uint32_t off);
