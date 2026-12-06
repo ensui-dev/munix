@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * I2S1 transmitter (Rockchip I2S/PCM controller), master mode: the block drives SCLK and LRCK from its MCLK
+ * I2S1 transmitter and I2S0 receiver (Rockchip I2S/PCM controller), master mode: the block drives SCLK and LRCK from its MCLK
  * (clk_i2s1, set up by the clock driver). Source: RKNanoD TRM V1.0 ch13 (registers 13.4, pin routes 13.5).
  * Data is fed by DMA (request 2 on DMAC1) or by the CPU through RK_I2S1_TXDR.
  */
@@ -36,5 +36,24 @@ void rk_i2s1_clear_underrun(void);
 unsigned rk_i2s1_fifo_level(void);
 uint32_t rk_i2s1_ckr(void);
 uint32_t rk_i2s1_txcr(void);
+
+/* ---- I2S0 receiver, slave, on the internal ACODEC (GRF_IOMUX_CON bit 12 = 1; TRM 13.5) ----
+ * The ACODEC drives SCLK / LRCK; I2S0 only samples. clk_i2s0 from the ACODEC PLL / 5 (CLKSEL4, as I2S1).
+ * Read by the CPU (polled); the RX data register offset is not settled (stock-style +0x28 or the TRM's 0x800
+ * window), so rk_i2s0_rx_find_dr() picks the one whose read takes a word out of the FIFO. */
+#define RK_I2S0_RXDR_A    (RK_I2S0_BASE + 0x28u)
+#define RK_I2S0_RXDR_B    (RK_I2S0_BASE + 0x800u)
+/* clocks, reset, internal ACODEC connection, slave receive, I2S normal, MSB first, right-justified store,
+   bits = valid bits 16..32 */
+void rk_i2s0_rx_init(unsigned bits);
+void rk_i2s0_rx_start(void);
+void rk_i2s0_rx_stop(void);
+unsigned rk_i2s0_rx_level(void);
+/* bit 17 RX overrun (sticky), bit 16 RX full */
+uint32_t rk_i2s0_rx_status(void);
+void rk_i2s0_rx_clear_overrun(void);
+/* returns the RX data register address (A or B), 0 when neither moves the FIFO level or no data arrives in
+   timeout_loops polls */
+uint32_t rk_i2s0_rx_find_dr(unsigned timeout_loops);
 
 #endif
