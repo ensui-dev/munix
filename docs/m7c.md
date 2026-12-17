@@ -11,7 +11,7 @@ ring that loops on itself) and adds three things:
 * **Power cycle (T5 step 13):** Play long powers the audio path down in order: soft mute, output off with the
   PDN_DONE wait (DS1156F2 5.5.1), stream off, DAC off, then the stock exit lines. The DAC must stop answering
   once GPIO2_2 = 0. Play long again runs the full start sequence. This is the step M7b R1 did not run.
-* **Microphone probe (AU-A15):** a 4 mm capsule on side B may be a microphone (ap30-re hardware.md § Round gold
+* **Microphone probe (AU-A15):** a 4 mm capsule on side B may be a microphone (AP30 board photos, https://ap30.ensui.dev/hardware/, § Round gold
   disc). The RKNanoD's internal ACODEC has two mic inputs, a mic bias output and an ADC (TRM ch9), wired inside
   the chip to I2S0 (GRF_IOMUX_CON bit 12). The probe switches on the ACODEC's reference, ADC and mic boost, reads
   I2S0 RX with the CPU and shows the level and DC per channel for six input settings. If the level rises when
@@ -78,7 +78,7 @@ Play long: power-down, then power-up. Left / Right: page.
 ## Mic bias
 The TRM describes the bias voltage (LICFG0[6:4]) but no bias power bit (LICFG4 is printed as a copy of LICFG3), and
 the datasheet names none either. The stock firmware cannot fill the gap: it never writes the ACODEC input side
-(ap30-re, mic_facts_m7c [AP30]). So the probe relies on the bias coming on with the reference and ADC power. To
+[AP30]. So the probe relies on the bias coming on with the reference and ADC power. To
 test that, settings 3 and 4 differ only in the bias code (2.5 V vs 3.3 V, single-ended). A DC shift between
 them means the bias is live and something is on that input. No DC shift and no response to taps leaves two
 readings: the mic is elsewhere, or the bias is off. The N16 continuity check and the N14 host check then decide.

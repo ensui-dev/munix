@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# Builds every test image and runs the host tests. Images built here use the distribution's
+# arm-none-eabi-gcc, so their sha256 differs from the device-tested ones in tests/results/
+# (those name their compiler); the build itself must succeed with -Werror.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
+      - run: arm-none-eabi-gcc --version | head -1
+      - name: Host tests
+        run: make test
+      - name: All test images
+        run: |
+          for p in tests/images/*/image.toml; do
+            echo "::group::$p"
+            make PRODUCT="$p"
+            echo "::endgroup::"
+          done
+      - name: Image list
+        run: sha256sum build/*/*.IMG

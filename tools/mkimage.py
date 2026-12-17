@@ -3,8 +3,8 @@
 # Copyright (c) the MUNIX contributors
 """Build and verify RKnanoFW images for the RKNanoD IDB boot loader.
 
-Written from the MUNIX project's own format notes (ap30-re docs/formats.md
-§ 1-2, docs/loader.md `TryBoot`, specs platform.md § RKnanoFW image):
+Written from the MUNIX project's own format notes (specs platform.md § RKnanoFW image;
+https://ap30.ensui.dev/formats/ and the boot loader notes there):
 
   header (0x200)       magic "RKnanoFW" at +0x1F8, u32 size at +0x1F4
                        (= offset of the header copy), six groups of

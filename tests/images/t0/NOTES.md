@@ -2,7 +2,7 @@
 <!-- Copyright (c) the MUNIX contributors -->
 # T0: implementation notes, spec ambiguities and deviations
 
-Spec: ap30-re `docs/specs/test_images.md` § Common design and § T0 (as of 2026-11-23, incl.
+Spec: MUNIX specs `test_images.md` § Common design and § T0 (as of 2026-11-23, incl.
 the coordinator's corrections of that day). Where the spec was ambiguous the safest
 option was taken; each choice is listed here.
 
@@ -36,7 +36,7 @@ option was taken; each choice is listed here.
 | A10 | Fault on a probe read (gated RAM, boot ROM, alias) | `probe_read` is one 16-bit LDR; the fault handler recognises its PC, returns 0xFA17FA17 and skips it. Any other fault is recorded in PMU-SRAM, printed (raw UART), then a fast blink; Power 2 s still powers off |
 | A11 | PMU-SRAM clock gates at entry | read the block only if `pmu_ram` interface + bank 0 gates are open; otherwise report `PERSIST_READABLE_AT_ENTRY=0` and ungate before writing |
 | A12 | Boot ROM word 0x8C | read only when `hclk_bootrom` is ungated and the ROM is out of reset, through `probe_read` |
-| A13 | Optional 16 KiB ROM dump | on key Start, UART only (option `t0.rom_dump`, default on). It is vendor code: the capture belongs under ap30-re `backups/`, never in git |
+| A13 | Optional 16 KiB ROM dump | on key Start, UART only (option `t0.rom_dump`, default on). It is vendor code: the capture stays private, never in git |
 | A14 | SysTick measurement window | 50 ms against TIMER ch1 (fits the 24-bit counter up to ~330 MHz; wraps are counted anyway) |
 | A15 | TIMER ch1 reads (counter clock asynchronous to the bus) | two consecutive reads must be within 4096 ticks, else retry |
 | A16 | Watchdog period in action B | TORR = 8 (2^24 pclk, ~0.7 s at 24 MHz, longer at slower pclk), kicked after every phase |

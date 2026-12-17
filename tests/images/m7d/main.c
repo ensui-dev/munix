@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * M7d: the M7c image with the ACODEC input power switches on (LICFG4, from the Rockchip SDK facts in specs
- * audio.md [SDK]; user decision 2026-12-06), for the microphone question (AU-A15). Page 4 also shows LICFG4 as
+ * audio.md [SDK]; project decision 2026-12-06), for the microphone question (AU-A15). Page 4 also shows LICFG4 as
  * found, the raw RX words of the last window and LICFG3 / LICFG4 live. Everything else is M7c:
  * the M7b stream (quiet sine through I2S1 and the CS43198 from a DMAC1 LLP ring) with:
  *  - a soak timer: time since the last (re)start, underruns, stopped ring, DAC ASP error bits, measured-rate range;

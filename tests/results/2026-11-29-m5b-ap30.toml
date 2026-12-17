@@ -78,7 +78,7 @@ release). Cause: detents were dropped only for 100 ms after each PLAYON edge. Fi
 for 100 ms after (fixed image a323c118..., emulator-checked, not run on the device).
 
 Power. Holding the wheel 2 s with USB in: "USB PRESENT: CHARGE SCREEN INSTEAD" (stock rule). Defect: with the key
-still down the power-off request fired again every 100 ms (two in the log at 151.5 / 151.6, and the user's extra
+still down the power-off request fired again every 100 ms (two in the log at 151.5 / 151.6, and the tester's extra
 photos taken while holding wheel + Right for loader entry show the charge screen stuck half drawn: cleared and
 redrawn every 100 ms until the 8 s hardware reset). Fix: one request per hold (fixed image a323c118...). Unplugging on the
 charge screen: off after 2 s (screen dark). Holding the wheel 2 s without USB: GOODBYE, then off when the key was let
@@ -92,6 +92,6 @@ unplugging; the charge screen showed at boot with USB, a wheel tap switched to t
 input change, no ADC 2-7 change); the 3.5 mm plug logged GPIO0_13 0>1 / 1>0 as before. HPA (GPIO2_8) stays 1.
 ADC5 kept wandering (about 145-270) as in M5 R2.
 
-Charge screen title flickered (user): it was cleared and redrawn every 100 ms; now redrawn only when it changes
+Charge screen title flickered (seen by the tester): it was cleared and redrawn every 100 ms; now redrawn only when it changes
 (fixed image a323c118...).
 """

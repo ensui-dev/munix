@@ -1,7 +1,8 @@
 MUNIX module and application exception, version 1.0 (draft)
 
-Status: DRAFT, 2026-11-25. Not yet reviewed by a lawyer. It must be reviewed before the
-first public release; until then it states the project's intent (decision D-003).
+Status: DRAFT, 2026-11-25. Not yet reviewed by a lawyer. It is published as a draft and may
+change before MUNIX 1.0; until it is reviewed it states the project's intent (decision D-003).
+It only adds permissions to the GPL-2.0-only licence, never removes any.
 
 This exception is an additional permission granted by the copyright holders of MUNIX
 ("the MUNIX contributors") for every file of MUNIX that carries the licence identifier

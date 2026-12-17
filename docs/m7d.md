@@ -3,13 +3,13 @@
 # M7d: microphone probe, second try (AU-A15)
 
 M7c R1 read the same words from every ACODEC input: mic or line, +20 or +30 dB, 2.5 or 3.3 V bias, taps and voice
-or silence (`docs/m7c.md` § Runs). The Rockchip SDK facts compiled by ap30-re (specs audio.md § Internal ACODEC,
+or silence (`docs/m7c.md` § Runs). The Rockchip SDK facts in the MUNIX specs (audio.md § Internal ACODEC,
 [SDK, not AP30-confirmed]) explain one likely cause: **LICFG4 (0x190) holds the power-down bits of the mic amps
 (bits 5 / 4) and the input muxes (bits 1 / 0), 1 = off**. The TRM prints this register as a copy of LICFG3, so M7c
 never wrote it. If those bits are set after reset, no input reaches the ADC.
 
 M7d is the M7c image with two changes:
-* **LICFG4 written** (user decision 2026-12-06: the one exception to "undocumented bits are never written"). Mic
+* **LICFG4 written** (project decision 2026-12-06: the one exception to "undocumented bits are never written"). Mic
   settings clear all four bits (0x00); line settings clear the mux bits only (0x30). After a mic bias change the
   driver waits 50 ms before LICFG1 / LICFG4, as the SDK does. Probe off writes 0x33 (the SDK's exit value).
 * **More on page 4:** LICFG4 as found before the first write ("L4 WAS"), LICFG3 / LICFG4 live, and the first four raw
