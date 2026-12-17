@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M8a: first playback, core A only: WAV files from the microSD through the M7 audio path (specs architecture.md
+# M8; test_images.md T5 / AU-A4).
+[component]
+name = "m8a"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac", "i2s", "dmac", "mshc", "sdcard", "part", "fs"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m8a_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# audio ring: 16384 stereo frames of 32-bit words
+[[buffer]]
+name = "m8a_ring"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x20000
+
+# sector staging buffer for the file reads (128 sectors)
+[[buffer]]
+name = "m8a_sectors"
+region = "SYSRAM0"
+base = 0x03030000
+size = 0x10000

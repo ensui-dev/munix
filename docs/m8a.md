@@ -1,0 +1,107 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# M8a: WAV playback from the microSD, core A only (M8 first half; AU-A4)
+
+M8a is the first image that plays files. It joins the M6b read-only storage path (microSD, 4-bit, 50 MHz, DMAC1
+channel 1, FAT32 / exFAT) to the M7 audio path (I2S1 → CS43198, DMAC1 channel 5 ring). Core B stays held; FLAC on
+core B is M8b.
+
+* **Files:** the `.WAV` files in the folder `M8A` in the card's root, or in the root when there is no such folder,
+  sorted by name, played in a loop. Up to 64 files.
+* **Formats:** PCM (`WAVE_FORMAT_PCM` or `WAVE_FORMAT_EXTENSIBLE` with the PCM sub-format), 16 / 24 / 32 bit, mono
+  or stereo, at 44.1 / 48 / 88.2 / 96 / 176.4 / 192 kHz. Anything else is skipped and the reason is shown: float,
+  other rates, more than 2 channels, broken headers, more than 256 cluster runs ("TOO FRAGMENTED"), read errors.
+* **Ring:** 16384 stereo frames of 32-bit words (128 KiB in SYSRAM0 at 0x03010000), 16 LLI blocks. That is 371 ms at
+  44.1 kHz and 85 ms at 192 kHz. The DMA loops over it. The audio task reads the DMA position, then reads the next
+  piece of the file (up to 128 sectors, staged at 0x03030000) and converts it into the ring ahead of the position.
+  New data after a seek / skip starts 1024 frames ahead, with silence in front of it.
+* **Track joins:** the next file at the same rate is appended directly behind the last frame of the current one: no
+  gap, no re-clock. A file at another rate waits until the queued audio has played out, then the stream is
+  re-clocked (DAC mute, output off, PLL / I2S / DAC rate, output on, unmute), as in M7b.
+* **Measurement:** ring fill (now and minimum since the last track start / seek), underruns (the DMA overtook the
+  written data while a track was playing) plus the I2S FIFO underrun flag, stopped ring, slowest card read, read
+  rate, read errors, skipped files, re-clocks, the DAC's ASP error bits. The frame rate is measured over **10 s
+  windows** (M7c R1's 2 s windows spread by ±100 ppm: the read position moves in 8-frame DMA bursts, 83 ppm of a 2 s
+  window; 10 s brings that to 17-18 ppm). The first window after a re-clock is not reported, so the first reading
+  comes after 20 s.
+* **Soak (AU-A4):** the timer runs from the last re-clock and turns "30 MIN CLEAN" after 30 minutes with no underrun,
+  no stopped ring and no ASP error bit. Track changes at the same rate, pause and seek do not restart it.
+
+## Keys
+Play: pause / resume. Right: next track. Left: previous track (restart the current one when more than 3 s in).
+Up / Down: seek +10 s / -10 s (+10 s near the end goes to the next track). A: repeat one on / off. B: DAC soft mute.
+Wheel: volume, -80 to -20 dB (starts at -40 dB). Function: next page.
+
+Pause, seek and skip use the DAC soft mute around the change (30 ms ramp, as M7), so the data under the play head is
+never swapped while the output is open.
+
+## Screen
+1 track, format, position, volume, ring, counters, measured rate, soak; 2 log (20 lines); 3 the folder's files with
+rate / bits ("M" = mono) or the reason a file was refused.
+
+## Test files
+`tests/images/m8a/mkwav.py OUTDIR` writes `OUTDIR/M8A/` (about 22 MB):
+* `01`-`03_GAPLESS`: one continuous 441 Hz tone split over three 20 s files (44.1 kHz, 16 bit). Every file holds whole
+  periods, so the tone runs on unbroken across the joins. A gap, a repeated block or a lost block is a click.
+* `04`-`08`: one 10 s tone per format: 48 kHz 24 bit EXTENSIBLE, 88.2 kHz 32 bit, 96 kHz 24 bit, 192 kHz 24 bit,
+  44.1 kHz 16 bit mono.
+* `09`-`11`: must be skipped: float ("FLOAT: NOT YET"), not RIFF ("NOT RIFF WAVE"), 22.05 kHz ("RATE").
+* All at -20 dBFS, each with an odd-sized `LIST` chunk before `data` (the parser must skip the pad byte).
+
+Add some music of your own as WAV next to them (CD rips at 44.1 kHz / 16 bit; hi-res 96 / 192 kHz if you have
+any). For the soak, a 44.1 kHz file of a few minutes is enough (repeat one).
+
+## Procedure
+1. **Earphones on the 3.5 mm plug, not in or on the ears.** Nothing on the 4.4 mm jack.
+2. Card: run `mkwav.py`, copy its `M8A` folder to the root of the microSD (FAT32 or exFAT), add your own WAV files to
+   that folder, eject cleanly, put the card in the player.
+3. Loader mode, write M8A to FW1, `rk reset`.
+4. **Formats and joins:** listen through one loop of the folder (about 2 minutes for the test files). The three
+   gapless files must sound like one tone for 60 s. Each rate change may be a short silence, no loud pop.
+   Photograph pages 3 and 2.
+5. **Keys:** Play twice (pause, resume), Right, Left, Up, Down, A twice, B twice, the wheel a few steps each way.
+   Each must do what the key list says, with no click louder than the music. Photograph page 2.
+6. **Own music:** play your files for a few minutes, a hi-res one if you have it. Page 1: photograph the ring minimum
+   and the read times at the highest rate you have.
+7. **Soak (AU-A4):** pick a 44.1 kHz file (Right / Left), press A (repeat one), wait 30 minutes. Listen now and then.
+   Photograph page 1 when it shows "30 MIN CLEAN" (or when anything turns red), then page 2.
+8. Leave with the 8 s power hold, cable in, D-pad Right held; restore FW1.
+
+## Pass criteria
+* The card mounts, the folder is found, the three bad files are refused with the right reasons, every other test file
+  plays at its rate (page 1 format line) and at the right pitch.
+* Gapless: the 60 s tone is unbroken by ear, and the log shows "NEXT ... NO GAP" for 02 and 03.
+* Keys as listed; no underrun from any of them.
+* Soak: 30 minutes at 44.1 kHz with no underrun, no stopped ring, no ASP error bit, no click by ear.
+* Rate reading: every 10 s window within ±50 ppm of the nominal rate (M7b: +8 ppm with the same clocks; the burst step
+  is 18 ppm of a window).
+* Read errors 0.
+
+## Emulator pre-check
+ap30emu with `--sd-dir` (a FAT32 card built from a host folder holding the `mkwav.py` set), `--headless`, 120 s
+unattended plus a scripted key run (pause, resume, seek up / down, next, previous, repeat one on / off, mute on / off,
+pages):
+* Mount FAT32, 11 files, the three bad ones skipped with the expected reasons, every other format played, four
+  re-clocks per loop (48, 88.2, 96, 192 kHz, back to 44.1). 08 → 01 joins with no gap (both 44.1 kHz; the skipped
+  files in between do not re-clock).
+* Underruns 0 + 0, stops 0, gaps 0, read errors 0. Ring minimum 351 ms of 371 at 44.1 kHz, 63 ms of 185 at 88.2 kHz
+  32 bit. Slowest read 3.4 ms (the emulated card is about 10 MB/s).
+* The recorded output (the WAV the emulator writes): 60 s of the 441 Hz tone with no discontinuity at the 20 s and
+  40 s joins; tracks 2 → 3 of a smaller set (16-bit stereo → 24-bit mono, same rate) joined cleanly too.
+* Keys did what they should. The only steps in the output are at mute on / off: the emulator applies the PCM mute at
+  once and does not model the DAC's soft ramp (ap30emu `src/board/cs43198.c`).
+
+Fixed in the image during the pre-check, before any device run:
+* Underruns were counted at start-up and at the end of a track before a rate change, while the ring correctly held
+  silence. Now only a shortfall while track data is due counts, and the drain before a re-clock keeps topping up
+  silence.
+* After a seek or skip, the 1024 frames between the play head and the new data still held the old track. About 4 ms
+  of it played after the unmute. That area is now filled with silence on every flush.
+* A re-clock or the start-up's unmute wait blocked the loop for 40 ms and more, so the first ring check after it could
+  miss a full ring turn at 192 kHz (85 ms ring). The counters are now set again from the live DMA position after
+  those steps.
+
+Image sha256 3b3eab01482a6a8bd6f11c3bf3715de8c65429f10b1392780c068adeb5893623.
+
+## Runs
+None yet.
