@@ -8,9 +8,19 @@ from board support, so other RKNanoD boards (next: Snowsky Echo Mini) can follow
 
 Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive),
 M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock), M5 (input service, power-off,
-charge screen)**.
-T0, M2, M3, M4 and M5 have passed on a device (records in [tests/results/](tests/results/)).
-Nothing here plays music yet.
+charge screen), M6 (storage, read-only: internal SD NAND and microSD, FAT32 / exFAT), M7 (audio out: I2S1, DMA
+ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback from the microSD on core A) is waiting for its
+device run. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
+MUNIX is a developer project: there is no music player for end users yet.
+
+## Documentation
+**https://munix.ensui.dev** ([ensui-dev/munix-docs](https://github.com/ensui-dev/munix-docs)): architecture,
+the subsystem specifications MUNIX is written from, and every milestone's test procedure and results.
+The AP30 hardware itself is documented at **https://ap30.ensui.dev**.
+
+**Before you flash anything:** test images replace the AP30's firmware in its FW1 slot. Have a working recovery
+path first (loader USB mode, a backup of FW1: https://ap30.ensui.dev/guides/recovery). This software comes with
+no warranty (GPL-2.0 § 11-12); you can brick or damage your device. MUNIX is not affiliated with Hidizs or Rockchip.
 
 ## Layout
 ```
@@ -57,9 +67,10 @@ tests/images/m7a/   DAC bring-up, silent (T5): ID over I2C, audio-line test, liv
 tests/images/m7b/   first sound (T5): sine at six rates, measured rate, reclock times, line test, power-down
 tests/images/m7c/   M7 finish (T5): 10-minute soak, power-down / power-up, ACODEC ADC microphone probe
 tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw RX words: microphone probe, second try
+tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md
+docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md
 ```
 
 ## Quick start

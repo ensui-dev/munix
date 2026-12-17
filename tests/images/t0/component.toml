@@ -34,7 +34,7 @@ align = 8
 [options.loader_reboot]
 type = "bool"
 default = false
-doc = "Key A reboots into loader USB mode (PMU_SYS_REG3 = 0xFFFF18AF + SYSRESETREQ). Off by default (user decision pending)."
+doc = "Key A reboots into loader USB mode (PMU_SYS_REG3 = 0xFFFF18AF + SYSRESETREQ). Off by default (project decision pending)."
 
 [options.rom_dump]
 type = "bool"

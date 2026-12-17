@@ -9,8 +9,8 @@
  *
  * TRM gaps: no MICBIAS power bit is described (only the voltage, LICFG0[6:4]); LICFG4 is printed as a copy of
  * LICFG3; I2STXCMD shows TXS at bit 1 and TXC (clear, high active) at bit 0, which this driver follows.
- * LICFG4 per the Rockchip SDK facts in ap30-re specs audio.md [SDK, not AP30-confirmed]: bits 5 / 4 = mic amp L / R
- * power-down, bits 1 / 0 = input mux L / R power-down, 1 = off. Written only when in_power is set (user decision
+ * LICFG4 per the Rockchip SDK facts in the MUNIX specs audio.md [SDK, not AP30-confirmed]: bits 5 / 4 = mic amp L / R
+ * power-down, bits 1 / 0 = input mux L / R power-down, 1 = off. Written only when in_power is set (project decision
  * 2026-12-06: the one exception to "no undocumented bits").
  */
 #ifndef MUNIX_RK_ACODEC_H

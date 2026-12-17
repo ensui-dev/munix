@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * ACODEC input side. See munix/rk_acodec.h. Registers and flow: RKNanoD TRM V1.0 ch9; LICFG4 (power-down bits the
- * TRM misprints as a copy of LICFG3) and the bias settle time from ap30-re specs audio.md § Internal ACODEC [SDK].
+ * TRM misprints as a copy of LICFG3) and the bias settle time from the MUNIX specs audio.md § Internal ACODEC [SDK].
  */
 #include <stdint.h>
 #include "armv7m.h"
