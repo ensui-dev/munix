@@ -24,7 +24,7 @@ import zlib
 MMOD_MAGIC = 0x444F4D4D
 MMOD_VERSION = 1
 MMOD_TYPE_DECODER = 1
-COREB_MOD_ABI = 0x00010000
+COREB_MOD_ABI = 0x00010001
 COREB_MOD_MAGIC = 0x4D42444D
 DATA_LINK = 0x40000000
 REL_IN_DATA, REL_TO_DATA = 0x80000000, 0x40000000
@@ -157,13 +157,16 @@ def build(blob: bytes, name: str, formats: list, stack_need: int = 0) -> bytes:
     eoff = entry[0]["value"]
     if struct.unpack_from("<I", code, eoff)[0] != COREB_MOD_MAGIC:
         raise ModError("coreb_module_entry does not start with COREB_MOD_MAGIC")
+    abi = struct.unpack_from("<I", code, eoff + 4)[0]       # the ABI the module was compiled against
+    if abi >> 16 != COREB_MOD_ABI >> 16:
+        raise ModError(f"module ABI {abi >> 16}.{abi & 0xFFFF}: this tool builds major {COREB_MOD_ABI >> 16}")
     while len(code) % 4:
         code.append(0)
     while len(dimg) % 4:
         dimg.append(0)
     fmts = [fourcc(f) for f in formats][:2] + [0, 0]
     body = bytes(code) + bytes(dimg) + b"".join(struct.pack("<I", r) for r in sorted(rels))
-    hdr = struct.pack("<IHHI12s2I8I", MMOD_MAGIC, MMOD_VERSION, MMOD_TYPE_DECODER, COREB_MOD_ABI,
+    hdr = struct.pack("<IHHI12s2I8I", MMOD_MAGIC, MMOD_VERSION, MMOD_TYPE_DECODER, abi,
                       name.encode()[:12], fmts[0], fmts[1], len(code), len(dimg), bss_size, stack_need, eoff,
                       len(rels), zlib.crc32(body) & 0xFFFFFFFF, 0)
     assert len(hdr) == 64

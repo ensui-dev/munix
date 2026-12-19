@@ -40,8 +40,8 @@ the DC and quiet signals this probe looks for). Soak, power cycle, keys and page
 
 ## Emulator pre-check
 `--headless --until 22s`, B, page 4, A through all six settings: no reset, only the known I2S1 interrupt warning.
-LICFG4 reads back 0x00 on mic settings and 0x30 on line settings, "L4 WAS 00" (the emulator's reset value; the device
-decides), RAW shows the emulator's stand-in noise words, OVR 0, ADC rate about 48 kHz. Image sha256
+LICFG4 reads back 0x00 on mic settings and 0x30 on line settings, "L4 WAS 00" (the emulator's reset value then; the
+device read 0x33, and since 2026-12-19 the emulator resets LICFG4 to 0x33 too), RAW shows the emulator's stand-in noise words, OVR 0, ADC rate about 48 kHz. Image sha256
 ca8da164a75e7fe2c622836ee8ecc2bdc2950a4b2995471445f2cee839f7c3b9.
 
 ## Runs

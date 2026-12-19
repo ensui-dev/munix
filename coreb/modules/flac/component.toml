@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# FLAC decoder module for the core-B executive (MUNIX specs decisions.md D-014: our own decoder, written from the
+# FLAC format specification, IETF RFC 9639). 1-2 channels, 4-24 bits, blocks up to 4608 samples.
+[component]
+name = "mod-flac"
+layer = "codec-module"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["mod-flac"]
+sources = ["flac.c", "../../../soc/rknanod/src/libc.c", "../../../soc/rknanod/src/udivmod.c"]   # runtime helpers GCC may call
+include = ["../../include"]
+ldscript = "../module.ld"
+
+[module]
+name = "flac"
+formats = ["fLaC"]

@@ -223,19 +223,26 @@ static int coreb_start(void)
     return coreb_ok ? 0 : -5;
 }
 
-extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[];
-static struct rk_coreb_mod mod_wav;
+extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[];
+static struct rk_coreb_mod mods[2];
 
-static int load_module(void)
+static int load_one(unsigned slot, const uint8_t *a, const uint8_t *b)
 {
-    int e = rk_coreb_module_place(0, rk_mod_wav_start, (uint32_t)(rk_mod_wav_end - rk_mod_wav_start), &mod_wav);
+    int e = rk_coreb_module_place(slot, a, (uint32_t)(b - a), &mods[slot]);
     if (e)
         return e;
-    uint32_t w[6] = { 0, mod_wav.entry, mod_wav.formats[0], mod_wav.formats[1], 0, 0 };
+    uint32_t w[6] = { slot, mods[slot].entry, mods[slot].formats[0], mods[slot].formats[1], 0, 0 };
     struct coreb_rec r;
     if (call(COREB_R_MODULE, w, &r))
         return -10;
     return r.w[1] ? -20 - (int)r.w[1] : 0;
+}
+
+/* WAV in slot A, FLAC in slot B: both stay resident, so a switch between them costs nothing (gapless) */
+static int load_module(void)
+{
+    int e = load_one(0, rk_mod_wav_start, rk_mod_wav_end);
+    return e ? e : load_one(1, rk_mod_flac_start, rk_mod_flac_end);
 }
 
 /* ---- storage ------------------------------------------------------------------------------------- */
@@ -274,6 +281,9 @@ static uint32_t format_of(const char *n)
     while (n[k]) k++;
     if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'W' && up(n[k - 2]) == 'A' && up(n[k - 1]) == 'V')
         return FMT_WAV;
+    if (k > 5 && n[k - 5] == '.' && up(n[k - 4]) == 'F' && up(n[k - 3]) == 'L' && up(n[k - 2]) == 'A' &&
+        up(n[k - 1]) == 'C')
+        return FMT_FLAC;
     return 0;
 }
 
@@ -779,10 +789,12 @@ static void main_entry(void *arg)
     int e = coreb_start();
     if (!e) e = load_module();
     {
-        struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "CORE B READY, MODULE ");
+        struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "MODULES ");
         if (e) l_dec(&l, (uint32_t)-e, 1);
-        else { l_up(&l, mod_wav.name, 12); l_str(&l, " "); l_dec(&l, mod_wav.code_size, 1); l_str(&l, "+");
-               l_dec(&l, mod_wav.data_size, 1); l_str(&l, " B"); }
+        else for (int i = 0; i < 2; i++) {
+            l_str(&l, i ? ", " : ""); l_up(&l, mods[i].name, 12); l_str(&l, " "); l_dec(&l, mods[i].code_size, 1);
+            l_str(&l, "+"); l_dec(&l, mods[i].data_size, 1);
+        }
         log_line(&l);
     }
     if (e) for (;;) k_sleep(1000u * MS);

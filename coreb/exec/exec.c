@@ -40,6 +40,13 @@
 #define IN ((const volatile uint8_t *)COREB_IN_RING)
 #define SCRATCH ((int32_t *)0x0105B000u)        /* COREB_PCM_CHUNK stereo frames, in the DSP / spare area */
 
+/* the data paths (input copy, PCM packing) are compiled for speed; the rest of the executive for size */
+#if defined(__GNUC__) && !defined(__clang__)
+#define HOT __attribute__((optimize("O2")))
+#else
+#define HOT
+#endif
+
 extern uint32_t __bss_start[], __bss_end[];
 
 void exec_reset(void);
@@ -159,14 +166,22 @@ static void pcm_zero(uint32_t from, uint32_t n)
     }
 }
 
-/* drop the queued PCM: new data starts COREB_PCM_LEAD after the DMA, with silence in front of it (the first 64
-   frames after the read position keep old data; core A mutes the DAC around a flush) */
+/* how far ahead of the DMA new data starts: 31 ms, so the first block of a stream (decoded whole before any of it
+   is written) is ready before the DMA gets there */
+static uint32_t pcm_lead(uint32_t rate)
+{
+    uint32_t l = rate / 32u;
+    return l < COREB_PCM_LEAD ? COREB_PCM_LEAD : l > COREB_PCM_LEAD_MAX ? COREB_PCM_LEAD_MAX : l;
+}
+
+/* drop the queued PCM: new data starts a lead after the DMA, with silence in front of it (the first 64 frames
+   after the read position keep old data; core A mutes the DAC around a flush) */
 static void pcm_flush(void)
 {
-    uint32_t rd = CTRL->pcm_rd;
-    pcm_zero(rd + 64u, COREB_PCM_LEAD - 64u);
+    uint32_t rd = CTRL->pcm_rd, lead = pcm_lead(out_rate);
+    pcm_zero(rd + 64u, lead - 64u);
     cpu_dsb();
-    CTRL->pcm_wr = rd + COREB_PCM_LEAD;
+    CTRL->pcm_wr = rd + lead;
     cpu_dsb();
 }
 
@@ -184,17 +199,42 @@ static uint32_t pcm_space(void)
     return fill >= COREB_PCM_FRAMES ? 0u : COREB_PCM_FRAMES - 1u - fill;
 }
 
-static void pcm_put(const int32_t *s, uint32_t n, unsigned ch)
+/* n frames into the ring at pcm_wr: 24 of 32 bits, stereo words; at most two contiguous runs (the wrap) */
+static HOT void pcm_put(const int32_t *s, uint32_t n, unsigned ch)
 {
     uint32_t wr = CTRL->pcm_wr;
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t k = wr % COREB_PCM_FRAMES;
-        uint32_t l = (uint32_t)s[0] & 0xFFFFFF00u;
-        uint32_t r = ch == 2u ? (uint32_t)s[1] & 0xFFFFFF00u : l;
-        s += ch;
-        PCM[2u * k] = l;
-        PCM[2u * k + 1u] = r;
-        wr++;
+    while (n) {
+        uint32_t k = wr & (COREB_PCM_FRAMES - 1u);
+        uint32_t run = COREB_PCM_FRAMES - k < n ? COREB_PCM_FRAMES - k : n;
+        /* plain stores: the DSB below orders them before the index (only core A's DMA reads them) */
+        uint32_t *d = (uint32_t *)(uintptr_t)(COREB_PCM_RING + 8u * k);
+        if (ch == 2u) {
+            uint32_t i = 0;
+            for (; i + 2u <= run; i += 2u) {
+                d[0] = (uint32_t)s[0] & 0xFFFFFF00u;
+                d[1] = (uint32_t)s[1] & 0xFFFFFF00u;
+                d[2] = (uint32_t)s[2] & 0xFFFFFF00u;
+                d[3] = (uint32_t)s[3] & 0xFFFFFF00u;
+                d += 4;
+                s += 4;
+            }
+            for (; i < run; i++) {
+                d[0] = (uint32_t)s[0] & 0xFFFFFF00u;
+                d[1] = (uint32_t)s[1] & 0xFFFFFF00u;
+                d += 2;
+                s += 2;
+            }
+        } else {
+            for (uint32_t i = 0; i < run; i++) {
+                uint32_t v = (uint32_t)s[i] & 0xFFFFFF00u;
+                d[0] = v;
+                d[1] = v;
+                d += 2;
+            }
+            s += run;
+        }
+        wr += run;
+        n -= run;
     }
     cpu_dsb();                                  /* samples before the index */
     CTRL->pcm_wr = wr;
@@ -212,6 +252,33 @@ static uint32_t in_avail(void)
     return a > COREB_IN_SIZE ? 0u : a;          /* core A's index is never trusted */
 }
 
+/* byte copy at memory speed: whole words through unaligned loads (Cortex-M3 allows them on normal memory) */
+static HOT void copy_bytes(uint8_t *d, const volatile uint8_t *s, uint32_t n)
+{
+    while (n && ((uintptr_t)d & 3u)) {
+        *d++ = *s++;
+        n--;
+    }
+    uint32_t *dw = (uint32_t *)d;
+    const uint8_t *sp = (const uint8_t *)(uintptr_t)s;
+    for (; n >= 16u; n -= 16u, sp += 16, dw += 4) {
+        uint32_t a, b, c, e;
+        __builtin_memcpy(&a, sp, 4);
+        __builtin_memcpy(&b, sp + 4, 4);
+        __builtin_memcpy(&c, sp + 8, 4);
+        __builtin_memcpy(&e, sp + 12, 4);
+        dw[0] = a;
+        dw[1] = b;
+        dw[2] = c;
+        dw[3] = e;
+    }
+    for (; n >= 4u; n -= 4u, sp += 4, dw++)
+        __builtin_memcpy(dw, sp, 4);
+    d = (uint8_t *)dw;
+    while (n--)
+        *d++ = *sp++;
+}
+
 static uint32_t in_take(uint8_t *dst, uint32_t n)
 {
     int waited = 0;
@@ -223,8 +290,11 @@ static uint32_t in_take(uint8_t *dst, uint32_t n)
             uint32_t k = n - got < a ? n - got : a;
             uint32_t rd = CTRL->in_rd;
             if (dst) {
-                for (uint32_t i = 0; i < k; i++)
-                    dst[got + i] = IN[(rd + i) & (COREB_IN_SIZE - 1u)];
+                uint32_t at = rd & (COREB_IN_SIZE - 1u);
+                uint32_t first = COREB_IN_SIZE - at < k ? COREB_IN_SIZE - at : k;
+                copy_bytes(dst + got, IN + at, first);
+                if (first < k)
+                    copy_bytes(dst + got + first, IN, k - first);
             }
             cpu_dsb();                          /* bytes read before the index frees them */
             CTRL->in_rd = rd + k;
@@ -249,8 +319,9 @@ static uint32_t svc_read(void *dst, uint32_t n) { return in_take((uint8_t *)dst,
 static uint32_t svc_skip(uint32_t n) { return in_take(0, n); }
 static uint32_t svc_pos(void) { return pos_file + (CTRL->in_rd - pos_ring); }
 static void svc_log(const char *s) { (void)s; }    /* the log ring comes later */
+static uint32_t svc_size(void) { return cur.fpos0 + cur.length; }
 
-static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us };
+static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us, svc_size };
 
 /* ---- streams -------------------------------------------------------------------------------- */
 static const struct coreb_module *module_for(uint32_t fmt)
@@ -554,7 +625,7 @@ static void handle(const struct coreb_rec *r)
         if (est == E_WAIT_GO && cur_valid) {
             uint32_t base = r->w[0];
             CTRL->pcm_rd = base;                /* the DMA restarted at frame base (ring index base % N) */
-            CTRL->pcm_wr = base + COREB_PCM_LEAD;
+            CTRL->pcm_wr = base + pcm_lead(info.rate);   /* core A zeroed the ring before it started the DMA */
             out_rate = info.rate;
             est = E_RUN;
             post_segment();

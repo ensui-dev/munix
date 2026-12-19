@@ -10,7 +10,7 @@ layer = "test"
 origin = "own"
 licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
-            "clk", "i2c", "dac", "i2s", "dmac", "mshc", "sdcard", "part", "fs", "coreb-ctl", "mod-wav"]
+            "clk", "i2c", "dac", "i2s", "dmac", "mshc", "sdcard", "part", "fs", "coreb-ctl", "mod-wav", "mod-flac"]
 sources = ["main.c", "modules.S"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power", "card_detect", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
@@ -51,6 +51,18 @@ size = 0xE000
 name = "m8b_data_a"
 region = "HIGHRAM1"
 base = 0x01023000
+size = 0xC000
+
+[[buffer]]
+name = "m8b_code_b"
+region = "HIGHRAM0"
+base = 0x01013000
+size = 0xD000
+
+[[buffer]]
+name = "m8b_data_b"
+region = "HIGHRAM1"
+base = 0x0102F000
 size = 0xC000
 
 [[buffer]]

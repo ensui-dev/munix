@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 <!-- Copyright (c) the MUNIX contributors -->
-# M8b, part 1: the audio engine on two cores, with a WAV module (M8; architecture § 3.4, § 7)
+# M8b: the audio engine on two cores, WAV and FLAC modules (M8; architecture § 3.4, § 7; D-014)
 
 M8a played WAV files on core A alone. M8b moves decoding to core B, as the architecture intends: core A reads the
 files and runs the output, core B runs codec **modules** that are loaded at run time. Part 1 builds the whole path
-with a WAV module; part 2 adds our own FLAC decoder (decision D-014) as a second module on the same path.
+with a WAV module; part 2 adds our own FLAC decoder (decision D-014) as a second module on the same path. Both
+modules stay resident (WAV in slot A, FLAC in slot B), so a switch between them costs nothing: a WAV file and a
+FLAC file at the same rate follow each other without a gap.
 
 ## New parts
 * **Module container and ABI** (`coreb/include/munix/coreb_module.h`, module ABI 1.0). A module is linked with its
@@ -42,6 +44,21 @@ with a WAV module; part 2 adds our own FLAC decoder (decision D-014) as a second
     frames after the play position with silence in front of it;
   * core B is idle in WFI whenever there is nothing to do; the A→B doorbells are channel 0 (commands) and
     channel 1 (input added / PCM played).
+* **FLAC module** (`coreb/modules/flac`, part 2): our own decoder, written from the FLAC format specification
+  (IETF RFC 9639), no code from any other decoder. 5.9 KiB of code, 41 KiB of buffers in its data slot.
+  * 1-2 channels, 4-24 bits, blocks up to 4608 samples (every size the reference encoder uses by default, and the
+    streamable subset at <= 48 kHz); fixed and variable block sizes; every subframe type, both residual codings,
+    escaped partitions, wasted bits, all stereo modes; an ID3v2 tag in front is skipped. Larger blocks and 32-bit
+    files are refused with a reason (they need the second slot's memory: later).
+  * Frames are found by their sync code and checked with the header CRC-8 and the frame CRC-16; a damaged frame
+    plays as silence, decoding goes on at the next one.
+  * Speed: the input is a byte buffer read through unaligned big-endian word loads at a bit position, Rice codes
+    with CLZ and one load per residual in the common case, samples decoded in place, 32-bit LPC sums whenever the
+    precision allows (64-bit SMLAL otherwise), the hot loops at -O2.
+  * Seek: the target is bracketed by SEEKTABLE points (or the first frame and the end of the stream), the byte
+    position interpolated and moved two maximal frames earlier; whole frames before the target are then skipped
+    by their headers without decoding, and the samples before the target are dropped in its frame. Frame-exact.
+  * Executive services: module ABI 1.1 adds `svc->size()` (the stream's byte size, for seeking without an index).
 * **Core A test program** (`tests/images/m8b`): the M8a storage and UI, the stream service, the output and the
   engine control. Skip = FLUSH + OPEN. Seek = FLUSH + OPEN + SEEK, the module turns the frame into a byte offset.
   **Pause** keeps the DMA and I2S running (so no underrun and no question of L/R alignment, audio.md A16): the
@@ -60,8 +77,10 @@ rate over 10 s windows; the soak. 2 log. 3 the folder's files with rate / bits o
 
 ## Test files
 `python3 -I tests/images/m8a/mkwav.py OUTDIR M8B` writes the M8a test set into `OUTDIR/M8B/`: one 441 Hz tone in
-three gapless files, one file per format, three files that must be refused. Copy the `M8B` folder to the card's
-root and add your own WAV files.
+three gapless files, one file per format, three files that must be refused. Then turn some of them into FLAC with
+the reference encoder, so codecs alternate (for example `flac -8 -o 02_GAPLESS_B.FLAC 02_GAPLESS_B.WAV`, then
+delete the WAV; the same for 04, 06, 07, 08), so the 60 s tone runs WAV -> FLAC -> WAV. Copy the `M8B` folder to
+the card's root and add your own WAV and FLAC files (CD rips at -5 or -8, hi-res FLAC if you have any).
 
 ## Procedure
 Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak tests (risk R2).
@@ -73,19 +92,22 @@ Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak 
    head -c 1048576 build/m8b/M8B.IMG > $T/m8b_fw1.bin
    rk wl 0 $T/m8b_fw1.bin --yes --fw-zone && rk reset
    ```
-3. Page 2: "CORE B READY, MODULE WAV 816+4116 B", the folder and the files. Listen through one loop of the test
+3. Page 2: "MODULES WAV 816+4116, FLAC 5852+42332", the folder and the files. Listen through one loop of the test
    files (about 2 minutes): the three gapless files sound like one 60 s tone; each rate change is a short silence.
    Photograph pages 2 and 3.
 4. Keys as listed, each a few times; photograph page 2.
-5. Your own music for a few minutes, hi-res if you have it; photograph page 1 (decode load, PCM fill).
+5. Your own music for a few minutes, WAV and FLAC, hi-res if you have it; photograph page 1 at a 44.1 kHz FLAC,
+   a 96 kHz and a 192 kHz one (core B's decode load, the slowest decode call, PCM fill). Seek and skip inside a FLAC
+   track.
 6. Soak: a 44.1 kHz track with A (repeat one), 30 minutes; photograph page 1 when it shows 30 MIN CLEAN.
 7. Leave with the 8 s Power hold, cable in, D-pad Right held; restore FW1:
    `rk wl 0 $T/fw1_head_before_m8b.bin --yes --fw-zone && rk reset`.
 
 ## Pass criteria
-* Core B starts, the module loads; every playable test file plays at its rate and pitch; the three bad files are
-  refused with their reasons.
-* The 60 s tone is unbroken by ear (gapless across the core boundary).
+* Core B starts, both modules load; every playable test file, WAV and FLAC, plays at its rate and pitch; the bad
+  files are refused with their reasons.
+* The 60 s tone is unbroken by ear (gapless across the core boundary and across the WAV / FLAC switch).
+* No underrun at the start of a hi-res FLAC track, after a seek or after a skip.
 * Pause / resume continue from the same place; skip and seek work; no click louder than the music.
 * No underrun on either side, no stopped ring, no ASP error bit over the 30-minute soak.
 
@@ -100,7 +122,29 @@ ap30emu, `--headless`, the test set as `--sd-dir`, 120 s unattended and a script
 * Keys: pause at frame 90368 and resume at frame 90368; seek +10 s, next, previous, seek -10 s, repeat one, mute;
   each jump is 80-100 ms of silence and nothing else.
 
-Found and fixed in the pre-check, before any device run:
+Part 2 (FLAC), host and emulator:
+* Host (`tools/tests/test_flac_host.py`, `tests/host/test_flac.c`, AddressSanitizer and UBSan): the module decodes
+  bit-exact (the MD5 of the decoded audio equals the one the encoder stored) for 19 reference-encoder settings
+  (`-0` .. `-8`, `-e -p`, independent / adaptive stereo, block sizes 192 and 4608, LPC order 32 with `--lax`,
+  quantisation precision 15, Rice partition order 8; 8, 16 and 24 bit; mono and stereo; 22.05 to 192 kHz), wasted
+  bits, streams of 1 / 7 / 191 / 4097 frames, and ffmpeg's independent encoder (three settings). Seeks with and
+  without a SEEKTABLE return the same samples as a straight decode from the requested frame. 32-bit files are
+  refused; damaged and truncated files decode without a fault.
+* Emulator: the 60 s tone across WAV -> FLAC -> WAV without a discontinuity; seek, skip and pause inside a FLAC track
+  with no underrun, each jump 80-100 ms of silence; pause resumed on the exact frame. Core B's decode load (48 MHz
+  in the emulator; the device runs core B at up to 100 MHz): 24-bit / 96 kHz FLAC (-8) 32 %, 24-bit / 192 kHz FLAC
+  (-5) 46 %, the slowest decode call 14 ms (a whole 4096-frame block).
+* Found and fixed: the decoder's need() read a wrapped (unsigned) byte count once the position passed the end of the
+  buffer; its sanity bound on a Rice unary run was far too low for a square wave; the last frame of a stream could
+  not be decoded because the decoder asked for more lookahead than the stream had left; a seek decoded and threw
+  away up to 10 s of audio in one call (the ring ran dry): now interpolated plus header-only skipping; the first
+  block of a hi-res stream took longer to decode than the 1024-frame lead lasted: the lead after a flush or a
+  re-clock is now rate / 32 frames (31 ms). In the executive, the input copy (28 % of core B's time, byte by byte)
+  and the PCM packing were rewritten (word copies, contiguous runs, -O2): 53 % -> 46 % at 192 kHz.
+* Left for the device: the emulator's cycle costs are approximate (T10 will calibrate them); further speed work
+  (hand-written kernels, the HIFI accelerator for the LPC filter) waits for real timings.
+
+Found and fixed in the part 1 pre-check, before any device run:
 * The zero-fill core B wrote before a rate change could land on queued, unplayed frames when the ring was full
   (11 ms of silence near the end of a track). Core B now keeps silence only in the free part of the ring while it
   waits for GO.
@@ -114,7 +158,7 @@ Found and fixed in the pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 ca3b5ac1c3a121c13d9902f6a12c931be7994949e0894fc88236040b9e68d00c (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 a504a260011cfe0db9da323e45b6d512d832575906d23a4ec94b838dd0319860 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.
