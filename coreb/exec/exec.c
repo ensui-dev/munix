@@ -13,6 +13,11 @@
  *
  * Writes nothing outside HIGHRAM and the mailbox, except the test words core A
  * names for COREB_R_TEST_STORE (range-checked).
+ *
+ * ABI 1.1 test commands (test images M3b and later): COREB_R_NVIC reads / clears
+ * core B's NVIC pending bits and drives spare mailbox channels for the IRQ-routing
+ * probe (test_images.md T1 step 5); COREB_R_LOAD runs a read-modify-write loop over
+ * a window of HIGHRAM1 between command checks, as bus load for the DMA tests (step 6).
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -48,6 +53,7 @@ const uint32_t exec_vectors[16 + 41] = {
 };
 
 static uint32_t evt_seq;
+static volatile uint32_t *load_p, *load_end, *load_start;   /* active memory load, 0 = none */
 
 static void ring_core_a(unsigned ch)
 {
@@ -96,6 +102,64 @@ static void handle(const struct coreb_rec *r)
             return;
         }
         break;
+    case COREB_R_NVIC:
+        switch (r->w[0]) {
+        case COREB_NVIC_CLEAR:
+            w[0] = REG32(NVIC_ISPR(0));
+            w[1] = REG32(NVIC_ISPR(1));
+            REG32(NVIC_ICPR(0)) = 0xFFFFFFFFu;
+            REG32(NVIC_ICPR(1)) = 0xFFFFFFFFu;
+            cpu_dsb();
+            post(COREB_R_NVIC, r->seq, w);
+            return;
+        case COREB_NVIC_READ:
+            w[0] = REG32(NVIC_ISPR(0));
+            w[1] = REG32(NVIC_ISPR(1));
+            w[2] = REG32(NVIC_ISER(0));
+            w[3] = REG32(NVIC_ISER(1));
+            w[4] = MBOX_REG(MBOX_A2B_STATUS);
+            post(COREB_R_NVIC, r->seq, w);
+            return;
+        case COREB_NVIC_A2B_INTEN: {
+            uint32_t m = (r->w[1] & 0xFu) | (1u << COREB_DB_CTRL);
+            MBOX_REG(MBOX_A2B_STATUS) = 0xFu & ~(1u << COREB_DB_CTRL);
+            MBOX_REG(MBOX_A2B_INTEN) = m;
+            cpu_dsb();
+            w[0] = MBOX_REG(MBOX_A2B_INTEN);
+            post(COREB_R_NVIC, r->seq, w);
+            return;
+        }
+        case COREB_NVIC_B2A_RING:
+            if (r->w[1] < 4u && r->w[1] != COREB_DB_CTRL && r->w[1] != COREB_DB_URGENT) {
+                cpu_dsb();
+                MBOX_REG(MBOX_B2A_CMD(r->w[1])) = r->w[1];
+                MBOX_REG(MBOX_B2A_DAT(r->w[1])) = ++evt_seq;
+                w[0] = r->w[1];
+                post(COREB_R_NVIC, r->seq, w);
+                return;
+            }
+            break;
+        default:
+            break;
+        }
+        break;
+    case COREB_R_LOAD: {
+        uint32_t a = r->w[0], n = r->w[1];
+        if (!n) {
+            load_p = load_end = load_start = 0;
+            post(COREB_R_LOAD, r->seq, w);
+            return;
+        }
+        if (!(a & 3u) && !(n & 3u) && a >= COREB_LOAD_MIN && n <= COREB_LOAD_END - a) {
+            load_start = load_p = (volatile uint32_t *)(uintptr_t)a;
+            load_end = (volatile uint32_t *)(uintptr_t)(a + n);
+            w[0] = a;
+            w[1] = n;
+            post(COREB_R_LOAD, r->seq, w);
+            return;
+        }
+        break;
+    }
     default:
         break;
     }
@@ -160,6 +224,19 @@ void __attribute__((noreturn, used)) exec_main(void)
             ring_core_a(COREB_DB_URGENT);
             for (;;)
                 __asm volatile("wfi");
+        }
+        if (load_p) {                           /* memory load: 1 KiB, then look at the ring again */
+            volatile uint32_t *p = load_p, *e = p + 256;
+            if (e > load_end)
+                e = load_end;
+            for (; p < e; p++)
+                *p = *p + 1u;
+            if (p >= load_end) {
+                p = load_start;
+                c->load_passes++;
+            }
+            load_p = p;
+            continue;
         }
         /* sleep only if still empty; a doorbell between the check and WFI
          * pends the IRQ, which wakes WFI even with PRIMASK set */

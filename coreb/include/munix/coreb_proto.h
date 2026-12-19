@@ -21,7 +21,7 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00010000u     /* major.minor = 1.0 */
+#define COREB_ABI           0x00010001u     /* major.minor = 1.1 (1.1: NVIC probe, memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
 
@@ -39,10 +39,24 @@ enum {
     COREB_R_ECHO = 2,       /* A->B: echo request; B->A: reply with every word + 1 */
     COREB_R_FAULT_TEST = 3, /* A->B: execute an undefined instruction (fault test) */
     COREB_R_TEST_STORE = 4, /* A->B: store w[1] to test word w[0] (0..2); reply when done */
+    COREB_R_NVIC = 5,       /* A->B: IRQ-routing probe, w[0] = COREB_NVIC_*; reply with the result */
+    COREB_R_LOAD = 6,       /* A->B: memory load in HIGHRAM1, w[0] start, w[1] bytes (0 = stop); reply at once */
     COREB_R_ERROR = 0x7F,   /* B->A: unknown or invalid command (w[0] = its type) */
 };
 
 #define COREB_TEST_WORDS    3u      /* test_addr[] entries (cross-core exclusives test) */
+
+/* COREB_R_NVIC sub-commands (test images only; core B's NVIC keeps every line but the doorbell disabled) */
+enum {
+    COREB_NVIC_CLEAR = 0,   /* clear every pending bit; reply w[0..1] = ISPR0..1 just before */
+    COREB_NVIC_READ = 1,    /* reply w[0..1] = ISPR0..1, w[2..3] = ISER0..1, w[4] = A2B_STATUS */
+    COREB_NVIC_A2B_INTEN = 2, /* w[1] = channel mask (doorbell channel always kept): A2B_INTEN, clear its status */
+    COREB_NVIC_B2A_RING = 3,  /* w[1] = channel: write B2A CMD / DAT of that channel (not 0 or 2) */
+};
+
+/* memory load window (COREB_R_LOAD): inside HIGHRAM1, past the control block and the stacks */
+#define COREB_LOAD_MIN      0x01023000u
+#define COREB_LOAD_END      0x01060000u
 
 /* mailbox channels (doorbell only; the receiver re-reads the rings) */
 #define COREB_DB_CTRL       0u      /* A->B command ring / B->A event ring */
@@ -71,7 +85,8 @@ struct coreb_ctrl {
     volatile uint32_t evt_dropped;  /* events lost because the event ring was full */
     /* written by core A: words core B may store to on COREB_R_TEST_STORE */
     uint32_t test_addr[COREB_TEST_WORDS];
-    uint32_t reserved[12];
+    volatile uint32_t load_passes;  /* written by core B: completed passes over the load window */
+    uint32_t reserved[11];
     struct coreb_ring cmd;          /* A -> B */
     struct coreb_ring evt;          /* B -> A */
 };

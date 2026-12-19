@@ -105,6 +105,35 @@ static int dma_start(unsigned ch, int to_mem, uintptr_t per, unsigned request, u
     return RK_DMA_OK;
 }
 
+/* Memory to memory, one block, both addresses incrementing (TT_FC 0: DMAC flow control, no handshake
+   involved [TRM ch8.3]). The masters are the caller's choice, so a test can try each AHB master on each side. */
+int rk_dma_m2m_start(unsigned ch, void *dst, const void *src, uint32_t items, unsigned width,
+                     unsigned src_master, unsigned dst_master)
+{
+    if (ch >= RK_DMA_CHANNELS || !items || items > RK_DMA_BLOCK_MAX || width > 2u || src_master > 1u ||
+        dst_master > 1u)
+        return RK_DMA_EINVAL;
+    if (rk_dma_busy(ch))
+        return RK_DMA_EBUSY;
+    uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(width) | DMAC_CTL_SRC_WIDTH(width) |
+                   DMAC_CTL_DST_MSIZE(1u) | DMAC_CTL_SRC_MSIZE(1u) | DMAC_CTL_TT_M2M |
+                   DMAC_CTL_SMS(src_master) | DMAC_CTL_DMS(dst_master);
+    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_HS_SEL_SRC | DMAC_CFG_HS_SEL_DST;
+    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1);
+    CH(ch, DMAC_SAR) = (uint32_t)(uintptr_t)src;
+    CH(ch, DMAC_DAR) = (uint32_t)(uintptr_t)dst;
+    CH(ch, DMAC_LLP) = 0;
+    CH(ch, DMAC_CTL_LO) = ctl;
+    CH(ch, DMAC_CTL_HI) = DMAC_CTL_HI_BLOCK_TS(items);
+    cpu_dsb();
+    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
+    cpu_dsb();
+    return RK_DMA_OK;
+}
+
 int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max)
 {
