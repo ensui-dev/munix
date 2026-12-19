@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# MP3 decoder module for the core-B executive (MUNIX specs decisions.md D-015: our own decoder, written from
+# ISO/IEC 11172-3 / 13818-3). MPEG-1, 2 and 2.5 Layer III, mono and stereo, LAME / Xing gapless trim.
+[component]
+name = "mod-mp3"
+layer = "codec-module"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["mod-mp3"]
+sources = ["mp3.c", "../../../soc/rknanod/src/libc.c", "../../../soc/rknanod/src/udivmod.c"]   # runtime helpers GCC may call
+include = ["../../include", "."]
+ldscript = "../module.ld"
+
+[module]
+name = "mp3"
+formats = ["MPG3"]

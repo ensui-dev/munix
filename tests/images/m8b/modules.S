@@ -16,3 +16,11 @@ rk_mod_flac_start:
     .incbin "flac.mmod"
 rk_mod_flac_end:
     .balign 4
+
+    .section .rodata.rk_mod_mp3, "a"
+    .balign 4
+    .global rk_mod_mp3_start, rk_mod_mp3_end
+rk_mod_mp3_start:
+    .incbin "mp3.mmod"
+rk_mod_mp3_end:
+    .balign 4

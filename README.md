@@ -10,7 +10,7 @@ Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: 
 M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock), M5 (input service, power-off,
 charge screen), M6 (storage, read-only: internal SD NAND and microSD, FAT32 / exFAT), M7 (audio out: I2S1, DMA
 ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback on core A) and **M8b** (the audio engine
-on both cores: codec modules on core B, WAV and our own FLAC decoder) wait for their device runs. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
+on both cores: codec modules on core B, WAV and our own FLAC and MP3 decoders) wait for their device runs. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
 MUNIX is a developer project: there is no music player for end users yet.
 
 ## Documentation
@@ -47,7 +47,7 @@ boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
                     control block, SPSC rings, audio engine); codec modules in coreb/modules/ (module ABI:
-                    munix/coreb_module.h; wav/, and flac/: our own FLAC decoder)
+                    munix/coreb_module.h; wav/, flac/ and mp3/: our own FLAC and MP3 decoders)
 sdk/                placeholder, MIT-licensed app SDK (M10)
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
@@ -71,7 +71,7 @@ tests/images/m7b/   first sound (T5): sine at six rates, measured rate, reclock 
 tests/images/m7c/   M7 finish (T5): 10-minute soak, power-down / power-up, ACODEC ADC microphone probe
 tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw RX words: microphone probe, second try
 tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
-tests/images/m8b/   M8 second half: the audio engine on both cores, WAV and FLAC modules on core B, gapless, pause / skip / seek
+tests/images/m8b/   M8 second half: the audio engine on both cores, WAV, FLAC and MP3 modules on core B, gapless, pause / skip / seek
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
 docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md

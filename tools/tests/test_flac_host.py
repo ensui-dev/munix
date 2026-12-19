@@ -4,7 +4,7 @@
 
 Synthetic signals (tones, noise, silence, full-scale noise, steps) are written as raw PCM and encoded with the
 reference encoder `flac` (and, when present, ffmpeg's independent FLAC encoder) under many settings; the module
-decodes them through tests/host/test_flac.c, and the MD5 of the decoded audio must equal the MD5 the encoder stored
+decodes them through tests/host/test_module.c, and the MD5 of the decoded audio must equal the MD5 the encoder stored
 in STREAMINFO (RFC 9639: signed little-endian samples, ceil(bits / 8) bytes each, interleaved). Seeking (with and
 without a SEEKTABLE) must land on the requested frame and give the same samples as a straight decode. A damaged
 file must decode without a crash (AddressSanitizer / UBSan when available). Skipped when `flac` is not installed.
@@ -76,7 +76,7 @@ class FlacHost(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, "test_flac")
         base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Icoreb/include",
-                "coreb/modules/flac/flac.c", "tests/host/test_flac.c", "-o", cls.exe]
+                "coreb/modules/flac/flac.c", "tests/host/test_module.c", "-o", cls.exe]
         r = subprocess.run(base[:5] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[5:],
                            cwd=ROOT, capture_output=True, text=True)
         if r.returncode != 0:                   # no sanitizer runtime: plain build

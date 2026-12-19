@@ -175,14 +175,21 @@ static uint32_t pcm_lead(uint32_t rate)
 }
 
 /* drop the queued PCM: new data starts a lead after the DMA, with silence in front of it (the first 64 frames
-   after the read position keep old data; core A mutes the DAC around a flush) */
-static void pcm_flush(void)
+   after the read position keep old data; core A mutes the DAC around a flush). A seek takes the longest lead: the
+   input ring starts empty and a module may decode a few frames before the target (the MP3 bit reservoir), so the
+   first output comes later than at a stream start. */
+static void pcm_flush_lead(uint32_t lead)
 {
-    uint32_t rd = CTRL->pcm_rd, lead = pcm_lead(out_rate);
+    uint32_t rd = CTRL->pcm_rd;
     pcm_zero(rd + 64u, lead - 64u);
     cpu_dsb();
     CTRL->pcm_wr = rd + lead;
     cpu_dsb();
+}
+
+static void pcm_flush(void)
+{
+    pcm_flush_lead(pcm_lead(out_rate));
 }
 
 /* frames that fit before the writer would reach the DMA; resyncs after an underrun */
@@ -479,7 +486,7 @@ static void do_seek(uint32_t seq, uint32_t frame)
     end_abs = pos_ring + (cur.fpos0 + cur.length - bp);
     seg_frame = actual;
     if (out_rate)
-        pcm_flush();
+        pcm_flush_lead(COREB_PCM_LEAD_MAX);
     w[0] = bp;
     w[1] = actual;
     w[2] = CTRL->in_rd;
