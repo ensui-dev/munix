@@ -1,0 +1,101 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Core-B codec module ABI 1.0 (MUNIX specs architecture.md § 3.4, § 5.1).
+ *
+ * A module is built from an ELF linked with its code at 0 and its data at
+ * MMOD_DATA_LINK (tools/mkmod.py). The container is
+ *     struct mmod_header | code image | data image | relocation words
+ * Core A copies the code into a HIGHRAM0 code slot and the data into the
+ * matching HIGHRAM1 data slot, applies the relocations, zeroes the bss and
+ * tells the executive (COREB_R_MODULE) where the module's entry table is.
+ *
+ * Calls are made by the executive on its own stack, one at a time. A module
+ * touches nothing but its own data slot and the buffers the executive passes;
+ * it reaches the outside only through struct coreb_svc. No CRU, GRF, PMU,
+ * DMAC1 or SYSRAM access (a coding rule: core B has no MPU).
+ *
+ * Included by core A, the executive, the modules and the host tests.
+ */
+#ifndef MUNIX_COREB_MODULE_H
+#define MUNIX_COREB_MODULE_H
+
+#include <stdint.h>
+
+#define MMOD_MAGIC        0x444F4D4Du   /* "MMOD" */
+#define MMOD_VERSION      1u
+#define MMOD_TYPE_DECODER 1u
+#define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
+#define COREB_MOD_ABI     0x00010000u   /* module ABI major.minor = 1.0 */
+#define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
+
+/* relocation word: bit 31 = the word lives in the data image (else code image), bit 30 = it points into the
+ * data image (else into the code image), bits 0..29 = byte offset of the word in its image (multiple of 4) */
+#define MMOD_REL_IN_DATA  0x80000000u
+#define MMOD_REL_TO_DATA  0x40000000u
+#define MMOD_REL_OFF      0x3FFFFFFFu
+
+struct mmod_header {                    /* 64 bytes, little-endian, at the start of the file */
+    uint32_t magic;
+    uint16_t version, type;
+    uint32_t abi;                       /* COREB_MOD_ABI the module was built for */
+    char name[12];                      /* NUL-padded */
+    uint32_t formats[2];                /* four-character codes the module decodes, 0 = unused */
+    uint32_t code_size;                 /* code + rodata image, follows the header */
+    uint32_t data_size;                 /* initialised data image, follows the code */
+    uint32_t bss_size;
+    uint32_t stack_need;                /* executive stack bytes a call may use (from the build) */
+    uint32_t entry;                     /* offset of struct coreb_module in the code image */
+    uint32_t nrel;                      /* relocation words, follow the data image */
+    uint32_t crc;                       /* CRC-32 (IEEE 802.3) of everything after the header */
+    uint32_t reserved;
+};
+_Static_assert(sizeof(struct mmod_header) == 64u, "mmod header");
+
+#define FOURCC(a, b, c, d) ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
+#define FMT_WAV  FOURCC('W', 'A', 'V', 'E')
+#define FMT_FLAC FOURCC('f', 'L', 'a', 'C')
+
+/* What open() found. Samples come out of decode() as int32, MSB-aligned (full scale = the int32 range),
+ * `channels` per frame, interleaved. */
+struct coreb_stream_info {
+    uint32_t rate;
+    uint8_t channels, bits, pad[2];
+    uint32_t frames_lo, frames_hi;      /* total frames, 0 = unknown */
+};
+
+/* executive services (versioned with the module ABI) */
+struct coreb_svc {
+    uint32_t abi;
+    /* Next n bytes of the stream. Waits for core A's input; returns fewer than n only at the end of the stream or
+     * when the executive aborts the call (flush, seek): the module then returns from decode() at once. */
+    uint32_t (*read)(void *dst, uint32_t n);
+    uint32_t (*skip)(uint32_t n);
+    /* stream byte position of the next read */
+    uint32_t (*pos)(void);
+    void (*log)(const char *s);
+    uint32_t (*time_us)(void);          /* core-B microseconds (SysTick based), wraps */
+};
+
+/* decode() results besides a positive frame count */
+#define COREB_DEC_END     0             /* end of the stream */
+#define COREB_DEC_EFORMAT (-1)          /* not this format / unsupported variant */
+#define COREB_DEC_ECORRUPT (-2)         /* the data is broken */
+#define COREB_DEC_ESHORT  (-3)          /* the input ended inside a frame or header */
+
+struct coreb_module {
+    uint32_t magic;                     /* COREB_MOD_MAGIC */
+    uint32_t abi;                       /* COREB_MOD_ABI */
+    /* 0..100: how sure the module is that these first bytes are its format */
+    int (*probe)(const uint8_t *head, uint32_t len);
+    /* start a stream (also the reset for the next stream with the same codec): parse the headers through svc */
+    int (*open)(const struct coreb_svc *svc, struct coreb_stream_info *info);
+    /* up to max_frames frames into out (max_frames * channels int32 words); frames, COREB_DEC_END or an error */
+    int (*decode)(int32_t *out, uint32_t max_frames);
+    /* reposition to `frame` (or the closest earlier point it can reach): sets *byte_pos to the stream byte offset
+     * where core A must restart the input and *actual to the frame decode() will return next */
+    int (*seek)(uint32_t frame, uint32_t *byte_pos, uint32_t *actual);
+    void (*close)(void);
+};
+
+#endif /* MUNIX_COREB_MODULE_H */

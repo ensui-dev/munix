@@ -11,5 +11,5 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["coreb-ctl"]
 requires = ["port-soc", "coreb-exec"]
-sources = ["coreb.c", "exec_blob.S"]
+sources = ["coreb.c", "coreb_mod.c", "exec_blob.S"]
 include = ["include", "../include", "../../../coreb/include"]

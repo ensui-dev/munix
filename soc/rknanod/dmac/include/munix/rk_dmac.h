@@ -91,6 +91,8 @@ void rk_dma_irq(unsigned ch, int on);
  * bits 15:8; both cleared. */
 uint32_t rk_dma_take(void);
 /* Stop a channel (suspend, wait for its FIFO to empty, disable). */
+/* Suspend (on = 1) or resume a running channel; it keeps its position (pause of an audio ring). */
+void rk_dma_pause(unsigned ch, int on);
 void rk_dma_abort(unsigned ch);
 
 #endif

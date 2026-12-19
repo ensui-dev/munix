@@ -30,6 +30,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import os
+import re
 import struct
 import sys
 
@@ -163,6 +164,47 @@ def read_elf_data_ranges(blob: bytes):
         if sh[2] & SHF_ALLOC and not sh[2] & SHF_EXECINSTR and sh[1] == SHT_PROGBITS:
             ranges.append((sh[3], sh[3] + sh[5]))
     return sorted(ranges)
+
+
+EMBEDDED = re.compile(rb"^(rk_coreb_exec|rk_mod_[a-z0-9_]+)_(start|end)$")
+
+
+def read_elf_embedded(blob: bytes):
+    """[start, end) of core-B binaries embedded in the core-A image (the executive, codec modules), from their
+    <name>_start / <name>_end symbols. Their bytes are core-B code and data, not core-A literal pools: the core-A
+    storage check skips them (core B never gets a storage driver; its code is checked when it is built)."""
+    (_t, _m, _v, _e, _ph, e_shoff, _f, _eh, _phes, _phn, e_shentsize, e_shnum,
+     _shstr) = struct.unpack_from("<HHIIIIIHHHHHH", blob, 16)
+    shdrs = [struct.unpack_from("<IIIIIIIIII", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]
+    marks = {}
+    for sh in shdrs:
+        if sh[1] != 2:                          # SHT_SYMTAB
+            continue
+        strtab = shdrs[sh[6]]
+        for k in range(sh[5] // 16):
+            st_name, st_value = struct.unpack_from("<II", blob, sh[4] + 16 * k)
+            o = strtab[4] + st_name
+            m = EMBEDDED.match(blob[o:blob.index(b"\0", o)])
+            if m:
+                marks.setdefault(m.group(1), {})[m.group(2).decode()] = st_value
+    return sorted((v["start"], v["end"]) for v in marks.values() if "start" in v and "end" in v)
+
+
+def without(ranges, holes):
+    """ranges minus holes, both lists of [start, end)"""
+    out = []
+    for a, b in ranges:
+        for h0, h1 in holes:
+            if h1 <= a or b <= h0:
+                continue
+            if a < h0:
+                out.append((a, h0))
+            a = max(a, h1)
+            if a >= b:
+                break
+        if a < b:
+            out.append((a, b))
+    return sorted(out)
 
 
 def read_elf_functions(blob: bytes):
@@ -444,7 +486,12 @@ def cmd_build(a):
     date = datetime.date.fromisoformat(a.date) if a.date else None
     version = tuple(int(x) for x in a.version.split("."))
     img = build_image(stage3, date=date, version=version, vendor=a.vendor, model=a.model)
-    errs, info = verify(img, a.forbid_storage, read_elf_data_ranges(elf), a.storage_in, read_elf_functions(elf))
+    emb = read_elf_embedded(elf)
+    errs, info = verify(img, a.forbid_storage, without(read_elf_data_ranges(elf), emb), a.storage_in,
+                        read_elf_functions(elf))
+    if emb:
+        info.append("storage check skips the embedded core-B binaries: "
+                    + ", ".join(f"{x:#x}-{y:#x}" for x, y in emb))
     if errs:
         for e in errs:
             print(f"mkimage: error: {e}", file=sys.stderr)
@@ -463,7 +510,7 @@ def cmd_info(a):
     if a.elf:
         with open(a.elf, "rb") as f:
             blob = f.read()
-        ranges = read_elf_data_ranges(blob)
+        ranges = without(read_elf_data_ranges(blob), read_elf_embedded(blob))
         funcs = read_elf_functions(blob)
     errs, info = verify(img, a.forbid_storage, ranges, a.storage_in, funcs)
     print(f"{a.image}: {len(img):#x} bytes")

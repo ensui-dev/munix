@@ -1,32 +1,44 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Core-B executive, M3 skeleton (specs architecture.md § 3.3-3.4).
+ * Core-B executive (specs architecture.md § 3.3-3.5, § 7.1-7.2).
  *
  * Runs on core B from HIGHRAM0, thread mode on the main stack, no kernel.
  * Start-up: zero bss, probe the core, check the ABI word core A wrote, start
- * the SysTick heartbeat (1 ms), enable the A->B doorbell (mailbox ch0, IRQ 9),
- * post READY. Then it serves the command ring until core A stops it.
+ * the SysTick heartbeat (1 ms), enable the A->B doorbells (mailbox ch0 =
+ * commands, IRQ 9; ch1 = input added / PCM played, IRQ 10), post READY. Then it
+ * serves the command ring and runs the audio engine until core A stops it.
+ *
+ * Audio engine: core A loads codec modules into the slots (COREB_R_MODULE),
+ * queues streams (COREB_R_OPEN) whose bytes it writes into the input ring, and
+ * plays the PCM ring with DMAC1. The executive opens each stream with the
+ * module for its format, decodes it in chunks into the PCM ring (24 of 32 bits,
+ * MSB-aligned, stereo), and reports each stream's start (COREB_E_SEGMENT) and
+ * end (COREB_E_END). A stream at the rate already playing follows the previous
+ * one directly (gapless); a new rate stops the writer (COREB_E_FORMAT) until
+ * core A has re-clocked the output (COREB_R_GO). FLUSH and SEEK abort a decode
+ * or open call that waits for input, and run once it has returned.
  *
  * Any fault or unexpected exception writes the fault record, rings the urgent
  * doorbell (B->A ch2) and spins: recovery is core A's job (reset core B).
  *
  * Writes nothing outside HIGHRAM and the mailbox, except the test words core A
- * names for COREB_R_TEST_STORE (range-checked).
- *
- * ABI 1.1 test commands (test images M3b and later): COREB_R_NVIC reads / clears
- * core B's NVIC pending bits and drives spare mailbox channels for the IRQ-routing
- * probe (test_images.md T1 step 5); COREB_R_LOAD runs a read-modify-write loop over
- * a window of HIGHRAM1 between command checks, as bus load for the DMA tests (step 6).
+ * names for COREB_R_TEST_STORE (range-checked). Test commands (M3, M3b):
+ * COREB_R_ECHO, _FAULT_TEST, _TEST_STORE, _NVIC, _LOAD.
  */
 #include <stdint.h>
 #include "armv7m.h"
 #include "rknanod/grf.h"
 #include "rknanod/mailbox.h"
 #include "munix/coreb_proto.h"
+#include "munix/coreb_module.h"
 
 #define CTRL ((struct coreb_ctrl *)COREB_CTRL_ADDR)
 #define IRQ_DOORBELL MBOX_IRQ(COREB_DB_CTRL)
+#define IRQ_DATA MBOX_IRQ(COREB_DB_DATA)
+#define PCM ((volatile uint32_t *)COREB_PCM_RING)
+#define IN ((const volatile uint8_t *)COREB_IN_RING)
+#define SCRATCH ((int32_t *)0x0105B000u)        /* COREB_PCM_CHUNK stereo frames, in the DSP / spare area */
 
 extern uint32_t __bss_start[], __bss_end[];
 
@@ -35,11 +47,11 @@ void exec_main(void);
 void exec_fault(void);
 void exec_systick(void);
 void exec_doorbell(void);
+void exec_data(void);
 
 /* Core B's reset table (read at address 0 = HIGHRAM0). The reset entry uses
  * the low alias, as the stock core-B modules do; exec_reset then jumps to the
- * linked (0x0100xxxx) address, so all code runs there: relative branches would
- * otherwise stay in the alias, and fault PCs would not match the slot. */
+ * linked (0x0100xxxx) address, so all code runs there. */
 #define V(f) ((uint32_t)(uintptr_t)&(f))
 __attribute__((section(".vectors"), used))
 const uint32_t exec_vectors[16 + 41] = {
@@ -49,7 +61,8 @@ const uint32_t exec_vectors[16 + 41] = {
     [15] = V(exec_systick),
     [16 ... 16 + IRQ_DOORBELL - 1] = V(exec_fault),
     [16 + IRQ_DOORBELL] = V(exec_doorbell),
-    [16 + IRQ_DOORBELL + 1 ... 16 + 40] = V(exec_fault),
+    [16 + IRQ_DATA] = V(exec_data),
+    [16 + IRQ_DATA + 1 ... 16 + 40] = V(exec_fault),
 };
 
 static uint32_t evt_seq;
@@ -72,6 +85,338 @@ static void post(uint32_t type, uint32_t seq, const uint32_t *w)
     ring_core_a(COREB_DB_CTRL);
 }
 
+static void post6(uint32_t type, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f)
+{
+    uint32_t w[6] = { a, b, c, d, e, f };
+    post(type, 0, w);
+}
+
+static void __attribute__((noreturn)) fatal(uint32_t why)
+{
+    CTRL->fault_valid = why;
+    CTRL->state = COREB_ST_FAULT;
+    ring_core_a(COREB_DB_URGENT);
+    for (;;)
+        __asm volatile("wfi");
+}
+
+/* ---- time ---------------------------------------------------------------------------------- */
+static uint32_t systick_reload;
+static uint32_t time_us(void)
+{
+    uint32_t ms, cvr;
+    do {
+        ms = CTRL->heartbeat;
+        cvr = REG32(SYST_CVR);
+    } while (ms != CTRL->heartbeat);
+    if (!systick_reload)
+        return ms * 1000u;
+    /* reload <= 100 MHz / 1000, so the product stays below 2^32 */
+    return ms * 1000u + (systick_reload - 1u - cvr) * 1000u / systick_reload;
+}
+
+/* ---- audio engine state ------------------------------------------------------------------- */
+struct stream { uint32_t id, fmt, start, length, fpos0; };
+struct slot { const struct coreb_module *m; uint32_t fmt[2]; };
+static struct slot slots[COREB_SLOTS];
+
+#define QN 4u
+static struct stream q[QN];
+static uint32_t qh, qt;                         /* queued streams: q[qt % QN] .. q[(qh - 1) % QN] */
+static struct stream cur;
+static int cur_valid;
+static const struct coreb_module *cm;          /* module of the current stream */
+static struct coreb_stream_info info;
+static uint32_t out_rate;                       /* rate the output runs at, 0 = not started */
+static enum { E_IDLE, E_WAIT_GO, E_RUN } est;
+static uint32_t end_abs;                        /* input position where the current stream ends */
+static uint32_t pos_ring, pos_file;             /* input position pos_ring holds stream byte pos_file */
+static uint32_t seg_frame;                      /* stream frame of the next decoded frame */
+
+static int in_read;                             /* inside svc_read / svc_skip */
+static volatile int abort_req;                  /* a FLUSH / SEEK waits: return from module calls at once */
+static struct coreb_rec deferred;
+static int have_deferred;
+
+static void process_cmds(void);
+
+/* sleep until a doorbell or an interrupt; the caller re-checks its condition */
+static void doze(void)
+{
+    __asm volatile("cpsid i" ::: "memory");
+    if (CTRL->cmd.head == CTRL->cmd.tail)
+        __asm volatile("wfi");
+    __asm volatile("cpsie i" ::: "memory");
+}
+
+/* ---- PCM ring ------------------------------------------------------------------------------- */
+static void pcm_zero(uint32_t from, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t k = (from + i) % COREB_PCM_FRAMES;
+        PCM[2u * k] = 0;
+        PCM[2u * k + 1u] = 0;
+    }
+}
+
+/* drop the queued PCM: new data starts COREB_PCM_LEAD after the DMA, with silence in front of it (the first 64
+   frames after the read position keep old data; core A mutes the DAC around a flush) */
+static void pcm_flush(void)
+{
+    uint32_t rd = CTRL->pcm_rd;
+    pcm_zero(rd + 64u, COREB_PCM_LEAD - 64u);
+    cpu_dsb();
+    CTRL->pcm_wr = rd + COREB_PCM_LEAD;
+    cpu_dsb();
+}
+
+/* frames that fit before the writer would reach the DMA; resyncs after an underrun */
+static uint32_t pcm_space(void)
+{
+    uint32_t wr = CTRL->pcm_wr, rd = CTRL->pcm_rd;
+    if ((int32_t)(wr - rd) < 0) {
+        if (est == E_RUN)
+            CTRL->pcm_resyncs++;                /* decoding fell behind; idle or draining, it is just silence */
+        pcm_flush();
+        wr = CTRL->pcm_wr;
+    }
+    uint32_t fill = wr - rd;
+    return fill >= COREB_PCM_FRAMES ? 0u : COREB_PCM_FRAMES - 1u - fill;
+}
+
+static void pcm_put(const int32_t *s, uint32_t n, unsigned ch)
+{
+    uint32_t wr = CTRL->pcm_wr;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t k = wr % COREB_PCM_FRAMES;
+        uint32_t l = (uint32_t)s[0] & 0xFFFFFF00u;
+        uint32_t r = ch == 2u ? (uint32_t)s[1] & 0xFFFFFF00u : l;
+        s += ch;
+        PCM[2u * k] = l;
+        PCM[2u * k + 1u] = r;
+        wr++;
+    }
+    cpu_dsb();                                  /* samples before the index */
+    CTRL->pcm_wr = wr;
+    cpu_dsb();
+}
+
+/* ---- services to modules ---------------------------------------------------------------------- */
+static uint32_t in_avail(void)
+{
+    uint32_t wr = CTRL->in_wr, rd = CTRL->in_rd;
+    uint32_t lim = (int32_t)(end_abs - wr) > 0 ? wr : end_abs;
+    if ((int32_t)(lim - rd) <= 0)
+        return 0;
+    uint32_t a = lim - rd;
+    return a > COREB_IN_SIZE ? 0u : a;          /* core A's index is never trusted */
+}
+
+static uint32_t in_take(uint8_t *dst, uint32_t n)
+{
+    int waited = 0;
+    uint32_t got = 0;
+    in_read = 1;
+    while (got < n && !abort_req) {
+        uint32_t a = in_avail();
+        if (a) {
+            uint32_t k = n - got < a ? n - got : a;
+            uint32_t rd = CTRL->in_rd;
+            if (dst) {
+                for (uint32_t i = 0; i < k; i++)
+                    dst[got + i] = IN[(rd + i) & (COREB_IN_SIZE - 1u)];
+            }
+            cpu_dsb();                          /* bytes read before the index frees them */
+            CTRL->in_rd = rd + k;
+            got += k;
+            continue;
+        }
+        if ((int32_t)(CTRL->in_rd - end_abs) >= 0)
+            break;                              /* end of the stream */
+        if (!waited) {
+            CTRL->in_waits++;
+            waited = 1;
+        }
+        process_cmds();
+        if (!abort_req)
+            doze();
+    }
+    in_read = 0;
+    return got;
+}
+
+static uint32_t svc_read(void *dst, uint32_t n) { return in_take((uint8_t *)dst, n); }
+static uint32_t svc_skip(uint32_t n) { return in_take(0, n); }
+static uint32_t svc_pos(void) { return pos_file + (CTRL->in_rd - pos_ring); }
+static void svc_log(const char *s) { (void)s; }    /* the log ring comes later */
+
+static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us };
+
+/* ---- streams -------------------------------------------------------------------------------- */
+static const struct coreb_module *module_for(uint32_t fmt)
+{
+    for (unsigned i = 0; i < COREB_SLOTS; i++)
+        if (slots[i].m && (slots[i].fmt[0] == fmt || slots[i].fmt[1] == fmt))
+            return slots[i].m;
+    return 0;
+}
+
+static void end_stream(int status)
+{
+    post6(COREB_E_END, cur.id, (uint32_t)status, CTRL->pcm_wr, CTRL->in_rd, 0, 0);
+    if (cm && cm->close)
+        cm->close();
+    cur_valid = 0;
+    cm = 0;
+    est = E_IDLE;
+}
+
+static void post_segment(void)
+{
+    post6(COREB_E_SEGMENT, cur.id, CTRL->pcm_wr, seg_frame, info.frames_lo, info.frames_hi,
+          COREB_SEG_FORMAT(info.rate, info.channels, info.bits));
+}
+
+/* take the next queued stream: wait for its first byte, open it with its module */
+static void start_stream(void)
+{
+    cur = q[qt % QN];
+    qt++;
+    cur_valid = 1;
+    cm = 0;
+    /* its bytes start at cur.start: wait until core A has written that far, then skip what is left before it */
+    while ((int32_t)(CTRL->in_wr - cur.start) < 0 && !abort_req) {
+        process_cmds();
+        if (!abort_req)
+            doze();
+    }
+    if (abort_req)
+        return;
+    if ((int32_t)(cur.start - CTRL->in_rd) < 0) {
+        end_stream(COREB_DEC_ECORRUPT);         /* overlaps the previous stream: core A's bookkeeping is off */
+        return;
+    }
+    CTRL->in_rd = cur.start;
+    end_abs = cur.start + cur.length;
+    pos_ring = cur.start;
+    pos_file = cur.fpos0;
+    seg_frame = 0;
+    cm = module_for(cur.fmt);
+    if (!cm) {
+        end_stream(COREB_DEC_EFORMAT);
+        return;
+    }
+    for (unsigned i = 0; i < sizeof info / 4u; i++)
+        ((uint32_t *)&info)[i] = 0;
+    int r = cm->open(&svc, &info);
+    if (abort_req)
+        return;
+    if (r < 0) {
+        end_stream(r);
+        return;
+    }
+    if (!info.rate || info.channels < 1u || info.channels > 2u) {
+        end_stream(COREB_DEC_EFORMAT);
+        return;
+    }
+    if (info.rate != out_rate) {
+        est = E_WAIT_GO;                        /* idle_step keeps silence behind the old rate's last frame */
+        post6(COREB_E_FORMAT, cur.id, info.rate, info.channels, info.bits, 0, 0);
+        return;
+    }
+    est = E_RUN;
+    post_segment();                             /* same rate: right behind the previous stream */
+}
+
+static void decode_step(void)
+{
+    uint32_t space = pcm_space();
+    if (space < COREB_PCM_CHUNK) {
+        doze();
+        return;
+    }
+    uint32_t t0 = time_us();
+    int n = cm->decode(SCRATCH, COREB_PCM_CHUNK);
+    uint32_t dt = time_us() - t0;
+    if (abort_req)
+        return;                                 /* a FLUSH / SEEK waits; what was decoded is dropped */
+    if (dt > CTRL->dec_us_max)
+        CTRL->dec_us_max = dt;
+    CTRL->dec_us_sum += dt;
+    if (n > 0) {
+        if ((uint32_t)n > COREB_PCM_CHUNK)
+            n = COREB_PCM_CHUNK;                /* a module never returns more; if it does, keep the ring sane */
+        pcm_put(SCRATCH, (uint32_t)n, info.channels);
+        CTRL->dec_frames += (uint32_t)n;
+        seg_frame += (uint32_t)n;
+        return;
+    }
+    end_stream(n);
+}
+
+/* idle, or waiting for core A to re-clock, with the output running: keep a little silence ahead of the DMA (in the
+   free part of the ring only), never the whole ring, so the next stream starts soon after it is queued and the DMA
+   never plays stale frames past the last one */
+static void idle_step(void)
+{
+    if (out_rate && (est == E_IDLE || est == E_WAIT_GO)) {
+        uint32_t space = pcm_space();
+        uint32_t fill = COREB_PCM_FRAMES - 1u - space;
+        if (fill < 2u * COREB_PCM_LEAD) {
+            uint32_t n = 2u * COREB_PCM_LEAD - fill;
+            pcm_zero(CTRL->pcm_wr, n);
+            cpu_dsb();
+            CTRL->pcm_wr += n;
+            cpu_dsb();
+        }
+    }
+    doze();
+}
+
+static void do_flush(uint32_t seq)
+{
+    qt = qh;
+    if (cur_valid)
+        end_stream(0);                          /* reported as ended; core A ignores it after its FLUSH */
+    CTRL->in_rd = CTRL->in_wr;
+    est = E_IDLE;
+    if (out_rate)
+        pcm_flush();
+    uint32_t w[6] = { CTRL->in_rd, CTRL->pcm_wr, 0, 0, 0, 0 };
+    post(COREB_R_FLUSH, seq, w);
+}
+
+static void do_seek(uint32_t seq, uint32_t frame)
+{
+    uint32_t w[6] = { 0, 0, 0, 0, 0, 0 };
+    if (!cur_valid || !cm || !cm->seek || est != E_RUN) {
+        w[3] = (uint32_t)COREB_DEC_EFORMAT;
+        post(COREB_R_SEEK, seq, w);
+        return;
+    }
+    uint32_t bp = 0, actual = 0;
+    int r = cm->seek(frame, &bp, &actual);
+    CTRL->in_rd = CTRL->in_wr;
+    if (r < 0) {
+        w[3] = (uint32_t)r;
+        post(COREB_R_SEEK, seq, w);
+        end_stream(r);
+        return;
+    }
+    pos_ring = CTRL->in_rd;
+    pos_file = bp;
+    end_abs = pos_ring + (cur.fpos0 + cur.length - bp);
+    seg_frame = actual;
+    if (out_rate)
+        pcm_flush();
+    w[0] = bp;
+    w[1] = actual;
+    w[2] = CTRL->in_rd;
+    post(COREB_R_SEEK, seq, w);
+    post_segment();
+}
+
+/* ---- commands ------------------------------------------------------------------------------- */
 static int test_addr_ok(uint32_t a)
 {
     if (a & 3u)
@@ -79,6 +424,35 @@ static int test_addr_ok(uint32_t a)
     if (a >= 0x03000000u && a < 0x030A0000u)                    /* SYSRAM0/1, PMU-SRAM */
         return 1;
     return a >= COREB_CTRL_ADDR && a < COREB_CTRL_ADDR + 0x1000u; /* control block */
+}
+
+static void handle_module(const struct coreb_rec *r)
+{
+    uint32_t w[6] = { 0 };
+    uint32_t s = r->w[0], a = r->w[1];
+    w[0] = s;
+    if (s >= COREB_SLOTS) {
+        w[1] = 1;
+    } else if (cm && cm == slots[s].m) {
+        w[1] = 2;                               /* in use: flush first */
+    } else if (!a) {
+        slots[s].m = 0;
+    } else if ((a & 3u) || a < COREB_CODE_SLOT(s) ||
+               a + sizeof(struct coreb_module) > COREB_CODE_SLOT(s) + COREB_CODE_SIZE(s)) {
+        w[1] = 3;
+    } else {
+        const struct coreb_module *m = (const struct coreb_module *)(uintptr_t)a;
+        if (m->magic != COREB_MOD_MAGIC || (m->abi >> 16) != (COREB_MOD_ABI >> 16) || !m->open || !m->decode) {
+            w[1] = 4;
+        } else {
+            slots[s].m = m;
+            slots[s].fmt[0] = r->w[2];
+            slots[s].fmt[1] = r->w[3];
+            w[2] = r->w[2];
+            w[3] = r->w[3];
+        }
+    }
+    post(COREB_R_MODULE, r->seq, w);
 }
 
 static void handle(const struct coreb_rec *r)
@@ -121,9 +495,10 @@ static void handle(const struct coreb_rec *r)
             post(COREB_R_NVIC, r->seq, w);
             return;
         case COREB_NVIC_A2B_INTEN: {
-            uint32_t m = (r->w[1] & 0xFu) | (1u << COREB_DB_CTRL);
-            MBOX_REG(MBOX_A2B_STATUS) = 0xFu & ~(1u << COREB_DB_CTRL);
-            MBOX_REG(MBOX_A2B_INTEN) = m;
+            /* spare channels for the routing probe; the command and data doorbells stay on */
+            uint32_t keep = (1u << COREB_DB_CTRL) | (1u << COREB_DB_DATA);
+            MBOX_REG(MBOX_A2B_STATUS) = 0xFu & ~keep;
+            MBOX_REG(MBOX_A2B_INTEN) = (r->w[1] & 0xFu) | keep;
             cpu_dsb();
             w[0] = MBOX_REG(MBOX_A2B_INTEN);
             post(COREB_R_NVIC, r->seq, w);
@@ -160,6 +535,32 @@ static void handle(const struct coreb_rec *r)
         }
         break;
     }
+    case COREB_R_MODULE:
+        handle_module(r);
+        return;
+    case COREB_R_OPEN:
+        if (qh - qt >= QN)
+            break;                              /* queue full: COREB_R_ERROR */
+        q[qh % QN] = (struct stream){ r->w[0], r->w[1], r->w[2], r->w[3], r->w[4] };
+        qh++;
+        return;                                 /* no reply: the stream's events follow */
+    case COREB_R_SKIP:
+        if (est == E_WAIT_GO && cur_valid) {
+            end_stream(COREB_DEC_EFORMAT);      /* no reply: the END event is the answer */
+            return;
+        }
+        break;
+    case COREB_R_GO:
+        if (est == E_WAIT_GO && cur_valid) {
+            uint32_t base = r->w[0];
+            CTRL->pcm_rd = base;                /* the DMA restarted at frame base (ring index base % N) */
+            CTRL->pcm_wr = base + COREB_PCM_LEAD;
+            out_rate = info.rate;
+            est = E_RUN;
+            post_segment();
+            return;
+        }
+        break;
     default:
         break;
     }
@@ -167,6 +568,35 @@ static void handle(const struct coreb_rec *r)
     post(COREB_R_ERROR, r->seq, w);
 }
 
+/* FLUSH and SEEK throw away what the current module call works on: they run once it has returned */
+static void process_cmds(void)
+{
+    struct coreb_rec r;
+    int n = 0;
+    while (!have_deferred && (n = coreb_ring_pop(&CTRL->cmd, &r)) == 1) {
+        if (r.type == COREB_R_FLUSH || r.type == COREB_R_SEEK) {
+            deferred = r;
+            have_deferred = 1;
+            abort_req = 1;
+            break;
+        }
+        handle(&r);
+    }
+    if (n < 0)
+        fatal(2);                               /* core A's index is corrupt */
+}
+
+static void run_deferred(void)
+{
+    have_deferred = 0;
+    abort_req = 0;
+    if (deferred.type == COREB_R_FLUSH)
+        do_flush(deferred.seq);
+    else
+        do_seek(deferred.seq, deferred.w[0]);
+}
+
+/* ---- start-up and main loop ----------------------------------------------------------------- */
 __attribute__((naked, used)) void exec_reset(void)
 {
     __asm volatile("ldr r0, =exec_main\n\tbx r0\n\t.ltorg\n");
@@ -197,35 +627,31 @@ void __attribute__((noreturn, used)) exec_main(void)
     /* heartbeat: 1 ms SysTick from the processor clock core A reported */
     uint32_t reload = c->core_b_hz / 1000u;
     if (reload >= 2u && reload <= 0x01000000u) {
+        systick_reload = reload;
         REG32(SYST_RVR) = reload - 1u;
         REG32(SYST_CVR) = 0;
         REG32(SYST_CSR) = SYST_CSR_ENABLE | SYST_CSR_TICKINT | SYST_CSR_CLKSOURCE;
     }
 
-    /* doorbell from core A: core B owns A2B_INTEN (core A owns B2A_INTEN) */
-    MBOX_REG(MBOX_A2B_STATUS) = 1u << COREB_DB_CTRL;
-    MBOX_REG(MBOX_A2B_INTEN) |= 1u << COREB_DB_CTRL;
-    REG32(NVIC_ICPR(0)) = 1u << IRQ_DOORBELL;
-    REG32(NVIC_ISER(0)) = 1u << IRQ_DOORBELL;
+    /* doorbells from core A: core B owns A2B_INTEN (core A owns B2A_INTEN) */
+    uint32_t bells = (1u << COREB_DB_CTRL) | (1u << COREB_DB_DATA);
+    MBOX_REG(MBOX_A2B_STATUS) = bells;
+    MBOX_REG(MBOX_A2B_INTEN) |= bells;
+    REG32(NVIC_ICPR(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
+    REG32(NVIC_ISER(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
 
     c->state = COREB_ST_READY;
     uint32_t w[6] = { COREB_ABI, c->probe_cpuid, c->probe_mpu_type, c->probe_ictr,
-                      c->probe_cpu_id, 0 };
+                      c->probe_cpu_id, COREB_MOD_ABI };
     post(COREB_R_READY, 0, w);
 
     for (;;) {
-        struct coreb_rec r;
-        int n;
-        while ((n = coreb_ring_pop(&c->cmd, &r)) == 1)
-            handle(&r);
-        if (n < 0) {                            /* core A's index is corrupt */
-            c->fault_valid = 2;
-            c->state = COREB_ST_FAULT;
-            ring_core_a(COREB_DB_URGENT);
-            for (;;)
-                __asm volatile("wfi");
+        process_cmds();
+        if (have_deferred) {
+            run_deferred();
+            continue;
         }
-        if (load_p) {                           /* memory load: 1 KiB, then look at the ring again */
+        if (load_p) {                           /* memory load (M3b): 1 KiB, then look at the ring again */
             volatile uint32_t *p = load_p, *e = p + 256;
             if (e > load_end)
                 e = load_end;
@@ -238,12 +664,15 @@ void __attribute__((noreturn, used)) exec_main(void)
             load_p = p;
             continue;
         }
-        /* sleep only if still empty; a doorbell between the check and WFI
-         * pends the IRQ, which wakes WFI even with PRIMASK set */
-        __asm volatile("cpsid i" ::: "memory");
-        if (c->cmd.head == c->cmd.tail)
-            __asm volatile("wfi");
-        __asm volatile("cpsie i" ::: "memory");
+        if (est == E_RUN) {
+            decode_step();
+            continue;
+        }
+        if (est == E_IDLE && qh != qt) {
+            start_stream();
+            continue;
+        }
+        idle_step();
     }
 }
 
@@ -256,6 +685,12 @@ void __attribute__((used)) exec_doorbell(void)
 {
     /* level IRQ: clear the status bit; the main loop re-reads the ring */
     MBOX_REG(MBOX_A2B_STATUS) = 1u << COREB_DB_CTRL;
+    cpu_dsb();
+}
+
+void __attribute__((used)) exec_data(void)
+{
+    MBOX_REG(MBOX_A2B_STATUS) = 1u << COREB_DB_DATA;
     cpu_dsb();
 }
 

@@ -197,6 +197,19 @@ uint32_t rk_dma_src_now(unsigned ch)
     return CH(ch, DMAC_SAR);
 }
 
+/* Suspend (on = 1) or resume a running channel [TRM ch8.3 CFG.CH_SUSP]: the channel keeps its addresses, so a
+   self-looping ring resumes exactly where it stopped. */
+void rk_dma_pause(unsigned ch, int on)
+{
+    if (ch >= RK_DMA_CHANNELS)
+        return;
+    if (on)
+        CH(ch, DMAC_CFG_LO) |= DMAC_CFG_CH_SUSP;
+    else
+        CH(ch, DMAC_CFG_LO) &= ~DMAC_CFG_CH_SUSP;
+    cpu_dsb();
+}
+
 void rk_dma_abort(unsigned ch)
 {
     if (!rk_dma_busy(ch))

@@ -119,5 +119,21 @@ class VerifyRejects(unittest.TestCase):
         self.assertEqual(self.errs(img), [])
 
 
+class EmbeddedBlobs(unittest.TestCase):
+    """Core-B binaries embedded in the core-A image are cut out of the storage check's data ranges."""
+
+    def test_without(self):
+        self.assertEqual(mk.without([(0, 100)], [(10, 20), (50, 60)]), [(0, 10), (20, 50), (60, 100)])
+        self.assertEqual(mk.without([(0, 100)], [(0, 100)]), [])
+        self.assertEqual(mk.without([(0, 10), (30, 40)], [(5, 35)]), [(0, 5), (35, 40)])
+        self.assertEqual(mk.without([(0, 10)], []), [(0, 10)])
+
+    def test_names(self):
+        for n in (b"rk_coreb_exec_start", b"rk_mod_wav_end", b"rk_mod_flac_start"):
+            self.assertTrue(mk.EMBEDDED.match(n), n)
+        for n in (b"rk_coreb_exec", b"mod_wav_start", b"rk_mod_wav_begin", b"x_rk_mod_wav_start"):
+            self.assertFalse(mk.EMBEDDED.match(n), n)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""Test WAV set for M8a (docs/m8a.md): python3 -I mkwav.py OUTDIR  ->  OUTDIR/M8A/*.WAV
+"""Test WAV set for M8a / M8b (docs/m8a.md, docs/m8b.md): python3 -I mkwav.py OUTDIR [FOLDER]
+  ->  OUTDIR/FOLDER/*.WAV (FOLDER defaults to M8A; M8b reads M8B)
 
 01-03  one continuous 441 Hz tone split over three files (44.1 kHz, 16 bit, stereo, 20 s each). Every file holds a
        whole number of periods, so the tone runs on unbroken across the joins: a gap or a repeated block shows up
@@ -44,9 +45,9 @@ def wav(path, fs, ch, bits, secs, freq, ext=False, fmt=1):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         sys.exit(__doc__)
-    d = os.path.join(sys.argv[1], "M8A")
+    d = os.path.join(sys.argv[1], sys.argv[2] if len(sys.argv) == 3 else "M8A")
     os.makedirs(d, exist_ok=True)
     for name in ("01_GAPLESS_A", "02_GAPLESS_B", "03_GAPLESS_C"):
         wav(os.path.join(d, name + ".WAV"), 44100, 2, 16, 20.0, 441)   # 100 frames per period

@@ -94,6 +94,34 @@ $(filter %.S.o,$(OBJS)): $(COREB_BIN)
 -include $(COREB_OBJS:.o=.d)
 endif
 
+# Core-B codec modules: one ELF per module, linked by its ldscript with the
+# relocations kept (--emit-relocs), packed by tools/mkmod.py into
+# $(BUILD)/modules/<name>.mmod. Core-A assembler objects embed them with
+# .incbin (found through -I$(BUILD)/modules).
+MOD_DIR := $(BUILD)/modules
+define MODULE_RULES
+MOD_$(1)_OBJS := $$(patsubst %,$(MOD_DIR)/$(1)/obj/%.o,$$(GEN_MOD_$(1)_SRCS))
+$(MOD_DIR)/$(1)/obj/%.c.o: %.c $(GEN)/config.h
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(CFLAGS) -DMUNIX_CORE_B -DMUNIX_MODULE -I$(GEN) -Iarch/armv7m/include \
+		$$(addprefix -I,$$(GEN_MOD_$(1)_INCS)) -MMD -MP -c $$< -o $$@
+$(MOD_DIR)/$(1).elf: $$(MOD_$(1)_OBJS) $$(GEN_MOD_$(1)_LD) tools/linkcheck.py
+	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \
+		-Wl,--no-warn-rwx-segments -Wl,-Map,$(MOD_DIR)/$(1).map -T $$(GEN_MOD_$(1)_LD) $$(MOD_$(1)_OBJS) -o $$@
+	$$(PYTHON) tools/linkcheck.py --map $(MOD_DIR)/$(1).map $$(MOD_$(1)_OBJS)
+	$$(SIZE) $$@
+	$$(OBJDUMP) -d $$@ > $(MOD_DIR)/$(1).lst
+$(MOD_DIR)/$(1).mmod: $(MOD_DIR)/$(1).elf tools/mkmod.py
+	$$(PYTHON) tools/mkmod.py $$< --name $(1) --formats $$(GEN_MOD_$(1)_FORMATS) -o $$@
+-include $$(MOD_$(1)_OBJS:.o=.d)
+endef
+$(foreach m,$(GEN_MODULES),$(eval $(call MODULE_RULES,$(m))))
+MOD_FILES := $(patsubst %,$(MOD_DIR)/%.mmod,$(GEN_MODULES))
+ifneq ($(strip $(GEN_MODULES)),)
+ASFLAGS += -I$(MOD_DIR)
+$(filter %.S.o,$(OBJS)): $(MOD_FILES)
+endif
+
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).
 $(ELF): $(OBJS) $(GEN)/image.ld tools/linkcheck.py

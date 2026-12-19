@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M8b, part 1: the audio engine across both cores (MUNIX specs architecture.md § 3.4, § 7.1-7.2). Core A loads
+# the WAV module into a core-B slot, streams the files of the microSD into the input ring and plays the PCM ring
+# with DMAC1; core B decodes. Same-rate tracks join without a gap; pause, skip and seek work.
+[component]
+name = "m8b"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac", "i2s", "dmac", "mshc", "sdcard", "part", "fs", "coreb-ctl", "mod-wav"]
+sources = ["main.c", "modules.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+# B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
+[[irq]]
+line = 9
+
+[[irq]]
+line = 11
+
+[[buffer]]
+name = "m8b_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# sector staging buffer for the stream service (64 sectors)
+[[buffer]]
+name = "m8b_sectors"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x8000
+
+# core-B memory the engine uses (protocol 2.0, coreb_proto.h): module slot A, input ring, PCM ring, scratch
+[[buffer]]
+name = "m8b_code_a"
+region = "HIGHRAM0"
+base = 0x01005000
+size = 0xE000
+
+[[buffer]]
+name = "m8b_data_a"
+region = "HIGHRAM1"
+base = 0x01023000
+size = 0xC000
+
+[[buffer]]
+name = "m8b_in_ring"
+region = "HIGHRAM1"
+base = 0x0103B000
+size = 0x10000
+
+[[buffer]]
+name = "m8b_pcm_ring"
+region = "HIGHRAM1"
+base = 0x0104B000
+size = 0x10000
+
+[[buffer]]
+name = "m8b_scratch"
+region = "HIGHRAM1"
+base = 0x0105B000
+size = 0x1000

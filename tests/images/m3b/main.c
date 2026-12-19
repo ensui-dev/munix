@@ -261,8 +261,8 @@ static void reach_all(int ld)
 }
 
 /* ---- part 2: IRQ routing --------------------------------------------------------------------- */
-enum { P_BASE, P_DMA, P_A2B1, P_A2B3, P_B2A1, P_B2A3, NPROBE };
-static const char *const probe_name[NPROBE] = { "BASELINE", "DMAC1 DONE", "MBOX A2B 1", "MBOX A2B 3", "MBOX B2A 1",
+enum { P_BASE, P_DMA, P_A2B2, P_A2B3, P_B2A1, P_B2A3, NPROBE };
+static const char *const probe_name[NPROBE] = { "BASELINE", "DMAC1 DONE", "MBOX A2B 2", "MBOX A2B 3", "MBOX B2A 1",
                                                 "MBOX B2A 3" };
 struct route { uint8_t done; int8_t err; uint32_t b0, b1, a0; };
 static struct route route[NPROBE];
@@ -279,9 +279,10 @@ static void route_probe(int p)
     struct coreb_rec r;
     struct route *x = &route[p];
     uint32_t a_lines = (1u << 6) | (1u << MBOX_IRQ(1)) | (1u << MBOX_IRQ(3));   /* disabled on core A */
+    /* A->B channels 0 and 1 are the executive's doorbells (enabled on core B): the probe uses 2 and 3 */
     x->err = 0;
-    if (p == P_A2B1 || p == P_A2B3)
-        x->err = (int8_t)nvic_b(COREB_NVIC_A2B_INTEN, 0xAu, &r);                /* ch1 + ch3 status raise the line */
+    if (p == P_A2B2 || p == P_A2B3)
+        x->err = (int8_t)nvic_b(COREB_NVIC_A2B_INTEN, 0xCu, &r);                /* ch2 + ch3 status raise the line */
     if (p == P_B2A1 || p == P_B2A3) {
         unsigned ch = p == P_B2A1 ? 1u : 3u;
         MBOX_REG(MBOX_B2A_STATUS) = 1u << ch;
@@ -297,8 +298,8 @@ static void route_probe(int p)
         if (rk_dma_m2m_start(TEST_CH, s0_b, s0_a, 64u, RK_DMA_W32, 1, 1) == 0)
             busy_us(200);                                                        /* done, status left set */
         break;
-    case P_A2B1: case P_A2B3:
-        rk_mbox_ring(p == P_A2B1 ? 1u : 3u, 0x55u, 0xAAu);
+    case P_A2B2: case P_A2B3:
+        rk_mbox_ring(p == P_A2B2 ? 2u : 3u, 0x55u, 0xAAu);
         break;
     case P_B2A1: case P_B2A3:
         x->err = (int8_t)nvic_b(COREB_NVIC_B2A_RING, p == P_B2A1 ? 1u : 3u, &r);
@@ -323,8 +324,8 @@ static void route_probe(int p)
         (void)rk_dma_take();
         rk_dma_irq(TEST_CH, 0);
     }
-    if (p == P_A2B1 || p == P_A2B3)
-        (void)nvic_b(COREB_NVIC_A2B_INTEN, 0, &r);                               /* back to the doorbell only */
+    if (p == P_A2B2 || p == P_A2B3)
+        (void)nvic_b(COREB_NVIC_A2B_INTEN, 0, &r);                               /* back to the doorbells only */
     if (p == P_B2A1 || p == P_B2A3) {
         unsigned ch = p == P_B2A1 ? 1u : 3u;
         MBOX_REG(MBOX_B2A_INTEN) &= ~(1u << ch);

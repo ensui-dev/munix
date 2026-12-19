@@ -9,8 +9,8 @@ from board support, so other RKNanoD boards (next: Snowsky Echo Mini) can follow
 Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive),
 M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock), M5 (input service, power-off,
 charge screen), M6 (storage, read-only: internal SD NAND and microSD, FAT32 / exFAT), M7 (audio out: I2S1, DMA
-ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback from the microSD on core A) is waiting for its
-device run. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
+ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback on core A) and **M8b part 1** (the audio engine
+on both cores: codec modules on core B, a WAV module) wait for their device runs; FLAC on core B is next. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
 MUNIX is a developer project: there is no music player for end users yet.
 
 ## Documentation
@@ -30,7 +30,7 @@ boards/ap30/        board.toml: pin roles, never-touch pins, key ladder
 kernel/             kernel core (M2): tasks, O(1) scheduler, notifications, endpoints with priority
                     inheritance, tickless timers, watchdog check-in (munix/kernel.h, munix/port.h)
 soc/rknanod/kport/  RKNanoD kernel port: monotonic clock (TIMER ch1), deadline (TIMER ch0), watchdog
-soc/rknanod/coreb/  core-B control from core A (M3): PD_HIGH power, load, start, kill switch, mailbox doorbell
+soc/rknanod/coreb/  core-B control from core A (M3): PD_HIGH power, load, start, kill switch, mailbox doorbell; module loader (M8b)
 soc/rknanod/vop/    VOP (i8080 LCD bus) driver (M4): modes, timing, FIFO drain before mode changes
 soc/rknanod/pwm/    PWM driver (M4): backlight
 soc/rknanod/dmac/   DMAC1 driver (M4, M6): memory-to-peripheral and peripheral-to-memory, linked-list chaining
@@ -46,9 +46,11 @@ services/input/     input service (M5): ladder / Power key / wheel -> event queu
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
-                    control block, SPSC rings)
+                    control block, SPSC rings, audio engine); codec modules in coreb/modules/ (module ABI:
+                    munix/coreb_module.h; wav/ now, flac/ next)
 sdk/                placeholder, MIT-licensed app SDK (M10)
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
+tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
 third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (empty)
 tools/mkimage.py    RKnanoFW image builder and checker (`build`, `info`)
@@ -69,9 +71,10 @@ tests/images/m7b/   first sound (T5): sine at six rates, measured rate, reclock 
 tests/images/m7c/   M7 finish (T5): 10-minute soak, power-down / power-up, ACODEC ADC microphone probe
 tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw RX words: microphone probe, second try
 tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
+tests/images/m8b/   M8 second half, part 1: the audio engine on both cores, WAV module on core B, gapless, pause / skip / seek
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md
 ```
 
 ## Quick start

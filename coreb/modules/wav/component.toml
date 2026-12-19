@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# WAV decoder module for the core-B executive (MUNIX specs architecture.md § 3.4): RIFF/WAVE PCM (format 1, or
+# WAVE_FORMAT_EXTENSIBLE with the PCM sub-format), 16 / 24 / 32 bit, mono or stereo. Written from the RIFF / WAVE
+# format description; it proves the module path before FLAC (D-014).
+[component]
+name = "mod-wav"
+layer = "codec-module"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["mod-wav"]
+sources = ["wav.c", "../../../soc/rknanod/src/libc.c"]   # memset/memcpy GCC may emit
+include = ["../../include"]
+ldscript = "../module.ld"
+
+[module]
+name = "wav"
+formats = ["WAVE"]

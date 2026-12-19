@@ -221,6 +221,28 @@ class CoreB(unittest.TestCase):
         c["component"]["layer"] = "coreb-exec"
         self.assertTrue(any("go together" in e for e in self.errors([c])))
 
+    def mod_comp(self, name="wav", formats=("WAVE",), **kw):
+        c = comp("mod-" + name, provides=["mod-" + name], **kw)
+        c["component"].update(layer="codec-module", core="b", ldscript="../module.ld", sources=["m.c"],
+                              licence="GPL-2.0-only")
+        c["module"] = {"name": name, "formats": list(formats)}
+        return c
+
+    def test_codec_module_gets_its_own_build(self):
+        cfg = self.resolve([self.exec_comp(), self.mod_comp(), comp("a", requires=["coreb-exec", "mod-wav"])])
+        mk = gen.emit_sources_mk(cfg, ["coreb/exec", "coreb/modules/wav", "tests/a"], ".")
+        self.assertIn("GEN_MODULES := wav\n", mk)
+        self.assertIn("GEN_MOD_wav_SRCS := coreb/modules/wav/m.c\n", mk)
+        self.assertIn("GEN_MOD_wav_LD := coreb/modules/module.ld\n", mk)
+        self.assertIn("GEN_MOD_wav_FORMATS := WAVE\n", mk)
+        self.assertNotIn("m.c", mk.split("GEN_COREB_SRCS := ")[1].split("\n")[0])
+        self.assertNotIn("m.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
+
+    def test_codec_module_manifest_checked(self):
+        self.assertTrue(any("[module] name" in e for e in self.errors([self.mod_comp(name="Bad-Name")])))
+        self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=("WAV",))])))
+        self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=())])))
+
     def test_core_b_claims_rejected(self):
         errs = self.errors([self.exec_comp(irq=[{"line": 9}])])
         self.assertTrue(any("not supported for core B" in e for e in errs), errs)

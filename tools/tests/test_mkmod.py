@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""Unit tests for tools/mkmod.py: container layout and relocation rules, on synthetic ARM ELF files."""
+import os
+import struct
+import sys
+import unittest
+import zlib
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import mkmod  # noqa: E402
+
+MAGIC_WORD = struct.pack("<I", mkmod.COREB_MOD_MAGIC)
+
+
+def elf(text: bytes, data: bytes = b"", bss: int = 0, rels=(), entry_off=0, extra_alloc=None):
+    """A minimal ET_EXEC ARM ELF: .text at 0, .data at 0x40000000, .bss after it, .rel.text / .rel.data,
+    a symbol table with coreb_module_entry and one symbol per section. rels = [(section, offset, type, symsec)]
+    where symsec names the section the relocation's symbol lives in."""
+    names = [b"", b".text", b".data", b".bss", b".symtab", b".strtab", b".shstrtab", b".rel.text", b".rel.data"]
+    if extra_alloc:
+        names.append(extra_alloc)
+    shstr = b"\0".join(names) + b"\0"
+    off_name = {n: shstr.index(n + b"\0") if n else 0 for n in names}
+    # symbols: 0 null, 1 .text section, 2 .data section, 3 .bss section, 4 coreb_module_entry
+    strtab = b"\0coreb_module_entry\0"
+    syms = struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)
+    syms += struct.pack("<IIIBBH", 0, 0, 0, 3, 0, 1)
+    syms += struct.pack("<IIIBBH", 0, 0x40000000, 0, 3, 0, 2)
+    syms += struct.pack("<IIIBBH", 0, 0x40000000 + len(data), 0, 3, 0, 3)
+    syms += struct.pack("<IIIBBH", 1, entry_off, 0, 0x11, 0, 1)
+    symidx = {"text": 1, "data": 2, "bss": 3, "abs": 0}
+    rel = {"text": b"", "data": b""}
+    for sec, off, typ, symsec in rels:
+        base = 0 if sec == "text" else 0x40000000
+        rel[sec] += struct.pack("<II", base + off, symidx[symsec] << 8 | typ)
+    body = b""
+    layout = []                                  # (name, type, flags, addr, data or size, link, info, entsize)
+    layout.append((b".text", 1, 0x6, 0, text, 0, 0, 0))
+    layout.append((b".data", 1, 0x3, 0x40000000, data, 0, 0, 0))
+    layout.append((b".bss", 8, 0x3, 0x40000000 + len(data), bss, 0, 0, 0))
+    layout.append((b".symtab", 2, 0, 0, syms, 5, 4, 16))
+    layout.append((b".strtab", 3, 0, 0, strtab, 0, 0, 0))
+    layout.append((b".shstrtab", 3, 0, 0, shstr, 0, 0, 0))
+    layout.append((b".rel.text", 9, 0, 0, rel["text"], 4, 1, 8))
+    layout.append((b".rel.data", 9, 0, 0, rel["data"], 4, 2, 8))
+    if extra_alloc:
+        layout.append((extra_alloc, 1, 0x2, 0x100000, b"\0" * 4, 0, 0, 0))
+    hdr_size = 52
+    offsets = []
+    for item in layout:
+        payload = item[4]
+        offsets.append(hdr_size + len(body))
+        if isinstance(payload, bytes):
+            body += payload + b"\0" * (-len(payload) % 4)
+    shoff = hdr_size + len(body)
+    shdrs = struct.pack("<10I", *([0] * 10))
+    for item, off in zip(layout, offsets):
+        name, typ, flags, addr, payload, link, info, ent = item
+        size = payload if isinstance(payload, int) else len(payload)
+        shdrs += struct.pack("<10I", off_name[name], typ, flags, addr, off, size, link, info, 4, ent)
+    ehdr = b"\x7fELF\x01\x01\x01" + b"\0" * 9
+    ehdr += struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, shoff, 0x05000000, 52, 0, 0, 40, len(layout) + 1, 6)
+    return ehdr + body + shdrs
+
+
+def module_text(words):
+    return MAGIC_WORD + b"".join(struct.pack("<I", w) for w in words)
+
+
+class Container(unittest.TestCase):
+    def test_layout_and_relocations(self):
+        # word 1: pointer to data+4; word 2: pointer to a Thumb function at code+0x11
+        text = module_text([0x40000004, 0x11, 0x12345678])
+        data = struct.pack("<II", 0x40000008, 0x9)   # a data pointer and a code pointer in .data
+        out = mkmod.build(elf(text, data, 16, [("text", 4, 2, "data"), ("text", 8, 2, "text"),
+                                                ("data", 0, 2, "data"), ("data", 4, 2, "text"),
+                                                ("text", 8, 10, "text")]),
+                          "wav", ["WAVE"])
+        h = struct.unpack_from("<IHHI12s2I8I", out)
+        self.assertEqual(h[0], mkmod.MMOD_MAGIC)
+        self.assertEqual(h[4].rstrip(b"\0"), b"wav")
+        self.assertEqual(h[5], int.from_bytes(b"WAVE", "little"))
+        code_size, data_size, bss, _stack, entry, nrel, crc = h[7], h[8], h[9], h[10], h[11], h[12], h[13]
+        self.assertEqual((code_size, data_size, bss, entry, nrel), (16, 8, 16, 0, 4))
+        body = out[64:]
+        self.assertEqual(crc, zlib.crc32(body) & 0xFFFFFFFF)
+        code, dimg, rels = body[:16], body[16:24], struct.unpack("<4I", body[24:])
+        self.assertEqual(struct.unpack_from("<I", code, 4)[0], 4)          # data pointer made image-relative
+        self.assertEqual(struct.unpack_from("<I", code, 8)[0], 0x11)       # code pointers keep their offset
+        self.assertEqual(struct.unpack_from("<I", dimg, 0)[0], 8)
+        self.assertEqual(sorted(rels), sorted([4 | mkmod.REL_TO_DATA, 8, mkmod.REL_IN_DATA | mkmod.REL_TO_DATA | 0,
+                                               mkmod.REL_IN_DATA | 4]))
+
+    def test_rejects_unsupported_relocations(self):
+        text = module_text([0, 0])
+        with self.assertRaisesRegex(mkmod.ModError, "type 43"):          # R_ARM_MOVW_ABS_NC
+            mkmod.build(elf(text, rels=[("text", 4, 43, "text")]), "m", ["WAVE"])
+        with self.assertRaisesRegex(mkmod.ModError, "across images"):    # PC-relative from code into data
+            mkmod.build(elf(text, b"\0" * 4, rels=[("text", 4, 3, "data")]), "m", ["WAVE"])
+        with self.assertRaisesRegex(mkmod.ModError, "absolute or undefined"):
+            mkmod.build(elf(text, rels=[("text", 4, 2, "abs")]), "m", ["WAVE"])
+
+    def test_rejects_bad_layout(self):
+        with self.assertRaisesRegex(mkmod.ModError, "COREB_MOD_MAGIC"):
+            mkmod.build(elf(struct.pack("<II", 1, 2)), "m", ["WAVE"])
+        with self.assertRaisesRegex(mkmod.ModError, "outside .text"):
+            mkmod.build(elf(module_text([0]), extra_alloc=b".rodata.extra"), "m", ["WAVE"])
+        with self.assertRaisesRegex(mkmod.ModError, "too big"):
+            mkmod.build(elf(module_text([0] * (mkmod.CODE_MAX // 4))), "m", ["WAVE"])
+        with self.assertRaisesRegex(mkmod.ModError, "four characters"):
+            mkmod.build(elf(module_text([0])), "m", ["WAV"])
+
+
+if __name__ == "__main__":
+    unittest.main()
