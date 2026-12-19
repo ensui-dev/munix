@@ -10,7 +10,8 @@ Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: 
 M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock), M5 (input service, power-off,
 charge screen), M6 (storage, read-only: internal SD NAND and microSD, FAT32 / exFAT), M7 (audio out: I2S1, DMA
 ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback on core A) and **M8b** (the audio engine
-on both cores: codec modules on core B, WAV and our own FLAC and MP3 decoders) wait for their device runs. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
+on both cores: codec modules on core B, WAV and our own FLAC and MP3 decoders) wait for their device runs, with M3b
+and T10; [docs/device_queue.md](docs/device_queue.md) lists them in order. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
 MUNIX is a developer project: there is no music player for end users yet.
 
 ## Documentation
@@ -72,9 +73,11 @@ tests/images/m7c/   M7 finish (T5): 10-minute soak, power-down / power-up, ACODE
 tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw RX words: microphone probe, second try
 tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
 tests/images/m8b/   M8 second half: the audio engine on both cores, WAV, FLAC and MP3 modules on core B, gapless, pause / skip / seek
+tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, t10.md;
+                    device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
 ```
 
 ## Quick start

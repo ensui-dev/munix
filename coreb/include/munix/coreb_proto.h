@@ -21,7 +21,8 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00020000u     /* major.minor = 2.0 (2.0: audio engine; 1.1: NVIC probe, memory load) */
+#define COREB_ABI           0x00020001u     /* major.minor = 2.1 (2.1: timed access test; 2.0: audio engine; 1.1: NVIC probe,
+                                               memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
 
@@ -55,6 +56,9 @@ enum {
                                feed from (at input position w[2]), w[1] the frame decoding resumes at */
     COREB_R_SKIP = 12,      /* A->B: after COREB_E_FORMAT: core A cannot play that rate; end that stream
                                (COREB_E_END with COREB_DEC_EFORMAT), keep the queued PCM, go on with the next */
+    COREB_R_TIME = 13,      /* A->B (test images, T10): timed access loop with interrupts masked. w[0] COREB_TIME_*,
+                               w[1] address, w[2] accesses (a multiple of 8, 8..65536). Reply w[0] TIMER ch1 ticks
+                               (24 MHz) for the loop, w[1] ticks for the same loop with NOPs, w[2] core B's clock (Hz) */
     COREB_E_FORMAT = 0x20,  /* B->A: w[0] stream id, w[1] rate, w[2] channels, w[3] bits: core B waits for GO */
     COREB_E_SEGMENT = 0x21, /* B->A: w[0] stream id, w[1] PCM frame where its audio starts, w[2] its stream frame
                                there, w[3..4] total frames (lo, hi), w[5] COREB_SEG_FORMAT(rate, channels, bits) */
@@ -62,6 +66,14 @@ enum {
                                last frame, w[3] input position */
     COREB_R_ERROR = 0x7F,   /* B->A: unknown or invalid command (w[0] = its type) */
 };
+
+/* COREB_R_TIME kinds and the addresses it accepts besides SYSRAM0/1, PMU-SRAM and the control block: the TIMER
+   ch1 counter (loads only) and the UART1 scratchpad register (UART_SCR, TRM ch23: "temporary storage space"; core A ungates
+   UART1's pclk first) */
+#define COREB_TIME_LDR      0u
+#define COREB_TIME_STR      1u      /* stores, then a DSB */
+#define COREB_TIME_TIMER    0x400E0028u     /* TIMER ch1 current value, low word */
+#define COREB_TIME_UART_SCR 0x400B001Cu
 
 #define COREB_TEST_WORDS    3u      /* test_addr[] entries (cross-core exclusives test) */
 
