@@ -1,0 +1,37 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * MUNIX syscall numbers, app ABI 1.0 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
+ * Stable: numbers are only ever appended, never reused. Calling convention (ARMv7-M): SVC #0, the number in r12,
+ * arguments in r0-r3, results in r0 (status or value) and r1.
+ */
+#ifndef MUNIX_SYSNO_H
+#define MUNIX_SYSNO_H
+
+#define SYS_ABI_VERSION 0x00010000u     /* major.minor = 1.0 */
+
+enum {
+    SYS_ABI = 0,        /* -> r0 = SYS_ABI_VERSION */
+    SYS_EXIT = 1,       /* (code): never returns */
+    SYS_YIELD = 2,
+    SYS_SLEEP = 3,      /* (ms) */
+    SYS_TIME = 4,       /* -> r0:r1 = microseconds since boot (low, high) */
+    SYS_WAIT = 5,       /* (mask, timeout ms or SYS_FOREVER) -> r0 = status, r1 = bits received */
+    SYS_CALL = 6,       /* (cap, const sys_msg *req, sys_msg *rep) -> status; IPC to a granted endpoint */
+    SYS_LOG = 7,        /* (const char *text, len) -> status; a line for the system log */
+    SYS_COUNT
+};
+
+#define SYS_FOREVER     0xFFFFFFFFu
+#define SYS_MSG_WORDS   6u
+#define SYS_CAPS        8u              /* capability slots per task */
+
+/* status values (negative), as the kernel's K_E* */
+#define SYS_OK          0
+#define SYS_ETIMEOUT    (-1)
+#define SYS_EINVAL      (-2)
+#define SYS_ESTATE      (-3)
+#define SYS_EFAULT      (-4)
+#define SYS_ENOSYS      (-5)
+
+#endif

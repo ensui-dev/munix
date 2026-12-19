@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# The app SDK's public headers (M10): syscall numbers (munix/sysno.h) and the inline syscall wrappers apps call
+# (munix/sys.h). MIT, so apps of any licence can use them; nothing here includes a GPL-2.0-only header.
+[component]
+name = "sdk-headers"
+layer = "sdk"
+origin = "own"
+licence = "MIT"
+provides = ["sdk-headers"]
+sources = []
+include = ["include"]

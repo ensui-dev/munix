@@ -60,7 +60,7 @@ _Static_assert(sizeof(struct mmod_header) == 64u, "mmod header");
 /* What open() found. Samples come out of decode() as int32, MSB-aligned (full scale = the int32 range),
  * `channels` per frame, interleaved. */
 struct coreb_stream_info {
-    uint32_t rate;
+    uint32_t rate;                      /* 1 .. COREB_RATE_MAX Hz (a module refuses anything else) */
     uint8_t channels, bits, pad[2];
     uint32_t frames_lo, frames_hi;      /* total frames, 0 = unknown */
 };
@@ -81,6 +81,7 @@ struct coreb_svc {
 };
 
 /* decode() results besides a positive frame count */
+#define COREB_RATE_MAX    1048575u      /* the largest rate a module reports (FLAC's 20-bit field) */
 #define COREB_DEC_END     0             /* end of the stream */
 #define COREB_DEC_EFORMAT (-1)          /* not this format / unsupported variant */
 #define COREB_DEC_ECORRUPT (-2)         /* the data is broken */

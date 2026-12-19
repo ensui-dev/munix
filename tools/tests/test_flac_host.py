@@ -75,7 +75,7 @@ class FlacHost(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, "test_flac")
-        base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Icoreb/include",
+        base = [CC, "-std=c11", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Icoreb/include",
                 "coreb/modules/flac/flac.c", "tests/host/test_module.c", "-o", cls.exe]
         r = subprocess.run(base[:5] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[5:],
                            cwd=ROOT, capture_output=True, text=True)

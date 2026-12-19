@@ -99,6 +99,7 @@ static uint32_t stream_frames;                  /* audio frames in the stream (X
 static uint8_t toc[100];
 static int have_toc;
 static uint32_t enc_delay, enc_padding;
+static uint8_t lame_ok;                         /* the LAME tag gave delay and padding (it wins over iTunSMPB) */
 static int vbr;                                 /* a "Xing" tag (VBR); "Info" or none = CBR */
 static uint32_t cbr_len;                        /* first audio frame's length, for streams without a tag */
 static uint32_t cbr_kbps;                       /* its bitrate: CBR frame n starts at n * (144 or 72) * rate / fs */
@@ -136,7 +137,7 @@ static const uint16_t BITRATE[2][15] = {
 };
 static const uint32_t RATES[9] = { 44100, 48000, 32000, 22050, 24000, 16000, 11025, 12000, 8000 };
 
-struct hdr { uint32_t len, rate, sri; uint8_t mpeg1, lsf, nch, crc, mode, mode_ext; };
+struct hdr { uint32_t len, rate, sri, kbps; uint8_t mpeg1, lsf, nch, crc, mode, mode_ext; };
 
 /* parse 4 header bytes; 0 = not a Layer III header we can decode */
 static int parse_hdr(const uint8_t *p, struct hdr *h)
@@ -151,7 +152,8 @@ static int parse_hdr(const uint8_t *p, struct hdr *h)
     h->lsf = !h->mpeg1;
     h->sri = (h->mpeg1 ? 0u : ver == 2u ? 3u : 6u) + sri;
     h->rate = RATES[h->sri];
-    uint32_t br = BITRATE[h->lsf][bri] * 1000u;
+    h->kbps = BITRATE[h->lsf][bri];
+    uint32_t br = h->kbps * 1000u;
     h->len = (h->mpeg1 ? 144u : 72u) * br / h->rate + pad;
     h->crc = !(p[1] & 1u);
     h->mode = p[3] >> 6;
@@ -839,6 +841,53 @@ static int decode_frame(const struct hdr *h)
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 /* the first frame: a Xing / Info tag in place of audio? (the tag sits right after the side information) */
+/* iTunes' gapless tag, in an ID3v2 comment frame: the description "iTunSMPB", then hex fields
+   " 00000000 DELAY PADDING TOTAL ..." (encoder delay, padding, original sample count; ASCII or UTF-16, so zero bytes
+   are ignored while matching). Scanned while the ID3v2 tag is skipped; the fields are taken in the encoder's
+   domain, like the LAME tag's (skip delay + the decoder delay) [?: no public statement on that point]. */
+static const char SMPB[] = "iTunSMPB";
+static uint8_t sm_state, sm_n, itun_ok;
+static char sm_buf[96];
+static uint32_t itun_delay, itun_pad, itun_total;
+
+static void smpb_feed(const uint8_t *p, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        uint8_t c = p[i];
+        if (!c)
+            continue;
+        if (sm_state < 8u)
+            sm_state = c == (uint8_t)SMPB[sm_state] ? (uint8_t)(sm_state + 1u) : (c == 'i' ? 1u : 0u);
+        else if (sm_n < sizeof sm_buf)
+            sm_buf[sm_n++] = (char)c;
+    }
+}
+
+static void smpb_parse(void)
+{
+    uint32_t f[4] = { 0, 0, 0, 0 };             /* the 64-bit total keeps its low 32 bits */
+    unsigned nf = 0, digits = 0;
+    for (unsigned i = 0; i < sm_n && nf < 4u; i++) {
+        char c = sm_buf[i];
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        if (v >= 0) {
+            f[nf] = f[nf] << 4 | (uint32_t)v;
+            digits++;
+        } else if (digits) {
+            nf++;
+            digits = 0;
+        }
+    }
+    if (digits && nf < 4u)
+        nf++;
+    if (nf == 4u && f[1] < 0x10000u && f[2] < 0x10000u) {
+        itun_delay = f[1];
+        itun_pad = f[2];
+        itun_total = f[3];
+        itun_ok = 1;
+    }
+}
+
 static int xing(const struct hdr *h)
 {
     const uint8_t *f = ib + ib_pos;
@@ -863,6 +912,7 @@ static int xing(const struct hdr *h)
         const uint8_t *d = x + p + 21u;
         enc_delay = (uint32_t)d[0] << 4 | d[1] >> 4;
         enc_padding = (uint32_t)(d[1] & 15u) << 8 | d[2];
+        lame_ok = 1;
     }
     return 1;
 }
@@ -901,6 +951,8 @@ static int mp3_open(const struct coreb_svc *s, struct coreb_stream_info *info)
     stream_frames = 0;
     have_toc = 0;
     enc_delay = enc_padding = 0;
+    lame_ok = itun_ok = 0;
+    sm_state = sm_n = 0;
     vbr = 0;
     cbr_len = 0;
     errors = 0;
@@ -916,9 +968,11 @@ static int mp3_open(const struct coreb_svc *s, struct coreb_stream_info *info)
             if (!need(1)) return COREB_DEC_ESHORT;
             uint32_t k = ib_len - ib_pos;
             if (k > sz) k = sz;
+            smpb_feed(ib + ib_pos, k);
             ib_pos += k;
             sz -= k;
         }
+        smpb_parse();
     }
     struct hdr h;
     if (!find_frame(&h))
@@ -937,11 +991,17 @@ static int mp3_open(const struct coreb_svc *s, struct coreb_stream_info *info)
             first_frame = ib_abs + ib_pos;
     }
     cbr_len = h.len;
-    cbr_kbps = BITRATE[lsf][ib[ib_pos + 2u] >> 4];
+    cbr_kbps = h.kbps;                          /* from a checked header (the bytes at ib_pos may be no header) */
+    if (!lame_ok && itun_ok) {
+        enc_delay = itun_delay;
+        enc_padding = itun_pad;
+    }
     skip_front = enc_delay || enc_padding ? enc_delay + DECODER_DELAY : 0u;
     total_out = stream_frames ? stream_frames * spf : 0u;
     if (total_out && (enc_delay || enc_padding))
         total_out = total_out > enc_delay + enc_padding ? total_out - enc_delay - enc_padding : 0u;
+    if (!lame_ok && itun_ok && itun_total)
+        total_out = itun_total;                 /* the original length, exactly */
     info->rate = rate;
     info->channels = nch;
     info->bits = 16;                            /* nominal: the decoder delivers more than 16 bits */
@@ -1003,6 +1063,8 @@ static int mp3_seek(uint32_t frame, uint32_t *byte_pos, uint32_t *actual)
     uint32_t avg = nframes ? audio_bytes / nframes : cbr_len;
     uint32_t back = 2u + (avg ? (511u + avg - 1u) / avg : 1u);
     uint32_t n = target / spf;
+    if (nframes && n > nframes)
+        n = nframes;                            /* past the end: decoding then ends at once */
     n = n > back ? n - back : 0u;
     uint32_t pos = first_frame;
     if (n && nframes && audio_bytes) {
@@ -1017,6 +1079,8 @@ static int mp3_seek(uint32_t frame, uint32_t *byte_pos, uint32_t *actual)
             pos = first_frame + (uint32_t)(at > 4u ? at - 4u : 0u);       /* a few bytes early, then sync */
         }
     }
+    if (size && pos > size)
+        pos = size;                             /* never past the stream (a damaged Xing table, a cut file) */
     ib_len = ib_pos = 0;
     ib_abs = pos;
     ib_end = 0;

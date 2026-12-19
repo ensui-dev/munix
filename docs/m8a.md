@@ -88,8 +88,9 @@ pages):
   32 bit. Slowest read 3.4 ms (the emulated card is about 10 MB/s).
 * The recorded output (the WAV the emulator writes): 60 s of the 441 Hz tone with no discontinuity at the 20 s and
   40 s joins; tracks 2 → 3 of a smaller set (16-bit stereo → 24-bit mono, same rate) joined cleanly too.
-* Keys did what they should. The only steps in the output are at mute on / off: the emulator applies the PCM mute at
-  once and does not model the DAC's soft ramp (ap30emu `src/board/cs43198.c`).
+* Keys did what they should. The only steps in the output are at mute on / off: the emulator applied the PCM mute at
+  once and did not model the DAC's soft ramp at the time (ap30emu `src/board/cs43198.c`; since ap30emu 3a10cc3,
+  2026-12-19, it ramps at 1.08 dB/ms as fitted to M7b, so mutes fade in its recordings too).
 
 Fixed in the image during the pre-check, before any device run:
 * Underruns were counted at start-up and at the end of a track before a rate change, while the ring correctly held
@@ -101,7 +102,7 @@ Fixed in the image during the pre-check, before any device run:
   miss a full ring turn at 192 kHz (85 ms ring). The counters are now set again from the live DMA position after
   those steps.
 
-Image sha256 dfacec50a1ce2c4adcbb7b7d4afda5fed1a8ca707fde41ce7251685a7a289e6e (2026-12-19: the DAC driver polls PDN_DONE every 0.5 ms; `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8a/image.toml`).
+Image sha256 917b39b186e430f75724bea4b5c06df0c8ea9c116b97d0f3135f1e8a41945739 (2026-12-19: the DAC driver polls PDN_DONE every 0.5 ms; `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8a/image.toml`).
 
 ## Runs
 None yet.

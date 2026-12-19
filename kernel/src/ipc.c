@@ -152,6 +152,11 @@ int k_reply(uint32_t token, const k_msg_t *rep)
     return K_OK;
 }
 
+void ipc_reprio(struct k_task *s)
+{
+    sched_set_prio(s, server_prio(s));
+}
+
 void k_ep_init(struct k_endpoint *ep)
 {
     ep->server = 0;

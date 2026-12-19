@@ -20,8 +20,11 @@
  * free of port details and lets the host tests drive it step by step.
  *
  * Calls are made from privileged task context; k_signal() and k_now() also from
- * interrupt handlers in the kernel-aware band. Apps (unprivileged, M5) will reach
- * the same functions through an SVC layer.
+ * interrupt handlers in the kernel-aware band. User tasks (K_TASK_USER, M10) run
+ * unprivileged and reach the kernel only through the syscall layer
+ * (munix/ksys.h): every argument is checked against the task's memory region.
+ * A user task that faults, overruns its stack or calls wrongly is killed; the
+ * rest of the system goes on.
  */
 #ifndef MUNIX_KERNEL_H
 #define MUNIX_KERNEL_H
@@ -33,6 +36,7 @@
 #define K_PRIO_IDLE     0u
 #define K_MSG_WORDS     6u
 #define K_NAME_LEN      8u
+#define K_MAX_TASKS     32u
 
 typedef uint64_t k_time_t;              /* ticks of the monotonic clock */
 #define K_TIME_NEVER    UINT64_MAX
@@ -48,6 +52,21 @@ enum {
     K_ETIMEOUT = -1,
     K_EINVAL = -2,
     K_ESTATE = -3,      /* operation not allowed in the current state */
+    K_EFAULT = -4,      /* syscall: a pointer outside the caller's region */
+    K_ENOSYS = -5,      /* syscall: no such call */
+};
+
+/* task flags (k_task_def.flags) */
+#define K_TASK_USER     0x01u   /* unprivileged; syscalls only; killed on a fault */
+
+/* why a task ended (k_task.death) */
+enum k_death {
+    K_DEATH_NONE = 0,   /* running, or never started */
+    K_DEATH_EXIT,       /* returned / called exit; k_task.exit_code */
+    K_DEATH_FAULT,      /* CPU fault in its own code; fault_pc, fault_info (port: CFSR) */
+    K_DEATH_STACK,      /* stack canary overwritten */
+    K_DEATH_KILLED,     /* k_task_kill() by another task */
+    K_DEATH_SYSCALL,    /* a misuse of the syscall entry */
 };
 
 typedef struct { uint32_t w[K_MSG_WORDS]; } k_msg_t;
@@ -77,6 +96,7 @@ struct k_timer {
 
 struct k_task {
     uint32_t *sp;                   /* saved stack pointer (port); first member */
+    uint32_t ctrl;                  /* port: privilege state (ARMv7-M CONTROL); second member */
     struct k_task *next, *prev;     /* ready list / endpoint queue */
     uint8_t base_prio, prio;        /* prio = max(base, inherited) */
     uint8_t state;                  /* enum k_state */
@@ -102,6 +122,16 @@ struct k_task {
     /* stack (for checks) */
     uint32_t *stack_base;
     uint32_t stack_words;
+    /* user tasks */
+    uint8_t flags;                  /* K_TASK_* */
+    uint8_t in_sys;                 /* port: inside a syscall (privileged trampoline) */
+    uint8_t death;                  /* enum k_death once the task has ended */
+    uint32_t usr_pc;                /* port: where the syscall returns */
+    uintptr_t region_base, region_end;      /* memory a user task may pass to syscalls */
+    struct k_task *owner;           /* notified (owner_bits) when this task ends */
+    uint32_t owner_bits;
+    int32_t exit_code;
+    uint32_t fault_pc, fault_info;
 };
 
 struct k_endpoint {
@@ -119,9 +149,20 @@ struct k_task_def {
     uint8_t prio;
 };
 
+/* the extra settings of a user task (k_task_create_user) */
+struct k_user_def {
+    uintptr_t region_base;          /* memory it may pass to syscalls; its stack must lie inside */
+    uint32_t region_size;
+    struct k_task *owner;           /* notified with owner_bits when the task ends (may be NULL) */
+    uint32_t owner_bits;
+};
+
 /* ---- setup -------------------------------------------------------------- */
 void k_init(void);
 struct k_task *k_task_create(struct k_task *t, const struct k_task_def *def);
+/* An unprivileged task (K_TASK_USER): reaches the kernel only through syscalls, ends on a fault. A task struct
+ * whose task has ended may be passed again to either create call: same slot, new generation. */
+struct k_task *k_task_create_user(struct k_task *t, const struct k_task_def *def, const struct k_user_def *u);
 /* Start scheduling (never returns). Creates the idle task. */
 void k_start(void) __attribute__((noreturn));
 
@@ -129,6 +170,11 @@ void k_start(void) __attribute__((noreturn));
 struct k_task *k_self(void);
 void k_yield(void);
 void k_exit(void) __attribute__((noreturn));
+/* End task t (any state, not the caller itself): K_DEATH_KILLED. A user task's slot can then be
+ * reused by k_task_create() with the same struct. */
+int k_task_kill(struct k_task *t);
+/* Kernel / port: end t for `why` (fault details for K_DEATH_FAULT). Critical section held or not. */
+void k_task_end(struct k_task *t, uint8_t why, uint32_t pc, uint32_t info);
 void k_sleep(uint32_t ticks);
 k_time_t k_now(void);
 

@@ -59,7 +59,7 @@ class Mp3Host(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.exe = os.path.join(cls.tmp.name, "test_mp3")
-        base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Icoreb/include", "-Icoreb/modules/mp3",
+        base = [CC, "-std=c11", "-fwrapv", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Icoreb/include", "-Icoreb/modules/mp3",
                 "coreb/modules/mp3/mp3.c", "tests/host/test_module.c", "-o", cls.exe]
         r = subprocess.run(base[:5] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[5:],
                            cwd=ROOT, capture_output=True, text=True)
@@ -139,6 +139,46 @@ class Mp3Host(unittest.TestCase):
     def test_id3v2_in_front(self):
         path = self.encode("id3", 2, 44100, 2.0, ["-b", "128", "--id3v2-only", "--tt", "x" * 300, "--ta", "y"])
         self.check(path, 2)
+
+    @staticmethod
+    def id3_smpb(delay, pad, total, utf16):
+        """An ID3v2.3 tag with iTunes' gapless comment (COMM, description "iTunSMPB")."""
+        text = f" 00000000 {delay:08X} {pad:08X} {total:016X} 00000000 00000000 00000000 00000000"
+        if utf16:
+            body = b"\x01eng" + b"\xff\xfe" + "iTunSMPB".encode("utf-16-le") + b"\0\0" + b"\xff\xfe" + text.encode("utf-16-le")
+        else:
+            body = b"\x00eng" + b"iTunSMPB\0" + text.encode("ascii")
+        frame = b"COMM" + struct.pack(">I", len(body)) + b"\0\0" + body
+        n = len(frame)
+        size = bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+        return b"ID3\x03\x00\x00" + size + frame
+
+    def test_itunsmpb_gapless(self):
+        # the same LAME encode with its LAME tag, and without it (-t) but with iTunSMPB carrying LAME's numbers
+        # (delay 576 in the encoder's domain): both must give the same samples, of the original length
+        secs, rate = 2.0, 44100
+        tagged = self.encode("smpb_l", 2, rate, secs, ["-b", "128"], seed=7)
+        bare = self.encode("smpb_t", 2, rate, secs, ["-b", "128", "-t"], seed=7)
+        (_, _, total, _), ref = self.ours(tagged)
+        n = int(rate * secs)
+        self.assertEqual(len(ref), 2 * n)
+        with open(bare, "rb") as f:
+            audio = f.read()
+        frames = 0
+        i = 0
+        while i + 4 <= len(audio) and audio[i] == 0xFF:
+            br = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320][audio[i + 2] >> 4]
+            i += 144 * br * 1000 // rate + ((audio[i + 2] >> 1) & 1)
+            frames += 1
+        pad = frames * 1152 - 576 - n
+        for utf16 in (False, True):
+            with self.subTest(utf16=utf16):
+                path = os.path.join(self.tmp.name, f"smpb_{int(utf16)}.mp3")
+                with open(path, "wb") as f:
+                    f.write(self.id3_smpb(576, pad, n, utf16) + audio)
+                (_, _, total2, _), got = self.ours(path)
+                self.assertEqual(total2, n)
+                self.assertEqual(got, ref)
 
     def test_seek_cbr_exact(self):
         path = self.encode("seekc", 2, 44100, 6.0, ["-b", "128"])
