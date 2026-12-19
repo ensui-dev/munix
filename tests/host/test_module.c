@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Host harness for the FLAC module (coreb/modules/flac/flac.c): plays the executive's part with a file behind the
- * service table. Driven by tools/tests/test_flac_host.py.
+ * Host harness for a core-B codec module (built together with its .c): plays the executive's part with a file
+ * behind the service table. Driven by tools/tests/test_flac_host.py and test_mp3_host.py.
  *
- *   test_flac FILE.flac OUT.raw                  decode the whole stream
- *   test_flac FILE.flac OUT.raw SEEK COUNT       open, seek to frame SEEK, decode COUNT frames
+ *   test_module FILE OUT.raw                  decode the whole stream
+ *   test_module FILE OUT.raw SEEK COUNT       open, seek to frame SEEK, decode COUNT frames
  *
  * OUT.raw: the module's output as int32 little-endian (MSB-aligned samples, interleaved). stdout: one line
  * "rate channels bits frames_lo actual_seek_frame".

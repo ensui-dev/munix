@@ -58,6 +58,9 @@
 #define SCL_HZ 100000u
 #define DMA_CH 5u                                /* I2S1 TX, as stock */
 #define SD_DMA_CH 1u
+static int clk_rc = 99;
+static uint32_t sys_hz = 48000000u;
+static volatile uint32_t coreb_hz;
 
 /* ---- PMU-SRAM record ------------------------------------------------------------- */
 #define PERSIST_MAGIC 0x4D384231u                /* "M8B1" */
@@ -198,6 +201,7 @@ static int coreb_start(void)
     if (rk_coreb_power_on(10u * MS, &t) != 0)
         return -2;
     uint32_t hz = rk_coreb_set_clock(100000000u);
+    coreb_hz = hz;
     rk_mbox_init();
     rk_mbox_enable(COREB_DB_CTRL);
     rk_mbox_enable(COREB_DB_URGENT);
@@ -223,26 +227,73 @@ static int coreb_start(void)
     return coreb_ok ? 0 : -5;
 }
 
-extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[];
-static struct rk_coreb_mod mods[2];
+extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
+    rk_mod_mp3_start[], rk_mod_mp3_end[];
 
-static int load_one(unsigned slot, const uint8_t *a, const uint8_t *b)
+/* the embedded modules; two slots, loaded on demand (architecture.md § 3.5) */
+struct catalog { const uint8_t *start, *end; uint32_t fmt[2]; struct rk_coreb_mod placed; };
+static struct catalog cat[3] = {
+    { rk_mod_wav_start, rk_mod_wav_end, { 0, 0 }, { 0 } },
+    { rk_mod_flac_start, rk_mod_flac_end, { 0, 0 }, { 0 } },
+    { rk_mod_mp3_start, rk_mod_mp3_end, { 0, 0 }, { 0 } },
+};
+#define NCAT 3
+static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
+static volatile uint32_t module_loads;
+static uint32_t playing_fmt;                    /* format of the stream core B decodes now (from its SEGMENT) */
+
+static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static int place_in(unsigned slot, int k)
 {
-    int e = rk_coreb_module_place(slot, a, (uint32_t)(b - a), &mods[slot]);
-    if (e)
-        return e;
-    uint32_t w[6] = { slot, mods[slot].entry, mods[slot].formats[0], mods[slot].formats[1], 0, 0 };
     struct coreb_rec r;
-    if (call(COREB_R_MODULE, w, &r))
-        return -10;
-    return r.w[1] ? -20 - (int)r.w[1] : 0;
+    uint32_t w[6] = { slot, 0, 0, 0, 0, 0 };
+    if (slot_owner[slot] >= 0) {                /* unload first: the executive refuses a slot in use */
+        if (call(COREB_R_MODULE, w, &r) || r.w[1]) return -1;
+        slot_owner[slot] = -1;
+    }
+    int e = rk_coreb_module_place(slot, cat[k].start, (uint32_t)(cat[k].end - cat[k].start), &cat[k].placed);
+    if (e) return e;
+    w[1] = cat[k].placed.entry;
+    w[2] = cat[k].placed.formats[0];
+    w[3] = cat[k].placed.formats[1];
+    if (call(COREB_R_MODULE, w, &r)) return -10;
+    if (r.w[1]) return -20 - (int)r.w[1];
+    slot_owner[slot] = k;
+    module_loads++;
+    struct line l; l_init(&l); l_str(&l, "MODULE "); l_up(&l, cat[k].placed.name, 12); l_str(&l, " IN SLOT ");
+    l_str(&l, slot ? "B" : "A"); log_line(&l);
+    return 0;
 }
 
-/* WAV in slot A, FLAC in slot B: both stay resident, so a switch between them costs nothing (gapless) */
+/* make sure a module for `fmt` is resident; 0 = yes */
+static int ensure_module(uint32_t fmt)
+{
+    int k = -1;
+    for (int i = 0; i < NCAT; i++)
+        if (cat[i].fmt[0] == fmt || cat[i].fmt[1] == fmt) k = i;
+    if (k < 0) return -1;
+    for (unsigned s = 0; s < 2u; s++)
+        if (slot_owner[s] == k) return 0;
+    /* the victim: an empty slot, else the one the stream being decoded does not use */
+    unsigned v = slot_owner[0] < 0 ? 0u : slot_owner[1] < 0 ? 1u : 2u;
+    if (v == 2u) {
+        int busy = -1;
+        for (int i = 0; i < NCAT; i++)
+            if (cat[i].fmt[0] == playing_fmt || cat[i].fmt[1] == playing_fmt) busy = i;
+        v = slot_owner[0] == busy ? 1u : 0u;
+    }
+    return place_in(v, k);
+}
+
 static int load_module(void)
 {
-    int e = load_one(0, rk_mod_wav_start, rk_mod_wav_end);
-    return e ? e : load_one(1, rk_mod_flac_start, rk_mod_flac_end);
+    for (int i = 0; i < NCAT; i++) {            /* formats straight from each container header */
+        cat[i].fmt[0] = rd32(cat[i].start + 24);
+        cat[i].fmt[1] = rd32(cat[i].start + 28);
+    }
+    int e = place_in(0, 0);                     /* WAV and FLAC to start with; MP3 when a track needs it */
+    return e ? e : place_in(1, 1);
 }
 
 /* ---- storage ------------------------------------------------------------------------------------- */
@@ -284,6 +335,8 @@ static uint32_t format_of(const char *n)
     if (k > 5 && n[k - 5] == '.' && up(n[k - 4]) == 'F' && up(n[k - 3]) == 'L' && up(n[k - 2]) == 'A' &&
         up(n[k - 1]) == 'C')
         return FMT_FLAC;
+    if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'M' && up(n[k - 2]) == 'P' && n[k - 1] == '3')
+        return FMT_MP3;
     return 0;
 }
 
@@ -379,6 +432,7 @@ static int next_from(int t, int dir_)
 /* open track t as a new stream starting at file offset fpos: its bytes follow in the input ring */
 static int open_feed(int t)
 {
+    if (ensure_module(trk[t].fmt)) { mark_bad(t, "NO DECODER"); return -1; }
     struct fs_entry e = { .cluster = trk[t].cluster, .size = trk[t].size, .contiguous = trk[t].contiguous };
     uint32_t total = 0;
     int r = fs_extents(&vol, &e, runs, MAXRUNS, &nruns, &total);
@@ -674,6 +728,7 @@ static void handle_event(const struct coreb_rec *r)
     case COREB_E_SEGMENT:
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
+        playing_fmt = trk[t].fmt;
         trk[t].frames = r->w[3];
         trk[t].rate = COREB_SEG_RATE(r->w[5]);
         trk[t].ch = (uint8_t)COREB_SEG_CH(r->w[5]);
@@ -791,9 +846,9 @@ static void main_entry(void *arg)
     {
         struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "MODULES ");
         if (e) l_dec(&l, (uint32_t)-e, 1);
-        else for (int i = 0; i < 2; i++) {
-            l_str(&l, i ? ", " : ""); l_up(&l, mods[i].name, 12); l_str(&l, " "); l_dec(&l, mods[i].code_size, 1);
-            l_str(&l, "+"); l_dec(&l, mods[i].data_size, 1);
+        else for (int i = 0; i < NCAT; i++) {
+            l_str(&l, i ? ", " : ""); l_up(&l, (const char *)cat[i].start + 12, 4); l_str(&l, " ");
+            l_dec(&l, rd32(cat[i].start + 32) / 1024u, 1); l_str(&l, "K");
         }
         log_line(&l);
     }
@@ -942,7 +997,8 @@ static void draw_page(void)
     l_init(&l); l_str(&l, "M8B ENGINE: CORE A + CORE B  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1); l_str(&l, "/3");
     row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
-    l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, coreb_ok ? " CORE B OK" : " CORE B DOWN");
+    l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " "); l_dec(&l, sys_hz / 1000000u, 1); l_str(&l, "/");
+    l_dec(&l, coreb_hz / 1000000u, 1); l_str(&l, " MHZ"); l_str(&l, coreb_ok ? " CORE B OK" : " CORE B DOWN");
     row(&l, coreb_ok ? GREEN : RED);
 
     if (page == 0) {
@@ -1027,7 +1083,10 @@ static void ui_entry(void *arg)
     (void)arg;
     rk_vop_init();
     panel_init();
-    rk_vop_timing(1, 2, 1);
+    if (sys_hz > 100000000u)
+        rk_vop_timing(4, 16, 4);                /* the 200 MHz bus timing (M4D / M4N) */
+    else
+        rk_vop_timing(1, 2, 1);
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     uint32_t last = 0;
@@ -1118,11 +1177,18 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     persist->phase = 0;
 
     rk_kport_time_init();
+    /* 200 MHz system clock (the M4D / M4N setting: VCO 400 MHz, / 1 / 2, core / 1, APB / 8, SRAM response cycles
+       on), so core B can run at PLL / 2 = 100 MHz, the fastest with single-cycle HIGHRAM (dualcore.md). Done before
+       any task starts: nothing else uses a PLL-derived clock yet. On a failed lock the system stays on the crystal. */
+    static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
+                                            .apb_log2 = 3 };
+    clk_rc = rk_clk_set(&c200, 0);
+    sys_hz = rk_clk_sys_hz();
     k_init();
     k_task_create(&t_main, &main_def);
     k_task_create(&t_ui, &ui_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
-    input_init(48000000u, 24, &tm, &t_ui, BIT_INPUT);
+    input_init(sys_hz, 24, &tm, &t_ui, BIT_INPUT);
 
     REG8(NVIC_IPR_BYTE(8)) = 0x00u;
     REG32(NVIC_ICPR(0)) = 1u << 8;

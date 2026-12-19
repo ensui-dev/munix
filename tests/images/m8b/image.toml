@@ -6,7 +6,7 @@ board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
               "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/i2c", "soc/rknanod/i2s",
               "soc/rknanod/dmac", "soc/rknanod/mshc", "boards/ap30/panel", "ui/console", "services/input",
-              "services/storage", "drivers/cs43198", "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "soc/rknanod/coreb",
+              "services/storage", "drivers/cs43198", "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "soc/rknanod/coreb",
               "tests/images/m8b"]
 image = "M8B.IMG"
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).

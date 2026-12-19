@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 <!-- Copyright (c) the MUNIX contributors -->
-# M8b: the audio engine on two cores, WAV and FLAC modules (M8; architecture § 3.4, § 7; D-014)
+# M8b: the audio engine on two cores, WAV, FLAC and MP3 modules (M8; architecture § 3.4, § 7; D-014, D-015)
 
 M8a played WAV files on core A alone. M8b moves decoding to core B, as the architecture intends: core A reads the
 files and runs the output, core B runs codec **modules** that are loaded at run time. Part 1 builds the whole path
-with a WAV module; part 2 adds our own FLAC decoder (decision D-014) as a second module on the same path. Both
-modules stay resident (WAV in slot A, FLAC in slot B), so a switch between them costs nothing: a WAV file and a
-FLAC file at the same rate follow each other without a gap.
+with a WAV module; part 2 adds our own FLAC decoder (decision D-014) as a second module on the same path; part 3
+adds our own MP3 decoder (decision D-015) as a third. Two module slots hold any two of them: WAV and FLAC to start
+with; a track in a third format loads its module into the slot whose module is not decoding. A switch between
+resident modules costs nothing: a WAV, an MP3 and a FLAC file at the same rate follow each other without a gap.
 
 ## New parts
 * **Module container and ABI** (`coreb/include/munix/coreb_module.h`, module ABI 1.0). A module is linked with its
@@ -40,8 +41,10 @@ FLAC file at the same rate follow each other without a gap.
   * **rate change:** core B keeps silence behind the old rate's last frame and waits; core A lets the ring play
     out, re-clocks, restarts the DMA at a ring boundary and answers `COREB_R_GO` with the frame it restarted at;
   * `COREB_R_SKIP` drops a stream whose rate the output cannot do, without touching the queued audio;
-  * `COREB_R_FLUSH` and `COREB_R_SEEK` interrupt a module call that waits for input; both put the new data 1024
-    frames after the play position with silence in front of it;
+  * `COREB_R_FLUSH` and `COREB_R_SEEK` interrupt a module call that waits for input; both put the new data after
+    the play position with silence in front of it: rate / 32 frames (31 ms, at least 1024) after a flush, 6144
+    frames after a seek (part 3: the input ring starts empty and a module may decode a few frames before the
+    target);
   * core B is idle in WFI whenever there is nothing to do; the A→B doorbells are channel 0 (commands) and
     channel 1 (input added / PCM played).
 * **FLAC module** (`coreb/modules/flac`, part 2): our own decoder, written from the FLAC format specification
@@ -59,8 +62,32 @@ FLAC file at the same rate follow each other without a gap.
     position interpolated and moved two maximal frames earlier; whole frames before the target are then skipped
     by their headers without decoding, and the samples before the target are dropped in its frame. Frame-exact.
   * Executive services: module ABI 1.1 adds `svc->size()` (the stream's byte size, for seeking without an index).
+* **MP3 module** (`coreb/modules/mp3`, part 3): our own decoder for MPEG-1 and MPEG-2 Layer III and the MPEG 2.5
+  extension (8 to 48 kHz, mono and stereo, CBR and VBR), written from the standards (ISO/IEC 11172-3, 13818-3) and
+  the MPEG 2.5 syntax description, no code from any other decoder. 35 KiB of code, 39 KiB of buffers.
+  * Tables: the standards' data tables (Huffman codes, scale factor bands, the synthesis window, pretab, the
+    scale-factor lengths) are parsed from the standard documents by `tools/gen_mp3_std.py`, which checks every code
+    table (lengths, prefix-free, the Kraft sum) and records the documents' SHA-256; every computed table (x^4/3,
+    cosines, windows, stereo factors) comes from `tools/gen_mp3_tables.py`. The documents themselves are not in the
+    repository.
+  * Integer only: the spectrum in Q26, Huffman decoding by multi-level lookup tables (6-bit root, 4-bit
+    sub-tables), requantisation by a 1024-entry x^4/3 table with interpolation for escape values; joint stereo (M/S
+    and intensity, MPEG-1 and MPEG-2 rules), alias reduction, the IMDCT through an 18-point DCT-IV (a 9-point FFT
+    split 3 x 3 between two rotations, then the 36-point unfolding), subbands above the last nonzero line skipped,
+    the synthesis matrixing as a fast 32-point DCT-II (Lee's even / odd split) read with its symmetries, then the
+    window. About 1/10 of the multiplications of the direct transforms.
+  * The bit reservoir across frames; a frame whose reservoir data is missing (after a seek or damage) plays as
+    silence. Frames are found by their header and confirmed by the next one; CRC-protected frames are accepted
+    (the CRC is not checked); a damaged frame is silence, decoding goes on at the next one. An ID3v2 tag in front
+    is skipped.
+  * **Gapless:** the encoder's delay and padding from the LAME tag in the Xing / Info frame (plus the decoder delay
+    of 529 samples) are cut, so an MP3 joins the next track like a WAV or FLAC file.
+  * Seek: CBR files by arithmetic, frame-exact (the decode starts a few frames earlier to refill the reservoir and
+    drops the samples before the target); VBR files through the Xing table of contents (the position is approximate,
+    as with every TOC-based seek).
 * **Core A test program** (`tests/images/m8b`): the M8a storage and UI, the stream service, the output and the
-  engine control. Skip = FLUSH + OPEN. Seek = FLUSH + OPEN + SEEK, the module turns the frame into a byte offset.
+  engine control. Part 3: the system clock is switched to 200 MHz at boot (the M4D / M4N setting, before any task
+  starts), so core B runs at 100 MHz; the screen shows both clocks. Skip = FLUSH + OPEN. Seek = FLUSH + OPEN + SEEK, the module turns the frame into a byte offset.
   **Pause** keeps the DMA and I2S running (so no underrun and no question of L/R alignment, audio.md A16): the
   DAC mutes and core B plays silence; resume opens the track again and seeks to the frame that was playing. The
   DAC unmutes when the play position reaches the first new frame, so stale and lead frames pass muted.
@@ -81,6 +108,8 @@ three gapless files, one file per format, three files that must be refused. Then
 the reference encoder, so codecs alternate (for example `flac -8 -o 02_GAPLESS_B.FLAC 02_GAPLESS_B.WAV`, then
 delete the WAV; the same for 04, 06, 07, 08), so the 60 s tone runs WAV -> FLAC -> WAV. Copy the `M8B` folder to
 the card's root and add your own WAV and FLAC files (CD rips at -5 or -8, hi-res FLAC if you have any).
+For part 3, encode one gapless file as MP3 with LAME (`lame -b 320 02_GAPLESS_B.WAV 02_GAPLESS_B.MP3`, then delete
+the WAV), so the tone runs WAV -> MP3 -> FLAC, and add a few of your own MP3 files (CBR and VBR).
 
 ## Procedure
 Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak tests (risk R2).
@@ -92,21 +121,21 @@ Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak 
    head -c 1048576 build/m8b/M8B.IMG > $T/m8b_fw1.bin
    rk wl 0 $T/m8b_fw1.bin --yes --fw-zone && rk reset
    ```
-3. Page 2: "MODULES WAV 816+4116, FLAC 5852+42332", the folder and the files. Listen through one loop of the test
+3. Page 2: "200/100 MHZ CORE B OK" and "MODULES WAV 0K, FLAC 5K, MP3 34K", the folder and the files. Listen through one loop of the test
    files (about 2 minutes): the three gapless files sound like one 60 s tone; each rate change is a short silence.
    Photograph pages 2 and 3.
 4. Keys as listed, each a few times; photograph page 2.
-5. Your own music for a few minutes, WAV and FLAC, hi-res if you have it; photograph page 1 at a 44.1 kHz FLAC,
-   a 96 kHz and a 192 kHz one (core B's decode load, the slowest decode call, PCM fill). Seek and skip inside a FLAC
-   track.
+5. Your own music for a few minutes, WAV, FLAC and MP3, hi-res if you have it; photograph page 1 at a 44.1 kHz
+   FLAC, a 96 kHz and a 192 kHz one, and at a 320 kbit/s MP3 (core B's decode load, the slowest decode call, PCM
+   fill). Seek and skip inside a FLAC track and inside an MP3 track.
 6. Soak: a 44.1 kHz track with A (repeat one), 30 minutes; photograph page 1 when it shows 30 MIN CLEAN.
 7. Leave with the 8 s Power hold, cable in, D-pad Right held; restore FW1:
    `rk wl 0 $T/fw1_head_before_m8b.bin --yes --fw-zone && rk reset`.
 
 ## Pass criteria
-* Core B starts, both modules load; every playable test file, WAV and FLAC, plays at its rate and pitch; the bad
-  files are refused with their reasons.
-* The 60 s tone is unbroken by ear (gapless across the core boundary and across the WAV / FLAC switch).
+* Core B starts, the modules load; every playable test file, WAV, FLAC and MP3, plays at its rate and pitch; the
+  bad files are refused with their reasons.
+* The 60 s tone is unbroken by ear (gapless across the core boundary and across the WAV / MP3 / FLAC switches).
 * No underrun at the start of a hi-res FLAC track, after a seek or after a skip.
 * Pause / resume continue from the same place; skip and seek work; no click louder than the music.
 * No underrun on either side, no stopped ring, no ASP error bit over the 30-minute soak.
@@ -144,6 +173,27 @@ Part 2 (FLAC), host and emulator:
 * Left for the device: the emulator's cycle costs are approximate (T10 will calibrate them); further speed work
   (hand-written kernels, the HIFI accelerator for the LPC filter) waits for real timings.
 
+Part 3 (MP3), host and emulator:
+* Host (`tools/tests/test_mp3_host.py`, `tests/host/test_module.c`, AddressSanitizer and UBSan), against ffmpeg's
+  floating-point decoder: 16 LAME encodings (CBR 32 to 320 kbit/s, VBR, mono, joint and plain stereo, no
+  reservoir, CRC, MPEG-2 at 24 / 22.05 / 16 kHz, MPEG 2.5 at 12 / 11.025 / 8 kHz) are within the standard's full
+  accuracy limits (ISO/IEC 11172-4: RMS error below 2^-15 / sqrt(12), no sample off by more than 2^-14); an ID3v2
+  tag in front; the gapless length equals ffmpeg's; CBR seeks return the same samples as a straight decode from the
+  requested frame (0, 1, 1151, 1152, 5000, 44100, 100000, 200000); VBR seeks and damaged or truncated files run
+  without a fault.
+* Emulator, core B at 100 MHz: the 60 s tone across WAV -> MP3 -> FLAC without a discontinuity; seek and skip inside
+  an MP3 track with no underrun; the 24 kHz MP3 refused ("RATE"). Core B's decode load: MP3 320 kbit/s 44.1 kHz
+  65 % (slowest call 19.8 ms), MP3 VBR 48 kHz 58 %, FLAC 24-bit / 96 kHz 15 %, FLAC 24-bit / 192 kHz 22 %.
+* Found and fixed: escape values above 8191 overflowed the x^4/3 table (now interpolated and clamped at the format's
+  maximum, 8206); the requantisation product overflowed 64 bits for large global gains (now pre-shifted); a cut last
+  frame read past the buffer; CBR seeks landed one frame off (offsets now from the bitrate, and frames that cannot
+  be decoded for lack of reservoir data count as output). The first version used the direct transforms: 97 % load
+  with core B at 48 MHz and underruns; the fast IMDCT and synthesis, skipping silent subbands and the 100 MHz
+  clock brought it to 65 %. After a seek, an MP3 needed longer than the 31 ms lead (an empty input ring, then the
+  frames that refill the reservoir): the seek lead is now 6144 frames.
+* The draft of ISO/IEC 11172-3 used for the tables says that the short blocks of a mixed block start at scale
+  factor band 4; the published syntax and every encoder use band 3. The decoder follows band 3.
+
 Found and fixed in the part 1 pre-check, before any device run:
 * The zero-fill core B wrote before a rate change could land on queued, unplayed frames when the ring was full
   (11 ms of silence near the end of a track). Core B now keeps silence only in the free part of the ring while it
@@ -158,7 +208,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 a504a260011cfe0db9da323e45b6d512d832575906d23a4ec94b838dd0319860 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 b288c04a244102ed324cd647a9beb60c22618a9e05f37e46fb5da3aa99a4ff9f (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.
