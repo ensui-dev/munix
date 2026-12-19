@@ -65,6 +65,10 @@ int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, u
 /* Peripheral-to-memory, same rules as rk_dma_m2p_start (destination increments). */
 int rk_dma_p2m_start(unsigned ch, const struct rk_dma_p2m *p, void *dst, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max);
+/* Memory to memory, one block (items <= RK_DMA_BLOCK_MAX), both sides incrementing. src_master / dst_master:
+ * 0 = AHB master 1, 1 = AHB master 2. Completion: rk_dma_wait_poll(). Used by the DMA reach test (DC-5). */
+int rk_dma_m2m_start(unsigned ch, void *dst, const void *src, uint32_t items, unsigned width,
+                     unsigned src_master, unsigned dst_master);
 
 /* Memory-to-peripheral ring: `items` split into `nblk` equal blocks (items / nblk <= RK_DMA_BLOCK_MAX, divisible),
  * one LLI per block, the last LLI pointing back to the first, so the channel loops over the buffer until

@@ -1,0 +1,97 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# M3b: DMA reach, IRQ routing and the audio ring in HIGHRAM1 (T1 steps 5-6, AU-A13)
+
+M3 answered most of T1 (core B's probes, the mailbox, exclusives, PD_HIGH retention). Two questions were left open,
+and M8b's audio engine depends on both:
+* **Risk R2, DC-5 / AU-A13:** can DMAC1 stream the PCM ring to I2S1 **from HIGHRAM1**, continuously and without
+  glitches, while core B is busy in the same memory? The design puts the 64 KiB PCM ring there (architecture.md
+  § 4.2, § 7.1). If not, the ring moves to PMU-SRAM (48 KiB, shorter cover at high rates) and core B writes across
+  the bridge.
+* **Risk R3, DC-4:** which interrupt lines does core B see? The executive's time base and its use of DMA
+  interrupts depend on it.
+
+M3b answers both in three parts, all on the LCD:
+1. **DMA reach:** DMAC1 copies 4 KiB memory to memory between SYSRAM0 and each of SYSRAM0, HIGHRAM0, HIGHRAM1 and
+   PMU-SRAM, in both directions, with each pairing of the DMAC's two AHB masters (source / destination: 1/1, 1/2,
+   2/1, 2/2). Each copy is checked word by word. The whole table runs twice: core B idle, then core B running a
+   memory load on HIGHRAM1.
+2. **IRQ routing:** core B clears its NVIC pending bits, core A makes one source assert, both read their pending
+   bits after 50 ms. Sources: none (baseline: shows what background sources reach core B, here the kernel's TIMER
+   deadline, line 19, and the input service's SAR-ADC, line 20), a DMAC1 transfer-complete (line 6), mailbox A→B
+   channels 1 and 3 (lines 10 and 12, raised for core B), mailbox B→A channels 1 and 3 (raised for core A). Core B
+   keeps every line but its doorbell disabled, so a pending bit is only latched, never taken.
+3. **Audio ring placement:** the M7 tone ring (5760 stereo frames, 45 KiB, a whole number of tone periods at every
+   rate) is streamed by DMAC1 to I2S1 from **SYSRAM0** (the M7 reference), **HIGHRAM1** or **PMU-SRAM**. Core B can
+   run a **memory load**: a read-modify-write loop over 96 KiB of HIGHRAM1 (the future module data slots), so the
+   DMA reads from HIGHRAM1 compete with core B's own traffic. Per setting the page shows underruns, a stopped ring,
+   the DAC's ASP error bits, the **lowest I2S TX FIFO level** (how close the DMA came to an underrun), the frame
+   rate over 10 s windows, the load traffic in MB/s and a 10-minute soak timer.
+
+## New parts
+* `soc/rknanod/dmac`: `rk_dma_m2m_start()`, memory to memory, one block, the AHB masters chosen by the caller.
+* `coreb/exec`: protocol ABI 1.1 (the major number is unchanged, so M3 still runs): `COREB_R_NVIC` (clear / read
+  core B's pending and enabled lines and `A2B_STATUS`, enable spare A→B channels, ring a spare B→A channel) and
+  `COREB_R_LOAD` (start / stop the memory load; `load_passes` in the control block counts the passes). The load runs
+  in 1 KiB slices between checks of the command ring, so core B stays responsive.
+
+## Keys
+Up / Down: rate. Left / Right: ring placement. A: core-B memory load on / off. B: DAC soft mute. Wheel: volume,
+-80 to -20 dB. Function: next page. Play long: run parts 1 and 2 again.
+
+## Screen
+1 stream, core B, rate, FIFO, counters, soak; 2 DMA reach (OK / ER DMA error / TO timeout / BD data wrong, and the
+time of one 4 KiB copy to and from HIGHRAM1); 3 IRQ routing (core B's ISPR0 / ISPR1, core A's view of lines 6, 10,
+12, and the lines that are new against the baseline); 4 log.
+
+## Procedure
+1. **Earphones on the 3.5 mm plug, not in or on the ears.** Nothing on the 4.4 mm jack.
+2. Loader mode. FW1 currently holds Aerogel: save the 1 MiB that M3b overwrites, then flash:
+   ```
+   rk tur
+   rk rr 0 0x800 $T/fw1_head_before_m3b.bin
+   head -c 1048576 build/m3b/M3B.IMG > $T/m3b_fw1.bin
+   rk wl 0 $T/m3b_fw1.bin --yes --fw-zone && rk reset
+   ```
+3. When the tone plays: photograph pages 2, 3 and 4 (Function).
+4. **Soak matrix**, 10 minutes each, photograph page 1 at the end of each (or as soon as anything turns red):
+   | # | Rate | Ring | Core B |
+   |---|---|---|---|
+   | a | 192 kHz (Up four times from 48) | HIGHRAM1 (the start setting) | load on (A) |
+   | b | 192 kHz | PMU-SRAM (Right) | load on |
+   | c | 192 kHz | SYSRAM0 (Right) | load on |
+   | d | 48 kHz | HIGHRAM1 | load on |
+
+   192 kHz is the highest DMA load (the ring lasts 30 ms). Listen now and then for clicks or dropouts.
+5. Play long (tests again, with the stream running), photograph pages 2 and 3.
+6. Leave with the 8 s Power hold, cable in, D-pad Right held. Restore what FW1 held (Aerogel):
+   `rk wl 0 $T/fw1_head_before_m3b.bin --yes --fw-zone && rk reset`.
+
+## Pass criteria
+* Every DMA reach and routing cell gives a definite answer (any of OK / ER / TO / BD is a result; "--" is not).
+* The stream plays in all three placements.
+* **R2 is retired for HIGHRAM1** when setting a is clean for 10 minutes: no underrun, no stopped ring, no ASP error
+  bit, no click by ear, FIFO minimum above 0. If a fails and b passes, the PCM ring goes to PMU-SRAM (architecture.md
+  § 7.1 fallback).
+* Rate reading within ±50 ppm on every 10 s window.
+
+## Reading the results
+* DMA reach: a master pairing that fails only for HIGHRAM tells the driver which master to use for core-B memory.
+  ER means the bus answered with an error, TO that the transfer never finished.
+* Routing: a source line that shows up on core B can be taken by the executive (e.g. DMAC1 or TIMER for a core-B
+  time base). A line missing on core B means core A has to forward that event through the mailbox.
+* The FIFO minimum is the margin: the I2S FIFO holds 32 words, the DMA refills it in bursts of 8. A minimum near 0
+  under load means the HIGHRAM1 path is close to underrunning even if no underrun was counted.
+
+## Emulator pre-check
+ap30emu, `--headless`, 19 s with Right, A, Up and the page key scripted: no reset, no hardware warning.
+Core B READY after 26 µs (48 MHz). DMA reach: all 64 copies OK, idle and under load (the model gives every master
+access to every RAM, so this says nothing about the device). Routing: baseline on core B = lines 19 and 20; DMAC1
+done adds line 6 on both cores; A→B channels 1 and 3 add lines 10 and 12 on core B; B→A channels 1 and 3 add lines
+10 and 12 on core A and nothing on core B. The stream plays from all three placements, the load toggles (30 MB/s
+in the model), placement and rate changes work. These confirm the image's logic, not the hardware.
+
+Image sha256 1edab8955fd67ed1a638599afcd3c5fa815989e23ee81c8390c5c0bf6910fd49 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
+
+## Runs
+None yet.

@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M3b: the rest of T1 that the audio engine depends on (MUNIX specs test_images.md T1 steps 5-6, AU-A13):
+# DMAC1 reach into HIGHRAM0 / HIGHRAM1 / PMU-SRAM, IRQ routing seen by core B, and the M7 audio ring streamed
+# from SYSRAM0, HIGHRAM1 or PMU-SRAM with and without a core-B memory load (risk R2).
+[component]
+name = "m3b"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac", "i2s", "dmac", "coreb-ctl"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+# B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
+[[irq]]
+line = 9
+
+[[irq]]
+line = 11
+
+[[buffer]]
+name = "m3b_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# audio ring, three placements (5760 stereo frames of 32-bit words each)
+[[buffer]]
+name = "m3b_ring_s0"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0xB400
+
+[[buffer]]
+name = "m3b_ring_hr1"
+region = "HIGHRAM1"
+base = 0x0104B000
+size = 0xB400
+
+[[buffer]]
+name = "m3b_ring_pmu"
+region = "PMUSRAM"
+base = 0x03091000
+size = 0xB400
+
+# DMA reach test buffers, 4 KiB each (the SYSRAM0 one is .bss)
+[[buffer]]
+name = "m3b_reach_hr0"
+region = "HIGHRAM0"
+base = 0x01010000
+size = 0x1000
+
+[[buffer]]
+name = "m3b_reach_hr1"
+region = "HIGHRAM1"
+base = 0x01040000
+size = 0x1000
+
+[[buffer]]
+name = "m3b_reach_pmu"
+region = "PMUSRAM"
+base = 0x0309E000
+size = 0x1000
+
+# core-B memory load window (module data slots A and B)
+[[buffer]]
+name = "m3b_load"
+region = "HIGHRAM1"
+base = 0x01023000
+size = 0x18000

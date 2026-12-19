@@ -56,6 +56,7 @@ tools/tests/        host unit tests (python unittest)
 tests/images/t0/    T0 "hello" image: CPU probes, loader handoff, reset behaviour
 tests/images/m2/    M2 self-test image: IPC / notification / timer timings, watchdog test
 tests/images/m3/    M3 self-test image: core B start, probes, echo, exclusives, fault and restart, PD_HIGH
+tests/images/m3b/   M3b: DMAC1 reach into HIGHRAM / PMU-SRAM, IRQ routing seen by core B, audio ring streamed from HIGHRAM1 (R2 / R3)
 tests/images/m4/    M4 self-test image: panel bring-up, write modes, byte / half-word order, frame times
 tests/images/m4d/   M4 part 2 image: DMA flushes, CPU time free, tearing, 200 MHz bus timing
 tests/images/m4n/   native-orientation panel writes (DI-17): MADCTL sweep, tearing by write order, refresh beat
@@ -70,7 +71,7 @@ tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw
 tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md
 ```
 
 ## Quick start
