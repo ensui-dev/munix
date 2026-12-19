@@ -7,7 +7,6 @@
 #include "munix/kernel.h"
 #include "munix/port.h"
 
-#define K_MAX_TASKS     32u
 #define K_RET_PENDING   1               /* ret while a blocking call is in progress */
 
 extern struct k_task *k_cur;            /* running task (read by the port's switch code) */
@@ -27,6 +26,11 @@ void notify_post(struct k_task *t, uint32_t bits);
 
 /* IPC: a blocked task's wait ended by timeout or teardown */
 void ipc_cancel(struct k_task *t);
+/* IPC: a server's set of callers changed outside ipc.c: recompute its inherited priority */
+void ipc_reprio(struct k_task *s);
+
+/* watchdog: the kick from the watchdog timer's expiry */
+void k_wd_timer_kick(void);
 
 /* timers */
 void timer_insert(struct k_timer *tm);

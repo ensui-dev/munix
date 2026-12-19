@@ -75,19 +75,29 @@ call_on_stack:
     .size call_on_stack, . - call_on_stack
 
 /* Common fault entry: r0 = exception frame, r1 = EXC_RETURN, r2 = IPSR */
+    .weak   fault_user_hook
     .global Fault_Handler
     .type Fault_Handler, %function
     .thumb_func
 Fault_Handler:
+    push    {r4, lr}
+    ldr     r3, =fault_user_hook    /* weak: present only with user tasks (arch/armv7m/user) */
+    cbz     r3, 1f
     tst     lr, #4
     ite     eq
     mrseq   r0, msp
     mrsne   r0, psp
     mov     r1, lr
+    blx     r3
+    cbnz    r0, 2f                  /* a user task's fault: that task has been ended, resume scheduling */
+1:  ldr     r1, [sp, #4]            /* EXC_RETURN */
+    tst     r1, #4
+    ite     eq
+    mrseq   r0, msp
+    mrsne   r0, psp
     mrs     r2, ipsr
-    push    {r4, lr}
     bl      fault_handler_c
-    pop     {r4, pc}            /* returns only for recoverable probe faults */
+2:  pop     {r4, pc}            /* returns only for recoverable probe faults and ended user tasks */
     .size Fault_Handler, . - Fault_Handler
 
     .global Default_IRQ_Handler

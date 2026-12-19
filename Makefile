@@ -99,11 +99,14 @@ endif
 # $(BUILD)/modules/<name>.mmod. Core-A assembler objects embed them with
 # .incbin (found through -I$(BUILD)/modules).
 MOD_DIR := $(BUILD)/modules
+# Codec modules parse untrusted files: arithmetic on a damaged or crafted stream wraps (as the hardware does) instead
+# of being undefined behaviour. A valid stream never overflows; the fuzzer (tools/fuzz_modules.sh) builds the same way.
+MODFLAGS := -fwrapv
 define MODULE_RULES
 MOD_$(1)_OBJS := $$(patsubst %,$(MOD_DIR)/$(1)/obj/%.o,$$(GEN_MOD_$(1)_SRCS))
 $(MOD_DIR)/$(1)/obj/%.c.o: %.c $(GEN)/config.h
 	@mkdir -p $$(dir $$@)
-	$$(CC) $$(CFLAGS) -DMUNIX_CORE_B -DMUNIX_MODULE -I$(GEN) -Iarch/armv7m/include \
+	$$(CC) $$(CFLAGS) $$(MODFLAGS) -DMUNIX_CORE_B -DMUNIX_MODULE -I$(GEN) -Iarch/armv7m/include \
 		$$(addprefix -I,$$(GEN_MOD_$(1)_INCS)) -MMD -MP -c $$< -o $$@
 $(MOD_DIR)/$(1).elf: $$(MOD_$(1)_OBJS) $$(GEN_MOD_$(1)_LD) tools/linkcheck.py
 	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \

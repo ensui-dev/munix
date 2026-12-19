@@ -115,10 +115,26 @@ void sched_wake(struct k_task *t, int32_t ret)
     sched_preempt_check();
 }
 
-/* Called by the port's context switch, with the critical section held. */
+#define STACK_FILL 0x57AC57ACu
+#define CANARY_WORDS 16u                        /* the lowest 64 bytes of a user task's stack */
+
+/* A frame writes only some of its words (a local array it does not fill), so one canary word can be stepped over;
+ * a 64-byte zone cannot, by a frame of ordinary size. A stack pointer moved far past the bottom in one step is
+ * beyond any canary: without an MPU nothing catches that (specs architecture.md § 4.6). */
+static int canary_ok(const struct k_task *t)
+{
+    for (unsigned i = 0; i < CANARY_WORDS; i++)
+        if (t->stack_base[i] != STACK_FILL)
+            return 0;
+    return 1;
+}
+
+/* Called by the port's context switch, with the critical section held. A user task leaving the CPU with its
+ * stack canary overwritten has overrun its stack: it ends here. */
 struct k_task *k_switch(struct k_task *cur)
 {
-    (void)cur;
+    if (cur && (cur->flags & K_TASK_USER) && cur->state != K_EXITED && !canary_ok(cur))
+        k_task_end(cur, K_DEATH_STACK, 0, 0);
     struct k_task *next = rq[sched_top_prio()];
     if (next != k_cur)
         k_switch_count++;
@@ -148,27 +164,64 @@ void k_init(void)
     timer_reset_all();
 }
 
-struct k_task *k_task_create(struct k_task *t, const struct k_task_def *def)
+static struct k_task *create(struct k_task *t, const struct k_task_def *def, const struct k_user_def *u)
 {
-    if (!t || !def || !def->entry || !def->stack || def->stack_words < 32 ||
-        def->prio >= K_PRIO_LEVELS || ntasks >= K_MAX_TASKS)
+    if (!t || !def || !def->entry || !def->stack || def->stack_words < 32 || def->prio >= K_PRIO_LEVELS)
         return 0;
+    /* a task that has ended may be started again in the same struct and slot */
+    int slot = -1;
+    for (unsigned i = 0; i < ntasks; i++)
+        if (k_tasks[i] == t)
+            slot = (int)i;
+    if (slot >= 0 && t->state != K_EXITED)
+        return 0;
+    if (slot < 0 && ntasks >= K_MAX_TASKS)
+        return 0;
+    if (u) {
+        uintptr_t lo = (uintptr_t)def->stack, hi = lo + def->stack_words * 4u;
+        if (!u->region_size || u->region_base + u->region_size < u->region_base ||
+            lo < u->region_base || hi > u->region_base + u->region_size)
+            return 0;                           /* a user task's stack lies inside its region */
+    }
+    uint16_t gen = t->gen;                      /* reply tokens of an earlier life stay invalid */
     uint8_t *p = (uint8_t *)t;
     for (size_t i = 0; i < sizeof *t; i++)
         p[i] = 0;
-    t->id = (uint8_t)ntasks;
-    k_tasks[ntasks++] = t;
+    if (slot < 0) {
+        slot = (int)ntasks;
+        k_tasks[ntasks++] = t;
+    }
+    t->id = (uint8_t)slot;
+    t->gen = (uint16_t)(gen + 1u);
     task_name(t, def->name);
     t->base_prio = t->prio = def->prio;
     t->stack_base = def->stack;
     t->stack_words = def->stack_words;
+    if (u) {
+        t->flags = K_TASK_USER;
+        t->ctrl = 1u;                           /* port: unprivileged thread mode */
+        t->region_base = u->region_base;
+        t->region_end = u->region_base + u->region_size;
+        t->owner = u->owner;
+        t->owner_bits = u->owner_bits;
+    }
     for (uint32_t i = 0; i < def->stack_words; i++)
-        def->stack[i] = 0x57AC57ACu;            /* stack watermark */
+        def->stack[i] = STACK_FILL;             /* stack watermark; the lowest word is the canary */
     port_task_init(t, def->entry, def->arg);
     uint32_t c = port_crit_enter();
     sched_ready(t);
     port_crit_exit(c);
     return t;
+}
+
+struct k_task *k_task_create(struct k_task *t, const struct k_task_def *def)
+{
+    return create(t, def, 0);
+}
+
+struct k_task *k_task_create_user(struct k_task *t, const struct k_task_def *def, const struct k_user_def *u)
+{
+    return u ? create(t, def, u) : 0;
 }
 
 static void idle_entry(void *arg)
@@ -210,13 +263,79 @@ void k_yield(void)
 
 void k_exit(void)
 {
-    uint32_t c = port_crit_enter();
-    sched_unready(k_cur);
-    k_cur->state = K_EXITED;
-    port_switch_request();
-    port_crit_exit(c);
+    k_task_end(k_cur, K_DEATH_EXIT, 0, 0);
     for (;;)
         ;
+}
+
+/* Undo whatever t is waiting for or serving, take it off the CPU for good, tell its owner. */
+void k_task_end(struct k_task *t, uint8_t why, uint32_t pc, uint32_t info)
+{
+    uint32_t c = port_crit_enter();
+    if (t->state == K_EXITED || t->state == K_UNUSED) {
+        port_crit_exit(c);
+        return;
+    }
+    if (t->timeout.active)
+        timer_remove(&t->timeout);
+    switch (t->state) {
+    case K_READY:
+        sched_unready(t);
+        break;
+    case K_WAIT_SEND:
+    case K_WAIT_RECV:
+        ipc_cancel(t);
+        break;
+    case K_WAIT_REPLY:                          /* a server holds its call: forget it there */
+        for (unsigned i = 0; i < ntasks; i++) {
+            struct k_task *s = k_tasks[i];
+            for (struct k_task **pp = s ? &s->served : 0; pp && *pp; pp = &(*pp)->served_next)
+                if (*pp == t) {
+                    *pp = t->served_next;
+                    t->served_next = 0;
+                    ipc_reprio(s);
+                    break;
+                }
+        }
+        break;
+    default:
+        break;
+    }
+    /* callers it had received and not answered: they get an error instead of waiting forever */
+    while (t->served) {
+        struct k_task *cl = t->served;
+        t->served = cl->served_next;
+        cl->served_next = 0;
+        cl->ep = 0;
+        sched_wake(cl, K_ESTATE);
+    }
+    if (t->ep) {
+        if (t->ep->server == t)
+            t->ep->server = 0;
+        if (t->ep->owner == t)
+            t->ep->owner = 0;
+    }
+    t->state = K_EXITED;
+    t->death = why;
+    t->fault_pc = pc;
+    t->fault_info = info;
+    if (t->owner && t->owner_bits)
+        notify_post(t->owner, t->owner_bits);
+    if (t == k_cur)
+        port_switch_request();
+    else
+        sched_preempt_check();
+    port_crit_exit(c);
+}
+
+int k_task_kill(struct k_task *t)
+{
+    if (!t || t == k_cur)
+        return K_EINVAL;
+    if (t->state == K_EXITED || t->state == K_UNUSED)
+        return K_ESTATE;
+    k_task_end(t, K_DEATH_KILLED, 0, 0);
+    return K_OK;
 }
 
 void k_sleep(uint32_t ticks)
@@ -297,7 +416,16 @@ void k_wd_checkin(void)
     port_crit_exit(c);
 }
 
-static struct k_timer wd_wake;                  /* no task, no bits: only wakes WFI */
+static struct k_timer wd_wake;                  /* no task: wakes WFI and kicks the watchdog (k_wd_timer_kick) */
+
+/* The hardware watchdog is kicked by the idle task and by wd_wake's expiry, each time only while every critical
+ * task is on time: a user task that keeps the CPU busy (a game, a hang) starves the idle task but must not reset
+ * the device while the system tasks are fine. */
+void k_wd_timer_kick(void)
+{
+    if (k_wd_all_ok(port_now()))
+        port_wd_kick();
+}
 
 void k_wd_kick_interval(uint32_t ticks)
 {
@@ -305,7 +433,7 @@ void k_wd_kick_interval(uint32_t ticks)
     timer_remove(&wd_wake);
     if (ticks) {
         wd_wake.task = 0;
-        wd_wake.bits = 0;
+        wd_wake.bits = 1;                       /* marks the watchdog timer for expire() */
         wd_wake.period = ticks;
         wd_wake.deadline = port_now() + ticks;
         timer_insert(&wd_wake);

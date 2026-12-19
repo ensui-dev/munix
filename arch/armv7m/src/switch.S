@@ -9,7 +9,8 @@
  * mode on PSP, so the return always uses EXC_RETURN 0xFFFFFFFD (the very first
  * switch comes from thread mode on MSP, which is abandoned).
  *
- * struct k_task has the saved SP as its first member.
+ * struct k_task has the saved SP as its first member and its privilege state (the CONTROL value: nPRIV for a
+ * user task, which is privileged only inside a syscall) as its second.
  */
     .syntax unified
     .cpu cortex-m3
@@ -26,6 +27,8 @@ PendSV_Handler:
     mrs     r0, psp
     stmdb   r0!, {r4-r11}
     str     r0, [r1]                /* cur->sp */
+    mrs     r3, control
+    str     r3, [r1, #4]            /* cur->ctrl: nPRIV (a user task may be inside a syscall, privileged) */
 1:  ldr     r3, =port_basepri_kernel
     ldr     r3, [r3]
     msr     basepri, r3
@@ -33,6 +36,9 @@ PendSV_Handler:
     bl      k_switch                /* r0 = next task (k_cur updated) */
     movs    r3, #0
     msr     basepri, r3
+    ldr     r3, [r0, #4]            /* next->ctrl: in handler mode only nPRIV is written */
+    msr     control, r3
+    isb
     ldr     r1, [r0]                /* next->sp */
     ldmia   r1!, {r4-r11}
     msr     psp, r1

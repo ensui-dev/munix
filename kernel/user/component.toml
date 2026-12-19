@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# User tasks, portable part (M10; specs architecture.md § 4.6, § 5.3, § 5.4): the syscall table, argument checks
+# against the caller's region, the capability table that grants endpoints. The CPU part (SVC entry, privilege
+# switch, fault redirect) is arch/armv7m/user.
+[component]
+name = "kernel-user"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel-user"]
+requires = ["kernel", "port-user", "sdk-headers"]
+sources = ["src/syscall.c"]
+include = ["include"]

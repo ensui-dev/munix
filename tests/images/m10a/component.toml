@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M10a: user tasks (M10 part 1): a built-in test app runs unprivileged through syscalls; crashes end only the app.
+[component]
+name = "m10a"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "panel",
+            "console", "input", "sdk-headers"]
+sources = ["main.c", "app.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# WDT pre-warning
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m10a_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# the app's arena (its region): data and stack, the stack at the top
+[[buffer]]
+name = "m10a_arena"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x2000

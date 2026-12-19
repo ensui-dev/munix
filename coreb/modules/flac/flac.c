@@ -45,7 +45,8 @@ static uint32_t nseek;
 static uint32_t seek_sample[MAX_SEEK], seek_off[MAX_SEEK];
 
 /* ---- input: byte buffer with a bit position ------------------------------------------------------- */
-static uint8_t ib[INBUF + 8];                   /* 8 spare bytes: 32-bit loads may read past the end */
+#define IB_PAD 32u                              /* zeroed bytes after the data: see need() */
+static uint8_t ib[INBUF + IB_PAD];
 static uint32_t ib_len;                         /* valid bytes */
 static uint32_t bp;                             /* bit position in ib */
 static uint32_t ib_abs;                         /* stream byte offset of ib[0] */
@@ -112,14 +113,15 @@ static uint32_t refill(void)
             ib_end = 1;
         ib_len += got;
     }
-    for (uint32_t i = 0; i < 8u; i++)
+    for (uint32_t i = 0; i < IB_PAD; i++)
         ib[ib_len + i] = 0;
     return got;
 }
 
-/* at least n whole bytes ahead of the bit position (n <= INBUF / 2) */
-/* At the end of the stream the request may reach into the zero padding: a valid last frame never needs those
-   bytes, and a cut one fails its CRC. The 4 bytes a peek loads must stay inside the padding. */
+/* at least n whole bytes ahead of the bit position (n <= INBUF / 2). At the end of the stream a request of up to
+   16 bytes (the decoder's largest) may reach into the zero padding, from a position up to 4 bytes past the data: a
+   valid last frame never needs those bytes, and a cut one fails its CRC. The furthest read, a 4-byte peek at the
+   last of those bytes, ends 23 bytes past the data, inside IB_PAD. Larger requests (metadata) are strict. */
 static inline int need(uint32_t n)
 {
     uint32_t at = bp >> 3;
@@ -131,7 +133,24 @@ static inline int need(uint32_t n)
         if (at <= ib_len && ib_len - at >= n)
             return 1;
     }
-    return ib_end && at + 4u <= ib_len + 8u;
+    return ib_end && n <= 16u && at <= ib_len + 4u;
+}
+
+/* skip n input bytes (metadata, tags); stops at the real end of the data: need() also accepts the zero padding
+   past the end, where a byte count of what is left would be 0 and the loop would never advance */
+static int skip_bytes(uint32_t n)
+{
+    while (n) {
+        if (!need(1))
+            return COREB_DEC_ESHORT;
+        uint32_t at = bp >> 3;
+        if (at >= ib_len)
+            return COREB_DEC_ESHORT;
+        uint32_t k = ib_len - at < n ? ib_len - at : n;
+        bp += k * 8u;
+        n -= k;
+    }
+    return 0;
 }
 
 static inline uint32_t peek32(void)
@@ -267,20 +286,26 @@ static HOT int residual(int32_t *s, uint32_t n, uint32_t order)
     return 0;
 }
 
+/* Sample arithmetic wraps modulo 2^32 (unsigned in C): a valid stream never overflows, and a corrupt one must not
+   be undefined behaviour; on Cortex-M3 the code is the same. */
+#define U(x) ((uint32_t)(x))
+#define W(x) ((int32_t)(x))
+
 static HOT void fixed_predict(int32_t *s, uint32_t n, unsigned order)
 {
     switch (order) {
     case 1:
-        for (uint32_t i = 1; i < n; i++) s[i] += s[i - 1];
+        for (uint32_t i = 1; i < n; i++) s[i] = W(U(s[i]) + U(s[i - 1]));
         break;
     case 2:
-        for (uint32_t i = 2; i < n; i++) s[i] += 2 * s[i - 1] - s[i - 2];
+        for (uint32_t i = 2; i < n; i++) s[i] = W(U(s[i]) + 2u * U(s[i - 1]) - U(s[i - 2]));
         break;
     case 3:
-        for (uint32_t i = 3; i < n; i++) s[i] += 3 * (s[i - 1] - s[i - 2]) + s[i - 3];
+        for (uint32_t i = 3; i < n; i++) s[i] = W(U(s[i]) + 3u * (U(s[i - 1]) - U(s[i - 2])) + U(s[i - 3]));
         break;
     case 4:
-        for (uint32_t i = 4; i < n; i++) s[i] += 4 * (s[i - 1] + s[i - 3]) - 6 * s[i - 2] - s[i - 4];
+        for (uint32_t i = 4; i < n; i++)
+            s[i] = W(U(s[i]) + 4u * (U(s[i - 1]) + U(s[i - 3])) - 6u * U(s[i - 2]) - U(s[i - 4]));
         break;
     default:
         break;
@@ -292,13 +317,14 @@ static HOT void lpc_predict32(int32_t *s, uint32_t n, const int32_t *c, unsigned
 {
     for (uint32_t i = order; i < n; i++) {
         const int32_t *h = s + i - 1;
-        int32_t acc = 0;
+        uint32_t acc = 0;
         unsigned j = 0;
         for (; j + 4u <= order; j += 4u)
-            acc += c[j] * h[-(int)j] + c[j + 1u] * h[-(int)j - 1] + c[j + 2u] * h[-(int)j - 2] + c[j + 3u] * h[-(int)j - 3];
+            acc += U(c[j]) * U(h[-(int)j]) + U(c[j + 1u]) * U(h[-(int)j - 1]) + U(c[j + 2u]) * U(h[-(int)j - 2]) +
+                   U(c[j + 3u]) * U(h[-(int)j - 3]);
         for (; j < order; j++)
-            acc += c[j] * h[-(int)j];
-        s[i] += acc >> shift;
+            acc += U(c[j]) * U(h[-(int)j]);
+        s[i] = W(U(s[i]) + U(W(acc) >> shift));
     }
 }
 
@@ -316,7 +342,7 @@ static HOT void lpc_predict64(int32_t *s, uint32_t n, const int32_t *c, unsigned
         }
         for (; j < order; j++)
             acc += (int64_t)c[j] * h[-(int)j];
-        s[i] += (int32_t)(acc >> shift);
+        s[i] = W(U(s[i]) + U((int32_t)(acc >> shift)));
     }
 }
 
@@ -520,15 +546,15 @@ static int decode_frame(void)
     } else if (nch == 2u) {
         int32_t *a = smp[0], *b = smp[1];
         if (ch_code == CH_LEFT_SIDE) {
-            for (uint32_t i = 0; i < n; i++) b[i] = a[i] - b[i];
+            for (uint32_t i = 0; i < n; i++) b[i] = W(U(a[i]) - U(b[i]));
         } else if (ch_code == CH_SIDE_RIGHT) {
-            for (uint32_t i = 0; i < n; i++) a[i] += b[i];
+            for (uint32_t i = 0; i < n; i++) a[i] = W(U(a[i]) + U(b[i]));
         } else if (ch_code == CH_MID_SIDE) {
             for (uint32_t i = 0; i < n; i++) {
-                int32_t side = b[i];
-                int32_t mid = (int32_t)((uint32_t)a[i] << 1) | (side & 1);
-                a[i] = (mid + side) >> 1;
-                b[i] = (mid - side) >> 1;
+                uint32_t side = U(b[i]);
+                uint32_t mid = (U(a[i]) << 1) | (side & 1u);
+                a[i] = W(mid + side) >> 1;
+                b[i] = W(mid - side) >> 1;
             }
         }
     }
@@ -581,13 +607,7 @@ static int flac_open(const struct coreb_svc *s, struct coreb_stream_info *info)
         uint32_t sz = (uint32_t)(ib[6] & 0x7Fu) << 21 | (uint32_t)(ib[7] & 0x7Fu) << 14 |
                       (uint32_t)(ib[8] & 0x7Fu) << 7 | (ib[9] & 0x7Fu);
         sz += 10u + ((ib[5] & 0x10u) ? 10u : 0u);   /* footer flag */
-        while (sz) {
-            if (!need(1)) return COREB_DEC_ESHORT;
-            uint32_t k = ib_len - (bp >> 3);
-            if (k > sz) k = sz;
-            bp += k * 8u;
-            sz -= k;
-        }
+        if (skip_bytes(sz)) return COREB_DEC_ESHORT;
         if (!need(4)) return COREB_DEC_ESHORT;
     }
     const uint8_t *p = ib + (bp >> 3);
@@ -633,14 +653,7 @@ static int flac_open(const struct coreb_svc *s, struct coreb_stream_info *info)
             len -= (bp >> 3) - base;
         }
         /* skip the (rest of the) block: what was not read above */
-        uint32_t left = len;
-        while (left) {
-            if (!need(1)) return COREB_DEC_ESHORT;
-            uint32_t k = ib_len - (bp >> 3);
-            if (k > left) k = left;
-            bp += k * 8u;
-            left -= k;
-        }
+        if (skip_bytes(len)) return COREB_DEC_ESHORT;
         if (last) break;
     }
     if (!have_info)
@@ -702,8 +715,11 @@ static int flac_seek(uint32_t frame, uint32_t *byte_pos, uint32_t *actual)
         frame = total;
     uint32_t size = svc->size ? svc->size() : 0u;
     uint32_t lo_s = 0, lo_o = 0;                /* sample, offset from the first frame */
-    uint32_t hi_s = total, hi_o = size > first_frame ? size - first_frame : 0u;
+    uint32_t span = size > first_frame ? size - first_frame : (size ? 0u : 0xFFFFFFFFu);   /* bytes of frames */
+    uint32_t hi_s = total, hi_o = span == 0xFFFFFFFFu ? 0u : span;
     for (uint32_t i = 0; i < nseek; i++) {
+        if (seek_off[i] >= span)
+            continue;                           /* a seek point outside the stream (damaged or crafted table) */
         if (seek_sample[i] <= frame && seek_sample[i] >= lo_s) { lo_s = seek_sample[i]; lo_o = seek_off[i]; }
         if (seek_sample[i] > frame && seek_sample[i] <= hi_s) { hi_s = seek_sample[i]; hi_o = seek_off[i]; }
     }

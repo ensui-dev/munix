@@ -54,8 +54,11 @@ void timer_remove(struct k_timer *tm)
 static void expire(struct k_timer *tm)
 {
     struct k_task *t = tm->task;
-    if (!t)                                     /* wake-only timer (k_wd_kick_interval) */
+    if (!t) {                                   /* the watchdog timer (k_wd_kick_interval) */
+        if (tm->bits)
+            k_wd_timer_kick();
         return;
+    }
     if (tm->bits) {
         notify_post(t, tm->bits);
         return;

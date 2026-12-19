@@ -205,9 +205,10 @@ Part 3 (MP3), host and emulator:
   with core B at 48 MHz and underruns; the fast IMDCT and synthesis, skipping silent subbands and the 100 MHz
   clock brought it to 65 %. After a seek, an MP3 needed longer than the 31 ms lead (an empty input ring, then the
   frames that refill the reservoir): the seek lead is now 6144 frames.
-* Re-clock, emulator: 70 ms (OFF 50 with 69 PDN polls, START 6, the remaining ~14 ms the output-on step). The
-  emulator's DAC model raises PDN_DONE a fixed 48 ms after `PDN_HP` (taken from M7b), so it cannot show the effect
-  of the immediate mute; the device run decides.
+* Re-clock, emulator: 70 ms (OFF 50 with 69 PDN polls, START 6, the remaining ~14 ms the output-on step) with the
+  emulator's first DAC model, which raised PDN_DONE a fixed 48 ms after `PDN_HP`. Since ap30emu 3a10cc3 the model
+  follows M7b / M7c (PDN_DONE when the mute ramp has finished; an immediate mute has none): **22 ms** (OFF 2). The
+  device run decides which holds.
 * The draft of ISO/IEC 11172-3 used for the tables says that the short blocks of a mixed block start at scale
   factor band 4; the published syntax and every encoder use band 3. The decoder follows band 3.
 
@@ -225,7 +226,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 e2e039ffe740a8bd162b7999ba06f799a25ba590eeb85697b77a5d822a15a682 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 6d458854f3a2c2a611b101dba8e7d9ef5b220b016771081df54cad462b983a4c (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.

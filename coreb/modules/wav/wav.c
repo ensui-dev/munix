@@ -73,10 +73,17 @@ static int wav_open(const struct coreb_svc *s, struct coreb_stream_info *info)
             if (!have_fmt)
                 return COREB_DEC_ECORRUPT;
             if (tag != 1u || channels < 1u || channels > 2u || (bits != 16u && bits != 24u && bits != 32u) ||
-                bpf != channels * bits / 8u || !rate)
+                bpf != channels * bits / 8u || !rate || rate > COREB_RATE_MAX)
                 return COREB_DEC_EFORMAT;
             data_start = svc->pos();
             frames_total = size && size != 0xFFFFFFFFu ? size / bpf : 0xFFFFFFFFu;
+            /* never more than the stream holds (a header may claim more, e.g. a cut file): so a seek stays inside
+               the stream and frame * bpf cannot overflow */
+            if (svc->abi >= 0x00010001u && svc->size) {
+                uint32_t total = svc->size(), avail = total > data_start ? (total - data_start) / bpf : 0u;
+                if (avail < frames_total)
+                    frames_total = avail;
+            }
             info->rate = rate;
             info->channels = channels;
             info->bits = bits;

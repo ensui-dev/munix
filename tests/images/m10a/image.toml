@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "m10a"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk",
+              "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "boards/ap30/panel", "ui/console",
+              "services/input", "tests/images/m10a"]
+image = "M10A.IMG"
+# No SD/eMMC access at all.
+mkimage_flags = "--forbid-storage"
+
+# data + bss end below the app's arena
+[image]
+data_limit = 0x03010000

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# User tasks, ARMv7-M part (M10; specs architecture.md § 4.6, § 5.3, § 5.5): the SVC entry and exit that switch a
+# user task to privileged thread mode for the length of a syscall, and the fault hook that ends a user task which
+# faults in its own code instead of resetting the device.
+[component]
+name = "arch-armv7m-user"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["port-user"]
+requires = ["kernel", "port-cpu", "kernel-user"]
+sources = ["src/user.c", "src/svc.S"]
+include = ["include"]

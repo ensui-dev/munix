@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "fake_port.h"
+#include "munix/ksys.h"
 
 extern struct k_task *k_cur;            /* kernel-internal; the tests act as the CPU */
 
@@ -244,6 +245,182 @@ static void test_wd_kick_interval(void)
     CHECK(fake_deadline == 2500);               /* only a's sleep is left */
 }
 
+/* ---- user tasks (M10) ---- */
+static struct k_task *mk_user(int i, const char *name, uint8_t prio, struct k_task *owner, uint32_t bits)
+{
+    struct k_task_def d = { .name = name, .entry = dummy, .stack = stacks[i], .stack_words = 64, .prio = prio };
+    struct k_user_def u = { .region_base = (uintptr_t)stacks[i], .region_size = sizeof stacks[i], .owner = owner,
+                            .owner_bits = bits };
+    return k_task_create_user(&tk[i], &d, &u);
+}
+
+static void test_user_create(void)
+{
+    reset();
+    struct k_task_def d = { .name = "u", .entry = dummy, .stack = stacks[0], .stack_words = 64, .prio = 3 };
+    struct k_user_def ud = { .region_base = (uintptr_t)stacks[1], .region_size = 64, .owner = 0, .owner_bits = 0 };
+    CHECK(k_task_create_user(&tk[0], &d, &ud) == 0);        /* stack outside its region */
+    ud.region_size = 0;
+    CHECK(k_task_create_user(&tk[0], &d, &ud) == 0);        /* no region */
+    CHECK(k_task_create_user(&tk[0], &d, 0) == 0);
+    struct k_task *u = mk_user(0, "u", 3, 0, 0);
+    CHECK(u && u->ctrl == 1u && (u->flags & K_TASK_USER));
+    struct k_task *s = mk(1, "s", 4);
+    CHECK(s && s->ctrl == 0u);
+    CHECK(k_task_create_user(u, &d, &ud) == 0);             /* running: no second create */
+}
+
+static void test_task_end(void)
+{
+    reset();
+    struct k_task *sup = mk(0, "sup", 2);
+    struct k_task *u = mk_user(1, "u", 6, sup, 0x40);
+    struct k_task *v = mk(2, "v", 9);
+    /* a sleeping task: its timeout goes, the owner hears of it */
+    k_cur = u;
+    k_sleep(1000);
+    CHECK(u->state == K_SLEEP && fake_deadline == 1000);
+    k_cur = v;
+    CHECK(k_task_kill(v) == K_EINVAL);                      /* not itself */
+    CHECK(k_task_kill(u) == K_OK);
+    CHECK(u->state == K_EXITED && u->death == K_DEATH_KILLED && !u->timeout.active);
+    CHECK(sup->notify_pending & 0x40);
+    CHECK(k_task_kill(u) == K_ESTATE);
+    /* the same struct starts again in the same slot, with a new generation */
+    uint8_t id = u->id;
+    uint16_t gen = u->gen;
+    CHECK(mk_user(1, "u2", 6, sup, 0x40) == u);
+    CHECK(u->id == id && u->gen == (uint16_t)(gen + 1u) && u->state == K_READY && u->death == K_DEATH_NONE);
+    /* killed while a server holds its call: the server forgets it and drops the inherited priority */
+    struct k_endpoint ep;
+    k_ep_init(&ep);
+    k_msg_t in, req = {{7}}, out;
+    uint32_t tok = 0;
+    k_cur = sup;
+    k_recv(&ep, &in, &tok);
+    k_cur = u;
+    k_call(&ep, &req, &out);
+    CHECK(u->state == K_WAIT_REPLY && sup->served == u && sup->prio == 6);
+    k_cur = v;
+    CHECK(k_task_kill(u) == K_OK);
+    CHECK(sup->served == 0 && sup->prio == 2);
+    k_cur = sup;
+    CHECK(k_reply(tok, &in) == K_EINVAL);
+    /* a server ends with a caller it received: the caller gets K_ESTATE instead of waiting forever */
+    CHECK(mk_user(1, "u3", 3, 0, 0) == u);                  /* u serves now */
+    k_cur = u;
+    k_recv(&ep, &in, &tok);
+    k_cur = v;
+    k_call(&ep, &req, &out);
+    CHECK(v->state == K_WAIT_REPLY && u->served == v);
+    k_task_end(u, K_DEATH_FAULT, 0x1234, 0x100);
+    CHECK(v->state == K_READY && v->ret == K_ESTATE);
+    CHECK(u->death == K_DEATH_FAULT && u->fault_pc == 0x1234 && u->fault_info == 0x100);
+    CHECK(ep.server == 0 && ep.owner == 0);
+}
+
+static void test_stack_canary(void)
+{
+    reset();
+    struct k_task *s = mk(0, "s", 2);
+    struct k_task *u = mk_user(1, "u", 5, s, 1);
+    CHECK(fake_switch() == u);
+    stacks[1][0] = 0;                                       /* the overrun reached the lowest word */
+    CHECK(fake_switch() == s);
+    CHECK(u->state == K_EXITED && u->death == K_DEATH_STACK && (s->notify_pending & 1u));
+    /* a frame that stepped over the lowest word but wrote inside the 16-word zone */
+    CHECK(mk_user(1, "u", 5, s, 1) == u);
+    CHECK(fake_switch() == u);
+    stacks[1][11] = 0x1234;
+    CHECK(fake_switch() == s);
+    CHECK(u->death == K_DEATH_STACK);
+    /* the 17th word belongs to the stack proper */
+    CHECK(mk_user(1, "u", 5, s, 1) == u);
+    CHECK(fake_switch() == u);
+    stacks[1][16] = 0x1234;
+    CHECK(fake_switch() == u);
+}
+
+static int log_calls;
+static char log_text[16];
+static void log_hook(struct k_task *t, const char *text, uint32_t len)
+{
+    (void)t;
+    log_calls++;
+    memcpy(log_text, text, len < 15 ? len : 15);
+}
+
+static int32_t r0of(uint64_t v) { return (int32_t)(uint32_t)v; }
+
+static void test_syscalls(void)
+{
+    reset();
+    struct k_task *s = mk(0, "s", 2);
+    struct k_task *u = mk_user(1, "u", 5, 0, 0);
+    k_cur = u;
+    k_sys_log = log_hook;
+    CHECK((uint32_t)k_syscall(0, 0, 0, 0, SYS_ABI) == SYS_ABI_VERSION);
+    CHECK(r0of(k_syscall(0, 0, 0, 0, 99)) == K_ENOSYS);
+    /* a log line from inside the region; outside or too long is refused */
+    char *text = (char *)&stacks[1][10];
+    memcpy(text, "HELLO", 5);
+    CHECK(r0of(k_syscall((uintptr_t)text, 5, 0, 0, SYS_LOG)) == K_OK && log_calls == 1);
+    CHECK(memcmp(log_text, "HELLO", 5) == 0);
+    CHECK(r0of(k_syscall((uintptr_t)stacks[2], 5, 0, 0, SYS_LOG)) == K_EFAULT);
+    CHECK(r0of(k_syscall((uintptr_t)&stacks[1][63], 8, 0, 0, SYS_LOG)) == K_EFAULT);   /* runs out */
+    CHECK(r0of(k_syscall((uintptr_t)text, 129, 0, 0, SYS_LOG)) == K_EFAULT);
+    CHECK(log_calls == 1);
+    /* time in microseconds */
+    fake_time = 24u * 1500u;
+    CHECK((uint32_t)k_syscall(0, 0, 0, 0, SYS_TIME) == 1500u);
+    /* wait: bits already there */
+    u->notify_pending = 0x6;
+    uint64_t w = k_syscall(0x2, 0, 0, 0, SYS_WAIT);
+    CHECK(r0of(w) == K_OK && (uint32_t)(w >> 32) == 0x2 && u->notify_pending == 0x4);
+    CHECK(r0of(k_syscall(0x1, 0, 0, 0, SYS_WAIT)) == K_ETIMEOUT);       /* timeout 0 = do not wait */
+    /* call: only through a granted capability, messages inside the region */
+    struct k_endpoint ep;
+    k_ep_init(&ep);
+    uintptr_t req = (uintptr_t)&stacks[1][20], rep = (uintptr_t)&stacks[1][30];
+    CHECK(r0of(k_syscall(0, req, rep, 0, SYS_CALL)) == K_EINVAL);      /* nothing granted */
+    CHECK(r0of(k_syscall(SYS_CAPS, req, rep, 0, SYS_CALL)) == K_EINVAL);
+    CHECK(k_cap_grant(u, 0, &ep) == K_OK);
+    CHECK(r0of(k_syscall(0, (uintptr_t)stacks[2], rep, 0, SYS_CALL)) == K_EFAULT);
+    CHECK(r0of(k_syscall(0, req, (uintptr_t)&stacks[1][60], 0, SYS_CALL)) == K_EFAULT);
+    k_syscall(0, req, rep, 0, SYS_CALL);
+    CHECK(u->state == K_WAIT_SEND && ep.callers == u);
+    /* a restarted task does not inherit its earlier grants */
+    k_cur = s;
+    k_task_kill(u);
+    CHECK(ep.callers == 0);
+    CHECK(mk_user(1, "u", 5, 0, 0) == u);
+    k_cur = u;
+    CHECK(r0of(k_syscall(0, req, rep, 0, SYS_CALL)) == K_EINVAL);
+    /* exit: the code is kept */
+    k_sys_log = 0;
+}
+
+/* The watchdog timer kicks while every critical task is on time, also when the idle task never runs. */
+static void test_wd_timer_kick(void)
+{
+    reset();
+    struct k_task *a = mk(0, "a", 5);
+    CHECK(fake_switch() == a);
+    k_wd_register(a, 1000);
+    k_wd_kick_interval(500);
+    fake_advance(500);
+    CHECK(fake_kicks == 1);
+    fake_advance(500);
+    CHECK(fake_kicks == 2);
+    fake_advance(500);                          /* a is late now (1500 > 1000) */
+    CHECK(fake_kicks == 2);
+    k_cur = a;
+    k_wd_checkin();
+    fake_advance(500);
+    CHECK(fake_kicks == 3);
+    k_wd_kick_interval(0);
+}
+
 int main(void)
 {
     test_scheduler();
@@ -255,6 +432,11 @@ int main(void)
     test_watchdog();
     test_create_limits();
     test_wd_kick_interval();
+    test_user_create();
+    test_task_end();
+    test_stack_canary();
+    test_syscalls();
+    test_wd_timer_kick();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

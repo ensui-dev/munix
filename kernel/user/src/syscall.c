@@ -1,0 +1,108 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The syscall table of app ABI 1.0 (munix/sysno.h; specs architecture.md § 5.3-5.4, § 4.6 layer 2).
+ *
+ * Runs in the calling task's thread, privileged (the port switched it for the duration of the call), so k_sleep(),
+ * k_wait() and k_call() block as they do for any task. Nothing an app passes is trusted: pointers must lie in its
+ * region, endpoints exist for it only in its capability table, and messages are copied in and out.
+ */
+#include "munix/ksys.h"
+#include "munix/port.h"
+
+void (*k_sys_log)(struct k_task *t, const char *text, uint32_t len);
+
+/* capability slots per task id; a slot is valid only for the task generation it was granted to, so a restarted
+   task starts with none */
+struct cap { struct k_endpoint *ep; uint16_t gen; };
+static struct cap caps[K_MAX_TASKS][SYS_CAPS];
+
+int k_cap_grant(struct k_task *t, unsigned cap, struct k_endpoint *ep)
+{
+    if (!t || cap >= SYS_CAPS || t->id >= K_MAX_TASKS)
+        return K_EINVAL;
+    uint32_t c = port_crit_enter();
+    caps[t->id][cap].ep = ep;
+    caps[t->id][cap].gen = t->gen;
+    port_crit_exit(c);
+    return K_OK;
+}
+
+void k_cap_revoke_all(struct k_task *t)
+{
+    if (!t || t->id >= K_MAX_TASKS)
+        return;
+    uint32_t c = port_crit_enter();
+    for (unsigned i = 0; i < SYS_CAPS; i++)
+        caps[t->id][i].ep = 0;
+    port_crit_exit(c);
+}
+
+int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)
+{
+    return p >= t->region_base && p <= t->region_end && n <= t->region_end - p;
+}
+
+static uint32_t ms_to_ticks(uint32_t ms)
+{
+    if (ms == SYS_FOREVER)
+        return K_FOREVER;
+    if (ms > (K_FOREVER - 1u) / K_TICKS_PER_MS)
+        return K_FOREVER - 1u;
+    return ms * K_TICKS_PER_MS;
+}
+
+static uint64_t ret(int32_t r0, uint32_t r1) { return (uint32_t)r0 | (uint64_t)r1 << 32; }
+
+uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint32_t nr)
+{
+    (void)a3;
+    struct k_task *me = k_current();
+    switch (nr) {
+    case SYS_ABI:
+        return ret((int32_t)SYS_ABI_VERSION, 0);
+    case SYS_EXIT:
+        me->exit_code = (int32_t)a0;
+        k_exit();
+    case SYS_YIELD:
+        k_yield();
+        return ret(K_OK, 0);
+    case SYS_SLEEP:
+        k_sleep(ms_to_ticks((uint32_t)a0));
+        return ret(K_OK, 0);
+    case SYS_TIME: {
+        uint64_t us = k_now() / K_TICKS_PER_US;
+        return ret((int32_t)(uint32_t)us, (uint32_t)(us >> 32));
+    }
+    case SYS_WAIT: {
+        uint32_t got = 0;
+        int r = k_wait((uint32_t)a0, a1 == SYS_FOREVER ? K_FOREVER : a1 == 0 ? K_NOWAIT : ms_to_ticks((uint32_t)a1), &got);
+        return ret(r, got);
+    }
+    case SYS_CALL: {
+        if (a0 >= SYS_CAPS || !k_user_range(me, a1, sizeof(k_msg_t)) || !k_user_range(me, a2, sizeof(k_msg_t)))
+            return ret(a0 >= SYS_CAPS ? K_EINVAL : K_EFAULT, 0);
+        struct cap cp = caps[me->id][a0];
+        if (!cp.ep || cp.gen != me->gen)
+            return ret(K_EINVAL, 0);
+        k_msg_t req, rep;
+        const uint32_t *src = (const uint32_t *)a1;
+        for (unsigned i = 0; i < K_MSG_WORDS; i++)
+            req.w[i] = src[i];
+        int r = k_call(cp.ep, &req, &rep);
+        uint32_t *dst = (uint32_t *)a2;
+        if (r == K_OK)
+            for (unsigned i = 0; i < K_MSG_WORDS; i++)
+                dst[i] = rep.w[i];
+        return ret(r, 0);
+    }
+    case SYS_LOG:
+        if (a1 > 128u || !k_user_range(me, a0, (uint32_t)a1))
+            return ret(K_EFAULT, 0);
+        if (k_sys_log)
+            k_sys_log(me, (const char *)a0, (uint32_t)a1);
+        return ret(K_OK, 0);
+    default:
+        return ret(K_ENOSYS, 0);
+    }
+}

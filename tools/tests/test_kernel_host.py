@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SRCS = ["kernel/src/sched.c", "kernel/src/ipc.c", "kernel/src/time.c",
+SRCS = ["kernel/src/sched.c", "kernel/src/ipc.c", "kernel/src/time.c", "kernel/user/src/syscall.c",
         "tests/host/fake_port.c", "tests/host/test_kernel.c"]
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 
@@ -20,7 +20,7 @@ class KernelHost(unittest.TestCase):
     def build(self, out, sanitize):
         assert CC
         flags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
-                 "-Ikernel/include", "-Ikernel/src", "-Itests/host"]
+                 "-Ikernel/include", "-Ikernel/src", "-Ikernel/user/include", "-Isdk/include", "-Itests/host"]
         if sanitize:
             flags += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
         return subprocess.run([CC, *flags, *SRCS, "-o", out], cwd=ROOT,
