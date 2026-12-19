@@ -21,7 +21,7 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00010001u     /* major.minor = 1.1 (1.1: NVIC probe, memory load) */
+#define COREB_ABI           0x00020000u     /* major.minor = 2.0 (2.0: audio engine; 1.1: NVIC probe, memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
 
@@ -41,6 +41,24 @@ enum {
     COREB_R_TEST_STORE = 4, /* A->B: store w[1] to test word w[0] (0..2); reply when done */
     COREB_R_NVIC = 5,       /* A->B: IRQ-routing probe, w[0] = COREB_NVIC_*; reply with the result */
     COREB_R_LOAD = 6,       /* A->B: memory load in HIGHRAM1, w[0] start, w[1] bytes (0 = stop); reply at once */
+    /* audio engine (architecture.md § 7.1-7.2) */
+    COREB_R_MODULE = 7,     /* A->B: w[0] slot, w[1] address of its struct coreb_module (0 = unload); reply
+                               w[0] slot, w[1] 0 / error, w[2..3] formats */
+    COREB_R_OPEN = 8,       /* A->B: queue a stream: w[0] id, w[1] format, w[2] input position of its first byte,
+                               w[3] length in bytes, w[4] stream byte offset of that first byte */
+    COREB_R_GO = 9,         /* A->B: after COREB_E_FORMAT: the output runs at the new rate, the DMA is at PCM frame
+                               w[0]; write from w[0] + COREB_PCM_LEAD */
+    COREB_R_FLUSH = 10,     /* A->B: drop every queued stream, the input and the queued PCM; reply w[0] input
+                               position, w[1] PCM write position */
+    COREB_R_SEEK = 11,      /* A->B: w[0] frame in the current stream; reply w[0] stream byte offset core A must
+                               feed from (at input position w[2]), w[1] the frame decoding resumes at */
+    COREB_R_SKIP = 12,      /* A->B: after COREB_E_FORMAT: core A cannot play that rate; end that stream
+                               (COREB_E_END with COREB_DEC_EFORMAT), keep the queued PCM, go on with the next */
+    COREB_E_FORMAT = 0x20,  /* B->A: w[0] stream id, w[1] rate, w[2] channels, w[3] bits: core B waits for GO */
+    COREB_E_SEGMENT = 0x21, /* B->A: w[0] stream id, w[1] PCM frame where its audio starts, w[2] its stream frame
+                               there, w[3..4] total frames (lo, hi), w[5] COREB_SEG_FORMAT(rate, channels, bits) */
+    COREB_E_END = 0x22,     /* B->A: w[0] stream id, w[1] 0 or a COREB_DEC_* error, w[2] PCM frame after its
+                               last frame, w[3] input position */
     COREB_R_ERROR = 0x7F,   /* B->A: unknown or invalid command (w[0] = its type) */
 };
 
@@ -54,6 +72,19 @@ enum {
     COREB_NVIC_B2A_RING = 3,  /* w[1] = channel: write B2A CMD / DAT of that channel (not 0 or 2) */
 };
 
+/* audio memory (architecture.md § 4.2): module slots, input ring, PCM ring */
+#define COREB_SLOTS         2u
+#define COREB_CODE_SLOT(n)  ((n) ? 0x01013000u : 0x01005000u)
+#define COREB_CODE_SIZE(n)  ((n) ? 0xD000u : 0xE000u)       /* 52 / 56 KiB, HIGHRAM0 */
+#define COREB_DATA_SLOT(n)  ((n) ? 0x0102F000u : 0x01023000u)
+#define COREB_DATA_SIZE     0xC000u                         /* 48 KiB each, HIGHRAM1 */
+#define COREB_IN_RING       0x0103B000u
+#define COREB_IN_SIZE       0x10000u                        /* 64 KiB, a power of two */
+#define COREB_PCM_RING      0x0104B000u
+#define COREB_PCM_FRAMES    8192u                           /* stereo 32-bit words: 64 KiB */
+#define COREB_PCM_LEAD      1024u                           /* new data starts this far ahead of the DMA (5.3 ms at 192 kHz) */
+#define COREB_PCM_CHUNK     512u                            /* frames per decode call */
+
 /* memory load window (COREB_R_LOAD): inside HIGHRAM1, past the control block and the stacks */
 #define COREB_LOAD_MIN      0x01023000u
 #define COREB_LOAD_END      0x01060000u
@@ -61,6 +92,13 @@ enum {
 /* mailbox channels (doorbell only; the receiver re-reads the rings) */
 #define COREB_DB_CTRL       0u      /* A->B command ring / B->A event ring */
 #define COREB_DB_URGENT     2u      /* B->A fatal fault */
+#define COREB_DB_DATA       1u      /* A->B input added / PCM played; B->A spare */
+
+/* COREB_E_SEGMENT w[5]: rate in bits 0-23, channels in 24-25, bits per sample in 26-31 */
+#define COREB_SEG_FORMAT(rate, ch, bits) ((uint32_t)(rate) | (uint32_t)(ch) << 24 | (uint32_t)(bits) << 26)
+#define COREB_SEG_RATE(w)   ((w) & 0xFFFFFFu)
+#define COREB_SEG_CH(w)     (((w) >> 24) & 3u)
+#define COREB_SEG_BITS(w)   ((w) >> 26)
 
 struct coreb_rec {
     uint32_t type, seq, w[6];
@@ -89,6 +127,16 @@ struct coreb_ctrl {
     uint32_t reserved[11];
     struct coreb_ring cmd;          /* A -> B */
     struct coreb_ring evt;          /* B -> A */
+    /* audio engine: free-running counters; ring index = counter % ring size */
+    volatile uint32_t in_wr;        /* A: input bytes written */
+    volatile uint32_t in_rd;        /* B: input bytes consumed */
+    volatile uint32_t pcm_wr;       /* B: PCM frames written */
+    volatile uint32_t pcm_rd;       /* A: PCM frames the DMA has taken */
+    volatile uint32_t pcm_resyncs;  /* B: writes that found pcm_wr behind pcm_rd (underrun) */
+    volatile uint32_t in_waits;     /* B: reads that waited for input */
+    volatile uint32_t dec_us_max;   /* B: slowest decode() call, microseconds */
+    volatile uint32_t dec_frames;   /* B: frames decoded */
+    volatile uint32_t dec_us_sum;   /* B: time in decode(), microseconds (wraps) */
 };
 
 _Static_assert(sizeof(struct coreb_ctrl) <= 0x1000u, "control block exceeds 4 KiB");

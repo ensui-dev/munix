@@ -20,6 +20,7 @@
 #define RK_COREB_ETIMEOUT (-2)
 #define RK_COREB_EVERIFY  (-3)  /* read-back after the copy differs */
 #define RK_COREB_ESIZE    (-4)
+#define RK_COREB_EFORMAT  (-5)  /* not a module container this build can load */
 
 /* GRF_SOC_STATUS1, core B: bit 0 sleeping, 1 sleepdeep, 2 lockup, 3 halted */
 #define RK_COREB_HW_LOCKUP 0x4u
@@ -60,6 +61,17 @@ struct coreb_ctrl *rk_coreb_ctrl_init(uint32_t core_b_hz);
 /* Clear both mailbox status registers, wait 5 us, release core B. */
 void rk_coreb_release(void);
 uint32_t rk_coreb_hw_status(void);
+
+/* A placed codec module (rk_coreb_module_place). */
+struct rk_coreb_mod {
+    uint32_t entry;                     /* address of its struct coreb_module: COREB_R_MODULE w[1] */
+    uint32_t formats[2];
+    uint32_t code_size, data_size;      /* data_size includes the bss */
+    char name[13];
+};
+/* Check an .mmod container (coreb_module.h), copy it into code / data slot `slot`, zero the bss, relocate.
+ * The executive must not be using the slot. 0, RK_COREB_EFORMAT, RK_COREB_ESIZE or RK_COREB_EVERIFY (CRC). */
+int rk_coreb_module_place(unsigned slot, const void *blob, uint32_t len, struct rk_coreb_mod *out);
 
 static inline struct coreb_ctrl *rk_coreb_ctrl(void)
 {

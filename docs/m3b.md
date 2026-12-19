@@ -19,7 +19,7 @@ M3b answers both in three parts, all on the LCD:
 2. **IRQ routing:** core B clears its NVIC pending bits, core A makes one source assert, both read their pending
    bits after 50 ms. Sources: none (baseline: shows what background sources reach core B, here the kernel's TIMER
    deadline, line 19, and the input service's SAR-ADC, line 20), a DMAC1 transfer-complete (line 6), mailbox A→B
-   channels 1 and 3 (lines 10 and 12, raised for core B), mailbox B→A channels 1 and 3 (raised for core A). Core B
+   channels 2 and 3 (lines 11 and 12, raised for core B; channels 0 and 1 are the executive's doorbells), mailbox B→A channels 1 and 3 (raised for core A). Core B
    keeps every line but its doorbell disabled, so a pending bit is only latched, never taken.
 3. **Audio ring placement:** the M7 tone ring (5760 stereo frames, 45 KiB, a whole number of tone periods at every
    rate) is streamed by DMAC1 to I2S1 from **SYSRAM0** (the M7 reference), **HIGHRAM1** or **PMU-SRAM**. Core B can
@@ -30,10 +30,11 @@ M3b answers both in three parts, all on the LCD:
 
 ## New parts
 * `soc/rknanod/dmac`: `rk_dma_m2m_start()`, memory to memory, one block, the AHB masters chosen by the caller.
-* `coreb/exec`: protocol ABI 1.1 (the major number is unchanged, so M3 still runs): `COREB_R_NVIC` (clear / read
+* `coreb/exec`: test commands `COREB_R_NVIC` (clear / read
   core B's pending and enabled lines and `A2B_STATUS`, enable spare A→B channels, ring a spare B→A channel) and
   `COREB_R_LOAD` (start / stop the memory load; `load_passes` in the control block counts the passes). The load runs
-  in 1 KiB slices between checks of the command ring, so core B stays responsive.
+  in 1 KiB slices between checks of the command ring, so core B stays responsive. (Added as protocol 1.1; the
+  image now builds with protocol 2.0, the audio engine of M8b, whose executive keeps these commands.)
 
 ## Keys
 Up / Down: rate. Left / Right: ring placement. A: core-B memory load on / off. B: DAC soft mute. Wheel: volume,
@@ -87,11 +88,11 @@ time of one 4 KiB copy to and from HIGHRAM1); 3 IRQ routing (core B's ISPR0 / IS
 ap30emu, `--headless`, 19 s with Right, A, Up and the page key scripted: no reset, no hardware warning.
 Core B READY after 26 µs (48 MHz). DMA reach: all 64 copies OK, idle and under load (the model gives every master
 access to every RAM, so this says nothing about the device). Routing: baseline on core B = lines 19 and 20; DMAC1
-done adds line 6 on both cores; A→B channels 1 and 3 add lines 10 and 12 on core B; B→A channels 1 and 3 add lines
+done adds line 6 on both cores; A→B channels 2 and 3 add lines 11 and 12 on core B; B→A channels 1 and 3 add lines
 10 and 12 on core A and nothing on core B. The stream plays from all three placements, the load toggles (30 MB/s
 in the model), placement and rate changes work. These confirm the image's logic, not the hardware.
 
-Image sha256 1edab8955fd67ed1a638599afcd3c5fa815989e23ee81c8390c5c0bf6910fd49 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
+Image sha256 58e6b2808d24ec4839776f41d889c9ab24d70924579dba7112b6634cc90c3368 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
 
 ## Runs
 None yet.
