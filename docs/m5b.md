@@ -64,7 +64,8 @@ Have the 3.5 mm and 4.4 mm plugs ready. Photos after each step.
 Two scripted runs in ap30emu (`--headless --strict --stop-on-reset`): without VBUS (keys, Up hold with LONG and
 REPEATs, wheel, Power tap, 4.4 mm plug, Power hold 3 s → POWERHOLD low) and with VBUS from boot (charge screen, tap →
 monitor, Power hold 2.5 s → charge screen, VBUS off → POWERHOLD low 2.5 s later). No hardware warning. The emulator's
-wheel model moves one phase edge per step, so its wheel counts are not the device's.
+wheel model moves one phase edge per step, so its wheel counts are not the device's. (Since 2026-12-19 the
+emulator moves one detent per step, as measured on the device.)
 
 ## Runs
 ### 2026-11-29, R1: pass, M5 closed (`tests/results/2026-11-29-m5b-ap30.toml`)

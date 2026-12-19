@@ -47,7 +47,8 @@ enum {
     COREB_R_OPEN = 8,       /* A->B: queue a stream: w[0] id, w[1] format, w[2] input position of its first byte,
                                w[3] length in bytes, w[4] stream byte offset of that first byte */
     COREB_R_GO = 9,         /* A->B: after COREB_E_FORMAT: the output runs at the new rate, the DMA is at PCM frame
-                               w[0]; write from w[0] + COREB_PCM_LEAD */
+                               w[0]; write from w[0] + the lead (rate / 32 frames, 31 ms: covers decoding a first
+                               block of up to 4608 frames at 192 kHz) */
     COREB_R_FLUSH = 10,     /* A->B: drop every queued stream, the input and the queued PCM; reply w[0] input
                                position, w[1] PCM write position */
     COREB_R_SEEK = 11,      /* A->B: w[0] frame in the current stream; reply w[0] stream byte offset core A must
@@ -82,7 +83,8 @@ enum {
 #define COREB_IN_SIZE       0x10000u                        /* 64 KiB, a power of two */
 #define COREB_PCM_RING      0x0104B000u
 #define COREB_PCM_FRAMES    8192u                           /* stereo 32-bit words: 64 KiB */
-#define COREB_PCM_LEAD      1024u                           /* new data starts this far ahead of the DMA (5.3 ms at 192 kHz) */
+#define COREB_PCM_LEAD      1024u                           /* least lead of new data ahead of the DMA (frames) */
+#define COREB_PCM_LEAD_MAX  6144u                           /* the lead is rate / 32 (31 ms) within these bounds */
 #define COREB_PCM_CHUNK     512u                            /* frames per decode call */
 
 /* memory load window (COREB_R_LOAD): inside HIGHRAM1, past the control block and the stacks */

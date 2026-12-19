@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import mkmod  # noqa: E402
 
 MAGIC_WORD = struct.pack("<I", mkmod.COREB_MOD_MAGIC)
+ABI_WORD = struct.pack("<I", mkmod.COREB_MOD_ABI)
 
 
 def elf(text: bytes, data: bytes = b"", bss: int = 0, rels=(), entry_off=0, extra_alloc=None):
@@ -65,45 +66,50 @@ def elf(text: bytes, data: bytes = b"", bss: int = 0, rels=(), entry_off=0, extr
 
 
 def module_text(words):
-    return MAGIC_WORD + b"".join(struct.pack("<I", w) for w in words)
+    """struct coreb_module first: magic, ABI, then the given words"""
+    return MAGIC_WORD + ABI_WORD + b"".join(struct.pack("<I", w) for w in words)
 
 
 class Container(unittest.TestCase):
+    # struct coreb_module starts the code: magic at 0, ABI at 4; the test words follow from offset 8
     def test_layout_and_relocations(self):
-        # word 1: pointer to data+4; word 2: pointer to a Thumb function at code+0x11
+        # word at 8: pointer to data+4; at 12: pointer to a Thumb function at code+0x11
         text = module_text([0x40000004, 0x11, 0x12345678])
         data = struct.pack("<II", 0x40000008, 0x9)   # a data pointer and a code pointer in .data
-        out = mkmod.build(elf(text, data, 16, [("text", 4, 2, "data"), ("text", 8, 2, "text"),
+        out = mkmod.build(elf(text, data, 16, [("text", 8, 2, "data"), ("text", 12, 2, "text"),
                                                 ("data", 0, 2, "data"), ("data", 4, 2, "text"),
-                                                ("text", 8, 10, "text")]),
+                                                ("text", 12, 10, "text")]),
                           "wav", ["WAVE"])
         h = struct.unpack_from("<IHHI12s2I8I", out)
         self.assertEqual(h[0], mkmod.MMOD_MAGIC)
+        self.assertEqual(h[3], mkmod.COREB_MOD_ABI)      # taken from the module's entry table
         self.assertEqual(h[4].rstrip(b"\0"), b"wav")
         self.assertEqual(h[5], int.from_bytes(b"WAVE", "little"))
-        code_size, data_size, bss, _stack, entry, nrel, crc = h[7], h[8], h[9], h[10], h[11], h[12], h[13]
-        self.assertEqual((code_size, data_size, bss, entry, nrel), (16, 8, 16, 0, 4))
+        code_size, data_size, bss, entry, nrel, crc = h[7], h[8], h[9], h[11], h[12], h[13]
+        self.assertEqual((code_size, data_size, bss, entry, nrel), (20, 8, 16, 0, 4))
         body = out[64:]
         self.assertEqual(crc, zlib.crc32(body) & 0xFFFFFFFF)
-        code, dimg, rels = body[:16], body[16:24], struct.unpack("<4I", body[24:])
-        self.assertEqual(struct.unpack_from("<I", code, 4)[0], 4)          # data pointer made image-relative
-        self.assertEqual(struct.unpack_from("<I", code, 8)[0], 0x11)       # code pointers keep their offset
+        code, dimg, rels = body[:20], body[20:28], struct.unpack("<4I", body[28:])
+        self.assertEqual(struct.unpack_from("<I", code, 8)[0], 4)          # data pointer made image-relative
+        self.assertEqual(struct.unpack_from("<I", code, 12)[0], 0x11)      # code pointers keep their offset
         self.assertEqual(struct.unpack_from("<I", dimg, 0)[0], 8)
-        self.assertEqual(sorted(rels), sorted([4 | mkmod.REL_TO_DATA, 8, mkmod.REL_IN_DATA | mkmod.REL_TO_DATA | 0,
+        self.assertEqual(sorted(rels), sorted([8 | mkmod.REL_TO_DATA, 12, mkmod.REL_IN_DATA | mkmod.REL_TO_DATA | 0,
                                                mkmod.REL_IN_DATA | 4]))
 
     def test_rejects_unsupported_relocations(self):
         text = module_text([0, 0])
         with self.assertRaisesRegex(mkmod.ModError, "type 43"):          # R_ARM_MOVW_ABS_NC
-            mkmod.build(elf(text, rels=[("text", 4, 43, "text")]), "m", ["WAVE"])
+            mkmod.build(elf(text, rels=[("text", 8, 43, "text")]), "m", ["WAVE"])
         with self.assertRaisesRegex(mkmod.ModError, "across images"):    # PC-relative from code into data
-            mkmod.build(elf(text, b"\0" * 4, rels=[("text", 4, 3, "data")]), "m", ["WAVE"])
+            mkmod.build(elf(text, b"\0" * 4, rels=[("text", 8, 3, "data")]), "m", ["WAVE"])
         with self.assertRaisesRegex(mkmod.ModError, "absolute or undefined"):
-            mkmod.build(elf(text, rels=[("text", 4, 2, "abs")]), "m", ["WAVE"])
+            mkmod.build(elf(text, rels=[("text", 8, 2, "abs")]), "m", ["WAVE"])
 
     def test_rejects_bad_layout(self):
         with self.assertRaisesRegex(mkmod.ModError, "COREB_MOD_MAGIC"):
             mkmod.build(elf(struct.pack("<II", 1, 2)), "m", ["WAVE"])
+        with self.assertRaisesRegex(mkmod.ModError, "module ABI 2"):
+            mkmod.build(elf(MAGIC_WORD + struct.pack("<I", 0x00020000)), "m", ["WAVE"])
         with self.assertRaisesRegex(mkmod.ModError, "outside .text"):
             mkmod.build(elf(module_text([0]), extra_alloc=b".rodata.extra"), "m", ["WAVE"])
         with self.assertRaisesRegex(mkmod.ModError, "too big"):

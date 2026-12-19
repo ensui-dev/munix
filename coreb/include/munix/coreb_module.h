@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Core-B codec module ABI 1.0 (MUNIX specs architecture.md § 3.4, § 5.1).
+ * Core-B codec module ABI 1.1 (MUNIX specs architecture.md § 3.4, § 5.1).
  *
  * A module is built from an ELF linked with its code at 0 and its data at
  * MMOD_DATA_LINK (tools/mkmod.py). The container is
@@ -26,7 +26,7 @@
 #define MMOD_VERSION      1u
 #define MMOD_TYPE_DECODER 1u
 #define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
-#define COREB_MOD_ABI     0x00010000u   /* module ABI major.minor = 1.0 */
+#define COREB_MOD_ABI     0x00010001u   /* module ABI major.minor = 1.1 (1.1: svc->size) */
 #define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
 
 /* relocation word: bit 31 = the word lives in the data image (else code image), bit 30 = it points into the
@@ -75,6 +75,8 @@ struct coreb_svc {
     uint32_t (*pos)(void);
     void (*log)(const char *s);
     uint32_t (*time_us)(void);          /* core-B microseconds (SysTick based), wraps */
+    /* 1.1: size of the whole stream in bytes (stream offsets 0 .. size), for seeking without an index */
+    uint32_t (*size)(void);
 };
 
 /* decode() results besides a positive frame count */

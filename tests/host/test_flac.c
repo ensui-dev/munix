@@ -1,0 +1,104 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Host harness for the FLAC module (coreb/modules/flac/flac.c): plays the executive's part with a file behind the
+ * service table. Driven by tools/tests/test_flac_host.py.
+ *
+ *   test_flac FILE.flac OUT.raw                  decode the whole stream
+ *   test_flac FILE.flac OUT.raw SEEK COUNT       open, seek to frame SEEK, decode COUNT frames
+ *
+ * OUT.raw: the module's output as int32 little-endian (MSB-aligned samples, interleaved). stdout: one line
+ * "rate channels bits frames_lo actual_seek_frame".
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "munix/coreb_module.h"
+
+extern const struct coreb_module coreb_module_entry;
+
+static FILE *in;
+static uint32_t in_pos, in_size;
+
+static uint32_t h_read(void *dst, uint32_t n)
+{
+    size_t got = fread(dst, 1, n, in);
+    in_pos += (uint32_t)got;
+    return (uint32_t)got;
+}
+static uint32_t h_skip(uint32_t n)
+{
+    uint32_t left = in_size - in_pos;
+    if (n > left) n = left;
+    fseek(in, (long)n, SEEK_CUR);
+    in_pos += n;
+    return n;
+}
+static uint32_t h_pos(void) { return in_pos; }
+static void h_log(const char *s) { fprintf(stderr, "module: %s\n", s); }
+static uint32_t h_time(void) { return 0; }
+static uint32_t h_size(void) { return in_size; }
+
+static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size };
+
+int main(int argc, char **argv)
+{
+    if (argc != 3 && argc != 5) {
+        fprintf(stderr, "usage: %s FILE OUT [SEEK COUNT]\n", argv[0]);
+        return 2;
+    }
+    const struct coreb_module *m = &coreb_module_entry;
+    if (m->magic != COREB_MOD_MAGIC || (m->abi >> 16) != (COREB_MOD_ABI >> 16))
+        return 3;
+    in = fopen(argv[1], "rb");
+    FILE *out = fopen(argv[2], "wb");
+    if (!in || !out)
+        return 4;
+    fseek(in, 0, SEEK_END);
+    in_size = (uint32_t)ftell(in);
+    fseek(in, 0, SEEK_SET);
+    uint8_t head[16] = { 0 };
+    size_t hn = fread(head, 1, sizeof head, in);
+    fseek(in, 0, SEEK_SET);
+    if (m->probe(head, (uint32_t)hn) <= 0) {
+        printf("probe 0\n");
+        return 5;
+    }
+    struct coreb_stream_info info = { 0 };
+    int r = m->open(&svc, &info);
+    if (r < 0) {
+        printf("open %d\n", r);
+        return 6;
+    }
+    uint32_t actual = 0, limit = 0xFFFFFFFFu;
+    if (argc == 5) {
+        uint32_t bp = 0;
+        if (m->seek((uint32_t)strtoul(argv[3], 0, 0), &bp, &actual) < 0)
+            return 7;
+        fseek(in, (long)bp, SEEK_SET);          /* core A restarts the input at that byte */
+        in_pos = bp;
+        limit = (uint32_t)strtoul(argv[4], 0, 0);
+    }
+    static int32_t buf[512 * 2];
+    uint64_t frames = 0;
+    while (frames < limit) {
+        uint32_t want = limit - frames < 512u ? (uint32_t)(limit - frames) : 512u;
+        int n = m->decode(buf, want);
+        if (n == COREB_DEC_END)
+            break;
+        if (n < 0 || n > (int)want) {
+            printf("decode %d\n", n);
+            return 8;
+        }
+        for (int i = 0; i < n * info.channels; i++) {
+            uint32_t v = (uint32_t)buf[i];
+            uint8_t b[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) };
+            fwrite(b, 1, 4, out);
+        }
+        frames += (uint32_t)n;
+    }
+    m->close();
+    fclose(out);
+    printf("%u %u %u %u %u\n", info.rate, info.channels, info.bits, info.frames_lo, actual);
+    return 0;
+}

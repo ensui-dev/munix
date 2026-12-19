@@ -57,7 +57,9 @@ microSD, 7 CRCs.
 ## Emulator pre-check
 ap30emu (`--headless --strict --stop-on-reset --microsd`, 40 s): no hardware warning, no reset, all steps done,
 63 331 internal and 2 849 card sectors read, nothing written. The emulator's register values and speeds are its
-own model.
+own model. (Since 2026-12-19 its internal flash answers as measured in R1: SD 2.0 standard capacity with byte
+addressing, the same OCR, CSD, CID fields and SCR, so page 2 matches the device apart from the serial number; it
+was modelled as SDHC with block addressing when this pre-check ran.)
 
 ## Runs
 ### 2026-11-30, R1: pass (`tests/results/2026-11-30-m6a-ap30.toml`)
