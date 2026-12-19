@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T10: timing calibration (loops timed on core A and core B at 48 and 200 MHz), VOP CON write after a store
+# (display_input.md open question 18), I2S1 frame alignment after an underrun (audio.md open question A16).
+# MUNIX specs test_images.md § T10.
+[component]
+name = "t10"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac", "i2s", "coreb-ctl"]
+sources = ["main.c", "timing.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# A->B control doorbell (core B's replies)
+[[irq]]
+line = 9
+
+# reserved lines with no source: pended by software for the exception timings (C2, D)
+[[irq]]
+line = 13
+
+[[irq]]
+line = 14
+
+[[buffer]]
+name = "t10_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# load / store targets (B1, B2, G1, G2)
+[[buffer]]
+name = "t10_s0"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x100
+
+# HIGHRAM targets for core A (F1-F4); core B's executive leaves both free
+[[buffer]]
+name = "t10_h0"
+region = "HIGHRAM0"
+base = 0x01010000
+size = 0x100
+
+[[buffer]]
+name = "t10_h1"
+region = "HIGHRAM1"
+base = 0x01050000
+size = 0x100

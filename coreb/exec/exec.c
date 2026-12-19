@@ -495,6 +495,10 @@ static void do_seek(uint32_t seq, uint32_t frame)
 }
 
 /* ---- commands ------------------------------------------------------------------------------- */
+uint32_t tl_ldr(uint32_t addr, uint32_t iters, uint32_t timer);
+uint32_t tl_str(uint32_t addr, uint32_t iters, uint32_t timer);
+uint32_t tl_nop(uint32_t addr, uint32_t iters, uint32_t timer);
+
 static int test_addr_ok(uint32_t a)
 {
     if (a & 3u)
@@ -612,6 +616,18 @@ static void handle(const struct coreb_rec *r)
             return;
         }
         break;
+    }
+    case COREB_R_TIME: {
+        uint32_t k = r->w[0], a = r->w[1], n = r->w[2];
+        int ok = (test_addr_ok(a) || a == COREB_TIME_UART_SCR || (a == COREB_TIME_TIMER && k == COREB_TIME_LDR)) &&
+                 k <= COREB_TIME_STR && n >= 8u && n <= 65536u && !(n & 7u);
+        if (!ok)
+            break;
+        w[0] = (k == COREB_TIME_LDR ? tl_ldr : tl_str)(a, n / 8u, COREB_TIME_TIMER);
+        w[1] = tl_nop(a, n / 8u, COREB_TIME_TIMER);
+        w[2] = CTRL->core_b_hz;
+        post(COREB_R_TIME, r->seq, w);
+        return;
     }
     case COREB_R_MODULE:
         handle_module(r);

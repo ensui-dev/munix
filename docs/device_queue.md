@@ -1,0 +1,71 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# Device test queue
+
+Everything that waits for the AP30, in the order to run it. Each image here is built, checked in the emulator and
+documented; its page has the full procedure, the pass criteria and what to photograph. This page is the checklist:
+what to prepare, the order, and the one routine that every run shares. Status: 2026-12-19.
+
+## Before the session
+* Tools as in [T0 § Before the session](t0.md): `rk` (the Rockusb client for loader mode), USB autosuspend off,
+  `dmesg -w` in a second terminal, a scratch folder `$T` on disk.
+* **Build the images reproducibly** and check each hash against its page:
+  `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/<name>/image.toml`, then `sha256sum build/<name>/*.IMG`.
+* **microSD card** for M8a and M8b (FAT32 or exFAT): the `M8A` and `M8B` test folders, see each page's "Test files"
+  (M8b also needs `flac` and `lame` on the computer to make its FLAC and MP3 test files), plus your own WAV / FLAC /
+  MP3 files, a few hi-res ones.
+* Phone for photos (and a video for anything that changes too fast to photograph). Earphones (3.5 mm).
+* About 2.5 hours in total, most of it the two 30-minute soaks and M3b's 40-minute matrix.
+
+## The routine for every image (FW1 only)
+The player's FW1 holds the firmware you use day to day (Aerogel at the time of writing); every test image overwrites
+the first 1 MiB of FW1, so save it first and put it back at the end. FW2 is never written.
+1. **Earphones on the 3.5 mm plug, not in or on the ears.** Nothing on the 4.4 mm jack.
+2. Loader mode: USB cable in, hold **D-pad Right + Power** until dmesg shows `2207:262d`. `rk tur` → status 0.
+3. Save, then flash (replace `NAME` with the image, e.g. `t10`):
+   ```
+   rk rr 0 0x800 $T/fw1_head_before_NAME.bin
+   head -c 1048576 build/NAME/*.IMG > $T/NAME_fw1.bin
+   rk wl 0 $T/NAME_fw1.bin --yes --fw-zone && rk reset
+   ```
+4. Run the image's procedure; photograph what it asks for.
+5. Leave: hold **Power 8 s** (hard power cut) with the cable in and **D-pad Right** held, so it lands in loader mode.
+   Restore: `rk wl 0 $T/fw1_head_before_NAME.bin --yes --fw-zone && rk reset`. The player must boot your firmware.
+6. Write the result file `tests/results/<date>-<name>-ap30.toml` (as the earlier ones) and the run under the page's
+   "Runs" heading, failed runs included.
+
+If an image hangs or the screen stays dark: step 5 works from any state (the 8 s power cut is hardware).
+
+## The queue
+
+| # | Image | Answers | Time | Needs | Page |
+|---|---|---|---|---|---|
+| 1 | **M3b** | DMAC1 reach into HIGHRAM and PMU-SRAM; which IRQ lines reach core B (T1 steps 5-6); the audio ring played from HIGHRAM1 under core-B load (AU-A13, risk R2 for M8b) | 50 min (soak matrix 4 × 10 min) | earphones | [m3b.md](m3b.md) |
+| 2 | **T10** | timing calibration on both cores at 48 / 200 MHz (emulator accuracy); VOP CON write after a store (display Q18); I2S frame alignment after an underrun (audio A16) | 10 min | earphones; listening (A16) | [t10.md](t10.md) |
+| 3 | **M8a** | WAV playback on core A from the microSD, gapless joins, keys, read times; the 30-minute soak (AU-A4, still open from M7) | 45 min | card with `M8A` | [m8a.md](m8a.md) |
+| 4 | **M8b** | the two-core audio engine: WAV, FLAC and MP3 modules on core B, gapless across codecs, seek / skip / pause, decode load at 200 / 100 MHz, the re-clock time per phase (M9 target < 30 ms), 30-minute soak | 50 min | card with `M8B`; M3b passed (setting a) | [m8b.md](m8b.md) |
+
+Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
+M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
+M8a before M8b: the same card logic on one core, so an M8b problem can be told apart from a storage one.
+
+### What to bring back from each run
+* **M3b:** pages 2, 3, 4 at the start; page 1 after each of the four soak settings; pages 2, 3 after Play long.
+* **T10:** page 1 (timing) and page 4 (raw ticks); page 3 (Q18 squares, twice); page 2 after the nine A16 answers,
+  then page 4 again.
+* **M8a:** pages 3 and 2 after one loop; page 2 after the keys; page 1 at the highest rate; page 1 at
+  "30 MIN CLEAN", then page 2.
+* **M8b:** pages 2 and 3 after one loop; page 2 after the keys; page 1 at 44.1 kHz FLAC, 96 kHz, 192 kHz and a
+  320 kbit/s MP3; page 2 and page 1 after one more loop for the re-clock lines; page 1 at "30 MIN CLEAN".
+
+## Checks without a test image
+No flash write; any time the player runs its normal firmware.
+* **USB DAC mode descriptors** (specs usb.md US-4, audio AU-A15): with the player in USB DAC mode on the computer,
+  save the output of `lsusb -v -d 0bda:4a35`, `cat /proc/asound/cards`, `arecord -l`. Keep the serial number out
+  of anything published.
+* The specs' test plan (test_images.md § 3) lists further checks that need tools (a USB-UART adapter on the board's
+  `TX` pad, a recorder for output levels, a multimeter). They are optional for this session.
+
+## After the session
+For each run: the result file, the "Runs" entry, and the answers carried into the specs (each page's "Reading the
+results" says where). Questions a run leaves open go back into this queue.

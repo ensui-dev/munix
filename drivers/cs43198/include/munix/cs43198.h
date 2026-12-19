@@ -101,6 +101,8 @@ struct cs43198_trace {
     uint8_t pdn_after;      /* 0x020000 after the last power step */
     uint8_t pdn_done;       /* PDN_DONE seen on the last power-down */
     uint16_t pdn_done_ms;
+    uint32_t pdn_done_us;   /* the waits between the polls, in microseconds (0.5 ms steps; without the I2C reads) */
+    uint16_t pdn_polls;     /* INT_STATUS1 reads until PDN_DONE */
 };
 /* a wait of `us` microseconds, supplied by the caller (busy wait or task sleep) */
 typedef void (*cs43198_sleep_fn)(uint32_t us);
@@ -115,6 +117,11 @@ int cs43198_power_down_all(struct cs43198 *d);
 int cs43198_set_volume(struct cs43198 *d, uint8_t code);
 /* soft-ramped mute of both channels on / off (PCM_PATH1 bits 1:0) */
 int cs43198_mute(struct cs43198 *d, int on);
+/* how volume and mute changes take effect (PCM_SZC, DS 7.5.5; allowed with the output on, DS 4.1.7): soft ramp (the
+   setup's choice) or immediate. Immediate is only for moments when the input is already silent, such as a re-clock
+   after the ring has played out: a soft-ramped mute then only delays PDN_DONE (M7b: ~50 ms after a 30 ms wait;
+   M7c: at once after 150 ms). */
+int cs43198_ramp(struct cs43198 *d, int soft);
 /* new rate with the ASP powered down (DS 4.8.1): caller mutes and powers the output off first */
 int cs43198_set_rate(struct cs43198 *d, uint8_t sprate);
 

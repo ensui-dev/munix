@@ -145,14 +145,16 @@ int cs43198_output_off(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43
     TRY(rmw(d, CS43198_INT_MASK1, CS43198_INT_PDN_DONE, 0, 0));
     TRY(rmw(d, CS43198_PDN, 0, CS43198_PDN_HP, 0));
     t->pdn_done = 0;
-    for (unsigned ms = 0; ms <= 300u; ms += 2u) {
+    for (uint32_t us = 0; us <= 300000u; us += 500u) {   /* polled every 0.5 ms: a re-clock waits for this */
         TRY(cs43198_read(d, CS43198_INT_STATUS1, &v));
-        t->pdn_done_ms = (uint16_t)ms;
+        t->pdn_done_us = us;
+        t->pdn_polls = (uint16_t)(us / 500u + 1u);
+        t->pdn_done_ms = (uint16_t)(us / 1000u);
         if (v & CS43198_INT_PDN_DONE) {
             t->pdn_done = 1;
             break;
         }
-        sleep_us(2000u);
+        sleep_us(500u);
     }
     TRY(rmw(d, CS43198_PDN, 0, CS43198_PDN_ASP, &t->pdn_after));
     return t->pdn_done ? 0 : 1;
@@ -173,6 +175,11 @@ int cs43198_set_volume(struct cs43198 *d, uint8_t code)
 int cs43198_mute(struct cs43198 *d, int on)
 {
     return rmw(d, CS43198_PCM_PATH1, 0x03u, on ? 0x03u : 0x00u, 0);
+}
+
+int cs43198_ramp(struct cs43198 *d, int soft)
+{
+    return rmw(d, CS43198_PCM_PATH1, 0x30u, soft ? 0x20u : 0x00u, 0);   /* PCM_SZC: 10 soft ramp, 00 immediate */
 }
 
 int cs43198_set_rate(struct cs43198 *d, uint8_t sprate)

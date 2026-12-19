@@ -55,7 +55,7 @@
 #define DAC_BUS 1u
 #define DAC_ROUTE 2u
 #define DAC_ADDR7 0x33u
-#define SCL_HZ 100000u
+#define SCL_HZ 400000u                  /* as stock on the AP30 (audio.md § Pins): a re-clock polls the DAC */
 #define DMA_CH 5u                                /* I2S1 TX, as stock */
 #define SD_DMA_CH 1u
 static int clk_rc = 99;
@@ -515,6 +515,7 @@ static struct cs43198_trace tr;
 static struct cs43198_id id;
 static volatile int out_on, dac_up;
 static volatile unsigned cur = 0;
+static volatile uint32_t rc_off_us, rc_pdn_us, rc_start_us, rc_on_us, rc_total_us, rc_max_us;
 static volatile uint32_t mclk_hz, reclocks, underruns, i2s_underruns, ring_stops, int2_acc, soak_int2;
 
 static uint32_t played, pos_last;                /* PCM frames the DMA has taken (free-running) */
@@ -579,6 +580,8 @@ static void unmute_lines(void)
 static uint8_t vol_code(void) { return (uint8_t)(2 * vol_db); }
 
 /* I2S + DMA at rates[cur] over a silent PCM ring; the DMA starts at ring index 0 */
+static uint32_t fifo_wait_ms = 20u;             /* DMA on, FIFO filled, then the clocks: 20 ms at first start */
+
 static int stream_start(void)
 {
     uint32_t lu = 0;
@@ -593,7 +596,7 @@ static int stream_start(void)
     static const struct rk_dma_m2p p = { RK_I2S1_TXDR, RK_I2S1_DMA_REQ, RK_DMA_W32, 2, 1 };
     rk_i2s1_dma(1, 16u);
     if (rk_dma_m2p_ring(DMA_CH, &p, (const void *)COREB_PCM_RING, COREB_PCM_FRAMES * 2u, lli, RING_BLOCKS)) return -3;
-    k_sleep(20u * MS);
+    k_sleep(fifo_wait_ms * MS);                  /* a 32-entry FIFO fills in microseconds; 1 ms at a re-clock */
     rk_i2s1_clear_underrun();
     rk_i2s1_start();
     /* frame counting continues: the restart point is the next multiple of the ring, so index 0 = played % N */
@@ -642,15 +645,36 @@ static int output_at(unsigned ri)
         k_sleep(500u * MS);
         unmute_lines();
     } else {
+        /* re-clock (audio.md § Gapless 6; DAC sequence DS 5.5.1 / 5.6.1). The old rate's ring has played out, so
+           the DAC gets silence: mute at once (no ramp to wait for), output off with PDN_DONE, ASP off, new rate,
+           PLL, I2S, ASP and output on with the 12 ms pop-free wait, then soft ramping again. Phases timed. */
+        k_time_t t0 = port_now();
+        (void)cs43198_ramp(&dac, 0);
         (void)cs43198_mute(&dac, 1);
-        k_sleep(30u * MS);
-        (void)cs43198_output_off(&dac, dac_sleep, &tr);
+        int off = cs43198_output_off(&dac, dac_sleep, &tr);
         stream_stop();
+        k_time_t t1 = port_now();
         cur = ri;
         (void)cs43198_set_rate(&dac, rates[ri].sprate);
-        if (stream_start()) { log_msg("STREAM START FAILED"); return -2; }
+        fifo_wait_ms = 1u;
+        int st = stream_start();
+        k_time_t t2 = port_now();
+        if (st) { log_msg("STREAM START FAILED"); return -2; }
         (void)cs43198_output_on(&dac, dac_sleep, &tr);
+        (void)cs43198_ramp(&dac, 1);
+        k_time_t t3 = port_now();
+        rc_off_us = (uint32_t)((t1 - t0) / K_TICKS_PER_US);
+        rc_pdn_us = off ? 0xFFFFFFFFu : tr.pdn_done_us;
+        rc_start_us = (uint32_t)((t2 - t1) / K_TICKS_PER_US);
+        rc_on_us = (uint32_t)((t3 - t2) / K_TICKS_PER_US);
+        rc_total_us = (uint32_t)((t3 - t0) / K_TICKS_PER_US);
+        if (rc_total_us > rc_max_us) rc_max_us = rc_total_us;
         reclocks++;
+        l_init(&l); l_str(&l, "RECLOCK "); l_dec(&l, rc_total_us / 1000u, 1); l_str(&l, " MS: OFF ");
+        l_dec(&l, rc_off_us / 1000u, 1); l_str(&l, " (PDN ");
+        if (off) l_str(&l, "LATE"); else { l_dec(&l, tr.pdn_polls, 1); l_str(&l, " POLLS"); }
+        l_str(&l, ")"); l_str(&l, " START "); l_dec(&l, rc_start_us / 1000u, 1); l_str(&l, " ON ");
+        l_dec(&l, rc_on_us / 1000u, 1); log_line(&l);
     }
     meas_last = port_now();                      /* the start-up waits are not a stall of the loop */
     play_poll();
@@ -1046,6 +1070,9 @@ static void draw_page(void)
         if (meas_min_x100) { l_ppm(&l, meas_min_x100, fs); l_str(&l, " .. "); l_ppm(&l, meas_max_x100, fs); }
         else l_str(&l, "-");
         l_str(&l, "  RECLOCKS "); l_dec(&l, reclocks, 1); row(&l, WHITE);
+        l_init(&l); l_str(&l, "RECLOCK LAST "); l_dec(&l, rc_total_us / 1000u, 1); l_str(&l, " MAX ");
+        l_dec(&l, rc_max_us / 1000u, 1); l_str(&l, " MS OFF "); l_dec(&l, rc_off_us / 1000u, 1); l_str(&l, " MS");
+        row(&l, WHITE);
         {
             uint32_t el = (now_ms() - soak_t0) / 1000u;
             int bad = underruns + i2s_underruns != soak_under0 || res != soak_res0 || soak_int2;

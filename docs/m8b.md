@@ -87,7 +87,17 @@ resident modules costs nothing: a WAV, an MP3 and a FLAC file at the same rate f
     as with every TOC-based seek).
 * **Core A test program** (`tests/images/m8b`): the M8a storage and UI, the stream service, the output and the
   engine control. Part 3: the system clock is switched to 200 MHz at boot (the M4D / M4N setting, before any task
-  starts), so core B runs at 100 MHz; the screen shows both clocks. Skip = FLUSH + OPEN. Seek = FLUSH + OPEN + SEEK, the module turns the frame into a byte offset.
+  starts), so core B runs at 100 MHz; the screen shows both clocks.
+* **Re-clock** (part 3; M9 item "rate changes"): M7b measured 137-146 ms per rate change. The DAC's rules are fixed
+  (DS1156F2 § 4.1.7: the serial port, and so `ASP_SPRATE`, may change only after `PDN_HP` and PDN_DONE; § 5.6.1:
+  12 ms after power-up). What the old sequence added: a 30 ms wait for a soft-ramped mute, then PDN_DONE about
+  50 ms later. M7c saw PDN_DONE at once after a 150 ms mute wait, so the PDN_DONE time looks like the mute ramp
+  finishing [inferred]. At a re-clock the ring has played out and the DAC gets silence, so M8b now mutes
+  **immediately** (`PCM_SZC` = 00, allowed with the output on, § 4.1.7), polls PDN_DONE every 0.5 ms, waits 1 ms
+  instead of 20 for the I2S FIFO to fill, and runs the I2C bus at 400 kHz as stock does (was 100 kHz). Soft ramping
+  comes back after the output is on. Each phase is timed: the log shows `RECLOCK n MS: OFF a (PDN k POLLS) START b
+  ON c`, page 1 `RECLOCK LAST n MAX m MS OFF a MS`. Expected on the device: about 20-25 ms if PDN_DONE follows the
+  immediate mute at once, about 70 ms if it takes its 50 ms anyway. Skip = FLUSH + OPEN. Seek = FLUSH + OPEN + SEEK, the module turns the frame into a byte offset.
   **Pause** keeps the DMA and I2S running (so no underrun and no question of L/R alignment, audio.md A16): the
   DAC mutes and core B plays silence; resume opens the track again and seeks to the frame that was playing. The
   DAC unmutes when the play position reaches the first new frame, so stale and lead frames pass muted.
@@ -100,7 +110,7 @@ Up / Down: seek +10 / -10 s. A: repeat one. B: DAC soft mute. Wheel: volume, -80
 1 track, format, position, volume; PCM ring fill (ms) and input ring fill (KiB); **core B's decode load** (% of
 its time in `decode()`), the slowest decode call, input waits; underruns seen by core A (DMA past core B's write
 position while a stream plays, plus the I2S flag) and by core B (resyncs while decoding); card reads; the frame
-rate over 10 s windows; the soak. 2 log. 3 the folder's files with rate / bits or the reason a file was refused.
+rate over 10 s windows; the soak; the last and the longest re-clock. 2 log. 3 the folder's files with rate / bits or the reason a file was refused.
 
 ## Test files
 `python3 -I tests/images/m8a/mkwav.py OUTDIR M8B` writes the M8a test set into `OUTDIR/M8B/`: one 441 Hz tone in
@@ -128,6 +138,8 @@ Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak 
 5. Your own music for a few minutes, WAV, FLAC and MP3, hi-res if you have it; photograph page 1 at a 44.1 kHz
    FLAC, a 96 kHz and a 192 kHz one, and at a 320 kbit/s MP3 (core B's decode load, the slowest decode call, PCM
    fill). Seek and skip inside a FLAC track and inside an MP3 track.
+   **Re-clock:** let the test folder loop once more (it changes rate five times); photograph page 2 (the `RECLOCK`
+   lines) and page 1 (`RECLOCK LAST / MAX`). Listen at each rate change for a click.
 6. Soak: a 44.1 kHz track with A (repeat one), 30 minutes; photograph page 1 when it shows 30 MIN CLEAN.
 7. Leave with the 8 s Power hold, cable in, D-pad Right held; restore FW1:
    `rk wl 0 $T/fw1_head_before_m8b.bin --yes --fw-zone && rk reset`.
@@ -137,6 +149,8 @@ Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak 
   bad files are refused with their reasons.
 * The 60 s tone is unbroken by ear (gapless across the core boundary and across the WAV / MP3 / FLAC switches).
 * No underrun at the start of a hi-res FLAC track, after a seek or after a skip.
+* Re-clock: no click, no `LATE` in the `RECLOCK` lines; the time is a measurement (target < 30 ms, M9), not a pass
+  condition for this run.
 * Pause / resume continue from the same place; skip and seek work; no click louder than the music.
 * No underrun on either side, no stopped ring, no ASP error bit over the 30-minute soak.
 
@@ -191,6 +205,9 @@ Part 3 (MP3), host and emulator:
   with core B at 48 MHz and underruns; the fast IMDCT and synthesis, skipping silent subbands and the 100 MHz
   clock brought it to 65 %. After a seek, an MP3 needed longer than the 31 ms lead (an empty input ring, then the
   frames that refill the reservoir): the seek lead is now 6144 frames.
+* Re-clock, emulator: 70 ms (OFF 50 with 69 PDN polls, START 6, the remaining ~14 ms the output-on step). The
+  emulator's DAC model raises PDN_DONE a fixed 48 ms after `PDN_HP` (taken from M7b), so it cannot show the effect
+  of the immediate mute; the device run decides.
 * The draft of ISO/IEC 11172-3 used for the tables says that the short blocks of a mixed block start at scale
   factor band 4; the published syntax and every encoder use band 3. The decoder follows band 3.
 
@@ -208,7 +225,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 b288c04a244102ed324cd647a9beb60c22618a9e05f37e46fb5da3aa99a4ff9f (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 e2e039ffe740a8bd162b7999ba06f799a25ba590eeb85697b77a5d822a15a682 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.
