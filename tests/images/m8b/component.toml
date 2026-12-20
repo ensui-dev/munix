@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
 #
-# M8b, part 1: the audio engine across both cores (MUNIX specs architecture.md § 3.4, § 7.1-7.2). Core A loads
+# M8b: the audio engine across both cores (MUNIX specs architecture.md § 3.4, § 7.1-7.2), since M10b part 2 the
+# player service (services/player) under a test page. Core A loads
 # the WAV module into a core-B slot, streams the files of the microSD into the input ring and plays the PCM ring
 # with DMAC1; core B decodes. Same-rate tracks join without a gap; pause, skip and seek work.
 [component]
@@ -10,22 +11,14 @@ layer = "test"
 origin = "own"
 licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
-            "clk", "i2c", "dac", "i2s", "dmac", "mshc", "sdcard", "part", "fs", "coreb-ctl", "mod-wav", "mod-flac", "mod-mp3"]
+            "clk", "dmac", "mshc", "sdcard", "part", "fs", "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3"]
 sources = ["main.c", "modules.S"]
 include = ["."]
-uses = ["powerhold", "backlight", "bt_power", "card_detect", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
-        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
-
-# B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
-[[irq]]
-line = 9
-
-[[irq]]
-line = 11
 
 [[buffer]]
 name = "m8b_persist"
