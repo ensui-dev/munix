@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# USB OTG controller, device mode (M13a): PHY and clocks, core reset, interrupts served in the owner task, EP0
+# control transfers, bulk endpoints by CPU FIFO copies. MUNIX specs peripherals.md § 2.1, § 2.3, § 2.7; TRM ch3 / ch4.
+[component]
+name = "soc-rknanod-usb"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["usbd"]
+requires = ["port-soc"]
+sources = ["usbd.c"]
+include = ["include", "../include"]

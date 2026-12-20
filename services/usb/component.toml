@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# USB mass-storage device, read-only (M13a): descriptors, standard requests, Bulk-Only Transport, SCSI for a
+# read-only disk, the Rockchip loader-reboot vendor command. Hardware-free (host-tested); the controller driver is
+# soc/rknanod/usb. MUNIX specs peripherals.md § 2.3, § 2.7; USB 2.0 ch 9; USB MSC Bulk-Only Transport 1.0; SPC / SBC.
+[component]
+name = "service-usb-msc"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["usb-msc"]
+sources = ["msc.c"]
+include = ["include"]

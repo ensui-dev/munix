@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * USB mass-storage device, read-only (M13a): the device's descriptors and standard requests (USB 2.0 ch 9), the
+ * Bulk-Only Transport (USB Mass Storage Class Bulk-Only Transport 1.0) and the SCSI commands a host needs for a
+ * read-only disk (SPC / SBC: INQUIRY, TEST UNIT READY, REQUEST SENSE, READ CAPACITY, READ FORMAT CAPACITIES,
+ * MODE SENSE with the write-protect bit, READ(10)). Every write command fails with DATA PROTECT; its data is taken
+ * and dropped. Plus the Rockchip vendor command that reboots into loader USB mode (MUNIX specs peripherals.md
+ * § 2.3): it only sets a flag, the caller reboots after the status has gone.
+ *
+ * Hardware-free: the controller is reached through struct usbmsc_io (rk_usbd_* on the device, a fake in the host
+ * tests); the callbacks of struct usbd_ops map onto usbmsc_* below. Everything runs in one task. The CBW and every
+ * CDB come from the host and are untrusted: lengths and block ranges are checked before use.
+ */
+#ifndef MUNIX_USBMSC_H
+#define MUNIX_USBMSC_H
+
+#include <stdint.h>
+
+#define USBMSC_MAX_LUN   4u
+#define USBMSC_CHUNK     32u                     /* sectors read from storage at a time (16 KiB) */
+#define USBMSC_EP_IN     0x81u
+#define USBMSC_EP_OUT    0x01u
+
+struct usbmsc_io {
+    void (*ep0_in)(const void *data, unsigned len);
+    void (*ep0_status)(void);
+    void (*ep0_stall)(void);
+    void (*set_address)(unsigned addr);
+    void (*ep_open)(unsigned ep_addr, unsigned type, unsigned mps);
+    void (*ep_close_all)(void);
+    int (*ep_write)(unsigned ep, const void *data, unsigned len);
+    void (*ep_arm)(unsigned ep);
+    void (*ep_stall)(unsigned ep_addr, int on);
+    int (*ep_stalled)(unsigned ep_addr);
+    void (*ep_flush)(unsigned ep_addr);         /* drop a queued IN packet (Bulk-Only reset) */
+};
+
+struct usbmsc_lun {
+    const char *product;                         /* INQUIRY product, up to 16 characters */
+    uint32_t blocks;                             /* 512-byte blocks */
+    int present;
+    int (*read)(void *ctx, uint32_t lba, uint32_t n, void *buf);   /* 0 = ok; buf 4-byte aligned */
+    void *ctx;
+};
+
+struct usbmsc_stats {
+    uint32_t cbws, bad_cbws, reads, read_blocks, read_errors, writes_refused, unknown, resets, configs;
+    uint8_t last_op;
+};
+
+enum { MSC_OFF, MSC_IDLE, MSC_DATA_IN, MSC_WAIT_CLEAR, MSC_DATA_OUT, MSC_CSW, MSC_NEED_RESET };
+
+struct usbmsc {
+    const struct usbmsc_io *io;
+    struct usbmsc_lun *lun;
+    unsigned nlun;
+    uint8_t speed, config, state, reboot_loader;
+    uint16_t mps;
+    char serial[13];                             /* 12 upper-case hex digits (BOT 4.1.1) */
+    /* the command in progress */
+    uint32_t tag, host_len, done, residue;
+    uint8_t status, host_in, cur_lun;
+    uint8_t sense_key, asc, ascq;
+    uint8_t sense[USBMSC_MAX_LUN][3];
+    /* data phase IN: from buf[buf_pos .. buf_len), refilled from storage for READ */
+    uint32_t buf_pos, buf_len, data_left;        /* data_left: bytes of the command still to come after buf */
+    uint32_t rd_lba, rd_left;                    /* READ: next block, blocks not yet in buf */
+    uint8_t stall_after;                         /* end the data phase with a STALL (BOT 6.7.2) */
+    uint8_t retry;                               /* a packet found no FIFO space: usbmsc_retry() */
+    uint8_t csw[13];
+    uint8_t ep0[64];
+    struct usbmsc_stats stats;
+    uint32_t buf[USBMSC_CHUNK * 128u];           /* 16 KiB, word-aligned */
+};
+
+/* serial: 12 hex digits (the caller derives them from the device), luns: up to USBMSC_MAX_LUN */
+void usbmsc_init(struct usbmsc *m, const struct usbmsc_io *io, struct usbmsc_lun *luns, unsigned nlun,
+                 const char *serial);
+/* struct usbd_ops callbacks (ctx = the struct usbmsc) */
+void usbmsc_reset(void *ctx);
+void usbmsc_enum_done(void *ctx, unsigned speed);
+void usbmsc_setup(void *ctx, const uint8_t req[8]);
+void usbmsc_out(void *ctx, unsigned ep, const uint8_t *data, unsigned len);
+void usbmsc_in_done(void *ctx, unsigned ep);
+void usbmsc_suspend(void *ctx, int suspended);
+/* send a packet that found no FIFO space; call on every wake-up (1 = there was one) */
+int usbmsc_retry(struct usbmsc *m);
+/* a LUN's medium changed (card in or out): the next command reports UNIT ATTENTION / NOT READY */
+void usbmsc_media_changed(struct usbmsc *m, unsigned lun);
+
+#endif

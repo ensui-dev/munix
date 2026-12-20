@@ -43,6 +43,7 @@ services/storage/   storage service (M6): partition maps + write guard, FAT32 / 
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
 soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins; I2S0 receiver on the internal ACODEC (M7)
 soc/rknanod/acodec/ ACODEC input side (M7c): reference, ADC, input mux, mic boost, its I2S transmitter to I2S0
+soc/rknanod/usb/    USB OTG controller, device mode (M13a): PHY / clocks, core reset, events served in the owner task, EP0, bulk
 drivers/cs43198/    CS43198 DAC: control port, identification, headphone detect, playback set-up and power (M7)
 services/input/     input service (M5): ladder / Power key / wheel -> event queue, lossless wheel detents
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
@@ -58,11 +59,15 @@ services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-pl
 services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
                     EQ coefficients in fixed point (M12a)
 services/library/   tag readers (M12a): ID3v2 / ID3v1, FLAC Vorbis comments, WAV RIFF INFO (host-tested, fuzzed)
+services/usb/       USB mass storage, read-only (M13a): descriptors, Bulk-Only Transport, SCSI, loader-reboot command
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
 tools/fuzz_modules.sh  libFuzzer + ASan / UBSan on the core-B codec modules (tests/host/fuzz_module.c; regressions
                     in tests/host/fuzz_regress/, replayed by make test)
-tools/fuzz_apps.sh  libFuzzer + ASan / UBSan on the app loader, the WebAssembly interpreter and the tag readers
+tools/fuzz_apps.sh  libFuzzer + ASan / UBSan on the app loader, the WebAssembly interpreter, the tag readers and the
+                    USB mass-storage class
+tools/usbip_msc.py  USB/IP client: tests a mass-storage image exported by ap30emu (--usbip) against disk images
+tools/usbreboot.py  sends the loader-reboot vendor command to a MUNIX player attached as a USB disk (Linux, SG_IO)
 tools/m10b_card.py  the M10b card folder: the sample apps and three files the launcher must refuse
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
 third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (empty)
@@ -90,6 +95,7 @@ tests/images/m10b/  M10 second half: apps from the microSD while music plays (la
 tests/images/m11a/  M11 first half: corruption detected and recovered (guard zones, task seals, integrity monitor, reboot to music)
 tests/images/m11b/  M11 second half: the interpreted tier (the WebAssembly VM as a system app, hostile modules trapped)
 tests/images/m12a/  M12 part 1: the parametric EQ on core B (fixed-point coefficients on core A, presets, time budget); tags
+tests/images/m13a/  M13 part 1: USB mass storage, read-only (internal user volume + microSD), loader-reboot vendor command
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video

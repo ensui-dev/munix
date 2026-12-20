@@ -76,6 +76,8 @@
 #define CLK_HCLK_SDMMC      0x6Bu /* hclk_sdmmc (CLKGATE6 bit 11) */
 #define CLK_HCLK_EMMC       0x6Cu /* hclk_emmc (CLKGATE6 bit 12) */
 #define CLK_PCLK_I2C(n)     (0x83u + (n)) /* pclk_i2c0..2 (CLKGATE8 bits 3..5) */
+#define CLK_USBPHY          0x07u /* clk_usbphy (CLKGATE0 bit 7) */
+#define CLK_HCLK_USBC       0x6Au /* hclk_usbc, the OTG controller (CLKGATE6 bit 10) */
 /* audio (specs audio.md § I2S controller; TRM ch3.7) */
 #define CLK_ACODEC          0x0Eu /* clk_acodec */
 #define CLK_I2S1_SRC        0x10u
@@ -109,6 +111,9 @@
 #define RST_CAL_CORE        0x32u /* core B; asserted after power-on */
 #define RST_ASYNC_BRG       0x36u
 #define RST_DMA2            0x37u
+#define RST_USBOTG          0x00u /* usb otg ctrl (SOFTRST0 bit 0) */
+#define RST_USBPHY          0x01u
+#define RST_USBGLB          0x02u
 #define RST_GPIO0           0x28u
 #define RST_GPIO1           0x29u
 
