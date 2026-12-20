@@ -1,19 +1,25 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * M10b, part 1: apps from the microSD (specs architecture.md § 5.1-5.5; M10 part 2). A launcher lists the .mapp
+ * M10b: apps from the microSD while music plays (specs architecture.md § 5.1-5.5; M10 part 2). A launcher lists the .mapp
  * files in /APPS, reads the chosen one into the app arena, checks it (SHA-256, ABI, sizes), relocates it in place
  * (services/apps) and starts it as an unprivileged user task (M10a). The app reaches the system only through its
  * capabilities: slot 0 the display service (its window below a status bar), slot 1 the input service (the keys the
  * system forwards while it is in front). Power + B held 1 s stops any app (the kill chord, § 5.5).
+ * Part 2: the player service (services/player, the M8b engine) plays the folder MUSIC from boot, on core B, at 200
+ * MHz with core B at 100 MHz; the card is shared through a block server (services/storage blk), so the app loader's
+ * reads and the player's never overlap in the driver.
  *
- * Tasks: beat (prio 20, 10 ms heartbeat), gfx (14, display service), inp (13, input service), shell (10, the
- * launcher, the input consumer, the kill chord), app (5, user), idle.
+ * Tasks: beat (prio 20, 10 ms heartbeat), player (16), gfx (14, display service), inp (13, input service), blk (12, the
+ * card's reads; runs at its caller's priority), shell (10, the launcher, the input consumer, the kill chord), app
+ * (5, user), idle.
  * Only gfx and the shell draw. The shell draws only while gfx waits for a request: gfx has the higher priority and
  * never blocks inside a request, so whenever the shell runs, no request is half drawn.
- * Keys (launcher): Up / Down pick an app, A starts it, Function: log page.
+ * Keys (launcher): Up / Down pick an app, A starts it, Function: log page, Play pause / resume, Left / Right track.
+ * The volume wheel is a system key: it sets the volume also while an app runs.
  *
- * Never touched: any flash write (read-only storage driver), GPIO0_14, GPIO1_0.
+ * Listening: headphones on the plug, NOT on the head; the level starts at -40 dB.
+ * Never touched: any flash write (read-only storage driver), GPIO0_14, GPIO1_0 as GPIO.
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -38,11 +44,17 @@
 #include "munix/part.h"
 #include "munix/fs.h"
 #include "munix/app_loader.h"
+#include "munix/rk_clk.h"
+#include "munix/rk_coreb.h"
+#include "munix/coreb_proto.h"
+#include "munix/blk.h"
+#include "munix/player.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
 #define BIT_APP_END 2u
 #define SD_DMA_CH 1u
+static uint32_t sys_hz = 48000000u;
 
 /* ---- PMU-SRAM record ------------------------------------------------------------- */
 #define PERSIST_MAGIC 0x4D313042u                /* "M10B" */
@@ -322,9 +334,14 @@ static struct fs_entry ent;
 static uint32_t sect[128] __attribute__((aligned(8)));
 static volatile uint32_t read_errs;
 
+/* the card's only reader is the block server; the shell and the player read through it */
+static struct blk_srv blk;
+static uint32_t s_blk[256] __attribute__((aligned(8)));
+static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst) { return sd_read((struct sd_card *)ctx, lba, n, dst); }
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
-    if (sd_read((struct sd_card *)ctx, lba, n, dst)) {
+    (void)ctx;
+    if (blk_read(&blk, lba, n, dst)) {
         read_errs++;
         return -1;
     }
@@ -377,7 +394,7 @@ static void read_header(struct app_ent *a)
     uint32_t n = 0;
     a->ok = 0;
     a->why = "NO DATA";
-    if (a->size < sizeof(struct mapp_header) || extents_of(a, &n) || !n || dev_read(&card, runs[0].lba, 1, sect))
+    if (a->size < sizeof(struct mapp_header) || extents_of(a, &n) || !n || dev_read(0, runs[0].lba, 1, sect))
         return;
     const struct mapp_header *h = (const struct mapp_header *)sect;
     a->why = "NOT AN APP";
@@ -458,6 +475,7 @@ static void l_cfsr(struct line *l, uint32_t c)
 }
 
 static void draw_status(int force);
+static void music_line(void);
 
 static int start_app(int i)
 {
@@ -471,7 +489,7 @@ static int start_app(int i)
     if (extents_of(a, &n)) { log_msg("LOAD: FILE EXTENTS FAILED"); loads_failed++; return -1; }
     for (uint32_t r = 0; r < n && done < need; r++) {
         uint32_t k = runs[r].sectors < need - done ? runs[r].sectors : need - done;
-        if (dev_read(&card, runs[r].lba, k, ARENA + done * 512u)) { log_msg("LOAD: READ ERROR"); loads_failed++; return -1; }
+        if (dev_read(0, runs[r].lba, k, ARENA + done * 512u)) { log_msg("LOAD: READ ERROR"); loads_failed++; return -1; }
         done += k;
     }
     if (done < need) { log_msg("LOAD: FILE SHORTER THAN ITS SIZE"); loads_failed++; return -1; }
@@ -590,10 +608,11 @@ static void draw(void)
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " LATE "); l_dec(&l, beat_late_max_us, 1); l_str(&l, "US");
     row(&l, prev_code ? RED : GREEN, BLACK);
+    music_line();
     if (page == 1) {
         l_init(&l); l_str(&l, "STARTS "); l_dec(&l, starts, 1); l_str(&l, " FAILED "); l_dec(&l, loads_failed, 1);
         l_str(&l, " GFX "); l_dec(&l, gfx_calls, 1); l_str(&l, "/"); l_dec(&l, gfx_refused, 1);
-        l_str(&l, " RDERR "); l_dec(&l, read_errs, 1); row(&l, CYAN, BLACK);
+        l_str(&l, " RDERR "); l_dec(&l, read_errs, 1); l_str(&l, " BLK "); l_dec(&l, blk.calls, 1); row(&l, CYAN, BLACK);
         for (uint32_t i = log_head > LOG_N ? log_head - LOG_N : 0; i < log_head; i++) {
             l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE, BLACK);
         }
@@ -622,11 +641,51 @@ static void draw(void)
         row(&l, !a->ok ? RED : i == sel ? YELLOW : WHITE, BLACK);
     }
     row_y += 4;
-    for (uint32_t i = log_head > 8u ? log_head - 8u : 0; i < log_head; i++) {
+    for (uint32_t i = log_head > 6u ? log_head - 6u : 0; i < log_head; i++) {
         l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, GREY, BLACK);
     }
-    row_y = PANEL_H - 22;
+    row_y = PANEL_H - 31;
     row_s("UP/DN PICK  A START  FN LOG", GREY);
+    row_s("PLAY PAUSE  L/R TRACK  WHEEL VOLUME", GREY);
+}
+
+/* ---- the player ------------------------------------------------------------------------------------ */
+static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
+static void plog(const char *s) { log_msg(s); }
+static void pphase(uint32_t p) { phase(0x40u + p); }
+extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
+    rk_mod_mp3_start[], rk_mod_mp3_end[];
+static const struct player_mod mods[3] = {
+    { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
+};
+#define STAGE_SECT 64u
+_Static_assert(CFG_BUF_M10B_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
+static struct player_cfg pcfg = {
+    .read = player_read, .stage = (uint8_t *)CFG_BUF_M10B_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
+    .mods = mods, .nmods = 3, .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = pphase,
+};
+static struct k_task t_player;
+static uint32_t s_player[1536] __attribute__((aligned(8)));
+static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
+
+static void l_mmss(struct line *l, uint32_t s) { l_dec(l, s / 60u, 2); l_str(l, ":"); l_dec(l, s % 60u, 2); }
+static void music_line(void)
+{
+    struct line l;
+    int t = -1, n = 0;
+    uint32_t f = 0;
+    const struct player_track *trk = player_tracks(&n);
+    l_init(&l);
+    if (player_st.state < 0) l_str(&l, "MUSIC: PLAYER FAILED (LOG)");
+    else if (player_head(&t, &f) && t >= 0 && trk[t].rate) {
+        l_str(&l, player_st.paused ? "PAUSED " : "PLAYING "); l_dec(&l, (uint32_t)t + 1u, 1); l_str(&l, "/");
+        l_dec(&l, (uint32_t)n, 1); l_str(&l, " "); l_mmss(&l, f / trk[t].rate); l_str(&l, " "); l_up(&l, trk[t].name, 24);
+    } else l_str(&l, n ? "MUSIC: STARTING" : "MUSIC: NO FILES IN /MUSIC");
+    row(&l, player_st.paused ? YELLOW : GREEN, BLACK);
+    l_init(&l); l_str(&l, "-"); l_dec(&l, (uint32_t)player_st.vol_db, 1); l_str(&l, " DB  UNDERRUNS ");
+    l_dec(&l, player_st.underruns, 1); l_str(&l, "+"); l_dec(&l, player_st.i2s_underruns, 1); l_str(&l, " B ");
+    l_dec(&l, player_st.coreb_ok ? rk_coreb_ctrl()->pcm_resyncs : 0u, 1); l_str(&l, " GAPS "); l_dec(&l, player_st.gaps, 1);
+    row(&l, player_st.underruns || player_st.i2s_underruns ? RED : GREY, BLACK);
 }
 
 /* ---- the shell ------------------------------------------------------------------------------------- */
@@ -642,11 +701,17 @@ static int card_up(void)
     card.dma = 1;
     if (e) { log_msg("SD IDENTIFY FAILED"); return -1; }
     static struct part_sd0 m;
-    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&m, (const uint8_t *)sect, card.sectors) ||
-        fs_mount(&vol, dev_read, &card, m.start, m.sectors)) {
+    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&m, (const uint8_t *)sect, card.sectors)) {
         log_msg("SD: NO VOLUME");
         return -1;
     }
+    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&vol, dev_read, 0, m.start, m.sectors)) {
+        log_msg("SD: NO VOLUME");
+        return -1;
+    }
+    pcfg.part_start = m.start;
+    pcfg.part_sectors = m.sectors;
+    k_task_create(&t_player, &player_def);      /* music from boot (services/player) */
     return 0;
 }
 
@@ -656,7 +721,10 @@ static void shell_entry(void *arg)
     k_wd_register(k_self(), 2000u * MS);
     rk_vop_init();
     panel_init();
-    rk_vop_timing(1, 2, 1);
+    if (sys_hz > 100000000u)
+        rk_vop_timing(4, 16, 4);                /* the 200 MHz bus timing (M4D / M4N) */
+    else
+        rk_vop_timing(1, 2, 1);
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     rk_dmac1_init();
@@ -698,9 +766,14 @@ static void shell_entry(void *arg)
             if (e.key == KEY_DOWN && napps) sel = (sel + 1) % napps;
             if (e.key == KEY_A && e.type == INPUT_PRESS && napps && start_app(sel) == 0)
                 continue;
+            if (e.type == INPUT_PRESS && e.key == KEY_START) player_cmd(PLAYER_PAUSE, 0);
+            if (e.type == INPUT_PRESS && e.key == KEY_RIGHT) player_cmd(PLAYER_NEXT, 0);
+            if (e.type == INPUT_PRESS && e.key == KEY_LEFT) player_cmd(PLAYER_PREV, 0);
             draw();
             last = t;
         }
+        int32_t wheel = input_wheel_take();     /* the volume wheel stays with the system */
+        if (wheel) player_cmd(PLAYER_VOLUME, (int)wheel);
         if (app_running) {
             /* the kill chord: Power + B held 1 s (§ 5.5); Power is its own GPIO, B is on the ladder */
             if (input_power_down() && input_key_down() == KEY_B) {
@@ -785,6 +858,11 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     persist->phase = 0;
 
     rk_kport_time_init();
+    /* 200 MHz system clock, so core B can run at 100 MHz (as M8b); on a failed lock the system stays on the crystal */
+    static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
+                                            .apb_log2 = 3 };
+    (void)rk_clk_set(&c200, 0);
+    sys_hz = rk_clk_sys_hz();
     port_user_init();
     k_init();
     k_ep_init(&ep_gfx);
@@ -795,7 +873,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     k_task_create(&t_inp, &inp_def);
     k_task_create(&t_shell, &shell_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
-    input_init(48000000u, 24, &tm, &t_shell, BIT_INPUT);
+    input_init(sys_hz, 24, &tm, &t_shell, BIT_INPUT);
     REG8(NVIC_IPR_BYTE(8)) = 0x00u;
     REG32(NVIC_ICPR(0)) = 1u << 8;
     REG32(NVIC_ISER(0)) = 1u << 8;

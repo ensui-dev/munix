@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Player service (M10b part 2; the M8b engine as a service; specs architecture.md § 3.4, § 7.1-7.2): one folder of
+# WAV / FLAC / MP3 files decoded on core B, played through the CS43198 on I2S1 by DMAC1. Owns core B, the B->A
+# doorbells, I2C1 (route C), I2S1, DMAC1 channel 5 and the DAC's audio lines; reads the card through a callback.
+[component]
+name = "player"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["player"]
+requires = ["kernel", "clk", "i2c", "dac", "i2s", "dmac", "fs", "coreb-ctl"]
+sources = ["player.c"]
+include = ["include"]
+uses = ["dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power", "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
+[[irq]]
+line = 9
+
+[[irq]]
+line = 11

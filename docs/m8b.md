@@ -9,6 +9,10 @@ adds our own MP3 decoder (decision D-015) as a third. Two module slots hold any 
 with; a track in a third format loads its module into the slot whose module is not decoding. A switch between
 resident modules costs nothing: a WAV, an MP3 and a FLAC file at the same rate follow each other without a gap.
 
+**Since M10b part 2 (2026-12-20)** the engine's core-A side is the player service (`services/player`), unchanged in
+behaviour; this image is that service under the test page below, with the card read directly (it is the only
+reader). Checked in ap30emu against the image before the move: the same log and counters on the same key script.
+
 ## New parts
 * **Module container and ABI** (`coreb/include/munix/coreb_module.h`, module ABI 1.0). A module is linked with its
   code at 0 and its data at 0x40000000 (`coreb/modules/module.ld`), with the relocations kept. `tools/mkmod.py`
@@ -226,7 +230,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 2a5abdb8540cf6245844e7e9ccb0022003efb78aed8bd16821b6ad4f10122c3b (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 1636c3bdd3f91fba47c7a42d235090cd5055a0357c77ef6f99d5d36844609487 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.

@@ -1,0 +1,74 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Player service (M8b engine as a service; M10b part 2; specs architecture.md § 3.4, § 7.1-7.2): plays the audio
+ * files of one folder on a FAT32 / exFAT volume, decoded on core B by the codec modules, through the CS43198 on
+ * I2S1 with DMAC1. Gapless joins (same rate), re-clock at a rate change, pause on the exact frame, skip, seek.
+ *
+ * The service runs in its own task (player_task). It owns core B, the mailbox doorbells (IRQ 9, 11), I2C1, I2S1,
+ * the DAC and its audio lines, DMAC1 channel 5. Sector reads go through cfg->read, so the image decides how the card
+ * is shared; the player mounts its own read-only view of the volume (its own FAT cache).
+ *
+ * Commands may come from any task (player_cmd: flags the player task picks up within a few ms). Status and
+ * counters are plain reads of player_st (no lock: values a page shows, not decisions).
+ */
+#ifndef MUNIX_PLAYER_H
+#define MUNIX_PLAYER_H
+
+#include <stdint.h>
+#include "munix/kernel.h"
+
+#define PLAYER_MAXTRK 64
+#define PLAYER_NAMEC  40
+
+struct player_track {
+    char name[PLAYER_NAMEC];
+    uint32_t cluster, size, fmt;
+    uint8_t contiguous, bad, ch, bits;
+    const char *why;                            /* bad: why it is skipped */
+    uint32_t rate, frames;                      /* once core B has opened it */
+};
+
+struct player_mod { const uint8_t *start, *end; };  /* an embedded .mmod */
+
+struct player_cfg {
+    int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
+    uint32_t part_start, part_sectors;          /* the volume on the card */
+    uint8_t *stage;                             /* sector staging buffer, stage_sect * 512 bytes */
+    uint32_t stage_sect;
+    const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
+    const struct player_mod *mods;              /* up to 3; loaded into the two core-B slots on demand */
+    unsigned nmods;
+    uint32_t coreb_hz;                          /* core-B clock to ask for (100 MHz with a 200 MHz system) */
+    int vol_db;                                 /* starting attenuation, 20..80 dB */
+    void (*log)(const char *line);              /* log lines (may be NULL) */
+    void (*phase)(uint32_t p);                  /* breadcrumbs for a reset record (may be NULL) */
+};
+
+enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME };
+
+/* the task body; arg = const struct player_cfg *, which must outlive it */
+void player_task(void *arg);
+/* PLAYER_SEEK: arg > 0 forward 10 s, < 0 back; PLAYER_MUTE: arg 0 / 1; PLAYER_VOLUME: arg = wheel detents (+ =
+   louder); the others ignore arg */
+void player_cmd(enum player_cmd c, int arg);
+/* the track and frame at the play head; 0 = nothing playing */
+int player_head(int *track, uint32_t *frame);
+const struct player_track *player_tracks(int *n);
+
+struct player_stats {
+    volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log) */
+    volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;
+    volatile uint32_t coreb_hz, out_fs, mclk_hz, in_wr, played;
+    char folder[16];
+    volatile uint32_t module_loads;
+    volatile uint32_t reads, read_errs, read_us_max;
+    volatile uint64_t read_bytes, read_us_sum;
+    volatile uint32_t underruns, i2s_underruns, ring_stops, gaps;
+    volatile uint32_t meas_fs_x100, meas_min_x100, meas_max_x100;
+    volatile uint32_t reclocks, rc_off_us, rc_pdn_us, rc_start_us, rc_on_us, rc_total_us, rc_max_us;
+    volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;
+};
+extern struct player_stats player_st;
+
+#endif

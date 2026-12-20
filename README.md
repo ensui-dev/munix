@@ -38,7 +38,7 @@ soc/rknanod/dmac/   DMAC1 driver (M4, M6): memory-to-peripheral and peripheral-t
 soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM response cycles
 soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): READ-ONLY, command allow-list, PIO or DMAC1
-services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested)
+services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
 soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins; I2S0 receiver on the internal ACODEC (M7)
 soc/rknanod/acodec/ ACODEC input side (M7c): reference, ADC, input mux, mic boost, its I2S transmitter to I2S0
@@ -53,6 +53,7 @@ sdk/                MIT app SDK (M10): munix/sysno.h + sys.h (libsys), app.h (st
                     mapp.h (container), src/crt0.c + libc.c, app.ld, tools/mkapp.py (ELF -> .mapp)
 apps/               sample apps on the SDK (MIT, M10b): hello, crash (crash tests), snake
 services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-place relocation and layout
+services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause)
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
 tools/fuzz_modules.sh  libFuzzer + ASan / UBSan on the core-B codec modules (tests/host/fuzz_module.c; regressions
@@ -81,7 +82,7 @@ tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw
 tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
 tests/images/m8b/   M8 second half: the audio engine on both cores, WAV, FLAC and MP3 modules on core B, gapless, pause / skip / seek
 tests/images/m10a/  M10 first half: user tasks (unprivileged app, syscalls, crashes end only the app)
-tests/images/m10b/  M10 second half, part 1: apps from the microSD (launcher, display / input services, kill chord)
+tests/images/m10b/  M10 second half: apps from the microSD while music plays (launcher, display / input services, kill chord, player)
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video

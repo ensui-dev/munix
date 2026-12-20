@@ -1,0 +1,947 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Player service: munix/player.h. The M8b engine (core A side), moved out of the M8b test image unchanged in
+ * behaviour:
+ *  - core B is started with the executive (protocol 2.x); the codec modules are placed into its two slots on demand;
+ *  - the stream feed reads the folder's files and writes their bytes into the 64 KiB input ring in HIGHRAM1; each
+ *    file is one stream (COREB_R_OPEN);
+ *  - core B decodes into the 8192-frame PCM ring; DMAC1 plays that ring to I2S1;
+ *  - a stream at the rate already playing follows the previous one with no gap; a new rate: core B stops at the
+ *    boundary (COREB_E_FORMAT), the ring plays out, the output re-clocks, core B is told where the DMA restarted;
+ *  - skip = FLUSH + OPEN; seek = FLUSH + OPEN + SEEK; pause keeps the DMA running over silence and resumes on the
+ *    exact frame.
+ * Never touched: GPIO0_14, GPIO1_0 as GPIO, any flash write (reads only through cfg->read).
+ */
+#include <stdint.h>
+#include "armv7m.h"
+#include "config.h"
+#include "rknanod/memmap.h"
+#include "rknanod/gpio.h"
+#include "rknanod/grf.h"
+#include "rknanod/cru.h"
+#include "rknanod/mailbox.h"
+#include "munix/kernel.h"
+#include "munix/port.h"
+#include "munix/rk_clk.h"
+#include "munix/rk_dmac.h"
+#include "munix/rk_i2s.h"
+#include "munix/rk_i2c.h"
+#include "munix/cs43198.h"
+#include "munix/fs.h"
+#include "munix/rk_coreb.h"
+#include "munix/coreb_proto.h"
+#include "munix/coreb_module.h"
+#include "munix/player.h"
+
+#define MS K_TICKS_PER_MS
+#define EV_MB0 2u
+#define EV_MB2 4u
+#define DAC_BUS 1u
+#define DAC_ROUTE 2u
+#define DAC_ADDR7 0x33u
+#define SCL_HZ 400000u                  /* as stock on the AP30 (audio.md § Pins): a re-clock polls the DAC */
+#define DMA_CH 5u                       /* I2S1 TX, as stock */
+
+struct player_stats player_st;
+static const struct player_cfg *cfg;
+static struct k_task *me;
+
+/* ---- log lines ------------------------------------------------------------------------------------- */
+#define LINE_CH 49
+struct line { char s[LINE_CH + 1]; int n; };
+static void l_init(struct line *l) { l->n = 0; l->s[0] = 0; }
+static void l_str(struct line *l, const char *s) { while (*s && l->n < LINE_CH) l->s[l->n++] = *s++; l->s[l->n] = 0; }
+static void l_up(struct line *l, const char *s, int max)
+{
+    for (int i = 0; s[i] && i < max && l->n < LINE_CH; i++)
+        l->s[l->n++] = s[i] >= 'a' && s[i] <= 'z' ? (char)(s[i] - 32) : s[i];
+    l->s[l->n] = 0;
+}
+static void l_dec(struct line *l, uint32_t v)
+{
+    char b[10];
+    int k = 0;
+    do { b[k++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (k && l->n < LINE_CH) l->s[l->n++] = b[--k];
+    l->s[l->n] = 0;
+}
+static void l_hex(struct line *l, uint32_t v)
+{
+    for (int i = 7; i >= 0 && l->n < LINE_CH; i--) l->s[l->n++] = "0123456789ABCDEF"[(v >> (4 * i)) & 15u];
+    l->s[l->n] = 0;
+}
+static void log_line(struct line *l) { if (cfg->log) cfg->log(l->s); }
+static void log_msg(const char *s) { if (cfg->log) cfg->log(s); }
+static void phase(uint32_t p) { if (cfg->phase) cfg->phase(p); }
+static uint32_t now_ms(void) { return (uint32_t)(port_now() / MS); }
+
+static void busy_us(uint32_t us)
+{
+    k_time_t end = port_now() + (k_time_t)us * K_TICKS_PER_US;
+    while (port_now() < end) { }
+}
+static void dac_sleep(uint32_t us)
+{
+    if (us >= 2000u)
+        k_sleep((us / 1000u) * MS);
+    else
+        busy_us(us);
+}
+
+/* ---- core B ---------------------------------------------------------------------------------- */
+static volatile int coreb_fault;
+#define CB (rk_coreb_ctrl())
+
+void rk_irq9_handler(void)
+{
+    rk_mbox_ack(COREB_DB_CTRL);
+    if (me) k_signal(me, EV_MB0);
+}
+
+void rk_irq11_handler(void)
+{
+    rk_mbox_ack(COREB_DB_URGENT);
+    coreb_fault = 1;
+    if (me) k_signal(me, EV_MB2);
+}
+
+static uint32_t cmd_seq;
+static int send(uint32_t type, const uint32_t *w)
+{
+    struct coreb_rec r = { type, ++cmd_seq, { 0 } };
+    for (unsigned i = 0; i < 6u && w; i++)
+        r.w[i] = w[i];
+    if (coreb_ring_push(&CB->cmd, &r) != 0)
+        return -1;
+    rk_mbox_ring(COREB_DB_CTRL, COREB_DB_CTRL, cmd_seq);
+    return 0;
+}
+
+/* engine events arrive between replies: they wait here until the main loop handles them */
+#define EVQ 16u
+static struct coreb_rec evq[EVQ];
+static uint32_t evq_h, evq_t;
+static void evq_put(const struct coreb_rec *r)
+{
+    if (evq_h - evq_t < EVQ) evq[evq_h++ % EVQ] = *r;
+}
+
+/* one command and its reply; events that arrive meanwhile are queued */
+static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
+{
+    if (!player_st.coreb_ok || send(type, w))
+        return -1;
+    uint32_t seq = cmd_seq;
+    k_time_t end = k_now() + 200u * MS;
+    for (;;) {
+        struct coreb_rec r;
+        int n = coreb_ring_pop(&CB->evt, &r);
+        if (n < 0)
+            return -2;
+        if (n == 1) {
+            if (r.seq == seq && (r.type == type || r.type == COREB_R_ERROR)) {
+                *out = r;
+                return r.type == type ? 0 : -3;
+            }
+            evq_put(&r);
+            continue;
+        }
+        k_time_t now = k_now();
+        if (now >= end)
+            return -4;
+        uint32_t got;
+        k_wait(EV_MB0, (uint32_t)(end - now), &got);
+    }
+}
+
+static int coreb_start(void)
+{
+    uint32_t t;
+    if (rk_coreb_powered() && rk_coreb_power_off(10u * MS, &t) != 0)
+        return -1;
+    if (rk_coreb_power_on(10u * MS, &t) != 0)
+        return -2;
+    uint32_t hz = rk_coreb_set_clock(cfg->coreb_hz);
+    player_st.coreb_hz = hz;
+    rk_mbox_init();
+    rk_mbox_enable(COREB_DB_CTRL);
+    rk_mbox_enable(COREB_DB_URGENT);
+    REG8(NVIC_IPR_BYTE(MBOX_IRQ(COREB_DB_CTRL))) = 0x80u;
+    REG8(NVIC_IPR_BYTE(MBOX_IRQ(COREB_DB_URGENT))) = 0x80u;
+    REG32(NVIC_ICPR(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(2));
+    REG32(NVIC_ISER(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(2));
+    if (rk_coreb_load() != 0)
+        return -3;
+    (void)rk_coreb_ctrl_init(hz);
+    rk_coreb_release();
+    k_time_t end = k_now() + 500u * MS;
+    for (;;) {
+        struct coreb_rec r;
+        if (coreb_ring_pop(&CB->evt, &r) == 1 && r.type == COREB_R_READY)
+            break;
+        if (k_now() >= end)
+            return -4;
+        uint32_t got;
+        k_wait(EV_MB0, 10u * MS, &got);
+    }
+    player_st.coreb_ok = CB->state == COREB_ST_READY;
+    return player_st.coreb_ok ? 0 : -5;
+}
+
+/* the embedded modules; two slots, loaded on demand (architecture.md § 3.5) */
+#define MAXCAT 3
+struct catalog { const uint8_t *start, *end; uint32_t fmt[2]; struct rk_coreb_mod placed; };
+static struct catalog cat[MAXCAT];
+static int ncat;
+static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
+static uint32_t playing_fmt;                    /* format of the stream core B decodes now (from its SEGMENT) */
+
+static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+static int place_in(unsigned slot, int k)
+{
+    struct coreb_rec r;
+    uint32_t w[6] = { slot, 0, 0, 0, 0, 0 };
+    if (slot_owner[slot] >= 0) {                /* unload first: the executive refuses a slot in use */
+        if (call(COREB_R_MODULE, w, &r) || r.w[1]) return -1;
+        slot_owner[slot] = -1;
+    }
+    int e = rk_coreb_module_place(slot, cat[k].start, (uint32_t)(cat[k].end - cat[k].start), &cat[k].placed);
+    if (e) return e;
+    w[1] = cat[k].placed.entry;
+    w[2] = cat[k].placed.formats[0];
+    w[3] = cat[k].placed.formats[1];
+    if (call(COREB_R_MODULE, w, &r)) return -10;
+    if (r.w[1]) return -20 - (int)r.w[1];
+    slot_owner[slot] = k;
+    player_st.module_loads++;
+    struct line l; l_init(&l); l_str(&l, "MODULE "); l_up(&l, cat[k].placed.name, 12); l_str(&l, " IN SLOT ");
+    l_str(&l, slot ? "B" : "A"); log_line(&l);
+    return 0;
+}
+
+/* make sure a module for `fmt` is resident; 0 = yes */
+static int ensure_module(uint32_t fmt)
+{
+    int k = -1;
+    for (int i = 0; i < ncat; i++)
+        if (cat[i].fmt[0] == fmt || cat[i].fmt[1] == fmt) k = i;
+    if (k < 0) return -1;
+    for (unsigned s = 0; s < 2u; s++)
+        if (slot_owner[s] == k) return 0;
+    /* the victim: an empty slot, else the one the stream being decoded does not use */
+    unsigned v = slot_owner[0] < 0 ? 0u : slot_owner[1] < 0 ? 1u : 2u;
+    if (v == 2u) {
+        int busy = -1;
+        for (int i = 0; i < ncat; i++)
+            if (cat[i].fmt[0] == playing_fmt || cat[i].fmt[1] == playing_fmt) busy = i;
+        v = slot_owner[0] == busy ? 1u : 0u;
+    }
+    return place_in(v, k);
+}
+
+static int load_modules(void)
+{
+    ncat = (int)(cfg->nmods < MAXCAT ? cfg->nmods : MAXCAT);
+    for (int i = 0; i < ncat; i++) {            /* formats straight from each container header */
+        cat[i].start = cfg->mods[i].start;
+        cat[i].end = cfg->mods[i].end;
+        cat[i].fmt[0] = rd32(cat[i].start + 24);
+        cat[i].fmt[1] = rd32(cat[i].start + 28);
+    }
+    int e = ncat > 0 ? place_in(0, 0) : -1;     /* the first two to start with; the others when a track needs them */
+    return e || ncat < 2 ? e : place_in(1, 1);
+}
+
+/* ---- the folder ------------------------------------------------------------------------------------------ */
+static struct fs_vol vol;
+static struct fs_dir dir;
+static struct fs_entry ent;
+static struct player_track trk[PLAYER_MAXTRK];
+static volatile int ntrk;
+
+static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    (void)ctx;
+    return cfg->read(lba, n, dst);
+}
+
+static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+static int name_cmp(const char *a, const char *b)
+{
+    while (*a && up(*a) == up(*b)) { a++; b++; }
+    return up(*a) - up(*b);
+}
+static uint32_t format_of(const char *n)
+{
+    int k = 0;
+    while (n[k]) k++;
+    if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'W' && up(n[k - 2]) == 'A' && up(n[k - 1]) == 'V')
+        return FMT_WAV;
+    if (k > 5 && n[k - 5] == '.' && up(n[k - 4]) == 'F' && up(n[k - 3]) == 'L' && up(n[k - 2]) == 'A' &&
+        up(n[k - 1]) == 'C')
+        return FMT_FLAC;
+    if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'M' && up(n[k - 2]) == 'P' && n[k - 1] == '3')
+        return FMT_MP3;
+    return 0;
+}
+
+static void scan(void)
+{
+    struct fs_entry root = { .cluster = 0 }, sub;
+    int have_sub = 0;
+    const char *want = cfg->folder ? cfg->folder : "";
+    if (want[0] && fs_opendir(&vol, &dir, &root) == 0)
+        while (fs_readdir(&dir, &ent) > 0)
+            if ((ent.attr & FS_ATTR_DIR) && name_cmp(ent.name, want) == 0) { sub = ent; have_sub = 1; break; }
+    int i = 0;
+    if (have_sub) {
+        player_st.folder[i++] = '/';
+        for (int k = 0; want[k] && i < 15; k++) player_st.folder[i++] = (char)up(want[k]);
+    } else {
+        const char *f = "/ (ROOT)";
+        for (; f[i] && i < 15; i++) player_st.folder[i] = f[i];
+    }
+    player_st.folder[i] = 0;
+    if (fs_opendir(&vol, &dir, have_sub ? &sub : &root))
+        return;
+    int n = 0;
+    while (n < PLAYER_MAXTRK && fs_readdir(&dir, &ent) > 0) {
+        if ((ent.attr & FS_ATTR_DIR) || !format_of(ent.name) || !ent.size || ent.size > 0xFFFFFFF0u)
+            continue;
+        int k = n;
+        while (k > 0 && name_cmp(trk[k - 1].name, ent.name) > 0) { trk[k] = trk[k - 1]; k--; }
+        struct player_track *t = &trk[k];
+        int j = 0;
+        for (; ent.name[j] && j < PLAYER_NAMEC - 1; j++) t->name[j] = ent.name[j];
+        t->name[j] = 0;
+        t->cluster = ent.cluster;
+        t->size = (uint32_t)ent.size;
+        t->contiguous = ent.contiguous;
+        t->fmt = format_of(ent.name);
+        t->bad = 0;
+        t->why = 0;
+        t->rate = t->frames = 0;
+        n++;
+    }
+    ntrk = n;
+}
+
+const struct player_track *player_tracks(int *n)
+{
+    *n = ntrk;
+    return trk;
+}
+
+/* ---- the stream feed (core A side of the input ring) -------------------------------------------------- */
+#define MAXRUNS 256
+static struct fs_extent runs[MAXRUNS];
+static uint32_t nruns;
+struct feed { int active, t; uint32_t id, fpos, fend; };
+static struct feed fd;
+static uint32_t next_id;
+static int id_track[16];                         /* stream id % 16 -> track */
+static uint32_t opens_ahead;                     /* streams opened that core B has not started or ended yet */
+static uint32_t started_id;                      /* newest stream id core B has started or ended */
+static uint32_t in_wr;                           /* our copy of CB->in_wr */
+
+static int file_lba(uint32_t off, uint32_t *lba, uint32_t *left)
+{
+    uint32_t s = off / 512u;
+    for (uint32_t i = 0; i < nruns; i++) {
+        if (s < runs[i].sectors) { *lba = runs[i].lba + s; *left = runs[i].sectors - s; return 1; }
+        s -= runs[i].sectors;
+    }
+    return 0;
+}
+
+static void mark_bad(int t, const char *why)
+{
+    trk[t].bad = 1;
+    trk[t].why = why;
+    struct line l; l_init(&l); l_str(&l, "SKIP "); l_up(&l, trk[t].name, 24); l_str(&l, ": "); l_str(&l, why); log_line(&l);
+}
+
+static int next_from(int t, int dir_)
+{
+    for (int k = 1; k <= ntrk; k++) {
+        int j = ((t + dir_ * k) % ntrk + ntrk) % ntrk;
+        if (!trk[j].bad) return j;
+    }
+    return -1;
+}
+
+/* open track t as a new stream: its bytes follow in the input ring */
+static int open_feed(int t)
+{
+    if (ensure_module(trk[t].fmt)) { mark_bad(t, "NO DECODER"); return -1; }
+    struct fs_entry e = { .cluster = trk[t].cluster, .size = trk[t].size, .contiguous = trk[t].contiguous };
+    uint32_t total = 0;
+    int r = fs_extents(&vol, &e, runs, MAXRUNS, &nruns, &total);
+    if (r) { mark_bad(t, r == FS_ENOSPC ? "TOO FRAGMENTED" : "CLUSTER CHAIN"); return -1; }
+    uint32_t id = ++next_id;
+    id_track[id % 16u] = t;
+    uint32_t w[6] = { id, trk[t].fmt, in_wr, trk[t].size, 0, 0 };
+    if (send(COREB_R_OPEN, w)) return -1;
+    fd = (struct feed){ 1, t, id, 0, trk[t].size };
+    opens_ahead++;
+    struct line l; l_init(&l); l_str(&l, "OPEN "); l_dec(&l, id); l_str(&l, " "); l_up(&l, trk[t].name, 30); log_line(&l);
+    return 0;
+}
+
+static void ring_data(void) { rk_mbox_ring(COREB_DB_DATA, COREB_DB_DATA, in_wr); }
+
+/* one read of the file being fed into the input ring; 1 = did something */
+static int feed_step(void)
+{
+    if (!fd.active)
+        return 0;
+    if (fd.fpos >= fd.fend) {
+        /* all of it is queued: the next file follows right behind it (gapless) once core B has started this one,
+           so at most one stream waits ahead of the one playing */
+        if (opens_ahead)
+            return 0;
+        fd.active = 0;
+        int nt = player_st.repeat && !trk[fd.t].bad ? fd.t : next_from(fd.t, 1);
+        if (nt >= 0) (void)open_feed(nt);
+        return 1;
+    }
+    uint32_t rd = CB->in_rd;
+    uint32_t used = in_wr - rd;
+    if (used > COREB_IN_SIZE) used = COREB_IN_SIZE;                 /* core B's index is never trusted */
+    uint32_t space = COREB_IN_SIZE - used;
+    if (space < 4096u)
+        return 0;
+    uint32_t lba, left;
+    if (!file_lba(fd.fpos, &lba, &left)) { mark_bad(fd.t, "SHORT FILE"); fd.active = 0; return 1; }
+    uint32_t o = fd.fpos % 512u;
+    uint32_t want = fd.fend - fd.fpos;
+    if (want > space) want = space;
+    if (want > 16384u) want = 16384u;                                /* keep the loop short at 192 kHz */
+    uint32_t ns = (o + want + 511u) / 512u;
+    if (ns > cfg->stage_sect) ns = cfg->stage_sect;
+    if (ns > left) ns = left;
+    k_time_t t0 = port_now();
+    int e = cfg->read(lba, ns, cfg->stage);
+    uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
+    player_st.reads++;
+    player_st.read_us_sum += us;
+    player_st.read_bytes += ns * 512u;
+    if (us > player_st.read_us_max) player_st.read_us_max = us;
+    if (e) { player_st.read_errs++; mark_bad(fd.t, "READ ERROR"); fd.active = 0; return 1; }
+    uint32_t n = ns * 512u - o;
+    if (n > want) n = want;
+    uint8_t *ring = (uint8_t *)COREB_IN_RING;
+    for (uint32_t i = 0; i < n; i++)
+        ring[(in_wr + i) & (COREB_IN_SIZE - 1u)] = cfg->stage[o + i];
+    cpu_dsb();
+    in_wr += n;
+    CB->in_wr = in_wr;
+    player_st.in_wr = in_wr;
+    fd.fpos += n;
+    ring_data();
+    return 1;
+}
+
+/* ---- output: DAC, I2S1, DMA ring over the PCM ring ---------------------------------------------- */
+struct rate { uint32_t fs; uint8_t sprate; };
+static const struct rate rates[] = {
+    { 44100u, 1 }, { 48000u, 2 }, { 88200u, 3 }, { 96000u, 4 }, { 176400u, 5 }, { 192000u, 6 },
+};
+#define NRATES (sizeof rates / sizeof rates[0])
+static int rate_index(uint32_t fs) { for (unsigned i = 0; i < NRATES; i++) if (rates[i].fs == fs) return (int)i; return -1; }
+
+#define RING_BLOCKS 16u
+static struct rk_dma_lli lli[RING_BLOCKS] __attribute__((aligned(8)));
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198_trace tr;
+static struct cs43198_id id;
+static int dac_up;
+static unsigned cur = 0;
+
+static uint32_t pos_last;                        /* DMA ring position at the last poll */
+static k_time_t meas_t0, meas_last;
+static uint32_t meas_f0;
+static int meas_windows;
+
+static void meas_restart(void)
+{
+    meas_windows = 0;
+    meas_t0 = meas_last = port_now();
+    meas_f0 = player_st.played;
+    player_st.meas_fs_x100 = player_st.meas_min_x100 = player_st.meas_max_x100 = 0;
+}
+
+static void play_poll(void)
+{
+    uint32_t a = rk_dma_src_now(DMA_CH) - COREB_PCM_RING;
+    k_time_t now = port_now();
+    if (a >= COREB_PCM_FRAMES * 8u)
+        return;
+    uint32_t pos = a / 8u;
+    if (now - meas_last > 30u * MS && !player_st.paused)
+        player_st.gaps++;                        /* the ring (43 ms at 192 kHz) may have wrapped unseen */
+    meas_last = now;
+    uint32_t played = player_st.played + (pos + COREB_PCM_FRAMES - pos_last) % COREB_PCM_FRAMES;
+    player_st.played = played;
+    pos_last = pos;
+    CB->pcm_rd = played;
+    if (now - meas_t0 >= 10000u * MS && !player_st.paused) {
+        uint64_t fr = played - meas_f0;
+        if (meas_windows++) {
+            uint32_t x = (uint32_t)(fr * 100u * (1000u * MS) / (now - meas_t0));
+            player_st.meas_fs_x100 = x;
+            if (!player_st.meas_min_x100 || x < player_st.meas_min_x100) player_st.meas_min_x100 = x;
+            if (x > player_st.meas_max_x100) player_st.meas_max_x100 = x;
+        }
+        meas_t0 = now;
+        meas_f0 = played;
+    }
+}
+
+static void audio_lines_stock_on(void)
+{
+    gpio_set_output(BOARD_PIN_DAC_MUTE, 1);
+    gpio_set_output(BOARD_PIN_GPIO2_14_UNKNOWN, 1);
+    busy_us(2000);
+    gpio_set_output(BOARD_PIN_DAC_POWER, 1);
+    busy_us(1000);
+    gpio_set_output(BOARD_PIN_AMP_ENABLE, 1);
+    busy_us(8000);
+    k_sleep(10u * MS);
+}
+
+static void unmute_lines(void)
+{
+    gpio_set_output(BOARD_PIN_USB_AUDIO_SEL, 0);
+    k_sleep(10u * MS);
+    gpio_write(BOARD_PIN_DAC_MUTE, 0);
+    gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 0);
+}
+
+static uint8_t vol_code(void) { return (uint8_t)(2 * player_st.vol_db); }
+
+/* I2S + DMA at rates[cur] over a silent PCM ring; the DMA starts at ring index 0 */
+static uint32_t fifo_wait_ms = 20u;             /* DMA on, FIFO filled, then the clocks: 20 ms at first start */
+
+static int stream_start(void)
+{
+    uint32_t lu = 0;
+    uint32_t mclk = rk_clk_audio_set(rates[cur].fs, &lu);
+    player_st.mclk_hz = mclk;
+    if (!mclk) return -1;
+    struct rk_i2s_fmt f = { 32u, mclk / (64u * rates[cur].fs), 64u };
+    if (rk_i2s1_config(&f)) return -2;
+    volatile uint32_t *pcm = (volatile uint32_t *)COREB_PCM_RING;
+    for (uint32_t i = 0; i < COREB_PCM_FRAMES * 2u; i++) pcm[i] = 0;
+    cpu_dsb();
+    static const struct rk_dma_m2p p = { RK_I2S1_TXDR, RK_I2S1_DMA_REQ, RK_DMA_W32, 2, 1 };
+    rk_i2s1_dma(1, 16u);
+    if (rk_dma_m2p_ring(DMA_CH, &p, (const void *)COREB_PCM_RING, COREB_PCM_FRAMES * 2u, lli, RING_BLOCKS)) return -3;
+    k_sleep(fifo_wait_ms * MS);                  /* a 32-entry FIFO fills in microseconds; 1 ms at a re-clock */
+    rk_i2s1_clear_underrun();
+    rk_i2s1_start();
+    /* frame counting continues: the restart point is the next multiple of the ring, so index 0 = played % N */
+    player_st.played = (player_st.played + COREB_PCM_FRAMES - 1u) & ~(COREB_PCM_FRAMES - 1u);
+    pos_last = 0;
+    CB->pcm_rd = player_st.played;
+    meas_restart();
+    player_st.out_fs = rates[cur].fs;
+    player_st.out_on = 1;
+    return 0;
+}
+
+static void stream_stop(void)
+{
+    player_st.out_on = 0;
+    rk_i2s1_stop();
+    rk_i2s1_dma(0, 0);
+    rk_dma_abort(DMA_CH);
+}
+
+static int dac_start(void)
+{
+    audio_lines_stock_on();
+    int id_rc = 99;
+    for (int i = 0; i < 5 && id_rc != 1; i++) {
+        id_rc = cs43198_identify(&dac, &id);
+        if (id_rc != 1) k_sleep(20u * MS);
+    }
+    if (id_rc != 1) { log_msg("NO CS43198"); return -1; }
+    struct cs43198_play pc = { rates[cur].sprate, 0x02u, 1u, 0x02u, vol_code(), 0x20u };
+    if (cs43198_play_setup(&dac, &pc, dac_sleep, &tr) < 0) { log_msg("DAC SETUP FAILED"); return -2; }
+    (void)cs43198_mute(&dac, 1);
+    dac_up = 1;
+    return 0;
+}
+
+/* (re)start the output at rate index ri and tell core B where the DMA starts */
+static int output_at(unsigned ri)
+{
+    struct line l;
+    struct player_stats *s = &player_st;
+    if (!dac_up) {
+        cur = ri;
+        if (dac_start()) return -1;
+        if (stream_start()) { log_msg("STREAM START FAILED"); return -2; }
+        (void)cs43198_output_on(&dac, dac_sleep, &tr);
+        k_sleep(500u * MS);
+        unmute_lines();
+    } else {
+        /* re-clock (audio.md § Gapless 6; DAC sequence DS 5.5.1 / 5.6.1). The old rate's ring has played out, so
+           the DAC gets silence: mute at once (no ramp to wait for), output off with PDN_DONE, ASP off, new rate,
+           PLL, I2S, ASP and output on with the 12 ms pop-free wait, then soft ramping again. Phases timed. */
+        k_time_t t0 = port_now();
+        (void)cs43198_ramp(&dac, 0);
+        (void)cs43198_mute(&dac, 1);
+        int off = cs43198_output_off(&dac, dac_sleep, &tr);
+        stream_stop();
+        k_time_t t1 = port_now();
+        cur = ri;
+        (void)cs43198_set_rate(&dac, rates[ri].sprate);
+        fifo_wait_ms = 1u;
+        int st = stream_start();
+        k_time_t t2 = port_now();
+        if (st) { log_msg("STREAM START FAILED"); return -2; }
+        (void)cs43198_output_on(&dac, dac_sleep, &tr);
+        (void)cs43198_ramp(&dac, 1);
+        k_time_t t3 = port_now();
+        s->rc_off_us = (uint32_t)((t1 - t0) / K_TICKS_PER_US);
+        s->rc_pdn_us = off ? 0xFFFFFFFFu : tr.pdn_done_us;
+        s->rc_start_us = (uint32_t)((t2 - t1) / K_TICKS_PER_US);
+        s->rc_on_us = (uint32_t)((t3 - t2) / K_TICKS_PER_US);
+        s->rc_total_us = (uint32_t)((t3 - t0) / K_TICKS_PER_US);
+        if (s->rc_total_us > s->rc_max_us) s->rc_max_us = s->rc_total_us;
+        s->reclocks++;
+        l_init(&l); l_str(&l, "RECLOCK "); l_dec(&l, s->rc_total_us / 1000u); l_str(&l, " MS: OFF ");
+        l_dec(&l, s->rc_off_us / 1000u); l_str(&l, " (PDN ");
+        if (off) l_str(&l, "LATE"); else { l_dec(&l, tr.pdn_polls); l_str(&l, " POLLS"); }
+        l_str(&l, ")"); l_str(&l, " START "); l_dec(&l, s->rc_start_us / 1000u); l_str(&l, " ON ");
+        l_dec(&l, s->rc_on_us / 1000u); log_line(&l);
+    }
+    meas_last = port_now();                      /* the start-up waits are not a stall of the loop */
+    play_poll();
+    uint32_t w[6] = { s->played, 0, 0, 0, 0, 0 };
+    if (send(COREB_R_GO, w)) return -3;
+    s->soak_t0_ms = now_ms();
+    s->soak_under0 = s->underruns + s->i2s_underruns;
+    s->soak_res0 = CB->pcm_resyncs;
+    s->soak_int2 = 0;
+    l_init(&l); l_str(&l, "OUTPUT "); l_dec(&l, rates[ri].fs); l_str(&l, " HZ MCLK "); l_dec(&l, s->mclk_hz / 1000u);
+    l_str(&l, "K"); log_line(&l);
+    return 0;
+}
+
+/* ---- playback state: segments (what plays where), pending rate change ---------------------------------------- */
+#define NSEG 4
+struct seg { uint32_t at, id, frame0; int t; };
+static struct seg seg[NSEG];
+static volatile int nseg;
+static int unmute_at_seg;                        /* unmute when the next segment's first frame plays */
+static int unmute_armed;
+static uint32_t unmute_frame;
+static uint32_t pending_seek_id, pending_seek_frame;
+static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
+static uint32_t fmt_rate, last_end_pcm;
+static uint32_t last_seg_id, last_end_id;        /* an underrun counts only while a started stream has not ended */
+static int in_underrun;
+
+static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
+{
+    if (nseg == NSEG) { for (int i = 1; i < NSEG; i++) seg[i - 1] = seg[i]; nseg--; }
+    seg[nseg] = (struct seg){ at, sid, frame0, id_track[sid % 16u] };
+    nseg++;
+}
+
+int player_head(int *t, uint32_t *frame)
+{
+    uint32_t played = player_st.played;
+    for (int i = nseg - 1; i >= 0; i--)
+        if ((int32_t)(played - seg[i].at) >= 0) {
+            *t = seg[i].t;
+            *frame = seg[i].frame0 + (played - seg[i].at);
+            if (trk[*t].frames && *frame > trk[*t].frames) *frame = trk[*t].frames;
+            return 1;
+        }
+    return 0;
+}
+
+static const char *dec_err(int e)
+{
+    return e == COREB_DEC_EFORMAT ? "FORMAT NOT SUPPORTED" : e == COREB_DEC_ECORRUPT ? "CORRUPT" :
+           e == COREB_DEC_ESHORT ? "TRUNCATED" : "DECODE ERROR";
+}
+
+static void handle_event(const struct coreb_rec *r)
+{
+    int t = id_track[r->w[0] % 16u];
+    switch (r->type) {
+    case COREB_E_FORMAT: {
+        trk[t].rate = r->w[1];
+        trk[t].ch = (uint8_t)r->w[2];
+        trk[t].bits = (uint8_t)r->w[3];
+        int ri = rate_index(r->w[1]);
+        if (ri < 0) {
+            /* not a rate the output can run at: core B ends just that stream; the queued audio plays on */
+            mark_bad(t, "RATE");
+            (void)send(COREB_R_SKIP, 0);
+            if (fd.active && fd.id == r->w[0]) fd.fpos = fd.fend;
+            return;
+        }
+        if (!player_st.out_on) { (void)output_at((unsigned)ri); unmute_at_seg = 1; return; }
+        fmt_wait = 1;                            /* the old rate plays out first (main loop) */
+        fmt_rate = (uint32_t)ri;
+        return;
+    }
+    case COREB_E_SEGMENT:
+        if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
+        last_seg_id = r->w[0];
+        playing_fmt = trk[t].fmt;
+        trk[t].frames = r->w[3];
+        trk[t].rate = COREB_SEG_RATE(r->w[5]);
+        trk[t].ch = (uint8_t)COREB_SEG_CH(r->w[5]);
+        trk[t].bits = (uint8_t)COREB_SEG_BITS(r->w[5]);
+        push_seg(r->w[1], r->w[0], r->w[2]);
+        if (pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0) {
+            uint32_t w[6] = { pending_seek_frame, 0, 0, 0, 0, 0 };
+            struct coreb_rec x;
+            pending_seek_frame = 0;
+            if (player_st.out_on) play_poll();
+            if (call(COREB_R_SEEK, w, &x) == 0 && !x.w[3]) {
+                fd = (struct feed){ 1, t, r->w[0], x.w[0], trk[t].size };
+                in_wr = x.w[2];                  /* = core B's input position after the flush */
+                CB->in_wr = in_wr;
+            }
+            return;                              /* the SEGMENT after the seek unmutes */
+        }
+        if (unmute_at_seg) { unmute_at_seg = 0; unmute_armed = 1; unmute_frame = r->w[1]; }
+        {
+            struct line l; l_init(&l); l_str(&l, "PLAY "); l_up(&l, trk[t].name, 26); l_str(&l, " @"); l_dec(&l, r->w[2]);
+            log_line(&l);
+        }
+        return;
+    case COREB_E_END: {
+        int st = (int)r->w[1];
+        last_end_pcm = r->w[2];
+        last_end_id = r->w[0];
+        if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
+        if (st < 0) {
+            if (!trk[t].bad) mark_bad(t, dec_err(st));
+            if (fd.active && fd.id == r->w[0]) fd.fpos = fd.fend;  /* stop feeding it; feed_step opens the next */
+        }
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+/* move playback to track t at frame `frame`: mute, drop everything queued, open it (and seek) */
+static void jump(int t, uint32_t frame)
+{
+    if (t < 0) return;
+    (void)cs43198_mute(&dac, 1);
+    k_sleep(30u * MS);
+    struct coreb_rec x;
+    unmute_armed = 0;
+    if (player_st.out_on) play_poll();          /* core B places its silent lead from a fresh position */
+    if (call(COREB_R_FLUSH, 0, &x)) { log_msg("FLUSH FAILED"); return; }
+    in_wr = x.w[0];
+    CB->in_wr = in_wr;
+    fd.active = 0;
+    opens_ahead = 0;
+    started_id = next_id;
+    nseg = 0;
+    fmt_wait = 0;
+    evq_t = evq_h;                               /* events of the dropped streams no longer matter */
+    if (open_feed(t)) { int nt = next_from(t, 1); if (nt >= 0) (void)open_feed(nt); }
+    pending_seek_id = next_id;
+    pending_seek_frame = frame;
+    unmute_at_seg = 1;
+}
+
+/* ---- commands ----------------------------------------------------------------------------------- */
+static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_vol;
+
+void player_cmd(enum player_cmd c, int arg)
+{
+    uint32_t k = port_crit_enter();
+    switch (c) {
+    case PLAYER_NEXT: cmd_next = 1; break;
+    case PLAYER_PREV: cmd_prev = 1; break;
+    case PLAYER_SEEK: cmd_seek = arg > 0 ? 1 : -1; break;
+    case PLAYER_PAUSE: cmd_pause = 1; break;
+    case PLAYER_REPEAT: cmd_repeat = 1; break;
+    case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
+    case PLAYER_VOLUME: cmd_vol += arg; break;
+    }
+    port_crit_exit(k);
+}
+
+/* Pause keeps the DMA and I2S running (no underrun, so no question of frame alignment, audio.md A16): the DAC mutes,
+   core B drops the stream and plays silence. Resume opens the track again and seeks to the exact frame that was at
+   the play head. */
+static int pause_t;
+static uint32_t pause_f;
+static void do_pause(void)
+{
+    if (!player_st.out_on) return;
+    if (!player_st.paused) {
+        int t; uint32_t f;
+        play_poll();                             /* the frame playing right now, not 2 ms ago */
+        if (!player_head(&t, &f)) return;
+        pause_t = t;
+        pause_f = f;
+        (void)cs43198_mute(&dac, 1);
+        k_sleep(30u * MS);
+        play_poll();
+        struct coreb_rec x;
+        if (call(COREB_R_FLUSH, 0, &x)) { log_msg("FLUSH FAILED"); return; }
+        in_wr = x.w[0];
+        CB->in_wr = in_wr;
+        fd.active = 0;
+        opens_ahead = 0;
+        started_id = next_id;
+        evq_t = evq_h;
+        unmute_armed = 0;
+        player_st.paused = 1;
+        struct line l; l_init(&l); l_str(&l, "PAUSE AT "); l_dec(&l, pause_f); log_line(&l);
+    } else {
+        player_st.paused = 0;
+        nseg = 0;
+        jump(pause_t, pause_f);
+        log_msg("RESUME");
+    }
+}
+
+static void commands(void)
+{
+    int t; uint32_t f;
+    if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(next_from(t, 1), 0); }
+    if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > trk[t].rate * 3u ? t : next_from(t, -1), 0); }
+    if (cmd_seek) {
+        int d = cmd_seek; cmd_seek = 0;
+        if (player_head(&t, &f) && trk[t].rate) {
+            uint32_t step = trk[t].rate * 10u;
+            if (d > 0) { if (trk[t].frames && f + step >= trk[t].frames) jump(next_from(t, 1), 0); else jump(t, f + step); }
+            else jump(t, f > step ? f - step : 0);
+        }
+    }
+    if (cmd_pause) { cmd_pause = 0; do_pause(); }
+    if (cmd_repeat) {
+        cmd_repeat = 0;
+        player_st.repeat = !player_st.repeat;
+        log_msg(player_st.repeat ? "REPEAT ONE ON" : "REPEAT ONE OFF");
+    }
+    if (cmd_mute >= 0) {
+        player_st.muted = cmd_mute; cmd_mute = -1;
+        if (!player_st.paused) (void)cs43198_mute(&dac, player_st.muted);
+        log_msg(player_st.muted ? "DAC MUTE ON" : "DAC MUTE OFF");
+    }
+    uint32_t k = port_crit_enter();
+    int w = cmd_vol;
+    cmd_vol = 0;
+    port_crit_exit(k);
+    if (w && dac_up) {
+        int v = player_st.vol_db - w;
+        if (v < 20) v = 20;
+        if (v > 80) v = 80;
+        if (v != player_st.vol_db) { player_st.vol_db = v; (void)cs43198_set_volume(&dac, vol_code()); }
+    }
+}
+
+/* ---- the task ------------------------------------------------------------------------------------- */
+static void idle_forever(void) { for (;;) k_sleep(1000u * MS); }
+
+void player_task(void *arg)
+{
+    cfg = (const struct player_cfg *)arg;
+    me = k_self();
+    player_st.vol_db = cfg->vol_db < 20 ? 20 : cfg->vol_db > 80 ? 80 : cfg->vol_db;
+    player_st.folder[0] = '-';
+    /* the audio lines GPIO2_1, GPIO2_2, GPIO2_14, GPIO1_4 and GPIO0_12 as GPIO; driven only by this task */
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x003Cu, 0u);
+    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x0300u, 0u);
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x0300u, 0u);
+    rk_i2c_init(DAC_BUS, DAC_ROUTE, SCL_HZ);
+    rk_i2s1_init();
+
+    phase(0x10);
+    int e = coreb_start();
+    if (!e) e = load_modules();
+    {
+        struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "MODULES ");
+        if (e) l_dec(&l, (uint32_t)-e);
+        else for (int i = 0; i < ncat; i++) {
+            l_str(&l, i ? ", " : ""); l_up(&l, (const char *)cat[i].start + 12, 4); l_str(&l, " ");
+            l_dec(&l, rd32(cat[i].start + 32) / 1024u); l_str(&l, "K");
+        }
+        log_line(&l);
+    }
+    if (e) { player_st.state = -1; idle_forever(); }
+
+    phase(0x11);
+    if (fs_mount(&vol, vol_read, 0, cfg->part_start, cfg->part_sectors)) {
+        log_msg("PLAYER: NO VOLUME");
+        player_st.state = -2;
+        idle_forever();
+    }
+    scan();
+    {
+        struct line l; l_init(&l); l_str(&l, "FOLDER "); l_str(&l, player_st.folder); l_str(&l, ": "); l_dec(&l, (uint32_t)ntrk);
+        l_str(&l, " FILES"); log_line(&l);
+    }
+    if (ntrk) (void)open_feed(0);
+    player_st.state = 1;
+
+    phase(0x20);
+    uint32_t t_int = now_ms();
+    struct player_stats *s = &player_st;
+    for (;;) {
+        /* events from core B */
+        struct coreb_rec r;
+        while (evq_t != evq_h) { r = evq[evq_t++ % EVQ]; handle_event(&r); }
+        while (coreb_ring_pop(&CB->evt, &r) == 1) handle_event(&r);
+        if (coreb_fault) {
+            coreb_fault = 0;
+            struct line l; l_init(&l); l_str(&l, "CORE B FAULT PC "); l_hex(&l, CB->fault_pc); l_str(&l, " CFSR ");
+            l_hex(&l, CB->fault_cfsr); log_line(&l);
+            s->coreb_ok = 0;
+        }
+        if (s->out_on) {
+            play_poll();
+            ring_data();
+            if (rk_i2s1_status() & 2u) { if (!s->paused) s->i2s_underruns++; rk_i2s1_clear_underrun(); }
+            int under = !s->paused && !fmt_wait && last_seg_id != last_end_id && (int32_t)(s->played - CB->pcm_wr) > 0;
+            if (under && !in_underrun) {
+                s->underruns++;
+                struct line l; l_init(&l); l_str(&l, "UNDERRUN AT "); l_dec(&l, s->played); l_str(&l, " WR ");
+                l_dec(&l, CB->pcm_wr); l_str(&l, " ID "); l_dec(&l, last_seg_id); log_line(&l);
+            }
+            in_underrun = under;
+            if (!rk_dma_busy(DMA_CH)) { s->ring_stops++; s->out_on = 0; log_msg("DMA RING STOPPED"); }
+        }
+        /* unmute once the play position reaches new audio: the stale frames and the silent lead pass muted */
+        if (unmute_armed && s->out_on && !s->paused && (int32_t)(s->played - unmute_frame) >= 0) {
+            unmute_armed = 0;
+            (void)cs43198_mute(&dac, s->muted);
+        }
+        /* a new rate: once the old one has played out, re-clock and let core B go on */
+        if (fmt_wait && (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
+            fmt_wait = 0;
+            phase(0x30);
+            (void)output_at(fmt_rate);
+            unmute_at_seg = 1;
+            phase(0x20);
+        }
+        for (int k = 0; k < 4 && feed_step(); k++) { }
+        if (now_ms() - t_int >= 500u && dac_up) {
+            uint8_t v;
+            if (cs43198_read(&dac, CS43198_INT_STATUS2, &v) == 0) { s->int2_acc |= v; s->soak_int2 |= v; }
+            t_int = now_ms();
+        }
+        commands();
+        k_sleep(2u * MS);
+    }
+}
