@@ -113,7 +113,8 @@ struct k_task {
     uint32_t *token_out;            /* server: where k_recv() stores the token */
     struct k_task *served;          /* server: callers received, not yet replied (stack) */
     struct k_task *served_next;
-    uint16_t gen;                   /* reply token generation */
+    uint16_t gen;                   /* reply token generation: changes with every call and every new life */
+    uint16_t life;                  /* changes only when the slot starts a new task (capabilities, ksys) */
     /* timeouts */
     struct k_timer timeout;
     /* watchdog */
@@ -188,6 +189,9 @@ void k_ep_init(struct k_endpoint *ep);
 int k_call(struct k_endpoint *ep, const k_msg_t *req, k_msg_t *rep);
 int k_recv(struct k_endpoint *ep, k_msg_t *req, uint32_t *token);
 int k_reply(uint32_t token, const k_msg_t *rep);
+/* The task waiting for this reply (a token the calling server holds), or NULL: lets a server check what a
+ * user task's request points to (k_user_range() in munix/ksys.h). */
+struct k_task *k_caller(uint32_t token);
 
 /* ---- timers ------------------------------------------------------------- */
 void k_timer_start(struct k_timer *tm, struct k_task *t, uint32_t bits,

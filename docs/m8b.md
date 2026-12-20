@@ -226,7 +226,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 6d458854f3a2c2a611b101dba8e7d9ef5b220b016771081df54cad462b983a4c (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 2a5abdb8540cf6245844e7e9ccb0022003efb78aed8bd16821b6ad4f10122c3b (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.

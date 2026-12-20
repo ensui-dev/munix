@@ -125,6 +125,28 @@ ASFLAGS += -I$(MOD_DIR)
 $(filter %.S.o,$(OBJS)): $(MOD_FILES)
 endif
 
+# Apps: one ELF per app, compiled against the SDK only (sdk/include: MIT, no kernel or generated headers), linked by
+# sdk/app.ld with the relocations kept, packed by sdk/tools/mkapp.py into $(BUILD)/apps/<file>.mapp. They are not
+# part of the image: they go to the card (/APPS).
+APP_DIR := $(BUILD)/apps
+define APP_RULES
+APP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/obj/%.o,$$(GEN_APP_$(1)_SRCS))
+$(APP_DIR)/$(1)/obj/%.c.o: %.c
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(CFLAGS) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_APP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
+$(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) tools/linkcheck.py
+	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \
+		-Wl,--no-warn-rwx-segments -Wl,-Map,$(APP_DIR)/$(1).map -T $$(GEN_APP_$(1)_LD) $$(APP_$(1)_OBJS) -o $$@
+	$$(PYTHON) tools/linkcheck.py --map $(APP_DIR)/$(1).map $$(APP_$(1)_OBJS)
+	$$(SIZE) $$@
+	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h
+	$$(PYTHON) sdk/tools/mkapp.py $$< $$(GEN_APP_$(1)_FLAGS) -o $$@
+-include $$(APP_$(1)_OBJS:.o=.d)
+endef
+$(foreach a,$(GEN_APPS),$(eval $(call APP_RULES,$(a))))
+APP_FILES := $(patsubst %,$(APP_DIR)/%.mapp,$(GEN_APPS))
+
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).
 $(ELF): $(OBJS) $(GEN)/image.ld tools/linkcheck.py
@@ -138,7 +160,7 @@ $(IMAGE): $(ELF) tools/mkimage.py
 	$(PYTHON) tools/mkimage.py info $@ --elf $< $(GEN_MKIMAGE_FLAGS)
 	sha256sum $@ | tee $@.sha256
 
-image: $(IMAGE) $(BUILD)/NOTICE.generated
+image: $(IMAGE) $(BUILD)/NOTICE.generated $(APP_FILES)
 
 test:
 	$(PYTHON) -m unittest discover -s tools/tests -v

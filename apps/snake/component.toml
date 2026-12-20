@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# Snake (M10b sample app): a small game on the display and input services (rectangles, a sprite blit, a step timer).
+[component]
+name = "app-snake"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["snake.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "snake"
+name = "Snake"
+id = "org.munix.snake"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048

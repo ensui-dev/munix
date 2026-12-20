@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * libsys: the calls a MUNIX app makes (app ABI 1.0, munix/sysno.h). Inline wrappers around SVC #0: the number goes
+ * libsys: the calls a MUNIX app makes (app ABI 1.1, munix/sysno.h). Inline wrappers around SVC #0: the number goes
  * in r12, arguments in r0-r3, results come back in r0 (status or value) and r1. r2, r3, r12 and the flags are
  * clobbered, as for any function call.
  */
@@ -13,6 +13,7 @@
 
 typedef struct { uint32_t w[SYS_MSG_WORDS]; } sys_msg;
 
+#if defined(__arm__)
 static inline uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
 {
     register uint32_t r0 __asm("r0") = a0;
@@ -23,6 +24,10 @@ static inline uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t
     __asm volatile("svc #0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r12) : : "memory", "cc");
     return r0 | (uint64_t)r1 << 32;
 }
+#else
+/* host builds (tests, tools): whoever links the app code provides the call */
+uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3);
+#endif
 
 static inline int32_t sys_r0(uint64_t v) { return (int32_t)(uint32_t)v; }
 
@@ -36,6 +41,7 @@ static inline __attribute__((noreturn)) void sys_exit(int32_t code)
 static inline void sys_yield(void) { sys_call4(SYS_YIELD, 0, 0, 0, 0); }
 static inline void sys_sleep(uint32_t ms) { sys_call4(SYS_SLEEP, ms, 0, 0, 0); }
 static inline uint64_t sys_time_us(void) { return sys_call4(SYS_TIME, 0, 0, 0, 0); }
+static inline uint32_t sys_time_ms(void) { return (uint32_t)sys_call4(SYS_TIME_MS, 0, 0, 0, 0); }   /* ABI 1.1 */
 /* wait for any of `mask` (timeout in ms, 0 = poll, SYS_FOREVER); *got = the bits received */
 static inline int32_t sys_wait(uint32_t mask, uint32_t timeout_ms, uint32_t *got)
 {

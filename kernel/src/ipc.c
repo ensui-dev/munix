@@ -152,6 +152,20 @@ int k_reply(uint32_t token, const k_msg_t *rep)
     return K_OK;
 }
 
+struct k_task *k_caller(uint32_t token)
+{
+    unsigned id = token & 0xFFu;
+    if (id >= K_MAX_TASKS)
+        return 0;
+    uint32_t c = port_crit_enter();
+    struct k_task *caller = k_tasks[id], *found = 0;
+    for (struct k_task *t = k_cur->served; t; t = t->served_next)
+        if (t == caller && caller->state == K_WAIT_REPLY && token_of(caller) == token)
+            found = caller;
+    port_crit_exit(c);
+    return found;
+}
+
 void ipc_reprio(struct k_task *s)
 {
     sched_set_prio(s, server_prio(s));

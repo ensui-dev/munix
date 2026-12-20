@@ -45,6 +45,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 3 | **M8a** | WAV playback on core A from the microSD, gapless joins, keys, read times; the 30-minute soak (AU-A4, still open from M7) | 45 min | card with `M8A` | [m8a.md](m8a.md) |
 | 4 | **M8b** | the two-core audio engine: WAV, FLAC and MP3 modules on core B, gapless across codecs, seek / skip / pause, decode load at 200 / 100 MHz, the re-clock time per phase (M9 target < 30 ms), 30-minute soak | 50 min | card with `M8B`; M3b passed (setting a) | [m8b.md](m8b.md) |
 | 5 | **M10a** | user tasks: an unprivileged app's crashes (faults, stack overrun, hangs, bad syscalls) end only the app; the heartbeat and the watchdog keep going; the no-MPU limit shown | 10 min | nothing | [m10a.md](m10a.md) |
+| 6 | **M10b** | apps from the microSD: the `.mapp` loader (hash, ABI, relocation) on real card reads, three sample apps (hello, crash test, Snake) through the display and input services, the kill chord Power + B on real keys, the "not responding" flag | 15 min | card with `APPS` (the three `.mapp` files and the three broken ones, m10b.md) | [m10b.md](m10b.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
@@ -57,6 +58,9 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 * **M8a:** pages 3 and 2 after one loop; page 2 after the keys; page 1 at the highest rate; page 1 at
   "30 MIN CLEAN", then page 2.
 * **M10a:** page 1 after Play (PASS 13 OF 13) and page 2; the hang test held for 20 s without a reset.
+* **M10b:** the launcher (page 1) before and after the ten crash tests, the log page (page 2) after them; a photo
+  of Snake and of Hello; the status bar turning red on a hung app; a video of the kill chord (Power first, then B)
+  stopping the hang, with the time it took to feel.
 * **M8b:** pages 2 and 3 after one loop; page 2 after the keys; page 1 at 44.1 kHz FLAC, 96 kHz, 192 kHz and a
   320 kbit/s MP3; page 2 and page 1 after one more loop for the re-clock lines; page 1 at "30 MIN CLEAN".
 

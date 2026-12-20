@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# Hello (M10b sample app): text, keys, the start block, the time.
+[component]
+name = "app-hello"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["hello.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "hello"
+name = "Hello"
+id = "org.munix.hello"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048

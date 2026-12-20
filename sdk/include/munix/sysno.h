@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * MUNIX syscall numbers, app ABI 1.0 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
+ * MUNIX syscall numbers, app ABI 1.1 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
  * Stable: numbers are only ever appended, never reused. Calling convention (ARMv7-M): SVC #0, the number in r12,
  * arguments in r0-r3, results in r0 (status or value) and r1.
  */
 #ifndef MUNIX_SYSNO_H
 #define MUNIX_SYSNO_H
 
-#define SYS_ABI_VERSION 0x00010000u     /* major.minor = 1.0 */
+#define SYS_ABI_VERSION 0x00010001u     /* major.minor = 1.1 */
 
 enum {
     SYS_ABI = 0,        /* -> r0 = SYS_ABI_VERSION */
@@ -19,6 +19,8 @@ enum {
     SYS_WAIT = 5,       /* (mask, timeout ms or SYS_FOREVER) -> r0 = status, r1 = bits received */
     SYS_CALL = 6,       /* (cap, const sys_msg *req, sys_msg *rep) -> status; IPC to a granted endpoint */
     SYS_LOG = 7,        /* (const char *text, len) -> status; a line for the system log */
+    /* 1.1 */
+    SYS_TIME_MS = 8,    /* -> r0 = milliseconds since boot (wraps after 49 days; no 64-bit division in apps) */
     SYS_COUNT
 };
 
