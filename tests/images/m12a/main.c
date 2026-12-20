@@ -131,6 +131,12 @@ static void main_entry(void *arg)
        (the TRM's minimum is 0.2 ms); the re-clock time, the measured rate and clicks at rate changes tell */
     if (input_key_down() == KEY_DOWN)
         rk_clk_audio_lock_wait(500u);
+    /* experiment A3: Left held: FLAC's LPC filter on HIFIACC (orders 3-32); Right held: both paths on subframes of
+       up to 1024 samples, compared (the HIFI row on page 1 counts them) */
+    if (input_key_down() == KEY_LEFT)
+        pcfg.accel_mode = COREB_ACC_HIFI;
+    if (input_key_down() == KEY_RIGHT)
+        pcfg.accel_mode = COREB_ACC_VERIFY;
     rk_dmac1_init();
     mshc_use_dma((int)SD_DMA_CH);
     mshc_sleep_while_waiting(1);               /* design_review S2: sleep, do not spin, during DMA reads */
@@ -263,6 +269,18 @@ static void draw_page(void)
         l_init(&l); l_str(&l, "CORE B DECODE "); l_dec(&l, ui_load_pct, 1); l_str(&l, "% MAX ");
         l_dec(&l, P->coreb_ok ? CB->dec_us_max : 0u, 1); l_str(&l, "US WAITS "); l_dec(&l, P->coreb_ok ? CB->in_waits : 0u, 1);
         row(&l, WHITE);
+        if (pcfg.accel_mode && P->coreb_ok) {      /* experiment A3 */
+            l_init(&l); l_str(&l, pcfg.accel_mode == COREB_ACC_HIFI ? "HIFI RUNS " : "VERIFY RUNS ");
+            l_dec(&l, CB->hifi_calls, 1); l_str(&l, " FAIL "); l_dec(&l, CB->hifi_fails, 1);
+            if (pcfg.accel_mode == COREB_ACC_VERIFY) {
+                l_str(&l, " CHECKED "); l_dec(&l, CB->acc_verified, 1); l_str(&l, " BAD "); l_dec(&l, CB->acc_mismatch, 1);
+            }
+            row(&l, CB->hifi_fails || CB->acc_mismatch ? RED : CYAN);
+            if (pcfg.accel_mode == COREB_ACC_VERIFY) {
+                l_init(&l); l_str(&l, "TIME HIFI "); l_dec(&l, CB->hifi_us_sum / 1000u, 1); l_str(&l, " MS, CPU ");
+                l_dec(&l, CB->acc_cpu_us / 1000u, 1); l_str(&l, " MS"); row(&l, CYAN);
+            }
+        }
         uint32_t res = P->coreb_ok ? CB->pcm_resyncs : 0u;
         l_init(&l); l_str(&l, "UNDERRUNS A "); l_dec(&l, P->underruns, 1); l_str(&l, "+"); l_dec(&l, P->i2s_underruns, 1);
         l_str(&l, " B "); l_dec(&l, res, 1); l_str(&l, " STOPS "); l_dec(&l, P->ring_stops, 1); l_str(&l, " GAPS "); l_dec(&l, P->gaps, 1);

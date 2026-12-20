@@ -26,7 +26,7 @@
 #define MMOD_VERSION      1u
 #define MMOD_TYPE_DECODER 1u
 #define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
-#define COREB_MOD_ABI     0x00010001u   /* module ABI major.minor = 1.1 (1.1: svc->size) */
+#define COREB_MOD_ABI     0x00010002u   /* module ABI major.minor = 1.2 (1.2: svc->hifi_lpc / accel; 1.1: svc->size) */
 #define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
 
 /* relocation word: bit 31 = the word lives in the data image (else code image), bit 30 = it points into the
@@ -78,7 +78,18 @@ struct coreb_svc {
     uint32_t (*time_us)(void);          /* core-B microseconds (SysTick based), wraps */
     /* 1.1: size of the whole stream in bytes (stream offsets 0 .. size), for seeking without an index */
     uint32_t (*size)(void);
+    /* 1.2: HIFIACC FLAC filter in place (specs dualcore.md § HIFIACC): s[0 .. order) warm-up, s[order .. n)
+     * residuals in, samples out; orders 3-32. 0 = done, -1 = not done: then s is as it was only if nothing ran
+     * (accel(COREB_ACC_MODE) = CPU); after a failure inside the filter the block counts as corrupt. */
+    int (*hifi_lpc)(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift);
+    /* 1.2: accelerator experiment control (docs/design_review.md A3): COREB_ACC_MODE returns the mode core A chose;
+     * COREB_ACC_VERIFIED / COREB_ACC_MISMATCH / COREB_ACC_CPU_US count (arg = how many / microseconds) */
+    uint32_t (*accel)(uint32_t what, uint32_t arg);
 };
+#define COREB_ACC_MODE      0u
+#define COREB_ACC_VERIFIED  1u
+#define COREB_ACC_MISMATCH  2u
+#define COREB_ACC_CPU_US    3u                  /* the modes (COREB_ACC_CPU / _HIFI / _VERIFY): coreb_proto.h */
 
 /* decode() results besides a positive frame count */
 #define COREB_RATE_MAX    1048575u      /* the largest rate a module reports (FLAC's 20-bit field) */

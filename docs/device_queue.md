@@ -49,7 +49,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 6 | **M10b** | apps from the microSD **while music plays**: the `.mapp` loader (hash, ABI, relocation) on real card reads, three sample apps (hello, crash test, Snake) through the display and input services, the kill chord Power + B on real keys, the "not responding" flag; the music unbroken through every crash (M10's success criterion) | 20 min | card with `APPS` (m10b_card.py) and `MUSIC` (the M8b test set); earphones; listening | [m10b.md](m10b.md) |
 | 7 | **M11a** | corruption without an MPU: guard zones end an app that stores next to its memory; a store into kernel code, a task struct or the vector table reboots in a controlled way and the music resumes where it was; the limit (kernel data) shown | 15 min | card with `APPS` (m10b_card.py --apps build/m11a/apps) and `MUSIC`; earphones; listening | [m11a.md](m11a.md) |
 | 8 | **M11b** | the interpreted tier: a WebAssembly module's every escape attempt (kernel data, past its memory, null call, recursion, division, bad pointer, hang) trapped or refused while the music plays; Snake in the VM | 15 min | card with `APPS` (m10b_card.py --apps build/m11b/apps) and `MUSIC`; earphones | [m11b.md](m11b.md) |
-| 9 | **M12a** | the parametric EQ on core B: presets audible, FLAT bit-perfect, core B's EQ time per band (sets the band budget); experiments C4 (core B at 200 MHz, Up held at start, 30-minute soak) and C2 (0.5 ms PLL wait, Down held) | 50 min | card with `M8B`; earphones; listening | [m12a.md](m12a.md) |
+| 9 | **M12a** | the parametric EQ on core B: presets audible, FLAT bit-perfect, core B's EQ time per band (sets the band budget); experiments C4 (core B at 200 MHz, Up held at start, 30-minute soak), C2 (0.5 ms PLL wait, Down held) and A3 (FLAC on HIFIACC: Right held = verify, Left held = use) | 65 min | card with `M8B`; earphones; listening | [m12a.md](m12a.md) |
 | 10 | **M13a** | USB mass storage, read-only: two disks on the computer (internal user volume, microSD), mounted and read, every write refused; card swap and re-plug; the controller's FIFO sizes after reset (specs § 2.3); leaving through the vendor command into loader mode; experiments U3 (overlapped reads, key A), U5 (VBUS bounce), U6 (current), U7 (minimal reset, key B) | 25 min | card with files; a computer with `dmesg`, `mount`, `dd`; `tools/usbreboot.py`; a USB power meter if at hand | [m13a.md](m13a.md) |
 | 11 | **T11** | storage read tuning: DMA burst 4 / 8 / 16 words × read size 8-256 sectors on both devices, spinning against sleeping during the DMA (design review C6, U8, D3, S2) | 5 min | any microSD card | [t11.md](t11.md) |
 
@@ -71,7 +71,8 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
   by ear: each preset, and FLAT against the EQ-free M8b.
 * **T11:** the page at DONE.
 * **M12a experiments:** page 1 after a start with Up held (TEN BANDS on the MP3) and at "30 MIN CLEAN"; page 1 after
-  the folder looped once with Down held; a note on clicks at rate changes.
+  the folder looped once with Down held; a note on clicks at rate changes; page 1 with Right held after the two
+  short-block FLACs (VERIFY row, TIME row), and with Left held on a 96 kHz FLAC (DECODE share).
 * **M13a:** the page right after the computer mounted both disks (the FIFO / HWCFG rows), after the `dd` read and
   after the refused writes; `lsusb` and the dmesg lines of the attach; whether `usbreboot.py` reached loader mode.
 * **M10b:** the launcher (page 1, with the music rows) before and after the ten crash tests, the log page (page 2)

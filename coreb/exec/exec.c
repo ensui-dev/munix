@@ -330,7 +330,35 @@ static uint32_t svc_pos(void) { return pos_file + (CTRL->in_rd - pos_ring); }
 static void svc_log(const char *s) { (void)s; }    /* the log ring comes later */
 static uint32_t svc_size(void) { return cur.fpos0 + cur.length; }
 
-static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us, svc_size };
+/* 1.2: the HIFIACC filter (hifi.c) and the accelerator experiment counters (design_review A3) */
+uint32_t exec_time_us(void) { return time_us(); }
+int exec_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift);
+static int svc_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift)
+{
+    if (CTRL->accel_mode == COREB_ACC_CPU)
+        return -1;
+    uint32_t t0 = time_us();
+    int r = exec_hifi_lpc(s, n, qlp, order, shift);
+    if (r == 0) {
+        CTRL->hifi_calls++;
+        CTRL->hifi_us_sum += time_us() - t0;
+    } else if (order >= 3u && order <= 32u) {
+        CTRL->hifi_fails++;
+    }
+    return r;
+}
+static uint32_t svc_accel(uint32_t what, uint32_t arg)
+{
+    switch (what) {
+    case COREB_ACC_MODE: return CTRL->accel_mode;
+    case COREB_ACC_VERIFIED: CTRL->acc_verified += arg; return 0;
+    case COREB_ACC_MISMATCH: CTRL->acc_mismatch += arg; return 0;
+    case COREB_ACC_CPU_US: CTRL->acc_cpu_us += arg; return 0;
+    default: return 0;
+    }
+}
+static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us, svc_size,
+                                      svc_hifi_lpc, svc_accel };
 
 /* ---- streams -------------------------------------------------------------------------------- */
 static const struct coreb_module *module_for(uint32_t fmt)

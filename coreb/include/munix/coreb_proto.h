@@ -21,7 +21,7 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00020002u     /* major.minor = 2.2 (2.2: EQ; 2.1: timed access test; 2.0: audio engine;
+#define COREB_ABI           0x00020003u     /* major.minor = 2.3 (2.3: accelerator mode + counters; 2.2: EQ; 2.1: timed access test; 2.0: audio engine;
                                                1.1: NVIC probe, memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
@@ -130,6 +130,11 @@ struct coreb_ring {
     struct coreb_rec rec[COREB_RING_N];
 };
 
+/* accelerator modes (ctrl accel_mode, 2.3; docs/design_review.md A3) */
+#define COREB_ACC_CPU       0u                  /* the CPU path only */
+#define COREB_ACC_HIFI      1u                  /* HIFIACC for FLAC LPC orders 3-32 */
+#define COREB_ACC_VERIFY    2u                  /* both for subframes <= 1024 samples, compared; the CPU result kept */
+
 struct coreb_ctrl {
     /* written by core A before the start */
     uint32_t magic, abi;
@@ -143,7 +148,14 @@ struct coreb_ctrl {
     /* written by core A: words core B may store to on COREB_R_TEST_STORE */
     uint32_t test_addr[COREB_TEST_WORDS];
     volatile uint32_t load_passes;  /* written by core B: completed passes over the load window */
-    uint32_t reserved[11];
+    uint32_t accel_mode;            /* A (2.3): COREB_ACC_CPU / _HIFI / _VERIFY (coreb_module.h), read per call */
+    volatile uint32_t hifi_calls;   /* B: HIFIACC filter runs that completed */
+    volatile uint32_t hifi_fails;   /* B: runs that timed out or failed (the block then counted as corrupt) */
+    volatile uint32_t hifi_us_sum;  /* B: time in them, microseconds (wraps) */
+    volatile uint32_t acc_verified; /* B: subframes computed both ways (VERIFY) */
+    volatile uint32_t acc_mismatch; /* B: of those, the ones that differ */
+    volatile uint32_t acc_cpu_us;   /* B: CPU time of the verified subframes, microseconds (wraps) */
+    uint32_t reserved[4];
     struct coreb_ring cmd;          /* A -> B */
     struct coreb_ring evt;          /* B -> A */
     /* audio engine: free-running counters; ring index = counter % ring size */

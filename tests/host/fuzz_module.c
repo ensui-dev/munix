@@ -42,7 +42,13 @@ static void h_log(const char *s) { (void)s; }
 static uint32_t h_time(void) { return 0; }
 static uint32_t h_size(void) { return f_size; }
 
-static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size };
+static int h_hifi(int32_t *s, uint32_t n, const int32_t *q, unsigned o, unsigned sh)
+{
+    (void)s; (void)n; (void)q; (void)o; (void)sh;
+    return -1;                                   /* no accelerator on the host */
+}
+static uint32_t h_accel(uint32_t what, uint32_t arg) { (void)what; (void)arg; return 0; }   /* mode CPU */
+static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel };
 
 #define FRAMES_MAX 400000u                      /* per pass: about 9 s at 44.1 kHz */
 #define CALLS_MAX 20000u

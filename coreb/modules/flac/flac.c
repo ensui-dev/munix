@@ -21,6 +21,7 @@
  */
 #include <stdint.h>
 #include "munix/coreb_module.h"
+#include "munix/coreb_proto.h"
 
 #if defined(__GNUC__) && !defined(__clang__)
 #define HOT __attribute__((optimize("O2")))
@@ -188,6 +189,8 @@ static void align_byte(void) { bp = (bp + 7u) & ~7u; }
 
 /* ---- frame state ----------------------------------------------------------------------------------- */
 static int32_t smp[MAX_CH][MAX_BLOCK];          /* decoded samples of the current block */
+#define VERIFY_MAX 1024u                        /* HIFIACC verify mode: subframes up to this many samples */
+static int32_t vbuf[VERIFY_MAX];
 static uint32_t blk_len, blk_pos;               /* frames in the block, next one to hand out */
 static uint32_t blk_first;                      /* stream frame number of the block's first frame */
 static uint32_t discard;                        /* frames still to drop after a seek */
@@ -409,10 +412,28 @@ static int subframe(int32_t *s, uint32_t n, unsigned bps)
             c[i] = sext(get(prec), prec);
         }
         if (residual(s, n, order)) return -1;
-        if (bps + prec + ceil_log2(order) <= 32u)
-            lpc_predict32(s, n, c, order, (unsigned)shift);
-        else
+        /* the HIFIACC experiment (design_review A3): mode chosen by core A, orders 3-32 only (1-2 are wrong on it) */
+        uint32_t mode = svc->abi >= 0x00010002u && svc->accel ? svc->accel(COREB_ACC_MODE, 0) : COREB_ACC_CPU;
+        if (mode == COREB_ACC_HIFI && order >= 3u) {
+            if (svc->hifi_lpc(s, n, c, order, (unsigned)shift))
+                return -1;                      /* failed inside the filter: the residuals are gone, a corrupt block */
+        } else if (mode == COREB_ACC_VERIFY && order >= 3u && n <= VERIFY_MAX) {
+            for (uint32_t i = 0; i < n; i++) vbuf[i] = s[i];
+            int hw = svc->hifi_lpc(vbuf, n, c, order, (unsigned)shift);
+            uint32_t t0 = svc->time_us();
             lpc_predict64(s, n, c, order, (unsigned)shift);
+            svc->accel(COREB_ACC_CPU_US, svc->time_us() - t0);
+            if (!hw) {
+                uint32_t bad = 0;
+                for (uint32_t i = 0; i < n; i++) bad += vbuf[i] != s[i];
+                svc->accel(COREB_ACC_VERIFIED, 1);
+                if (bad) svc->accel(COREB_ACC_MISMATCH, 1);
+            }
+        } else if (bps + prec + ceil_log2(order) <= 32u) {
+            lpc_predict32(s, n, c, order, (unsigned)shift);
+        } else {
+            lpc_predict64(s, n, c, order, (unsigned)shift);
+        }
     } else {
         return -1;                              /* reserved */
     }

@@ -316,7 +316,7 @@ class RealManifests(unittest.TestCase):
             os.path.join(ROOT, "tests/images/m3/image.toml"), ROOT)
         cfg = gen.resolve(soc, board, comps, product)
         mk = gen.emit_sources_mk(cfg, dirs, ROOT)
-        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/peq.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
+        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/peq.c coreb/exec/hifi.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
         self.assertIn("soc/rknanod/coreb/exec_blob.S", mk)
 
 

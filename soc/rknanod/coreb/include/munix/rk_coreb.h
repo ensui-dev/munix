@@ -48,6 +48,9 @@ void rk_coreb_gate_ram(int off);
 /* Core B clock: the PLL output divided down to at most max_hz (divider 1..8);
  * core B must be held. Returns the resulting frequency, 0 if unknown. */
 uint32_t rk_coreb_set_clock(uint32_t max_hz);
+/* HIFIACC + DMAC2 clocks on and resets pulsed (1), or held in reset and gated (0): only when a module mode uses
+   them (executive service hifi_lpc); after rk_coreb_power_on() */
+void rk_coreb_hifi(int on);
 
 /* Kill switch: assert core B's reset. Its bus clock stays on while PD_HIGH
  * is powered: HIGHRAM and the mailbox status logic need it. */

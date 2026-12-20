@@ -46,7 +46,8 @@ Verdicts: **keep** (a hardware limit or fact, or already better than stock), **c
 | S1 | Card size limit | the stock library stops at 256 GB (user reports) | 32-bit sector numbers (2 TiB), exFAT | ap30emu: playback from a 1 TiB exFAT card (sectors up to 1.4 × 10⁹); a card of exactly 2³² sectors (2 TiB, emulator only) was read as 0 sectors | **changed**: the count is capped instead of wrapping; real 1-2 TB cards are below 2³²; **experiment**: a real card > 256 GB on the device when one is at hand |
 | A1 | Audio power-up order and delays (GPIO2_1 mute, GPIO2_14, 2 ms, GPIO2_2, 1 ms) | as listed | the DAC datasheet's minimum times | Only at start-up, not in the re-clock path | **keep** (no gain) |
 | A2 | MP3 hardware blocks (SYNTH, IMDCT36) | used | CPU (ours) | SYNTH outputs 16-bit PCM and differs by 1-2 LSB from the reference (dualcore.md): below the standard's full-accuracy bar | **keep** CPU (accuracy) |
-| A3 | FLAC LPC on HIFIACC | used for orders ≥ 3 | CPU (ours, now) | Exact on the device (dualcore.md); FLAC already takes 15-22 % of core B | later, measured against the CPU path (D-014) |
+| A3 | FLAC LPC on HIFIACC | used for orders ≥ 3 | CPU (ours) | Exact on the device per the specs (dualcore.md); FLAC takes 15-22 % of core B on the CPU. Built 2026-12-20: executive service `hifi_lpc` (coreb/exec/hifi.c, DMAC2-fed, passes of ≤ 4088 samples), FLAC uses it for orders 3-32 in the HIFI mode. ap30emu: bit-identical output (order 12 and order 32, 1024- and 4096-sample blocks, 44.1 and 96 kHz), 24-bit / 96 kHz decode 25 % → 10 % | **experiment** M12a: Left held at start = HIFI, Right held = VERIFY (both paths on subframes ≤ 1024 samples, compared: CHECKED / BAD); the decode share and the BAD count decide |
+| A4 | HIFIACC's stream set-up words (`+0x10` = 3, `+0x00` = 0x01080108, `+0x04` = 0x00830083) and its clocks | written once, as stock; the block clocked whenever core B is | — | The meaning of most of their bits is open (dualcore.md); the block does not work without them. HIFIACC and DMAC2 are clocked and out of reset only when a mode uses them (`rk_coreb_hifi()`, called by the player for HIFI / VERIFY), as the specs' architecture asks | **keep** the set-up words for now (needed); the clocks follow the mode |
 | I1 | Long press / repeat times | stock nominal values | any | A user-experience choice | **your call** with the player UI |
 | P1 | Core B's power domain off until needed | off | on | Power | **keep** |
 
@@ -60,7 +61,7 @@ Verdicts: **keep** (a hardware limit or fact, or already better than stock), **c
 ## Where the experiments run
 | Image | Experiments | How |
 |---|---|---|
-| M12a | C4 core B at 200 MHz; C2 the 0.5 ms PLL wait | start with Up held, or with Down held; compare with a normal start |
+| M12a | C4 core B at 200 MHz; C2 the 0.5 ms PLL wait; A3 FLAC on HIFIACC | start with Up, Down, Left (HIFI) or Right (VERIFY) held; compare with a normal start |
 | M13a | U3 overlap, U5 bounce, U6 current, U7 minimal reset, U1 FIFO sizes (read only) | key A, log lines, a USB power meter, key B + re-plug, the register rows |
 | T11 (new) | C6 burst, U8 / D3 read size, S2 spinning against sleeping | runs by itself, one table |
 
