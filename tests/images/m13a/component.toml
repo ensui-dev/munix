@@ -16,3 +16,10 @@ uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 # USB OTG (device mode)
 [[irq]]
 line = 5
+
+# the mass-storage class state with its two 16 KiB transfer buffers (DMA target of the storage reads)
+[[buffer]]
+name = "m13a_msc"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x9000

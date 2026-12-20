@@ -64,8 +64,11 @@ static void long_resp(uint32_t dst[4], const struct mshc_cmd *m)
 
 static uint32_t csd_sectors(const uint32_t csd[4])
 {
-    if (sd_bits(csd, 127, 126) == 1u)            /* CSD 2.0: (C_SIZE + 1) x 512 KiB */
-        return (sd_bits(csd, 69, 48) + 1u) * 1024u;
+    if (sd_bits(csd, 127, 126) == 1u) {          /* CSD 2.0: (C_SIZE + 1) x 512 KiB */
+        uint64_t n = ((uint64_t)sd_bits(csd, 69, 48) + 1u) * 1024u;
+        return n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)n;   /* 2 TiB exactly (C_SIZE 0x3FFFFF): one sector short
+                                                                 rather than 0 (32-bit sector numbers, as MBR) */
+    }
     uint32_t c_size = sd_bits(csd, 73, 62), mult = sd_bits(csd, 49, 47), bl = sd_bits(csd, 83, 80);
     uint64_t bytes = (uint64_t)(c_size + 1u) << (mult + 2u + bl);
     return (uint32_t)(bytes / 512u);

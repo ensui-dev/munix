@@ -38,6 +38,12 @@ struct rk_usbd_info {                            /* register reads for the repor
 int rk_usbd_vbus(void);                          /* GRF_SOC_USB_STATUS bit 1 */
 /* PHY + controller on, core reset, device init, connect; events go to task t as notification bit */
 void rk_usbd_start(const struct usbd_ops *ops, void *ctx, struct k_task *t, uint32_t bit);
+/* experiment (design_review U7): leave out the core-reset writes whose meaning is unknown; takes effect at the
+   next rk_usbd_start(). Bits: 1 the PCGCCTL pulse, 2 GAHBCFG bit 7, 4 GRSTCTL bit 3. Default 0 (all written). */
+#define USBD_SKIP_PCGCCTL   1u
+#define USBD_SKIP_GAHBCFG7  2u
+#define USBD_SKIP_GRSTCTL3  4u
+void rk_usbd_set_skip(unsigned bits);
 /* disconnect, controller and PHY off */
 void rk_usbd_stop(void);
 /* handle what the controller reported (call after the notification bit); unmasks IRQ 5 again */

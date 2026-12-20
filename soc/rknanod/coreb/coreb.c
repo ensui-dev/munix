@@ -184,6 +184,7 @@ static uint32_t pll_out_hz(void)
     return (uint32_t)(vco / pd1 / pd2);
 }
 
+static uint8_t resp_on;                         /* HIGHRAM response cycles set by rk_coreb_set_clock */
 uint32_t rk_coreb_set_clock(uint32_t max_hz)
 {
     uint32_t src = pll_out_hz();
@@ -194,10 +195,22 @@ uint32_t rk_coreb_set_clock(uint32_t max_hz)
         n = 1u;
     if (n > 8u)
         n = 8u;
+    /* HIGHRAM0 / 1 are single-cycle only up to ~150 MHz (TRM ch12.3): above that one more response cycle
+       (GRF_INTER_CON0 bits 14 caliram / 15 caldram, TRM ch4), set before the clock rises, cleared after it falls */
+    uint32_t hz = src / n;
+    if (hz > 150000000u) {
+        GRF_REG(GRF_INTER_CON0) = RK_MASKED(3u << 14, 3u << 14);
+        resp_on = 1;
+    }
+    cpu_dsb();
     /* bit 15 = 0: PLL source; bits 14:12 = n - 1 */
     CRU_REG(CRU_CLKSEL_CON(0)) = RK_MASKED(0xF000u, (n - 1u) << 12);
     cpu_dsb();
-    return src / n;
+    if (hz <= 150000000u && resp_on) {          /* only undo what we set: no extra write otherwise */
+        GRF_REG(GRF_INTER_CON0) = RK_MASKED(3u << 14, 0u);
+        resp_on = 0;
+    }
+    return hz;
 }
 
 /* ---- load and start --------------------------------------------------------------- */

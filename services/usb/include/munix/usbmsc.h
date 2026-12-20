@@ -34,6 +34,9 @@ struct usbmsc_io {
     void (*ep_stall)(unsigned ep_addr, int on);
     int (*ep_stalled)(unsigned ep_addr);
     void (*ep_flush)(unsigned ep_addr);         /* drop a queued IN packet (Bulk-Only reset) */
+    /* optional: start filling buf with n blocks of lun from lba in another task; it ends with usbmsc_read_done()
+       in the owner task. NULL: the LUN's read callback, synchronously. 0 = started. */
+    int (*read_start)(unsigned lun, uint32_t lba, uint32_t n, void *buf);
 };
 
 struct usbmsc_lun {
@@ -63,15 +66,20 @@ struct usbmsc {
     uint8_t status, host_in, cur_lun;
     uint8_t sense_key, asc, ascq;
     uint8_t sense[USBMSC_MAX_LUN][3];
-    /* data phase IN: from buf[buf_pos .. buf_len), refilled from storage for READ */
-    uint32_t buf_pos, buf_len, data_left;        /* data_left: bytes of the command still to come after buf */
-    uint32_t rd_lba, rd_left;                    /* READ: next block, blocks not yet in buf */
+    /* data phase IN: from buf[cur] at buf_pos; a READ fills the buffers as it goes (two, one fill at a time) */
+    uint32_t buf_pos, data_left;                 /* data_left: bytes the host still gets in this phase */
+    uint32_t rd_lba, rd_left;                    /* READ: next block, blocks not yet requested */
+    uint32_t blen[2];                            /* bytes in each buffer */
+    uint8_t bst[2], cur, fill_buf;               /* buffer states (empty / filling / full), the one sent, the one filled */
+    uint8_t reading, rd_err, wait_fill, abandoned;
+    uint8_t no_prefetch;                         /* experiment knob: fill only when a buffer runs dry (no overlap) */
+    uint8_t pending[31], pending_len, have_pending;   /* a CBW that came while an abandoned fill still ran */
     uint8_t stall_after;                         /* end the data phase with a STALL (BOT 6.7.2) */
     uint8_t retry;                               /* a packet found no FIFO space: usbmsc_retry() */
     uint8_t csw[13];
     uint8_t ep0[64];
     struct usbmsc_stats stats;
-    uint32_t buf[USBMSC_CHUNK * 128u];           /* 16 KiB, word-aligned */
+    uint32_t buf[2][USBMSC_CHUNK * 128u];        /* 2 x 16 KiB, word-aligned (last member: usbmsc_init keeps it) */
 };
 
 /* serial: 12 hex digits (the caller derives them from the device), luns: up to USBMSC_MAX_LUN */
@@ -86,6 +94,8 @@ void usbmsc_in_done(void *ctx, unsigned ep);
 void usbmsc_suspend(void *ctx, int suspended);
 /* send a packet that found no FIFO space; call on every wake-up (1 = there was one) */
 int usbmsc_retry(struct usbmsc *m);
+/* the fill started by io->read_start has ended (0 = ok) */
+void usbmsc_read_done(struct usbmsc *m, int err);
 /* a LUN's medium changed (card in or out): the next command reports UNIT ATTENTION / NOT READY */
 void usbmsc_media_changed(struct usbmsc *m, unsigned lun);
 

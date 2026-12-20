@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T11: storage read tuning: DMA burst, read size, spinning or sleeping during the DMA (docs/design_review.md C6, U8,
+# D3, S2).
+[component]
+name = "t11"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "mshc", "sdcard", "dmac"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# 256 sectors (128 KiB)
+[[buffer]]
+name = "t11_sectors"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x20000

@@ -27,6 +27,8 @@ static struct {
     unsigned stalled_in, stalled_out;
     unsigned fifo_full;                          /* next ep_write fails */
     unsigned reads, read_fail_at;                /* fail read number read_fail_at (0 = never) */
+    unsigned rq_pending, rq_lun, rq_lba, rq_n;   /* an asynchronous fill waiting to be completed */
+    void *rq_buf;
 } F;
 
 static void f_ep0_in(const void *d, unsigned len)
@@ -66,7 +68,7 @@ static int f_ep_stalled(unsigned ep) { return ep == 0x81u ? (int)F.stalled_in : 
 
 static const struct usbmsc_io fake_io = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush,
+    f_ep_stall, f_ep_stalled, f_ep_flush, 0,
 };
 
 /* LUN data: byte i of block b = (b * 7 + i + lun * 13) & 0xFF */
@@ -76,7 +78,7 @@ static int f_read(void *ctx, uint32_t lba, uint32_t n, void *buf)
 {
     unsigned lun = (unsigned)(uintptr_t)ctx;
     if (!n || n > USBMSC_CHUNK || lba >= fake_m->lun[lun].blocks || n > fake_m->lun[lun].blocks - lba) FAKE_FAIL();
-    if ((uint8_t *)buf != (uint8_t *)fake_m->buf) FAKE_FAIL();
+    if (buf != (void *)fake_m->buf[0] && buf != (void *)fake_m->buf[1]) FAKE_FAIL();
     if (++F.reads == F.read_fail_at) return -1;
     uint8_t *p = buf;
     for (uint32_t k = 0; k < n; k++)
@@ -84,5 +86,25 @@ static int f_read(void *ctx, uint32_t lba, uint32_t n, void *buf)
             p[k * 512u + i] = fake_byte(lun, lba + k, i);
     return 0;
 }
+
+/* the asynchronous variant: read_start records the request; fake_complete() serves it later */
+static int f_read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
+{
+    if (F.rq_pending || lun > 1u) FAKE_FAIL();
+    F.rq_pending = 1; F.rq_lun = lun; F.rq_lba = lba; F.rq_n = n; F.rq_buf = buf;
+    return 0;
+}
+static int fake_complete(void)
+{
+    if (!F.rq_pending) return 0;
+    F.rq_pending = 0;
+    int e = f_read((void *)(uintptr_t)F.rq_lun, F.rq_lba, F.rq_n, F.rq_buf);
+    usbmsc_read_done(fake_m, e);
+    return 1;
+}
+static const struct usbmsc_io fake_io_async = {
+    f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
+    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start,
+};
 
 #endif

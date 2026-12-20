@@ -853,13 +853,14 @@ static void shell_entry(void *arg)
     rk_vop_init();
     panel_init();
     if (sys_hz > 100000000u)
-        rk_vop_timing(4, 16, 4);                /* the 200 MHz bus timing (M4D / M4N) */
+        rk_vop_timing(1, 1, 1);                 /* 200 MHz: 1/1/1 drew right in M4D (4.65 ms a frame; design_review C1) */
     else
-        rk_vop_timing(1, 2, 1);
+        rk_vop_timing(1, 1, 1);                 /* 48 MHz: 1/1/1 drew right in M4 */
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     rk_dmac1_init();
     mshc_use_dma((int)SD_DMA_CH);
+    mshc_sleep_while_waiting(1);               /* design_review S2: sleep, do not spin, during DMA reads */
     phase(0x10);
     if (card_up() == 0) {
         scan();

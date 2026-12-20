@@ -104,24 +104,12 @@ static void fail(struct usbmsc *m, uint8_t key, uint8_t asc, uint8_t ascq)
     m->status = 1;
 }
 
-/* fill buf from storage for a READ: up to USBMSC_CHUNK blocks */
-static int refill(struct usbmsc *m)
-{
-    struct usbmsc_lun *l = &m->lun[m->cur_lun];
-    uint32_t n = m->rd_left < USBMSC_CHUNK ? m->rd_left : USBMSC_CHUNK;
-    if (!n)
-        return -1;
-    if (l->read(l->ctx, m->rd_lba, n, m->buf)) {
-        m->stats.read_errors++;
-        return -1;
-    }
-    m->stats.read_blocks += n;
-    m->rd_lba += n;
-    m->rd_left -= n;
-    m->buf_pos = 0;
-    m->buf_len = n * 512u;
-    return 0;
-}
+/* ---- the IN data phase: two buffers -----------------------------------------------------------------------
+   A READ alternates between two buffers of USBMSC_CHUNK blocks: while one is sent, the other is filled. With
+   io->read_start the fill runs in another task (the storage DMA overlaps the USB packets; design_review U3) and
+   ends in usbmsc_read_done(); without it, the LUN's read callback fills it on the spot. One fill at a time. */
+enum { B_EMPTY, B_FILLING, B_FULL };
+static void cbw(struct usbmsc *m, const uint8_t *p, unsigned len);
 
 static void end_data_in(struct usbmsc *m)
 {
@@ -133,48 +121,135 @@ static void end_data_in(struct usbmsc *m)
     }
 }
 
+static void fill_end(struct usbmsc *m, int err)
+{
+    unsigned i = m->fill_buf;
+    if (err) {
+        m->stats.read_errors++;
+        m->bst[i] = B_EMPTY;
+        m->rd_err = 1;
+    } else {
+        m->stats.read_blocks += m->blen[i] / 512u;
+        m->bst[i] = B_FULL;
+    }
+}
+
+/* start filling buffer i with the next blocks of the READ */
+static void start_fill(struct usbmsc *m, unsigned i)
+{
+    uint32_t n = m->rd_left < USBMSC_CHUNK ? m->rd_left : USBMSC_CHUNK;
+    uint32_t lba = m->rd_lba;
+    m->rd_lba += n;
+    m->rd_left -= n;
+    m->fill_buf = (uint8_t)i;
+    m->blen[i] = n * 512u;
+    m->bst[i] = B_FILLING;
+    if (m->io->read_start) {
+        m->reading = 1;
+        if (m->io->read_start(m->cur_lun, lba, n, m->buf[i])) {
+            m->reading = 0;
+            fill_end(m, -1);
+        }
+        return;
+    }
+    struct usbmsc_lun *l = &m->lun[m->cur_lun];
+    fill_end(m, l->read(l->ctx, lba, n, m->buf[i]));
+}
+
+/* keep the other buffer filling while this one is sent */
+static void prefetch(struct usbmsc *m)
+{
+    unsigned o = m->cur ^ 1u;
+    if (!m->no_prefetch && !m->reading && m->rd_left && !m->rd_err && m->bst[o] == B_EMPTY)
+        start_fill(m, o);
+}
+
 /* next packet of the IN data phase, or its end */
 static void data_in_next(struct usbmsc *m)
 {
-    if (m->buf_pos >= m->buf_len) {
-        if (m->data_left && m->rd_left) {
-            if (refill(m)) {                     /* a read error mid-transfer: end the data with a STALL */
-                fail(m, SK_MEDIUM_ERROR, 0x11, 0x00);
-                m->stall_after = 1;
-                m->data_left = 0;
-                end_data_in(m);
-                return;
-            }
-        } else {
+    m->state = MSC_DATA_IN;
+    m->wait_fill = 0;
+    for (;;) {
+        if (!m->data_left) {
             end_data_in(m);
             return;
         }
+        unsigned c = m->cur, o = c ^ 1u;
+        if (m->bst[c] == B_FULL && m->buf_pos < m->blen[c])
+            break;
+        if (m->bst[c] == B_FULL)
+            m->bst[c] = B_EMPTY;                 /* sent: free for the next fill */
+        if (m->bst[o] == B_FULL) {
+            m->cur = (uint8_t)o;
+            m->buf_pos = 0;
+            prefetch(m);
+            continue;
+        }
+        if (m->reading) {                        /* a fill is still running (ours, or an abandoned one) */
+            m->wait_fill = 1;
+            return;
+        }
+        if (m->rd_err || !m->rd_left) {          /* a read error (or nothing more to read): end with a STALL */
+            if (m->rd_err) fail(m, SK_MEDIUM_ERROR, 0x11, 0x00);
+            m->stall_after = 1;
+            m->data_left = 0;
+            end_data_in(m);
+            return;
+        }
+        start_fill(m, o);                        /* o is empty here: not full, and no fill runs */
+        /* a synchronous fill has ended (full, or the error ends the phase); an asynchronous one makes the next
+           round wait */
     }
-    uint32_t n = m->buf_len - m->buf_pos;
+    unsigned c = m->cur;
+    uint32_t n = m->blen[c] - m->buf_pos;
     if (n > m->mps) n = m->mps;
     if (n > m->data_left) n = m->data_left;
-    if (!n) {
-        end_data_in(m);
-        return;
-    }
-    m->state = MSC_DATA_IN;
-    if (m->io->ep_write(USBMSC_EP_IN & 0x7Fu, (const uint8_t *)m->buf + m->buf_pos, n) == 0) {
+    if (m->io->ep_write(USBMSC_EP_IN & 0x7Fu, (const uint8_t *)m->buf[c] + m->buf_pos, n) == 0) {
         m->buf_pos += n;
         m->data_left -= n;
         m->done += n;
-        if (!m->data_left)
-            m->buf_len = m->buf_pos;             /* this was the last packet: end on its completion */
         m->retry = 0;
+        prefetch(m);
     } else {
         m->retry = 1;                            /* no FIFO space: usbmsc_retry() sends it */
     }
+}
+
+void usbmsc_read_done(struct usbmsc *m, int err)
+{
+    if (!m->reading)
+        return;
+    m->reading = 0;
+    if (m->abandoned) {                          /* its command is gone: drop the data */
+        m->abandoned = 0;
+        m->bst[m->fill_buf] = B_EMPTY;
+        if (m->have_pending && m->state == MSC_IDLE) {
+            m->have_pending = 0;
+            cbw(m, m->pending, m->pending_len);
+        }
+        return;
+    }
+    fill_end(m, err);
+    if (m->wait_fill && m->state == MSC_DATA_IN)
+        data_in_next(m);
+}
+
+/* a reply from buf[0] (INQUIRY, MODE SENSE, ...): `have` bytes ready */
+static void reply_buf0(struct usbmsc *m, uint32_t have)
+{
+    m->cur = 0;
+    m->buf_pos = 0;
+    m->blen[0] = have;
+    m->bst[0] = B_FULL;
+    m->bst[1] = B_EMPTY;
+    m->rd_left = 0;
 }
 
 /* start an IN data phase of `have` bytes from buf (the command's intended data Di), the host asking for host_len:
    BOT 6.7.2 / 6.7.3 cases 4-8 and 2-3 */
 static void reply_in(struct usbmsc *m, uint32_t have, uint32_t total)
 {
-    /* total: the command's whole intended data (more than `have` for a READ that refills buf) */
+    /* total: the command's whole intended data (for a READ, have = 0: the buffers fill as it goes) */
     if (!m->host_len) {                          /* Hn < Di (case 2) */
         if (total) m->status = 2;
         send_csw(m);
@@ -189,8 +264,8 @@ static void reply_in(struct usbmsc *m, uint32_t have, uint32_t total)
     uint32_t send = total < m->host_len ? total : m->host_len;
     if (total > m->host_len)
         m->status = 2;                           /* Hi < Di (case 7) */
-    m->buf_pos = 0;
-    m->buf_len = have;
+    if (have)                                    /* a reply already in buf[0]; a READ fills as it goes */
+        reply_buf0(m, have);
     m->data_left = send;
     /* Hi > Di: send the data, then a STALL unless the transfer already ended with a short packet (case 5) */
     m->stall_after = send < m->host_len && (send % m->mps == 0u);
@@ -234,7 +309,7 @@ static int lun_ready(struct usbmsc *m)
 
 static void scsi(struct usbmsc *m, const uint8_t *cb, unsigned cblen)
 {
-    uint8_t *b = (uint8_t *)m->buf;
+    uint8_t *b = (uint8_t *)m->buf[0];
     struct usbmsc_lun *l = &m->lun[m->cur_lun];
     uint8_t op = cb[0];
     m->stats.last_op = op;
@@ -343,12 +418,11 @@ static void scsi(struct usbmsc *m, const uint8_t *cb, unsigned cblen)
         }
         m->rd_lba = lba;
         m->rd_left = n;
-        if (refill(m)) {
-            fail(m, SK_MEDIUM_ERROR, 0x11, 0x00);
-            reply_none(m);
-            return;
-        }
-        reply_in(m, m->buf_len, n * 512u);
+        m->rd_err = 0;
+        m->cur = 0;
+        m->buf_pos = 0;
+        m->bst[0] = m->bst[1] = B_EMPTY;
+        reply_in(m, 0, n * 512u);                /* the buffers fill as the data goes out */
         return;
     }
     case 0x2A: case 0xAA: case 0x8A:             /* WRITE(10 / 12 / 16) */
@@ -423,6 +497,8 @@ void usbmsc_reset(void *ctx)
     struct usbmsc *m = ctx;
     m->config = 0;
     m->state = MSC_OFF;
+    if (m->reading) m->abandoned = 1;
+    m->have_pending = 0;
     m->io->ep_close_all();
 }
 
@@ -474,6 +550,8 @@ void usbmsc_setup(void *ctx, const uint8_t r[8])
             in_reply(m, d, 1, len);
         } else if (req == 0xFFu && type == 0x21u && index == 0u && value == 0u && len == 0u) {   /* BOT reset */
             m->stats.resets++;
+            if (m->reading) m->abandoned = 1;
+            m->have_pending = 0;
             m->io->ep_flush(USBMSC_EP_IN);       /* a packet of the abandoned command must not reach the next */
             m->retry = 0;
             m->io->ep_stall(USBMSC_EP_IN, 0);
@@ -568,6 +646,14 @@ void usbmsc_out(void *ctx, unsigned ep, const uint8_t *data, unsigned len)
     if (ep != (USBMSC_EP_OUT & 0x7Fu))
         return;
     if (m->state == MSC_IDLE) {
+        if (m->reading) {                        /* an abandoned fill still owns a buffer: wait for it */
+            unsigned k = len < sizeof m->pending ? len : (unsigned)sizeof m->pending;
+            for (unsigned i = 0; i < k; i++) m->pending[i] = data[i];
+            m->pending_len = (uint8_t)k;
+            m->have_pending = 1;
+            m->abandoned = 1;
+            return;
+        }
         cbw(m, data, len);
     } else if (m->state == MSC_DATA_OUT) {       /* refused write data: taken and dropped; none of it is */
         m->buf_pos += len;                       /* processed, so the residue stays the whole length */
@@ -586,8 +672,10 @@ void usbmsc_in_done(void *ctx, unsigned ep)
         return;
     if (m->state == MSC_DATA_IN)
         data_in_next(m);
-    else if (m->state == MSC_CSW)
+    else if (m->state == MSC_CSW) {
+        if (m->reading) m->abandoned = 1;        /* a prefetch past what the host took */
         arm_cbw(m);
+    }
 }
 
 int usbmsc_retry(struct usbmsc *m)

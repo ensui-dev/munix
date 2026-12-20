@@ -11,6 +11,9 @@
  *    status has gone (tools/usbreboot.py); the MaskROM variant is refused;
  *  - the screen shows the controller's FIFO-size and hardware-configuration registers after reset (the open
  *    question of § 2.3), the link state and the transfer counters.
+ *  - experiments (docs/design_review.md): A switches the reads between overlapped (the next 16 KiB fill runs in the
+ *    reader task while the USB task sends the current one) and one at a time (U3); B makes the next connect use a
+ *    core reset without the three writes of unknown meaning (U7); every VBUS change is sampled for its bounce (U5).
  * Nothing is written to any storage. Leave with the 8 s Power hold, or unplug and hold Power.
  */
 #include <stdint.h>
@@ -135,19 +138,38 @@ static void make_serial(void)
 }
 
 /* ---- USB --------------------------------------------------------------------------------- */
-static struct usbmsc msc;
+static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_M13A_MSC_BASE;
+#define msc (*mscp)
+_Static_assert(sizeof(struct usbmsc) <= CFG_BUF_M13A_MSC_SIZE, "msc buffer");
+static struct k_task t_usb, t_ui, t_rd;
+#define BIT_READ_REQ  1u                         /* to the reader */
+#define BIT_CARD_REQ  2u
+#define BIT_READ_DONE 4u                         /* to the USB task */
+#define BIT_CARD_DONE 8u
+
+/* the reader task owns the storage: start-up identification, the fills the USB class asks for, card swaps. Its
+   reads sleep while the DMA moves the data (S2), so the USB task keeps sending the other buffer meanwhile (U3). */
+static volatile struct { unsigned lun; uint32_t lba, n; void *buf; int err; } rq;
+static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
+{
+    rq.lun = lun; rq.lba = lba; rq.n = n; rq.buf = buf;
+    k_signal(&t_rd, BIT_READ_REQ);
+    return 0;
+}
 static const struct usbmsc_io io = {
     rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
     rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
+    read_start,
 };
+static volatile int card_in, card_changed;
+static volatile unsigned mode_serial, mode_skip;    /* experiment keys: A = no overlap, B = minimal core reset (U7) */
 static const struct usbd_ops ops = {
     usbmsc_reset, usbmsc_enum_done, usbmsc_setup, usbmsc_out, usbmsc_in_done, usbmsc_suspend,
 };
 static volatile int vbus, usb_on, storage_done;
-static volatile uint32_t kbs, attach_ms;
+static volatile uint32_t kbs, attach_ms, vbus_edges, vbus_last;
+#define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
 static uint32_t blocks_then, ms_then;
-
-static struct k_task t_usb, t_ui;
 
 static void reboot_to_loader(void)
 {
@@ -159,68 +181,105 @@ static void reboot_to_loader(void)
     cpu_system_reset();
 }
 
-static void usb_entry(void *arg)
+static void rd_entry(void *arg)
 {
     (void)arg;
     rk_dmac1_init();
     mshc_use_dma((int)DMA_CH);
+    mshc_sleep_while_waiting(1);                 /* design_review S2 */
     identify(0, MSHC_EMMC);
     log_msg(int_ok ? "INTERNAL USER VOLUME OK" : "INTERNAL: NO MAP");
-    int card_in = gpio_read(BOARD_PIN_CARD_DETECT) == 0;
+    card_in = gpio_read(BOARD_PIN_CARD_DETECT) == 0;
     if (card_in)
         identify(1, MSHC_SDMMC);
     log_msg(!card_in ? "MICROSD: NO CARD" : sd_ok ? "MICROSD OK" : "MICROSD: NO ANSWER");
     make_serial();
-    usbmsc_init(&msc, &io, luns, 2, serial);
     storage_done = 1;
-
-    uint32_t vbus_since = 0, last_card = 0;
+    k_signal(&t_usb, BIT_CARD_DONE);
     for (;;) {
         uint32_t got = 0;
-        (void)k_wait(BIT_USB, (msc.retry ? 2u : 20u) * MS, &got);
+        (void)k_wait(BIT_READ_REQ | BIT_CARD_REQ, 200u * MS, &got);
+        if (got & BIT_READ_REQ) {
+            struct usbmsc_lun *l = &luns[rq.lun & 1u];
+            rq.err = l->present ? l->read(l->ctx, rq.lba, rq.n, rq.buf) : -1;
+            k_signal(&t_usb, BIT_READ_DONE);
+        }
+        int in = gpio_read(BOARD_PIN_CARD_DETECT) == 0;    /* card swaps */
+        if (in != card_in) {
+            card_in = in;
+            if (in) {
+                k_sleep(100u * MS);
+                sd_ok = 0;
+                identify(1, MSHC_SDMMC);
+                log_msg(sd_ok ? "MICROSD IN" : "MICROSD IN, NO ANSWER");
+            } else {
+                sd_ok = 0;
+                luns[1].present = 0;
+                luns[1].blocks = 0;
+                log_msg("MICROSD OUT");
+            }
+            card_changed = 1;
+            k_signal(&t_usb, BIT_CARD_DONE);
+        }
+    }
+}
+
+static void usb_entry(void *arg)
+{
+    (void)arg;
+    uint32_t got0;
+    while (!storage_done)
+        (void)k_wait(BIT_CARD_DONE, 100u * MS, &got0);
+    usbmsc_init(&msc, &io, luns, 2, serial);
+
+    uint32_t vbus_since = 0;
+    for (;;) {
+        uint32_t got = 0;
+        (void)k_wait(BIT_USB | BIT_READ_DONE | BIT_CARD_DONE, (msc.retry ? 2u : 20u) * MS, &got);
         uint32_t t = now_ms();
         if (got & BIT_USB)
             rk_usbd_service();
+        if (got & BIT_READ_DONE)
+            usbmsc_read_done(&msc, rq.err);
+        if (card_changed) {
+            card_changed = 0;
+            usbmsc_media_changed(&msc, 1);
+        }
         (void)usbmsc_retry(&msc);
+        msc.no_prefetch = (uint8_t)mode_serial;
         if (msc.reboot_loader && msc.state == MSC_IDLE)
             reboot_to_loader();
 
         int v = rk_usbd_vbus();
         if (v != vbus) {
+            /* the bounce, measured (design_review U5): the line sampled every 1 ms for 300 ms, edges counted */
+            unsigned edges = 0, last = 0;
+            for (unsigned ms = 1; ms <= 300u; ms++) {
+                k_sleep(1u * MS);
+                int x = rk_usbd_vbus();
+                if (x != v) { edges++; last = ms; v = x; }
+            }
             vbus = v;
             vbus_since = t;
-            log_msg(v ? "VBUS ON" : "VBUS OFF");
+            vbus_edges = edges;
+            vbus_last = last;
+            struct line l;
+            l_init(&l); l_str(&l, v ? "VBUS ON" : "VBUS OFF"); l_str(&l, ", BOUNCE: "); l_dec(&l, edges, 1);
+            l_str(&l, " EDGES, LAST AT "); l_dec(&l, last, 1); l_str(&l, " MS");
+            log_msg(l.s);
         }
-        if (v && !usb_on && t - vbus_since >= 500u) {      /* § 2.1: stable for 0.5 s */
+        if (v && !usb_on && t - vbus_since >= VBUS_STABLE_MS) {   /* design_review U5 (stock: 500 ms) */
+            rk_usbd_set_skip(mode_skip ? USBD_SKIP_PCGCCTL | USBD_SKIP_GAHBCFG7 | USBD_SKIP_GRSTCTL3 : 0u);
             rk_usbd_start(&ops, &msc, &t_usb, BIT_USB);
             usb_on = 1;
             attach_ms = t;
-            log_msg("USB CONNECT");
+            log_msg(mode_skip ? "USB CONNECT (MINIMAL RESET)" : "USB CONNECT");
         } else if (!v && usb_on) {
             rk_usbd_stop();
             msc.config = 0;                      /* not usbmsc_reset(): the controller's clock is off now */
             msc.state = MSC_OFF;
             usb_on = 0;
             log_msg("USB DISCONNECT");
-        }
-        if (t - last_card >= 200u) {                        /* card swaps */
-            last_card = t;
-            int in = gpio_read(BOARD_PIN_CARD_DETECT) == 0;
-            if (in != card_in) {
-                card_in = in;
-                if (in) {
-                    k_sleep(100u * MS);
-                    sd_ok = 0;
-                    identify(1, MSHC_SDMMC);
-                    log_msg(sd_ok ? "MICROSD IN" : "MICROSD IN, NO ANSWER");
-                } else {
-                    sd_ok = 0;
-                    luns[1].present = 0;
-                    luns[1].blocks = 0;
-                    log_msg("MICROSD OUT");
-                }
-                usbmsc_media_changed(&msc, 1);
-            }
         }
         if (t - ms_then >= 1000u) {                         /* read rate over the last second */
             uint32_t b = msc.stats.read_blocks;
@@ -271,6 +330,8 @@ static void draw(void)
     row(&l, msc.stats.read_errors ? RED : WHITE);
     l_init(&l); l_str(&l, "LAST OP "); l_hex(&l, msc.stats.last_op, 2); l_str(&l, "  READ RATE "); l_dec(&l, kbs, 1);
     l_str(&l, " KB/S  BOT RESETS "); l_dec(&l, msc.stats.resets, 1); row(&l, CYAN);
+    l_init(&l); l_str(&l, "A: READS "); l_str(&l, mode_serial ? "ONE AT A TIME" : "OVERLAPPED");
+    l_str(&l, "  B: RESET "); l_str(&l, mode_skip ? "MINIMAL" : "FULL"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "SNPSID "); l_hex(&l, u.snpsid, 8); l_str(&l, " RXF "); l_hex(&l, u.grxfsiz, 8); row(&l, GREY);
     l_init(&l); l_str(&l, "NPTXF "); l_hex(&l, u.gnptxfsiz, 8); l_str(&l, " TXF1-3 "); l_hex(&l, u.dieptxf[0], 8);
     row(&l, GREY);
@@ -289,21 +350,27 @@ static void ui_entry(void *arg)
     (void)arg;
     rk_vop_init();
     panel_init();
-    rk_vop_timing(1, 2, 1);
+    rk_vop_timing(1, 1, 1);                     /* 1/1/1 drew right in M4 / M4D (design_review C1) */
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     for (;;) {
         uint32_t got;
         (void)k_wait(BIT_INPUT, 250u * MS, &got);
         struct input_event e;
-        while (input_get(&e)) { }
+        while (input_get(&e)) {
+            if (e.type != INPUT_PRESS) continue;
+            if (e.key == KEY_A) mode_serial = !mode_serial;
+            if (e.key == KEY_B) mode_skip = !mode_skip;          /* used at the next connect (re-plug) */
+        }
         draw();
     }
 }
 
 static uint32_t s_usb[1024] __attribute__((aligned(8)));
 static uint32_t s_ui[768] __attribute__((aligned(8)));
+static uint32_t s_rd[768] __attribute__((aligned(8)));
 static const struct k_task_def usb_def = { "usb", usb_entry, 0, s_usb, 1024, 12 };
+static const struct k_task_def rd_def = { "reader", rd_entry, 0, s_rd, 768, 11 };
 static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 768, 10 };
 
 void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
@@ -333,9 +400,12 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;
     GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
 
+    for (uint32_t i = 0; i < sizeof(struct usbmsc) / 4u; i++)      /* the buffer region is not zeroed at boot */
+        ((volatile uint32_t *)mscp)[i] = 0;
     rk_kport_time_init();
     k_init();
     k_task_create(&t_usb, &usb_def);
+    k_task_create(&t_rd, &rd_def);
     k_task_create(&t_ui, &ui_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     input_init(48000000u, 24, &tm, &t_ui, BIT_INPUT);
