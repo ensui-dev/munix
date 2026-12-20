@@ -6,8 +6,9 @@
 # WebAssembly interpreter (apps/wasmvm/wasm.c; tests/host/fuzz_wasm.c) on the host with libFuzzer + AddressSanitizer
 # + UBSan. The loader harness fixes up the body hash, so mutations reach the size, layout and relocation checks.
 #
-#   tools/fuzz_apps.sh [SECONDS] [app|wasm|tags ...]     default 300 s each, app and wasm
-#   (tags: the tag readers, services/library/tags.c, seeded with tools/fuzz_modules.sh's audio files)
+#   tools/fuzz_apps.sh [SECONDS] [app|wasm|tags|usb ...]     default 300 s each, app and wasm
+#   (tags: the tag readers, services/library/tags.c, seeded with tools/fuzz_modules.sh's audio files;
+#    usb: the USB mass-storage class, services/usb/msc.c, fed event streams from a host and the controller)
 #
 # Seeds: the .mapp files of a built product (build/*/apps/*.mapp; build M10b / M11b first) and the .wasm modules
 # (build/*/apps/*.wasm). Work files in build/fuzz/app/ and build/fuzz/wasm/.
@@ -43,8 +44,27 @@ for t in $TARGETS; do
         "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
             -Iservices/library/include tests/host/fuzz_tags.c services/library/tags.c -o "$W/fuzz"
         maxlen=262144
+    elif [ "$t" = usb ]; then
+        # event streams (tests/host/fuzz_usbmsc.c): SET_CONFIGURATION, then a READ, an INQUIRY and a refused WRITE
+        python3 -I - "$W/seeds" <<'PY'
+import struct, sys
+def cbw(lun, cdb, length, din):
+    c = struct.pack("<IIIBBB", 0x43425355, 7, length, 0x80 if din else 0, lun, len(cdb)) + cdb + bytes(16 - len(cdb))
+    return bytes([0x11, 31]) + c
+cfg = bytes([0, 0, 9, 1, 0, 0, 0, 0, 0])
+seeds = {
+    "read": cfg + cbw(0, struct.pack(">BBIBHB", 0x28, 0, 10, 0, 40, 0), 40 * 512, True) + bytes([4]) * 60,
+    "inquiry": cfg + cbw(1, bytes([0x12, 0, 0, 0, 255, 0]), 255, True) + bytes([4]) * 3,
+    "write": cfg + cbw(0, struct.pack(">BBIBHB", 0x2A, 0, 0, 0, 2, 0), 1024, False) + bytes([1, 64]) + bytes(64),
+}
+for k, v in seeds.items():
+    open(sys.argv[1] + "/" + k, "wb").write(v)
+PY
+        "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+            -Iservices/usb/include -Itests/host tests/host/fuzz_usbmsc.c services/usb/msc.c -o "$W/fuzz"
+        maxlen=4096
     else
-        echo "unknown target $t (app, wasm, tags)" >&2; exit 2
+        echo "unknown target $t (app, wasm, tags, usb)" >&2; exit 2
     fi
     (cd "$W" && ./fuzz -max_total_time="$SECS" -max_len=$maxlen -print_final_stats=1 corpus seeds 2>&1 | tail -6)
     for c in "$W"/crash-* "$W"/leak-* "$W"/timeout-*; do

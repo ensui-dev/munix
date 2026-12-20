@@ -4,7 +4,7 @@
 
 Everything that waits for the AP30, in the order to run it. Each image here is built, checked in the emulator and
 documented; its page has the full procedure, the pass criteria and what to photograph. This page is the checklist:
-what to prepare, the order, and the one routine that every run shares. Status: 2026-12-19.
+what to prepare, the order, and the one routine that every run shares. Status: 2026-12-20.
 
 ## Before the session
 * Tools as in [T0 § Before the session](t0.md): `rk` (the Rockusb client for loader mode), USB autosuspend off,
@@ -49,6 +49,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 7 | **M11a** | corruption without an MPU: guard zones end an app that stores next to its memory; a store into kernel code, a task struct or the vector table reboots in a controlled way and the music resumes where it was; the limit (kernel data) shown | 15 min | card with `APPS` (m10b_card.py --apps build/m11a/apps) and `MUSIC`; earphones; listening | [m11a.md](m11a.md) |
 | 8 | **M11b** | the interpreted tier: a WebAssembly module's every escape attempt (kernel data, past its memory, null call, recursion, division, bad pointer, hang) trapped or refused while the music plays; Snake in the VM | 15 min | card with `APPS` (m10b_card.py --apps build/m11b/apps) and `MUSIC`; earphones | [m11b.md](m11b.md) |
 | 9 | **M12a** | the parametric EQ on core B: presets audible, FLAT bit-perfect, core B's EQ time per band (sets the band budget) | 15 min | card with `M8B`; earphones; listening | [m12a.md](m12a.md) |
+| 10 | **M13a** | USB mass storage, read-only: two disks on the computer (internal user volume, microSD), mounted and read, every write refused; card swap and re-plug; the controller's FIFO sizes after reset (specs § 2.3); leaving through the vendor command into loader mode | 15 min | card with files; a computer with `dmesg`, `mount`, `dd`; `tools/usbreboot.py` | [m13a.md](m13a.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
@@ -66,6 +67,8 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 * **M11b:** page 2 after the ten VM tests; page 1 (music rows, PREV 00); how Snake (VM) feels next to the native one.
 * **M12a:** page 1 with TEN BANDS on the 320 kbit/s MP3 and on a 192 kHz FLAC (CORE B EQ %, DECODE %, UNDERRUNS);
   by ear: each preset, and FLAT against the EQ-free M8b.
+* **M13a:** the page right after the computer mounted both disks (the FIFO / HWCFG rows), after the `dd` read and
+  after the refused writes; `lsusb` and the dmesg lines of the attach; whether `usbreboot.py` reached loader mode.
 * **M10b:** the launcher (page 1, with the music rows) before and after the ten crash tests, the log page (page 2)
   after them; a photo of Snake and of Hello; the status bar turning red on a hung app; a video of the kill chord
   (Power first, then B) stopping the hang, with the time it took to feel; a note whether the tone broke anywhere.
