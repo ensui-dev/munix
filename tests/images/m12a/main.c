@@ -123,8 +123,17 @@ static void main_entry(void *arg)
 {
     (void)arg;
     k_sleep(300u * MS);
+    /* experiment (docs/design_review.md C4): Up held while the image starts runs core B at 200 MHz with one more
+       HIGHRAM response cycle, instead of 100 MHz single-cycle; the screen's decode and EQ shares compare the two */
+    if (input_key_down() == KEY_UP)
+        pcfg.coreb_hz = 200000000u;
+    /* experiment C2: Down held while it starts: the audio PLL gets 0.5 ms after a rate change instead of 5 ms
+       (the TRM's minimum is 0.2 ms); the re-clock time, the measured rate and clicks at rate changes tell */
+    if (input_key_down() == KEY_DOWN)
+        rk_clk_audio_lock_wait(500u);
     rk_dmac1_init();
     mshc_use_dma((int)SD_DMA_CH);
+    mshc_sleep_while_waiting(1);               /* design_review S2: sleep, do not spin, during DMA reads */
     phase(0x08);
     if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
     int sd_err = sd_identify(&card, MSHC_SDMMC);
@@ -314,9 +323,9 @@ static void ui_entry(void *arg)
     rk_vop_init();
     panel_init();
     if (sys_hz > 100000000u)
-        rk_vop_timing(4, 16, 4);                /* the 200 MHz bus timing (M4D / M4N) */
+        rk_vop_timing(1, 1, 1);                 /* 200 MHz: 1/1/1 drew right in M4D (4.65 ms a frame; design_review C1) */
     else
-        rk_vop_timing(1, 2, 1);
+        rk_vop_timing(1, 1, 1);                 /* 48 MHz: 1/1/1 drew right in M4 */
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     uint32_t last = 0;

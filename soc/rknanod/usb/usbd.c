@@ -24,6 +24,8 @@ static void *octx;
 static struct k_task *owner;
 static uint32_t owner_bit;
 static struct rk_usbd_info st;
+static unsigned skip;
+void rk_usbd_set_skip(unsigned bits) { skip = bits; }
 
 /* EP0 control IN in progress */
 static const uint8_t *ep0_data;
@@ -70,13 +72,15 @@ static int poll_clear(uint32_t bit)
 /* § 2.7 core-reset steps 5-14 (also the USB-reset response) */
 static void device_init(void)
 {
-    USB_REG(USB_GAHBCFG) |= GAHBCFG_BIT7;
+    if (!(skip & USBD_SKIP_GAHBCFG7))
+        USB_REG(USB_GAHBCFG) |= GAHBCFG_BIT7;
     USB_REG(USB_DCFG) = (USB_REG(USB_DCFG) & ~(DCFG_SPEED_MASK | DCFG_ADDR_MASK));
     USB_REG(USB_GRSTCTL) |= GRSTCTL_TXFNUM_ALL | GRSTCTL_TXFFLSH;
     (void)poll_clear(GRSTCTL_TXFFLSH);
     USB_REG(USB_GRSTCTL) |= GRSTCTL_RXFFLSH;
     (void)poll_clear(GRSTCTL_RXFFLSH);
-    USB_REG(USB_GRSTCTL) |= GRSTCTL_BIT3;
+    if (!(skip & USBD_SKIP_GRSTCTL3))
+        USB_REG(USB_GRSTCTL) |= GRSTCTL_BIT3;
     USB_REG(USB_DIEPCTL(0)) = EPCTL_EPDIS | EPCTL_SNAK;
     USB_REG(USB_DIEPTSIZ(0)) = 0;
     USB_REG(USB_DIEPINT(0)) = 0xFFu;
@@ -147,9 +151,11 @@ void rk_usbd_start(const struct usbd_ops *o, void *ctx, struct k_task *t, uint32
     for (uint32_t i = 0; i < POLLS && !(USB_REG(USB_GRSTCTL) & GRSTCTL_AHBIDLE); i++) { }
     USB_REG(USB_GRSTCTL) |= GRSTCTL_CSFTRST;
     (void)poll_clear(GRSTCTL_CSFTRST);
-    USB_REG(USB_PCGCCTL) = PCGCCTL_LOW4;
-    k_sleep(10u * K_TICKS_PER_US * 1000u);
-    USB_REG(USB_PCGCCTL) = 0;
+    if (!(skip & USBD_SKIP_PCGCCTL)) {
+        USB_REG(USB_PCGCCTL) = PCGCCTL_LOW4;
+        k_sleep(10u * K_TICKS_PER_US * 1000u);
+        USB_REG(USB_PCGCCTL) = 0;
+    }
 
     st.snpsid = USB_REG(USB_GSNPSID);
     for (unsigned n = 1; n <= 4u; n++)
@@ -213,12 +219,19 @@ static int write_packet(unsigned ep, const uint8_t *p, unsigned len)
         USB_REG(USB_DIEPCTL(ep)) = v;
         USB_REG(USB_DIEPCTL(ep)) = v | EPCTL_EPENA | EPCTL_CNAK;
     }
+    volatile uint32_t *fifo = &USB_FIFO(ep);
+    if (!((uintptr_t)p & 3u)) {                  /* aligned (every bulk buffer): one load per word */
+        const uint32_t *w = (const uint32_t *)(const void *)p;
+        for (uint32_t i = 0; i < words; i++)
+            *fifo = w[i];                        /* bytes past len in the last word are not sent */
+        return 0;
+    }
     for (unsigned i = 0; i < len; i += 4u) {     /* little-endian words, first byte in bits 7:0 */
         uint32_t w = p[i];
         if (i + 1u < len) w |= (uint32_t)p[i + 1u] << 8;
         if (i + 2u < len) w |= (uint32_t)p[i + 2u] << 16;
         if (i + 3u < len) w |= (uint32_t)p[i + 3u] << 24;
-        USB_FIFO(ep) = w;
+        *fifo = w;
     }
     return 0;
 }

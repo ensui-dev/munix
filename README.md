@@ -97,10 +97,12 @@ tests/images/m11b/  M11 second half: the interpreted tier (the WebAssembly VM as
 tests/images/m12a/  M12 part 1: the parametric EQ on core B (fixed-point coefficients on core A, presets, time budget); tags
 tests/images/m13a/  M13 part 1: USB mass storage, read-only (internal user volume + microSD), loader-reboot vendor command
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
+tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, t10.md;
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, m13a.md, t10.md, t11.md;
                     device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
+                    design_review.md: every choice once taken from the stock firmware, its alternatives, the verdict and the experiments
 ```
 
 ## Quick start

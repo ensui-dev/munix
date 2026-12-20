@@ -42,6 +42,8 @@ int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks);
  * unsupported rate. lock_us (may be NULL): time from PLL power-up to the output enable; 0 when the PLL setting was
  * unchanged. */
 uint32_t rk_clk_audio_set(uint32_t fs, uint32_t *lock_us);
+/* the wait after the audio PLL's restart: default 5000 us (stock), at least the TRM's 200 us (design_review C2) */
+void rk_clk_audio_lock_wait(uint32_t us);
 /* the four PLL setting registers as written (PLLCFG1..4 in bytes 0..3), for reports */
 uint32_t rk_clk_audio_regs(void);
 

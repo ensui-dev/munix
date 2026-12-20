@@ -66,6 +66,7 @@ static int cmd(unsigned lun, const uint8_t *cdb, unsigned cblen, uint32_t len, i
         }
         if (!F.in_queued) {
             if (usbmsc_retry(&m)) continue;      /* a packet that found the FIFO full */
+            if (fake_complete()) continue;       /* an asynchronous fill: the storage task finishes it */
             return -1;
         }
         F.in_queued = 0;
@@ -108,13 +109,13 @@ static int pattern_ok(unsigned lun, uint32_t lba, uint32_t n)
     return 1;
 }
 
-static void run(unsigned speed)
+static void run(unsigned speed, int async)
 {
     memset(&F, 0, sizeof F);
     luns[0] = (struct usbmsc_lun){ "AP30 INTERNAL", 442368, 1, f_read, (void *)0 };
     luns[1] = (struct usbmsc_lun){ "AP30 MICROSD", 1000, 1, f_read, (void *)1 };
     fake_m = &m;
-    usbmsc_init(&m, &fake_io, luns, 2, "0123456789AB");
+    usbmsc_init(&m, async ? &fake_io_async : &fake_io, luns, 2, "0123456789AB");
     usbmsc_reset(&m);
     usbmsc_enum_done(&m, speed);
     unsigned mps = speed ? 64u : 512u;
@@ -236,8 +237,10 @@ static void run(unsigned speed)
 
 int main(void)
 {
-    run(0);                                      /* high speed, 512-byte packets */
-    run(1);                                      /* full speed, 64-byte packets */
+    for (int async = 0; async < 2; async++) {
+        run(0, async);                           /* high speed, 512-byte packets */
+        run(1, async);                           /* full speed, 64-byte packets */
+    }
     printf("ok %d\n", checks);
     return 0;
 }

@@ -16,6 +16,7 @@
 #include "munix/rk_clk.h"
 #include "munix/rk_mshc.h"
 #include "munix/rk_dmac.h"
+#include "munix/kernel.h"
 
 #define MS K_TICKS_PER_MS
 
@@ -72,6 +73,7 @@
 
 static uint32_t refused;
 static int dma_ch = -1;
+static uint8_t fifoth_changed[2];               /* FIFOTH holds a value other than mshc_init's */
 static struct rk_dma_lli dma_lli[10];       /* 256 sectors = 32768 words = 9 blocks of 4080 */
 static uint32_t cur_hz[2] = { 400000u, 400000u };
 static uint8_t cur_width[2] = { 1, 1 };
@@ -224,6 +226,7 @@ int mshc_init(unsigned id)
     RG(id, R_INTMASK) = 0;
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
     RG(id, R_FIFOTH) = (3u << 28) | (15u << 16) | 16u;   /* burst 16, RX watermark 15, TX 16 (stock) */
+    fifoth_changed[id & 1u] = 0;
     RG(id, R_TMOUT) = 0xFFFFFFFFu;
     RG(id, R_CTYPE) = 0;
     cur_width[id & 1u] = 1;
@@ -253,12 +256,26 @@ uint32_t mshc_refused(void) { return refused; }
 
 void mshc_use_dma(int channel) { dma_ch = channel; }
 
+/* design_review S2: while a DMA transfer runs, the calling task sleeps in 200 us steps instead of spinning, so
+   other tasks get the CPU (a read of 16 KiB is about 0.8 ms of transfer plus up to ~1 ms of card access time) */
+static int sleep_waits;
+/* burst of the FIFO-to-DMA handshake (FIFOTH bits 30:28 and the DMAC1 burst, codes 1 / 2 / 3 = 4 / 8 / 16 words,
+   RX watermark = burst - 1): 16 words as stock by default; design_review C6 sweeps it */
+static unsigned burst_code = 3u;
+void mshc_set_burst(unsigned code) { if (code >= 1u && code <= 3u) burst_code = code; }
+void mshc_sleep_while_waiting(int on) { sleep_waits = on; }
+static void dma_wait_step(void)
+{
+    if (sleep_waits && k_self())
+        k_sleep(200u * (uint32_t)K_TICKS_PER_US);
+}
+
 /* start DMAC1 from the host's FIFO window into buf */
 static int mshc_dma_start(unsigned id, void *buf, uint32_t words)
 {
     struct rk_dma_p2m p = {
         .src = mshc_base(id) + R_FIFO, .request = id == MSHC_EMMC ? 13u : 12u,
-        .width = RK_DMA_W32, .msize = 3u,      /* 16 words = FIFOTH burst size and RX watermark + 1 */
+        .width = RK_DMA_W32, .msize = burst_code,   /* = FIFOTH burst size and RX watermark + 1 */
     };
     return rk_dma_p2m_start((unsigned)dma_ch, &p, buf, words, dma_lli, sizeof dma_lli / sizeof dma_lli[0]);
 }
@@ -299,6 +316,11 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
         /* CMD18 ends with our own CMD12 after the data (the stock driver's way; no auto-stop) */
         RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;     /* FIFO reset */
         (void)mshc_wait_clear(id, R_CTRL, 2u, 10);
+        if (burst_code != 3u || fifoth_changed[id & 1u]) {   /* the default (init value): no extra write */
+            unsigned words = burst_code == 1u ? 4u : burst_code == 2u ? 8u : 16u;
+            RG(id, R_FIFOTH) = (burst_code << 28) | ((words - 1u) << 16) | 16u;
+            fifoth_changed[id & 1u] = burst_code != 3u;
+        }
         RG(id, R_BLKSIZ) = c->blksz;
         RG(id, R_BYTCNT) = (uint32_t)c->blksz * c->nblk;
         if (use_dma) {
@@ -357,6 +379,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
             }
             if ((st & I_DTO) && !rk_dma_busy((unsigned)dma_ch))
                 break;
+            dma_wait_step();
             if (port_now() > end) {
                 c->rintsts = st;
                 mshc_dma_stop(id);

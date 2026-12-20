@@ -168,6 +168,9 @@ uint32_t rk_clk_audio_regs(void)
            (ACODEC(PLLCFG(4)) & 0xFFu) << 24;
 }
 
+static uint32_t audio_wait_us = 5000u;
+void rk_clk_audio_lock_wait(uint32_t us) { audio_wait_us = us < 200u ? 200u : us; }
+
 uint32_t rk_clk_audio_set(uint32_t fs, uint32_t *lock_us)
 {
     const struct audio_pll *p = 0;
@@ -183,7 +186,8 @@ uint32_t rk_clk_audio_set(uint32_t fs, uint32_t *lock_us)
     if (!audio_cur || audio_cur->cfg1 != p->cfg1 || audio_cur->cfg2 != p->cfg2 || audio_cur->cfg3 != p->cfg3 ||
         audio_cur->outdiv != p->outdiv) {
         /* TRM 9.3.1 order: output divider off, reset, input = 24 MHz, dividers, power up and release reset,
-           wait, output divider on. The wait is 5 ms as stock (TRM: >= 200 us). */
+           wait, output divider on. The wait: 5 ms as stock by default; the TRM asks for >= 200 us and documents no
+           lock bit for this PLL (design_review C2: rk_clk_audio_lock_wait() for the device experiment). */
         ACODEC(PLLCFG(0)) &= ~CFG0_OUTDIV_EN;
         ACODEC(PLLCFG(5)) |= CFG5_RESET;
         ACODEC(PLLCFG(0)) = (ACODEC(PLLCFG(0)) & ~(3u << 3)) | CFG0_CLKIN_SYS;
@@ -195,7 +199,7 @@ uint32_t rk_clk_audio_set(uint32_t fs, uint32_t *lock_us)
         k_time_t t0 = port_now();
         ACODEC(PLLCFG(5)) &= ~CFG5_PWD;
         ACODEC(PLLCFG(5)) &= ~CFG5_RESET;
-        delay_us(5000u);
+        delay_us(audio_wait_us);
         ACODEC(PLLCFG(0)) |= CFG0_OUTDIV_EN;
         cpu_dsb();
         if (lock_us)
