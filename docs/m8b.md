@@ -68,7 +68,7 @@ reader). Checked in ap30emu against the image before the move: the same log and 
   * Executive services: module ABI 1.1 adds `svc->size()` (the stream's byte size, for seeking without an index).
 * **MP3 module** (`coreb/modules/mp3`, part 3): our own decoder for MPEG-1 and MPEG-2 Layer III and the MPEG 2.5
   extension (8 to 48 kHz, mono and stereo, CBR and VBR), written from the standards (ISO/IEC 11172-3, 13818-3) and
-  the MPEG 2.5 syntax description, no code from any other decoder. 35 KiB of code, 39 KiB of buffers.
+  the MPEG 2.5 syntax description, no code from any other decoder. 41 KiB of code, 42 KiB of buffers.
   * Tables: the standards' data tables (Huffman codes, scale factor bands, the synthesis window, pretab, the
     scale-factor lengths) are parsed from the standard documents by `tools/gen_mp3_std.py`, which checks every code
     table (lengths, prefix-free, the Kraft sum) and records the documents' SHA-256; every computed table (x^4/3,
@@ -79,7 +79,9 @@ reader). Checked in ap30emu against the image before the move: the same log and 
     and intensity, MPEG-1 and MPEG-2 rules), alias reduction, the IMDCT through an 18-point DCT-IV (a 9-point FFT
     split 3 x 3 between two rotations, then the 36-point unfolding), subbands above the last nonzero line skipped,
     the synthesis matrixing as a fast 32-point DCT-II (Lee's even / odd split) read with its symmetries, then the
-    window. About 1/10 of the multiplications of the direct transforms.
+    window. About 1/10 of the multiplications of the direct transforms. The window keeps its 16-tap sums in
+    registers (V stored by output index, outputs j and 32 - j sharing their loads; a Thumb-2 kernel, the same exact
+    sums as the C code the host runs), the bit reader loads whole words, requantisation works per band.
   * The bit reservoir across frames; a frame whose reservoir data is missing (after a seek or damage) plays as
     silence. Frames are found by their header and confirmed by the next one; CRC-protected frames are accepted
     (the CRC is not checked); a damaged frame is silence, decoding goes on at the next one. An ID3v2 tag in front
@@ -201,7 +203,7 @@ Part 3 (MP3), host and emulator:
   without a fault.
 * Emulator, core B at 100 MHz: the 60 s tone across WAV -> MP3 -> FLAC without a discontinuity; seek and skip inside
   an MP3 track with no underrun; the 24 kHz MP3 refused ("RATE"). Core B's decode load: MP3 320 kbit/s 44.1 kHz
-  65 % (slowest call 19.8 ms), MP3 VBR 48 kHz 58 %, FLAC 24-bit / 96 kHz 15 %, FLAC 24-bit / 192 kHz 22 %.
+  65 % (slowest call 19.8 ms; 31 % after the speed work below), MP3 VBR 48 kHz 58 %, FLAC 24-bit / 96 kHz 15 %, FLAC 24-bit / 192 kHz 22 %.
 * Found and fixed: escape values above 8191 overflowed the x^4/3 table (now interpolated and clamped at the format's
   maximum, 8206); the requantisation product overflowed 64 bits for large global gains (now pre-shifted); a cut last
   frame read past the buffer; CBR seeks landed one frame off (offsets now from the bitrate, and frames that cannot
@@ -209,6 +211,25 @@ Part 3 (MP3), host and emulator:
   with core B at 48 MHz and underruns; the fast IMDCT and synthesis, skipping silent subbands and the 100 MHz
   clock brought it to 65 %. After a seek, an MP3 needed longer than the 31 ms lead (an empty input ring, then the
   frames that refill the reservoir): the seek lead is now 6144 frames.
+* Speed (2026-12-20), emulator, core B at 100 MHz, a 40 s 320 kbit/s joint-stereo MP3 of pink and white noise with
+  two tones (the hardest kind of file for the Huffman and synthesis stages): core B's decode load **77 % -> 37 %**,
+  slowest decode call 21.3 -> 11.8 ms, underruns 2 -> 0. Where the time went before (PC samples): synthesis 48 %
+  (window 34 %, its DCT 14 %), the bit reader 13 % (not inlined, four bounds checks per read), IMDCT 13 %,
+  Huffman 7 %, requantisation 6 %. Changes: the synthesis window stored by output index with each value at two
+  ring positions, so the 16 taps of an output lie at fixed offsets and the sums stay in registers, using
+  V[32 - j] = -V[j] and V[64 - j] = V[32 + j] to share every load between two outputs (a Thumb-2 kernel; GCC
+  spilled the shared values); the 32-point DCT unrolled; the bit reader as one unaligned word load and REV, with
+  32 zero bytes after the reservoir and the Huffman loops stopping at the part's end (memory-safe on damaged data
+  without a check per byte); IMDCT rotations as one SMULL + SMLAL with a single rounding; requantisation's
+  exponent work once per band; the alias butterflies only up to the last nonzero subband; SSAT for the output
+  clamp. The synthesis, bit reader, alias and output changes give bit-identical output; the IMDCT and
+  requantisation changes round once instead of twice, and every host case moved slightly closer to the reference
+  (320 kbit/s: RMS error 0.215 -> 0.208 of the limit, maximum 0.267 -> 0.237). Checked: the 16 host accuracy cases,
+  `tools/tests/test_mp3_arm.py` (new: the Thumb-2 build run under qemu-arm gives the host build's output exactly;
+  skipped without qemu-arm, path in `QEMU_ARM`), 10 min of libFuzzer (168,096 inputs, clean), and the 60 s tone
+  across WAV -> MP3 -> FLAC in the emulator (0 underruns, no gap; the joins unchanged, the residual there comes
+  from the encoder's edges). Left: the 32-point DCT still spills (about 1/3 of the synthesis time); the device
+  run gives the real figures.
 * Re-clock, emulator: 70 ms (OFF 50 with 69 PDN polls, START 6, the remaining ~14 ms the output-on step) with the
   emulator's first DAC model, which raised PDN_DONE a fixed 48 ms after `PDN_HP`. Since ap30emu 3a10cc3 the model
   follows M7b / M7c (PDN_DONE when the mute ramp has finished; an immediate mute has none): **22 ms** (OFF 2). The
@@ -230,7 +251,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 7a880748d1202befb385c52843f069fef805f0445f2364b860372ebb409680a9 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 7096da99c497a60d8746034f1db266f86147c372126862a814fcfecdee4a6a1d (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.

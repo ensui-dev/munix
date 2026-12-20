@@ -107,6 +107,8 @@ class Mp3Host(unittest.TestCase):
         err = [a - b for a, b in zip(ours, ref)]
         rms = math.sqrt(sum(e * e for e in err) / len(err))
         mx = max(abs(e) for e in err)
+        if os.environ.get("MP3_REPORT"):           # margins: RMS and max error as fractions of the limits
+            print(f"{os.path.basename(path)}: rms {rms / RMS_LIMIT:.3f}, max {mx / MAX_LIMIT:.3f} of the limit")
         self.assertLess(rms, RMS_LIMIT, f"{os.path.basename(path)}: RMS error {rms:.3g}")
         self.assertLessEqual(mx, MAX_LIMIT, f"{os.path.basename(path)}: max error {mx:.3g}")
         return ours

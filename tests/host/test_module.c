@@ -99,6 +99,7 @@ int main(int argc, char **argv)
     }
     m->close();
     fclose(out);
-    printf("%u %u %u %u %u\n", info.rate, info.channels, info.bits, info.frames_lo, actual);
+    printf("%u %u %u %u %u\n", (unsigned)info.rate, (unsigned)info.channels, (unsigned)info.bits, (unsigned)info.frames_lo,
+           (unsigned)actual);
     return 0;
 }
