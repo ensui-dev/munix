@@ -174,7 +174,10 @@ static int coreb_start(void)
     REG32(NVIC_ISER(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(2));
     if (rk_coreb_load() != 0)
         return -3;
-    (void)rk_coreb_ctrl_init(hz);
+    struct coreb_ctrl *cc = rk_coreb_ctrl_init(hz);
+    cc->accel_mode = cfg->accel_mode;
+    if (cfg->accel_mode != COREB_ACC_CPU)
+        rk_coreb_hifi(1);                       /* the accelerators only for a mode that uses them */
     rk_coreb_release();
     k_time_t end = k_now() + 500u * MS;
     for (;;) {

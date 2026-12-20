@@ -43,6 +43,7 @@ struct player_cfg {
     const struct player_mod *mods;              /* up to 3; loaded into the two core-B slots on demand */
     unsigned nmods;
     uint32_t coreb_hz;                          /* core-B clock to ask for (100 MHz with a 200 MHz system) */
+    uint32_t accel_mode;                        /* COREB_ACC_CPU (0) / _HIFI / _VERIFY: FLAC on HIFIACC (design_review A3) */
     int vol_db;                                 /* starting attenuation, 20..80 dB */
     void (*log)(const char *line);              /* log lines (may be NULL) */
     void (*phase)(uint32_t p);                  /* breadcrumbs for a reset record (may be NULL) */

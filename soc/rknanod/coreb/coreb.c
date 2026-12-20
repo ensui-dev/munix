@@ -185,6 +185,27 @@ static uint32_t pll_out_hz(void)
 }
 
 static uint8_t resp_on;                         /* HIGHRAM response cycles set by rk_coreb_set_clock */
+/* HIFIACC and DMAC2 for the codec modules (executive service hifi_lpc), only when a mode uses them (specs
+   architecture.md: core A releases core-B accelerators when a module needs them; dualcore.md: reset at every start) */
+void rk_coreb_hifi(int on)
+{
+    if (on) {
+        cru_reset(RST_HIFI, 1);
+        cru_reset(RST_DMA2, 1);
+        cru_gate(CLK_HIFI, 0);
+        cru_gate(CLK_HCLK_HIGH_DMA, 0);
+        delay_ticks(TICKS_PER_US);
+        cru_reset(RST_HIFI, 0);
+        cru_reset(RST_DMA2, 0);
+    } else {
+        cru_reset(RST_HIFI, 1);
+        cru_reset(RST_DMA2, 1);
+        cru_gate(CLK_HIFI, 1);
+        cru_gate(CLK_HCLK_HIGH_DMA, 1);
+    }
+    cpu_dsb();
+}
+
 uint32_t rk_coreb_set_clock(uint32_t max_hz)
 {
     uint32_t src = pll_out_hz();

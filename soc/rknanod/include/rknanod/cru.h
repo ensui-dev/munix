@@ -67,6 +67,7 @@
 #define CLK_HCLK_HIGH       0x49u
 #define CLK_HIGH_MATRIX     0x4Au
 #define CLK_HCLK_HIGH_DMA   0x4Bu /* DMAC2 */
+#define CLK_HIFI            0x39u /* HIFIACC (the stock core-B modules ungate id 0x39; specs dualcore.md) */
 #define CLK_ASYNC_BRG       0x4Cu
 #define CLK_PCLK_MAILBOX    0x92u
 #define CLK_HCLK_VOP        0x7Fu /* TRM hclk_lcdc (CLKGATE7 bit 15) */

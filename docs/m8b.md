@@ -65,7 +65,10 @@ reader). Checked in ap30emu against the image before the move: the same log and 
   * Seek: the target is bracketed by SEEKTABLE points (or the first frame and the end of the stream), the byte
     position interpolated and moved two maximal frames earlier; whole frames before the target are then skipped
     by their headers without decoding, and the samples before the target are dropped in its frame. Frame-exact.
-  * Executive services: module ABI 1.1 adds `svc->size()` (the stream's byte size, for seeking without an index).
+  * Executive services: module ABI 1.1 adds `svc->size()` (the stream's byte size, for seeking without an index);
+    1.2 (2026-12-20) adds `svc->hifi_lpc()` and `svc->accel()`: the LPC filter on HIFIACC for orders 3-32, used when
+    core A chooses it (executive protocol 2.3, `accel_mode`; a device experiment, [design_review.md](design_review.md)
+    A3, run in M12a). The CPU path stays the default.
 * **MP3 module** (`coreb/modules/mp3`, part 3): our own decoder for MPEG-1 and MPEG-2 Layer III and the MPEG 2.5
   extension (8 to 48 kHz, mono and stereo, CBR and VBR), written from the standards (ISO/IEC 11172-3, 13818-3) and
   the MPEG 2.5 syntax description, no code from any other decoder. 41 KiB of code, 42 KiB of buffers.
@@ -251,7 +254,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 4553293b49138f5cf0d4955d556834251bd2d6a1fcda1ef8017f738d829d3d6d (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 cc87c8b38ace23b42fe0008d3c3c806970fb941e6fc7377f5013f49faab6f3d0 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.
