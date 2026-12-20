@@ -1,0 +1,212 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""The tag readers (services/library/tags.c, M12a part 2) on the host, under ASan + UBSan: hand-built ID3v2.2 / 2.3
+/ 2.4 tags (every text encoding, unsynchronisation, an extended header, a data length indicator, a large picture
+frame that must be skipped unread), ID3v1, FLAC Vorbis comments (also behind an ID3v2 tag), WAV RIFF INFO and an
+"id3 " chunk; tags written by lame, flac and ffmpeg when they are installed; then truncated and mutated files, which
+must never upset the sanitizers."""
+import os
+import random
+import shutil
+import struct
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+HOSTCC = shutil.which("cc") or shutil.which("gcc")
+
+
+def syncsafe(n):
+    return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+
+def frame(ver, fid, data, flags=0):
+    if ver == 2:
+        return fid.encode() + struct.pack(">I", len(data))[1:] + data
+    size = syncsafe(len(data)) if ver == 4 else struct.pack(">I", len(data))
+    return fid.encode() + size + struct.pack(">H", flags) + data
+
+
+def id3(ver, frames, flags=0, pad=64, ext=b""):
+    body = ext + b"".join(frames) + b"\0" * pad
+    return b"ID3" + bytes([ver, 0, flags]) + syncsafe(len(body)) + body
+
+
+def text(enc, s):
+    if enc == 0:
+        return b"\0" + s.encode("latin-1")
+    if enc == 1:
+        return b"\1" + b"\xff\xfe" + s.encode("utf-16-le")
+    if enc == 2:
+        return b"\2" + s.encode("utf-16-be")
+    return b"\3" + s.encode("utf-8")
+
+
+def id3v1(title, artist, album, year, track):
+    def f(s, n):
+        return s.encode("latin-1")[:n].ljust(n, b" ")
+    return b"TAG" + f(title, 30) + f(artist, 30) + f(album, 30) + f(year, 4) + b"\0" * 28 + b"\0" + bytes([track]) + b"\0"
+
+
+def vorbis_block(comments, last=True):
+    vendor = b"munix test"
+    body = struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", len(comments))
+    for c in comments:
+        b = c.encode("utf-8")
+        body += struct.pack("<I", len(b)) + b
+    return bytes([0x84 if last else 0x04]) + struct.pack(">I", len(body))[1:] + body
+
+
+def flac(comments, prefix=b""):
+    streaminfo = bytes([0x00]) + struct.pack(">I", 34)[1:] + b"\0" * 34
+    return prefix + b"fLaC" + streaminfo + vorbis_block(comments) + b"\xff\xf8" + b"\0" * 64
+
+
+def riff(info=None, id3chunk=None):
+    chunks = b"fmt " + struct.pack("<I", 16) + struct.pack("<HHIIHH", 1, 2, 44100, 176400, 4, 16)
+    if info:
+        sub = b""
+        for k, v in info:
+            d = v.encode("latin-1") + b"\0"
+            sub += k.encode() + struct.pack("<I", len(d)) + d + (b"\0" if len(d) & 1 else b"")
+        chunks += b"LIST" + struct.pack("<I", 4 + len(sub)) + b"INFO" + sub
+    chunks += b"data" + struct.pack("<I", 8) + b"\0" * 8
+    if id3chunk:
+        chunks += b"id3 " + struct.pack("<I", len(id3chunk)) + id3chunk + (b"\0" if len(id3chunk) & 1 else b"")
+    return b"RIFF" + struct.pack("<I", 4 + len(chunks)) + b"WAVE" + chunks
+
+
+MP3_BODY = b"\xff\xfb\x90\x00" + b"\0" * 400
+
+
+@unittest.skipUnless(HOSTCC, "needs a host C compiler")
+class TagsHost(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="munix-tags-")
+        cls.exe = os.path.join(cls.tmp, "test_tags")
+        subprocess.run([HOSTCC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=all", "-Iservices/library/include", "services/library/tags.c",
+                        "tests/host/test_tags.c", "-o", cls.exe], cwd=ROOT, check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def read(self, *blobs):
+        paths = []
+        for i, b in enumerate(blobs):
+            p = os.path.join(self.tmp, f"f{i}.bin")
+            with open(p, "wb") as f:
+                f.write(b)
+            paths.append(p)
+        r = subprocess.run([self.exe, *paths], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        out = []
+        for line in r.stdout.decode("utf-8", errors="replace").split("\n")[:-1]:
+            f = line.split("|")
+            out.append((int(f[0]), f[1], f[2], f[3], int(f[4]), int(f[5])))
+        return out
+
+    def test_id3v2_versions_and_encodings(self):
+        pic = frame(3, "APIC", b"\0image/jpeg\0\3\0" + os.urandom(200000))     # skipped unread
+        cases = [
+            (id3(3, [frame(3, "TIT2", text(1, "Śpiew ♪")), frame(3, "TPE1", text(0, "Café")), pic,
+                     frame(3, "TALB", text(1, "Album")), frame(3, "TRCK", text(0, "7/12")), frame(3, "TYER", text(0, "1999"))]),
+             (1, "Śpiew ♪", "Café", "Album", 7, 1999)),
+            (id3(4, [frame(4, "TIT2", text(3, "日本語のタイトル")), frame(4, "TPE1", text(2, "Ärtist")),
+                     frame(4, "TALB", text(3, "Ålbum")), frame(4, "TDRC", text(3, "2021-05-01")), frame(4, "TRCK", text(3, "3"))]),
+             (1, "日本語のタイトル", "Ärtist", "Ålbum", 3, 2021)),
+            (id3(2, [frame(2, "TT2", text(0, "Two")), frame(2, "TP1", text(0, "Old")), frame(2, "TAL", text(0, "V22")),
+                     frame(2, "TRK", text(0, "9"))]),
+             (1, "Two", "Old", "V22", 9, 0)),
+            # extended header (v2.3: size excludes itself) and a v2.4 frame with a data length indicator
+            (id3(3, [frame(3, "TIT2", text(0, "Ext"))], flags=0x40, ext=struct.pack(">I", 6) + b"\0" * 6),
+             (1, "Ext", "", "", 0, 0)),
+            (id3(4, [frame(4, "TIT2", struct.pack(">I", 4) + text(0, "DLI"), flags=0x0001)]), (1, "DLI", "", "", 0, 0)),
+            # a surrogate pair (U+1D11E) in UTF-16
+            (id3(3, [frame(3, "TIT2", text(1, "G clef 𝄞"))]), (1, "G clef 𝄞", "", "", 0, 0)),
+        ]
+        got = self.read(*[c[0] + MP3_BODY for c in cases])
+        for (blob, want), g in zip(cases, got):
+            self.assertEqual(g, want)
+
+    def test_unsynchronisation(self):
+        raw = text(0, "\xffun\xffsync")
+        uns = raw.replace(b"\xff", b"\xff\0")
+        g = self.read(id3(3, [frame(3, "TIT2", uns)], flags=0x80) + MP3_BODY)[0]
+        self.assertEqual(g[1], "\u00ffun\u00ffsync")
+
+    def test_id3v1_and_fallback(self):
+        v1 = id3v1("V1 Title", "V1 Artist", "V1 Album", "1987", 5)
+        g1, g2 = self.read(MP3_BODY + v1, id3(3, [frame(3, "TIT2", text(0, "From v2"))]) + MP3_BODY + v1)
+        self.assertEqual(g1, (2, "V1 Title", "V1 Artist", "V1 Album", 5, 1987))
+        self.assertEqual(g2, (3, "From v2", "V1 Artist", "V1 Album", 5, 1987))       # v2 first, v1 fills the gaps
+
+    def test_flac_and_wav(self):
+        f1 = flac(["TITLE=Flac Title", "artist=Lower Key", "ALBUM=Ålbum", "TRACKNUMBER=04", "DATE=2003"])
+        f2 = flac(["TITLE=Behind ID3"], prefix=id3(3, [frame(3, "TPE1", text(0, "Id3 Artist"))]))
+        w1 = riff(info=[("INAM", "Wav Title"), ("IART", "Wav Artist"), ("IPRD", "Wav Album"), ("ITRK", "2"), ("ICRD", "2010")])
+        w2 = riff(id3chunk=id3(3, [frame(3, "TIT2", text(0, "Chunk Title"))]))
+        g = self.read(f1, f2, w1, w2)
+        self.assertEqual(g[0], (4, "Flac Title", "Lower Key", "Ålbum", 4, 2003))
+        self.assertEqual(g[1], (5, "Behind ID3", "Id3 Artist", "", 0, 0))
+        self.assertEqual(g[2], (8, "Wav Title", "Wav Artist", "Wav Album", 2, 2010))
+        self.assertEqual(g[3][1], "Chunk Title")
+
+    def test_long_text_cut_at_a_character(self):
+        g = self.read(id3(3, [frame(3, "TIT2", text(1, "é" * 100))]) + MP3_BODY)[0]
+        self.assertTrue(g[1] and set(g[1]) == {"é"} and len(g[1].encode()) <= 47, g[1])
+
+    def test_real_tools(self):
+        made = []
+        sine = os.path.join(self.tmp, "s.wav")
+        if shutil.which("ffmpeg"):
+            subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=0.2",
+                            "-metadata", "title=FF Title", "-metadata", "artist=FF Artist", "-metadata", "album=FF Album",
+                            "-metadata", "track=6", sine], check=True)
+            made.append(("ffmpeg wav", sine, ("FF Title", "FF Artist", "FF Album")))
+            if shutil.which("lame"):
+                mp3 = os.path.join(self.tmp, "l.mp3")
+                subprocess.run(["lame", "--quiet", "--tt", "Lame Title", "--ta", "Lame Artist", "--tl", "Lame Album",
+                                "--tn", "3", "--ty", "2015", "--add-id3v2", sine, mp3], check=True)
+                made.append(("lame", mp3, ("Lame Title", "Lame Artist", "Lame Album")))
+            if shutil.which("flac"):
+                fl = os.path.join(self.tmp, "t.flac")
+                subprocess.run(["flac", "-s", "-f", "-T", "TITLE=Flac Tool", "-T", "ARTIST=Xiph", "-T", "ALBUM=Ref",
+                                "-o", fl, sine], check=True)
+                made.append(("flac", fl, ("Flac Tool", "Xiph", "Ref")))
+        if not made:
+            self.skipTest("no ffmpeg / lame / flac")
+        with_blobs = []
+        for _, p, _ in made:
+            with open(p, "rb") as f:
+                with_blobs.append(f.read())
+        for (name, _, want), g in zip(made, self.read(*with_blobs)):
+            self.assertEqual(g[1:4], want, name)
+
+    def test_mutated_files(self):
+        seeds = [
+            id3(3, [frame(3, "TIT2", text(1, "Seed")), frame(3, "TPE1", text(0, "A"))]) + MP3_BODY
+            + id3v1("t", "a", "b", "2000", 1),
+            id3(4, [frame(4, "TIT2", text(3, "x" * 50), flags=0x0003)], flags=0x80) + MP3_BODY,
+            flac(["TITLE=Seed", "ARTIST=B"]),
+            riff(info=[("INAM", "Seed")], id3chunk=id3(2, [frame(2, "TT2", text(0, "C"))])),
+        ]
+        rnd = random.Random(3)
+        blobs = []
+        for i in range(3000):
+            b = bytearray(rnd.choice(seeds))
+            for _ in range(rnd.choice((1, 2, 4, 12))):
+                k = rnd.randrange(len(b))
+                b[k] = rnd.randrange(256) if rnd.random() < 0.6 else b[k] ^ (1 << rnd.randrange(8))
+            if rnd.random() < 0.2:
+                b = b[:rnd.randrange(1, len(b))]
+            blobs.append(bytes(b))
+        for k in range(0, len(blobs), 500):
+            self.assertEqual(len(self.read(*blobs[k:k + 500])), len(blobs[k:k + 500]))
+
+
+if __name__ == "__main__":
+    unittest.main()

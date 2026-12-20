@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M12a: the parametric EQ on core B (M12): the M8b player with EQ presets; coefficients computed on core A in fixed
+# point, the biquads run by the executive before packing.
+[component]
+name = "m12a"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "dmac", "mshc", "sdcard", "part", "fs", "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3"]
+sources = ["main.c", "modules.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# WDT pre-warning (records, then the second timeout resets)
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m12a_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# sector staging buffer for the stream service (64 sectors)
+[[buffer]]
+name = "m12a_sectors"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x8000
+
+# core-B memory the engine uses (protocol 2.0, coreb_proto.h): module slot A, input ring, PCM ring, scratch
+[[buffer]]
+name = "m12a_code_a"
+region = "HIGHRAM0"
+base = 0x01005000
+size = 0xE000
+
+[[buffer]]
+name = "m12a_data_a"
+region = "HIGHRAM1"
+base = 0x01023000
+size = 0xC000
+
+[[buffer]]
+name = "m12a_code_b"
+region = "HIGHRAM0"
+base = 0x01013000
+size = 0xD000
+
+[[buffer]]
+name = "m12a_data_b"
+region = "HIGHRAM1"
+base = 0x0102F000
+size = 0xC000
+
+[[buffer]]
+name = "m12a_in_ring"
+region = "HIGHRAM1"
+base = 0x0103B000
+size = 0x10000
+
+[[buffer]]
+name = "m12a_pcm_ring"
+region = "HIGHRAM1"
+base = 0x0104B000
+size = 0x10000
+
+[[buffer]]
+name = "m12a_scratch"
+region = "HIGHRAM1"
+base = 0x0105B000
+size = 0x1000

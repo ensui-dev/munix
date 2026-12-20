@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# Snake for the VM (M11b): the same source as apps/snake, built for WebAssembly; runs in the interpreted tier.
+[component]
+name = "app-snake-vm"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["../snake/snake.c", "../../sdk/src/libc.c"]
+
+[app]
+file = "snakevm"
+name = "Snake (VM)"
+id = "org.munix.snake.vm"
+version = "1.0.0"
+perms = ["display", "input"]
+vm = "wasm"

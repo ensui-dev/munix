@@ -31,6 +31,7 @@
 #include "rknanod/grf.h"
 #include "rknanod/mailbox.h"
 #include "munix/coreb_proto.h"
+#include "munix/peq.h"
 #include "munix/coreb_module.h"
 
 #define CTRL ((struct coreb_ctrl *)COREB_CTRL_ADDR)
@@ -48,6 +49,7 @@
 #endif
 
 extern uint32_t __bss_start[], __bss_end[];
+static struct peq eq;                           /* the EQ (munix/peq.h); off until core A sends bands */
 
 void exec_reset(void);
 void exec_main(void);
@@ -424,6 +426,11 @@ static void decode_step(void)
     if (n > 0) {
         if ((uint32_t)n > COREB_PCM_CHUNK)
             n = COREB_PCM_CHUNK;                /* a module never returns more; if it does, keep the ring sane */
+        if (peq_active(&eq)) {
+            uint32_t t1 = time_us();
+            peq_run(&eq, SCRATCH, (uint32_t)n, info.channels);
+            CTRL->dsp_us_sum += time_us() - t1;
+        }
         pcm_put(SCRATCH, (uint32_t)n, info.channels);
         CTRL->dec_frames += (uint32_t)n;
         seg_frame += (uint32_t)n;
@@ -460,6 +467,7 @@ static void do_flush(uint32_t seq)
     est = E_IDLE;
     if (out_rate)
         pcm_flush();
+    peq_reset(&eq);                             /* the dropped audio's tail must not ring into the next */
     uint32_t w[6] = { CTRL->in_rd, CTRL->pcm_wr, 0, 0, 0, 0 };
     post(COREB_R_FLUSH, seq, w);
 }
@@ -487,6 +495,7 @@ static void do_seek(uint32_t seq, uint32_t frame)
     seg_frame = actual;
     if (out_rate)
         pcm_flush_lead(COREB_PCM_LEAD_MAX);
+    peq_reset(&eq);
     w[0] = bp;
     w[1] = actual;
     w[2] = CTRL->in_rd;
@@ -638,6 +647,20 @@ static void handle(const struct coreb_rec *r)
         q[qh % QN] = (struct stream){ r->w[0], r->w[1], r->w[2], r->w[3], r->w[4] };
         qh++;
         return;                                 /* no reply: the stream's events follow */
+    case COREB_R_EQ:
+        if (r->w[0] < PEQ_BANDS) {
+            eq.c[r->w[0]] = (struct peq_coef){ (int32_t)r->w[1], (int32_t)r->w[2], (int32_t)r->w[3], (int32_t)r->w[4],
+                                               (int32_t)r->w[5] };
+            w[0] = 0;
+        } else if (r->w[0] == COREB_EQ_CTL && r->w[1] <= PEQ_BANDS) {
+            eq.nbands = r->w[1];
+            eq.pre = (int32_t)r->w[2];
+            w[0] = 0;
+        } else {
+            w[0] = 1;
+        }
+        post(COREB_R_EQ, r->seq, w);
+        return;
     case COREB_R_SKIP:
         if (est == E_WAIT_GO && cur_valid) {
             end_stream(COREB_DEC_EFORMAT);      /* no reply: the END event is the answer */
@@ -734,6 +757,7 @@ void __attribute__((noreturn, used)) exec_main(void)
     REG32(NVIC_ICPR(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
     REG32(NVIC_ISER(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
 
+    peq_init(&eq);
     c->state = COREB_ST_READY;
     uint32_t w[6] = { COREB_ABI, c->probe_cpuid, c->probe_mpu_type, c->probe_ictr,
                       c->probe_cpu_id, COREB_MOD_ABI };

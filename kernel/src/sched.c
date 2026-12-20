@@ -129,13 +129,71 @@ static int canary_ok(const struct k_task *t)
     return 1;
 }
 
+/* Guard zones (M11): the words just below and just above a user task's region hold a pattern that depends on each
+ * word's address, so neither a stray store nor a block copy of the zone from elsewhere leaves them intact. */
+#define GUARD_PAT 0x6A4B3C2Du
+static uint32_t guard_word(const uint32_t *p) { return GUARD_PAT ^ (uint32_t)(uintptr_t)p; }
+static void guard_fill(const struct k_task *t)
+{
+    uint32_t *lo = (uint32_t *)t->region_base - t->guard_words, *hi = (uint32_t *)t->region_end;
+    for (uint32_t i = 0; i < t->guard_words; i++) {
+        lo[i] = guard_word(&lo[i]);
+        hi[i] = guard_word(&hi[i]);
+    }
+}
+static int guard_ok(const struct k_task *t)
+{
+    const uint32_t *lo = (const uint32_t *)t->region_base - t->guard_words, *hi = (const uint32_t *)t->region_end;
+    for (uint32_t i = 0; i < t->guard_words; i++)
+        if (lo[i] != guard_word(&lo[i]) || hi[i] != guard_word(&hi[i]))
+            return 0;
+    return 1;
+}
+
+/* The seal (M11): a hash of what is fixed when the task is created, and of the struct's own address. A store that
+ * hits a task struct changes it in most cases; checked for both tasks at every switch, and by kernel/guard. */
+static uint32_t seal_of(const struct k_task *t)
+{
+    uint32_t v[11] = {
+        (uint32_t)(uintptr_t)t, (uint32_t)t->id | (uint32_t)t->base_prio << 8 | (uint32_t)t->flags << 16,
+        (uint32_t)(uintptr_t)t->stack_base, t->stack_words, (uint32_t)t->region_base, (uint32_t)t->region_end,
+        (uint32_t)(uintptr_t)t->owner, t->owner_bits, t->life, t->guard_words, 0x4D554E58u,
+    };
+    uint32_t h = 2166136261u;                   /* FNV-1a over the words' bytes */
+    for (unsigned i = 0; i < 11u; i++)
+        for (unsigned b = 0; b < 4u; b++)
+            h = (h ^ ((v[i] >> (8u * b)) & 0xFFu)) * 16777619u;
+    return h;
+}
+int k_task_seal_ok(const struct k_task *t) { return t->seal == seal_of(t); }
+struct k_task *k_task_at(unsigned i) { return i < ntasks ? k_tasks[i] : 0; }
+
+void (*k_corrupt_hook)(uint32_t what, uintptr_t where);
+void k_corrupt(uint32_t what, uintptr_t where)
+{
+    (void)port_crit_enter();
+    if (k_corrupt_hook)
+        k_corrupt_hook(what, where);
+    for (;;)
+        ;                                       /* the hardware watchdog resets */
+}
+
 /* Called by the port's context switch, with the critical section held. A user task leaving the CPU with its
- * stack canary overwritten has overrun its stack: it ends here. */
+ * stack canary or a guard zone overwritten has overrun its memory: it ends here. A task struct whose seal no longer
+ * matches means kernel state is corrupted: k_corrupt(). */
 struct k_task *k_switch(struct k_task *cur)
 {
-    if (cur && (cur->flags & K_TASK_USER) && cur->state != K_EXITED && !canary_ok(cur))
-        k_task_end(cur, K_DEATH_STACK, 0, 0);
+    if (cur && cur->seal != seal_of(cur))
+        k_corrupt(K_CORRUPT_SEAL, (uintptr_t)cur);
+    if (cur && (cur->flags & K_TASK_USER) && cur->state != K_EXITED) {
+        if (!canary_ok(cur))
+            k_task_end(cur, K_DEATH_STACK, 0, 0);
+        else if (!guard_ok(cur))
+            k_task_end(cur, K_DEATH_GUARD, 0, 0);
+    }
     struct k_task *next = rq[sched_top_prio()];
+    if (next->seal != seal_of(next))
+        k_corrupt(K_CORRUPT_SEAL, (uintptr_t)next);
     if (next != k_cur)
         k_switch_count++;
     k_cur = next;
@@ -182,6 +240,9 @@ static struct k_task *create(struct k_task *t, const struct k_task_def *def, con
         if (!u->region_size || u->region_base + u->region_size < u->region_base ||
             lo < u->region_base || hi > u->region_base + u->region_size)
             return 0;                           /* a user task's stack lies inside its region */
+        if ((u->guard & 3u) || u->guard > 256u || ((u->region_base | u->region_size) & 3u) ||
+            u->region_base < u->guard)
+            return 0;
     }
     uint16_t gen = t->gen, life = t->life;      /* reply tokens and capabilities of an earlier life stay invalid */
     uint8_t *p = (uint8_t *)t;
@@ -205,7 +266,10 @@ static struct k_task *create(struct k_task *t, const struct k_task_def *def, con
         t->region_end = u->region_base + u->region_size;
         t->owner = u->owner;
         t->owner_bits = u->owner_bits;
+        t->guard_words = u->guard / 4u;
+        guard_fill(t);
     }
+    t->seal = seal_of(t);
     for (uint32_t i = 0; i < def->stack_words; i++)
         def->stack[i] = STACK_FILL;             /* stack watermark; the lowest word is the canary */
     port_task_init(t, def->entry, def->arg);

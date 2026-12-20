@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# The WebAssembly VM (M11b, the interpreted tier): a native system app that runs a module from its launch data with
+# the module's permissions (vm.c), on our own interpreter for the integer subset of WebAssembly 1.0 (wasm.c, written
+# from the W3C Core Specification). Images embed it; the launcher starts it for .mapp files of type 2.
+[component]
+name = "app-wasmvm"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["vm.c", "wasm.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+include = ["."]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "wasmvm"
+name = "WebAssembly VM"
+id = "org.munix.wasmvm"
+version = "0.1.0"
+perms = ["display", "input"]
+stack = 4096

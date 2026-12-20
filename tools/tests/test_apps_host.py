@@ -114,7 +114,9 @@ class AppsHost(unittest.TestCase):
         self.assertEqual(info["stack"], ARENA - stack_size)
         self.assertEqual(info["stack_words"], stack_size // 4)
         self.assertEqual(info["region"], ARENA)
-        self.assertEqual(info["heap"], [info["start"] + 32, info["stack"] - info["start"] - 32])
+        sb = info["startsize"]                   # 32 bytes on the device; wider pointers on the host
+        self.assertEqual(info["heap"], [info["start"] + sb, info["stack"] - info["start"] - sb])
+        self.assertEqual(info["region_fields"], [0, ARENA])
         self.assertEqual(info["perms"], 1)
         self.assertEqual(info["abi"], SYS_ABI)
 
@@ -144,12 +146,13 @@ class AppsHost(unittest.TestCase):
         # the bss (over the relocation words), heap and stack are zero; only the start block's fields are set
         tail = bytearray(mem[data + data_size:])
         st = info["start"] - (data + data_size)
-        tail[st:st + 32] = b"\0" * 32
+        tail[st:st + sb] = b"\0" * sb
         self.assertEqual(bytes(tail), b"\0" * len(tail))
 
     def test_fits_exactly(self):
         h = struct.unpack_from("<IHHIIIIIIIIII", self.mapp, 0)
-        need = (HDR + h[7] + h[8] + h[9] + 7 & ~7) + 32 + h[10]
+        sb = self.place(self.mapp)[1]["startsize"]
+        need = (HDR + h[7] + h[8] + h[9] + 7 & ~7) + sb + h[10]
         need = max(need, len(self.mapp))
         self.assertEqual(self.place(self.mapp, need)[0], 0)
         self.assertEqual(self.place(self.mapp, need - 8)[0], -4)
@@ -185,6 +188,35 @@ class AppsHost(unittest.TestCase):
         self.assertEqual(self.place(patched(36, "<I", 512, False))[0], -1, "stack below the minimum")
         self.assertEqual(self.place(patched(44, "<I", nrel + 1, False))[0], -1, "sizes disagree with the file")
         self.assertEqual(self.place(patched(4, "<H", 2, False))[0], -1, "container version")
+
+    # ---- a module for the VM (container type 2) -------------------------------------------------------------------
+    def check(self, blob, abi=SYS_ABI):
+        f = os.path.join(self.tmp, "c.mapp")
+        with open(f, "wb") as fh:
+            fh.write(blob)
+        r = subprocess.run([self.harness, "check", f, str(abi)], capture_output=True, text=True, check=True)
+        lines = r.stdout.split("\n")
+        return int(lines[0].split()[1]), {l.split()[0]: int(l.split()[1]) for l in lines[1:] if l.strip()}
+
+    def test_wasm_container(self):
+        module = b"\0asm\x01\0\0\0" + bytes([1, 4, 1, 0x60, 0, 0])          # one type, 14 bytes
+        m = mkapp.build_wasm(module, "Mod", "org.munix.test.mod", "1.0.0", ["display"])
+        self.assertEqual(struct.unpack_from("<HH", m, 4), (1, 2))              # version 1, type 2
+        rc, info = self.check(m)
+        self.assertEqual((rc, info["type"], info["entry"]), (0, 2, len(module)))
+        self.assertEqual(m[128:128 + len(module)], module)
+        self.assertEqual(len(m) - 128, 16, "padded to 4 bytes")
+        bad = bytearray(m)
+        bad[130] ^= 1
+        self.assertEqual(self.check(bytes(bad))[0], -3, "hash")
+        self.assertEqual(self.check(m, SYS_ABI - 1)[0], -2, "ABI")
+        bad = bytearray(m)
+        struct.pack_into("<I", bad, 40, 1)                                     # exact length below the padding
+        self.assertEqual(self.check(self.rehash(bytes(bad)))[0], -1)
+        self.assertEqual(self.place(m)[0], -1, "app_place runs native apps only")
+        self.assertEqual(self.check(self.mapp)[0], 0, "a native app passes app_check too")
+        with self.assertRaisesRegex(mkapp.AppError, "WebAssembly"):
+            mkapp.build_wasm(b"\0asm\x02\0\0\0", "M", "org.munix.x")
 
     # ---- mkapp -----------------------------------------------------------------------------------------------
     def test_mkapp_rejects(self):

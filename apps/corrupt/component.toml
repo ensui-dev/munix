@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# Corruption test (M11 sample app): stores where an app must not: next to its memory (guard zones), into kernel
+# code, a task struct, the vector table, free memory, kernel data. The system must notice what it can and recover.
+# The kernel addresses come from the M11a test image's probe service (capability 2), granted to this app only.
+[component]
+name = "app-corrupt"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["corrupt.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "corrupt"
+name = "Corrupt test"
+id = "org.munix.corrupt"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048

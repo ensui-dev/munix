@@ -145,7 +145,33 @@ $(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/s
 -include $$(APP_$(1)_OBJS:.o=.d)
 endef
 $(foreach a,$(GEN_APPS),$(eval $(call APP_RULES,$(a))))
-APP_FILES := $(patsubst %,$(APP_DIR)/%.mapp,$(GEN_APPS))
+
+# Apps for the VM (M11b, [app] vm = "wasm"): the same SDK headers (built for __wasm__ they declare the VM's imports),
+# compiled by clang for wasm32 with the WebAssembly 1.0 (MVP) features only, linked by wasm-ld with a 64 KiB memory,
+# packed by mkapp --wasm (container type 2).
+WASMCC  ?= clang
+WASMLD  ?= wasm-ld
+WASMFLAGS := --target=wasm32 -mcpu=mvp -Os -std=c11 -ffreestanding -nostdlib -fno-common -Wall -Wextra -Werror \
+             -Wno-unused-parameter
+define WASM_APP_RULES
+WAPP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/wobj/%.o,$$(GEN_WAPP_$(1)_SRCS))
+$(APP_DIR)/$(1)/wobj/%.c.o: %.c
+	@mkdir -p $$(dir $$@)
+	$$(WASMCC) $$(WASMFLAGS) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_WAPP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
+$(APP_DIR)/$(1).wasm: $$(WAPP_$(1)_OBJS)
+	$$(WASMLD) --no-entry --export=__heap_base -z stack-size=8192 --initial-memory=65536 --max-memory=65536 \
+		--gc-sections $$(WAPP_$(1)_OBJS) -o $$@
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).wasm sdk/tools/mkapp.py sdk/include/munix/sysno.h
+	$$(PYTHON) sdk/tools/mkapp.py $$< $$(GEN_WAPP_$(1)_FLAGS) -o $$@
+-include $$(WAPP_$(1)_OBJS:.o=.d)
+endef
+$(foreach a,$(GEN_WASM_APPS),$(eval $(call WASM_APP_RULES,$(a))))
+APP_FILES := $(patsubst %,$(APP_DIR)/%.mapp,$(GEN_APPS) $(GEN_WASM_APPS))
+# an image may embed a built app (the VM): assembler objects find it through -I$(APP_DIR)
+ifneq ($(strip $(GEN_APPS)),)
+ASFLAGS += -I$(APP_DIR)
+$(filter %.S.o,$(OBJS)): $(patsubst %,$(APP_DIR)/%.mapp,$(GEN_APPS))
+endif
 
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).

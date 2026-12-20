@@ -40,6 +40,16 @@ int main(int argc, char **argv)
         free(b);
         return 0;
     }
+    if (argc == 4 && !strcmp(argv[1], "check")) {
+        long n;
+        unsigned char *b = slurp(argv[2], &n);
+        struct mapp_header h;
+        int rc = app_check(b, (uint32_t)n, (uint32_t)strtoul(argv[3], 0, 0), &h);
+        printf("rc %d %s\n", rc, app_load_error(rc));
+        if (rc == APP_LOAD_OK) printf("type %u\nentry %u\n", h.type, h.entry);
+        free(b);
+        return 0;
+    }
     if (argc != 6 || strcmp(argv[1], "place")) {
         fprintf(stderr, "usage: see the source\n");
         return 2;
@@ -61,6 +71,8 @@ int main(int argc, char **argv)
                (unsigned long)(img.code - a), (unsigned long)(img.data - a), (unsigned long)(img.entry - a),
                (unsigned long)((uintptr_t)img.start - a), (unsigned long)((uintptr_t)img.stack - a), img.stack_words,
                img.region_size);
+        printf("startsize %u\nregion_fields %lu %u\n", (unsigned)sizeof(struct app_start),
+               (unsigned long)(img.start->region_base - a), img.start->region_size);
         printf("heap %lu %u\nperms %u\nabi %u\n", (unsigned long)(img.start->heap_base - a), img.start->heap_size,
                img.start->perms, img.start->abi);
     }

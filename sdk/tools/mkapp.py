@@ -16,6 +16,7 @@ back) cannot work once the images are placed apart, so it is an error, as is eve
 
 Usage: mkapp.py APP.elf --name Hello --id org.munix.hello [--version 1.0.0] [--perms display,input]
                 [--stack 2048] [--fullscreen] -o hello.mapp
+       mkapp.py APP.wasm --wasm --name ... --id ... -o app.mapp      (a module for the VM: container type 2)
 """
 import argparse
 import hashlib
@@ -27,6 +28,7 @@ import sys
 MAPP_MAGIC = 0x5050414D
 MAPP_VERSION = 1
 MAPP_TYPE_APP = 1
+MAPP_TYPE_WASM = 2
 DATA_LINK = 0x40000000
 REL_IN_DATA, REL_TO_DATA = 0x80000000, 0x40000000
 F_FULLSCREEN = 0x1
@@ -196,6 +198,31 @@ def build(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(),
     return hdr + body
 
 
+def build_wasm(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(), fullscreen: bool = False,
+               abi: int | None = None) -> bytes:
+    """A WebAssembly module for the VM (container type 2): the module itself, checked only for its header here (the
+    VM checks the rest as it runs it)."""
+    abi = sdk_abi() if abi is None else abi
+    if blob[:8] != b"\0asm\x01\0\0\0":
+        raise AppError("not a WebAssembly 1.0 module")
+    if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+", app_id) or len(app_id) > ID_LEN:
+        raise AppError(f"id {app_id!r}: want a reverse-DNS name (a-z 0-9 _ -, dotted), at most {ID_LEN} bytes")
+    if not name or len(name.encode()) > NAME_LEN or not name.isascii() or not name.isprintable():
+        raise AppError(f"name {name!r}: want 1-{NAME_LEN} printable ASCII characters")
+    pbits = 0
+    for p in perms:
+        if p not in PERMS:
+            raise AppError(f"unknown permission {p!r} (known: {', '.join(PERMS)})")
+        pbits |= PERMS[p]
+    if len(blob) > IMAGE_MAX:
+        raise AppError(f"too big: {len(blob)} bytes (at most {IMAGE_MAX})")
+    body = blob + b"\0" * (-len(blob) % 4)
+    hdr = struct.pack("<IHHIIIIIIIIII32s16s32s", MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_WASM, abi,
+                      F_FULLSCREEN if fullscreen else 0, pbits, parse_version(version), len(body), 0, 0, STACK_MIN,
+                      len(blob), 0, app_id.encode(), name.encode(), hashlib.sha256(body).digest())
+    return hdr + body
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="ELF -> MUNIX app container (.mapp)")
     ap.add_argument("elf")
@@ -205,19 +232,27 @@ def main(argv=None):
     ap.add_argument("--perms", default="", help="comma-separated: " + ", ".join(PERMS))
     ap.add_argument("--stack", type=int, default=2048, help="stack bytes")
     ap.add_argument("--fullscreen", action="store_true")
+    ap.add_argument("--wasm", action="store_true", help="the input is a WebAssembly module for the VM (type 2)")
     ap.add_argument("-o", "--out", required=True)
     a = ap.parse_args(argv)
     with open(a.elf, "rb") as f:
         blob = f.read()
     try:
-        out = build(blob, a.name, a.id, a.version, [p for p in a.perms.split(",") if p], a.stack, a.fullscreen)
+        perms = [p for p in a.perms.split(",") if p]
+        if a.wasm:
+            out = build_wasm(blob, a.name, a.id, a.version, perms, a.fullscreen)
+        else:
+            out = build(blob, a.name, a.id, a.version, perms, a.stack, a.fullscreen)
     except AppError as e:
         print(f"mkapp: {a.elf}: {e}", file=sys.stderr)
         return 1
     with open(a.out, "wb") as f:
         f.write(out)
-    code, data, bss, stack, _entry, nrel = struct.unpack_from("<6I", out, 24)
-    print(f"mkapp: {a.out}: code {code} B, data {data} B, bss {bss} B, stack {stack} B, {nrel} relocations")
+    code, data, bss, stack, entry, nrel = struct.unpack_from("<6I", out, 24)
+    if a.wasm:
+        print(f"mkapp: {a.out}: WebAssembly module {entry} B")
+    else:
+        print(f"mkapp: {a.out}: code {code} B, data {data} B, bss {bss} B, stack {stack} B, {nrel} relocations")
     return 0
 
 

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Media library, read-only part (M12a part 2; specs storage.md § Media library): tag readers for ID3v2 / ID3v1,
+# FLAC Vorbis comments and WAV RIFF INFO, written from the public format descriptions. Portable C, fuzzed.
+[component]
+name = "library"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["tags"]
+requires = []
+sources = ["tags.c"]
+include = ["include"]

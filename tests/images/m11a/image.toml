@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "m11a"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/guard", "sdk",
+              "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",
+              "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",
+              "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "services/player", "services/library",
+              "boards/ap30/panel", "ui/console", "services/input", "services/storage", "services/apps",
+              "apps/hello", "apps/crash", "apps/snake", "apps/corrupt", "tests/images/m11a"]
+image = "M11A.IMG"
+# Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).
+mkimage_flags = "--storage-in mshc_"
+
+# data + bss end below the app arena's neighbourhood (the arena is 0x03020000-0x03047FFF)
+[image]
+data_limit = 0x03010000

@@ -9,11 +9,13 @@
 SECTIONS
 {
     .text : {
+        __text_start = .;
         KEEP(*(.text.vectors))      /* must be first: 0x03050000 */
         *(.text.reset)
         *(.text .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
+        __text_end = .;             /* code and read-only data: never written after boot (kernel/guard checks it) */
     } > CODE
 
     .data : {

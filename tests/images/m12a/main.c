@@ -1,0 +1,439 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * M12a: the EQ on core B (specs architecture.md § 7.4; M12). The M8b player (services/player) with its new parametric
+ * EQ: core A computes the biquads in fixed point (services/player/eqcoef.c) for the output rate and sends them
+ * (COREB_R_EQ); core B runs them on each decoded block before packing (coreb/exec/peq.c), off = bit-perfect.
+ * Keys as M8b, but A steps through the EQ presets: FLAT (off), 441 HZ +6 DB (a peak on the test tone: the
+ * recording must show it 6 dB louder), BASS + TREBLE (shelves), TEN BANDS (the worst case for core B's time), and
+ * back to FLAT. Page 1 shows the preset, the bands running, and core B's time in the EQ next to its decode time.
+ *
+ * Listening: headphones on the plug, NOT on the head; the level starts at -40 dB, at most -20 dB.
+ * Never touched: GPIO0_14, GPIO1_0 as GPIO, any flash write (read-only storage driver).
+ */
+#include <stdint.h>
+#include "armv7m.h"
+#include "config.h"
+#include "rknanod/memmap.h"
+#include "rknanod/entry.h"
+#include "rknanod/gpio.h"
+#include "rknanod/cru.h"
+#include "rknanod/grf.h"
+#include "munix/kernel.h"
+#include "munix/port.h"
+#include "munix/rk_kport.h"
+#include "munix/rk_vop.h"
+#include "munix/rk_dmac.h"
+#include "munix/panel.h"
+#include "munix/console.h"
+#include "munix/input.h"
+#include "munix/rk_mshc.h"
+#include "munix/sdcard.h"
+#include "munix/part.h"
+#include "munix/fs.h"
+#include "munix/rk_clk.h"
+#include "munix/rk_coreb.h"
+#include "munix/coreb_proto.h"
+#include "munix/player.h"
+
+#define MS K_TICKS_PER_MS
+#define BIT_INPUT 1u
+#define SD_DMA_CH 1u
+static int clk_rc = 99;
+static uint32_t sys_hz = 48000000u;
+
+/* ---- PMU-SRAM record ------------------------------------------------------------- */
+#define PERSIST_MAGIC 0x4D313241u                /* "M12A" */
+struct persist { uint32_t magic, boots, code, phase; };
+static volatile struct persist *const persist = (volatile struct persist *)CFG_BUF_M12A_PERSIST_BASE;
+static uint32_t prev_code, prev_phase, boots;
+static void record(uint32_t code) { persist->magic = PERSIST_MAGIC; persist->code = code; cpu_dsb(); }
+static void phase(uint32_t p) { persist->phase = p; cpu_dsb(); }
+
+_Static_assert(CFG_BUF_M12A_PCM_RING_BASE == COREB_PCM_RING && CFG_BUF_M12A_IN_RING_BASE == COREB_IN_RING &&
+               CFG_BUF_M12A_CODE_A_BASE == COREB_CODE_SLOT(0) && CFG_BUF_M12A_DATA_A_BASE == COREB_DATA_SLOT(0),
+               "buffers match the core-B memory map");
+
+/* ---- colours, lines, log ---------------------------------------------------------- */
+#define BLACK  RGB565(0, 0, 0)
+#define WHITE  RGB565(255, 255, 255)
+#define YELLOW RGB565(255, 255, 0)
+#define CYAN   RGB565(0, 255, 255)
+#define GREEN  RGB565(0, 255, 0)
+#define RED    RGB565(255, 64, 64)
+#define GREY   RGB565(150, 150, 150)
+
+#define LINE_CH 49
+struct line { char s[LINE_CH + 1]; int n; };
+static void l_init(struct line *l) { l->n = 0; l->s[0] = 0; }
+static void l_str(struct line *l, const char *s) { while (*s && l->n < LINE_CH) l->s[l->n++] = *s++; l->s[l->n] = 0; }
+static void l_up(struct line *l, const char *s, int max)
+{
+    for (int i = 0; s[i] && i < max && l->n < LINE_CH; i++) {
+        char c = s[i];
+        l->s[l->n++] = c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    }
+    l->s[l->n] = 0;
+}
+static void l_dec(struct line *l, uint32_t v, int w) { char b[12]; l_str(l, con_dec(b, v, w)); }
+static void l_hex(struct line *l, uint32_t v, int w) { char b[12]; l_str(l, con_hex(b, v, w)); }
+static void l_pad(struct line *l) { while (l->n < LINE_CH) l->s[l->n++] = ' '; l->s[l->n] = 0; }
+static void l_mmss(struct line *l, uint32_t s) { l_dec(l, s / 60u, 2); l_str(l, ":"); l_dec(l, s % 60u, 2); }
+
+#define LOG_N 20u
+static char logbuf[LOG_N][LINE_CH + 1];
+static volatile uint32_t log_head;
+static uint32_t now_ms(void) { return (uint32_t)(port_now() / MS); }
+static void log_line(struct line *l)
+{
+    uint32_t c = port_crit_enter();
+    uint32_t i = log_head % LOG_N;
+    for (int k = 0; k <= l->n; k++)
+        logbuf[i][k] = l->s[k];
+    log_head++;
+    port_crit_exit(c);
+}
+static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
+
+/* ---- the card, the player ------------------------------------------------------------------------- */
+#define STAGE_SECT 64u
+static uint8_t *const stage = (uint8_t *)CFG_BUF_M12A_SECTORS_BASE;
+_Static_assert(CFG_BUF_M12A_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
+static struct sd_card card;
+static struct k_task t_main, t_player, t_ui;
+#define CB (rk_coreb_ctrl())
+
+/* the player is the card's only reader here: no lock needed */
+static int card_read(uint32_t lba, uint32_t n, void *dst) { return sd_read(&card, lba, n, dst); }
+static void plog(const char *s) { log_msg(s); }
+
+extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
+    rk_mod_mp3_start[], rk_mod_mp3_end[];
+static const struct player_mod mods[3] = {
+    { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
+};
+static struct player_cfg pcfg = {
+    .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 3,
+    .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = phase,
+};
+static uint32_t s_player[1536] __attribute__((aligned(8)));
+static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 12 };
+
+static void main_entry(void *arg)
+{
+    (void)arg;
+    k_sleep(300u * MS);
+    rk_dmac1_init();
+    mshc_use_dma((int)SD_DMA_CH);
+    phase(0x08);
+    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
+    int sd_err = sd_identify(&card, MSHC_SDMMC);
+    if (!sd_err && card.is_sd && sd_set_width4(&card) == 0) {
+        sd_set_clock(&card, 25000000u);
+        if (sd_set_high_speed(&card) == 0)
+            sd_set_clock(&card, 50000000u);
+    }
+    card.dma = 1;
+    if (sd_err) { log_msg("SD IDENTIFY FAILED"); for (;;) k_sleep(1000u * MS); }
+    static uint32_t s0[128];
+    static struct part_sd0 m;
+    if (sd_read(&card, 0, 1, s0) || !part_map_sd0(&m, (const uint8_t *)s0, card.sectors)) {
+        log_msg("SD: NO VOLUME");
+        for (;;) k_sleep(1000u * MS);
+    }
+    pcfg.part_start = m.start;
+    pcfg.part_sectors = m.sectors;
+    pcfg.stage = stage;
+    k_task_create(&t_player, &player_def);      /* the engine (services/player) */
+    for (;;) k_sleep(1000u * MS);
+}
+
+/* ---- drawing ---------------------------------------------------------------------------------- */
+#define CORNER_R 62
+static int isqrt(int v) { int r = 0; while ((r + 1) * (r + 1) <= v) r++; return r; }
+static int inset(int y)
+{
+    int d = y < PANEL_H / 2 ? y : PANEL_H - 1 - (y + 7);
+    if (d >= CORNER_R) return 1;
+    int dy = CORNER_R - d;
+    return CORNER_R - isqrt(CORNER_R * CORNER_R - dy * dy) + 1;
+}
+static int row_y;
+static void row(struct line *l, uint16_t fg)
+{
+    int x = inset(row_y), max = (PANEL_W - 2 * x) / 6;
+    l_pad(l);
+    if (max < LINE_CH) l->s[max] = 0;
+    con_text(x, row_y, l->s, fg, BLACK, 1);
+    row_y += 9;
+}
+static void row_s(const char *s, uint16_t fg) { struct line l; l_init(&l); l_str(&l, s); row(&l, fg); }
+
+#define NPAGES 3
+static int page;
+static uint32_t ui_t_last, ui_dec_last, ui_load_pct, ui_dsp_last, ui_dsp_pct;
+
+/* ---- the EQ presets ------------------------------------------------------------------------------- */
+struct preset { const char *name; uint8_t n; int16_t pre; struct eq_band b[PEQ_BANDS]; };
+static const struct preset presets[] = {
+    { "FLAT (OFF)", 0, 0, { { 0, 0, 0, 0 } } },
+    { "441 HZ +6 DB", 1, 0, { { EQ_PEAK, 441, 60, 100 } } },
+    { "BASS + TREBLE", 2, -60, { { EQ_LOWSHELF, 120, 60, 70 }, { EQ_HIGHSHELF, 8000, 40, 70 } } },
+    { "TEN BANDS", 10, -60, { { EQ_LOWSHELF, 32, 40, 70 }, { EQ_PEAK, 64, 30, 100 }, { EQ_PEAK, 125, 20, 100 },
+                             { EQ_PEAK, 250, -20, 100 }, { EQ_PEAK, 500, -30, 100 }, { EQ_PEAK, 1000, 10, 100 },
+                             { EQ_PEAK, 2000, 20, 100 }, { EQ_PEAK, 4000, 30, 100 }, { EQ_PEAK, 8000, -20, 100 },
+                             { EQ_HIGHSHELF, 16000, 40, 70 } } },
+};
+#define NPRESETS (sizeof presets / sizeof presets[0])
+static volatile unsigned preset;
+static void apply_preset(unsigned k)
+{
+    preset = k % NPRESETS;
+    const struct preset *p = &presets[preset];
+    player_eq(p->b, p->n, p->pre);
+    struct line l; l_init(&l); l_str(&l, "EQ: "); l_str(&l, p->name); log_line(&l);
+}
+
+static void l_fs(struct line *l, uint32_t x100) { l_dec(l, x100 / 100u, 1); l_str(l, "."); l_dec(l, (x100 % 100u) / 10u, 1); }
+static void l_ppm(struct line *l, uint32_t x100, uint32_t fs)
+{
+    uint64_t a = (uint64_t)fs * 100u;
+    int neg = x100 < a;
+    uint64_t d = (neg ? a - x100 : x100 - a) * 10000u / fs;
+    l_str(l, neg ? "-" : "+"); l_dec(l, (uint32_t)d, 1); l_str(l, " PPM");
+}
+static void l_ms(struct line *l, uint32_t frames, uint32_t fs) { l_dec(l, fs ? (uint32_t)((uint64_t)frames * 1000u / fs) : 0u, 1); l_str(l, "MS"); }
+
+static void draw_page(void)
+{
+    struct line l;
+    const struct player_stats *P = &player_st;
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    row_y = 4;
+    l_init(&l); l_str(&l, "M12A EQ ON CORE B  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1); l_str(&l, "/3");
+    row(&l, YELLOW);
+    l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
+    l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " "); l_dec(&l, sys_hz / 1000000u, 1); l_str(&l, "/");
+    l_dec(&l, P->coreb_hz / 1000000u, 1); l_str(&l, " MHZ"); l_str(&l, P->coreb_ok ? " CORE B OK" : " CORE B DOWN");
+    row(&l, P->coreb_ok ? GREEN : RED);
+
+    if (page == 0) {
+        int t = -1; uint32_t f = 0;
+        int ntrk;
+        const struct player_track *trk = player_tracks(&ntrk);
+        int ok = player_head(&t, &f) && t >= 0;
+        l_init(&l);
+        if (ok) { l_dec(&l, (uint32_t)t + 1u, 1); l_str(&l, "/"); l_dec(&l, (uint32_t)ntrk, 1); l_str(&l, " "); if (trk[t].title[0]) { l_str(&l, trk[t].title); if (trk[t].artist[0]) { l_str(&l, " - "); l_str(&l, trk[t].artist); } }
+                  else l_up(&l, trk[t].name, 40); }
+        else l_str(&l, ntrk ? "-" : "NO FILES");
+        row(&l, CYAN);
+        l_init(&l);
+        if (ok && trk[t].rate) {
+            l_str(&l, P->paused ? "PAUSED " : "PLAYING "); l_dec(&l, trk[t].rate, 1); l_str(&l, " HZ "); l_dec(&l, trk[t].bits, 1);
+            l_str(&l, " BIT "); l_str(&l, trk[t].ch == 1u ? "MONO " : "STEREO ");
+            l_mmss(&l, f / trk[t].rate); l_str(&l, "/"); l_mmss(&l, trk[t].frames / trk[t].rate);
+        } else l_str(&l, "STOPPED");
+        row(&l, P->paused ? YELLOW : ok ? GREEN : RED);
+        l_init(&l); l_str(&l, "VOLUME -"); l_dec(&l, (uint32_t)P->vol_db, 1); l_str(&l, " DB");
+        l_str(&l, P->muted ? " MUTED" : ""); l_str(&l, P->repeat ? " REPEAT ONE" : ""); row(&l, WHITE);
+        uint32_t fs = P->out_fs ? P->out_fs : 44100u, played = P->played;
+        uint32_t fill = P->coreb_ok ? CB->pcm_wr - played : 0u;
+        if (fill > COREB_PCM_FRAMES) fill = 0;
+        uint32_t infill = P->coreb_ok ? P->in_wr - CB->in_rd : 0u;
+        l_init(&l); l_str(&l, "PCM "); l_ms(&l, fill, fs); l_str(&l, " OF "); l_ms(&l, COREB_PCM_FRAMES, fs);
+        l_str(&l, "  INPUT "); l_dec(&l, infill > COREB_IN_SIZE ? 0u : infill / 1024u, 1); l_str(&l, " KB"); row(&l, WHITE);
+        uint32_t now = now_ms(), dsum = P->coreb_ok ? CB->dec_us_sum : 0u, esum = P->coreb_ok ? CB->dsp_us_sum : 0u;
+        if (now - ui_t_last >= 1000u) {
+            ui_load_pct = (dsum - ui_dec_last) / ((now - ui_t_last) * 10u);
+            ui_dsp_pct = (esum - ui_dsp_last) / ((now - ui_t_last) * 10u);
+            ui_dec_last = dsum; ui_dsp_last = esum; ui_t_last = now;
+        }
+        l_init(&l); l_str(&l, "EQ "); l_str(&l, presets[preset].name); l_str(&l, " BANDS "); l_dec(&l, P->eq_bands, 1);
+        if (P->eq_skipped) { l_str(&l, "-"); l_dec(&l, P->eq_skipped, 1); }
+        l_str(&l, " CORE B EQ "); l_dec(&l, ui_dsp_pct, 1); l_str(&l, "%"); row(&l, preset ? YELLOW : WHITE);
+        l_init(&l); l_str(&l, "CORE B DECODE "); l_dec(&l, ui_load_pct, 1); l_str(&l, "% MAX ");
+        l_dec(&l, P->coreb_ok ? CB->dec_us_max : 0u, 1); l_str(&l, "US WAITS "); l_dec(&l, P->coreb_ok ? CB->in_waits : 0u, 1);
+        row(&l, WHITE);
+        uint32_t res = P->coreb_ok ? CB->pcm_resyncs : 0u;
+        l_init(&l); l_str(&l, "UNDERRUNS A "); l_dec(&l, P->underruns, 1); l_str(&l, "+"); l_dec(&l, P->i2s_underruns, 1);
+        l_str(&l, " B "); l_dec(&l, res, 1); l_str(&l, " STOPS "); l_dec(&l, P->ring_stops, 1); l_str(&l, " GAPS "); l_dec(&l, P->gaps, 1);
+        row(&l, P->underruns || res || P->ring_stops ? RED : WHITE);
+        l_init(&l); l_str(&l, "READS "); l_dec(&l, P->reads, 1); l_str(&l, " MAX "); l_dec(&l, P->read_us_max / 1000u, 1); l_str(&l, "MS ");
+        l_dec(&l, P->read_us_sum ? (uint32_t)(P->read_bytes * 1000000u / 1024u / P->read_us_sum) : 0u, 1); l_str(&l, " KB/S ERR ");
+        l_dec(&l, P->read_errs, 1); row(&l, P->read_errs ? RED : WHITE);
+        l_init(&l); l_str(&l, "MEASURED ");
+        if (P->meas_fs_x100) { l_fs(&l, P->meas_fs_x100); l_str(&l, " HZ "); l_ppm(&l, P->meas_fs_x100, fs); }
+        else l_str(&l, "(AFTER 20 S)");
+        row(&l, WHITE);
+        l_init(&l); l_str(&l, "  RANGE ");
+        if (P->meas_min_x100) { l_ppm(&l, P->meas_min_x100, fs); l_str(&l, " .. "); l_ppm(&l, P->meas_max_x100, fs); }
+        else l_str(&l, "-");
+        l_str(&l, "  RECLOCKS "); l_dec(&l, P->reclocks, 1); row(&l, WHITE);
+        l_init(&l); l_str(&l, "RECLOCK LAST "); l_dec(&l, P->rc_total_us / 1000u, 1); l_str(&l, " MAX ");
+        l_dec(&l, P->rc_max_us / 1000u, 1); l_str(&l, " MS OFF "); l_dec(&l, P->rc_off_us / 1000u, 1); l_str(&l, " MS");
+        row(&l, WHITE);
+        {
+            uint32_t el = (now_ms() - P->soak_t0_ms) / 1000u;
+            int bad = P->underruns + P->i2s_underruns != P->soak_under0 || res != P->soak_res0 || P->soak_int2;
+            l_init(&l); l_str(&l, "SOAK "); l_mmss(&l, el); l_str(&l, " ASP "); l_hex(&l, P->int2_acc, 2); l_str(&l, " ");
+            l_str(&l, bad ? "NOT CLEAN" : el >= 1800u ? "30 MIN CLEAN" : "CLEAN SO FAR");
+            row(&l, bad ? RED : el >= 1800u ? GREEN : WHITE);
+        }
+        row_s("PLAY PAUSE  L/R TRACK  UP/DN SEEK 10S", GREY);
+        row_s("A EQ PRESET  B MUTE  WHEEL VOL  FN PAGE", GREY);
+        row_s("HEADPHONES ON THE PLUG, NOT ON THE HEAD", RED);
+    } else if (page == 1) {
+        row_s("LOG:", CYAN);
+        for (uint32_t i = log_head > LOG_N ? log_head - LOG_N : 0; i < log_head; i++) {
+            l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE);
+        }
+    } else {
+        int ntrk;
+        const struct player_track *trk = player_tracks(&ntrk);
+        l_init(&l); l_str(&l, "FOLDER "); l_str(&l, P->folder); l_str(&l, " "); l_dec(&l, (uint32_t)ntrk, 1); l_str(&l, " FILES");
+        row(&l, CYAN);
+        int t = -1; uint32_t f;
+        (void)player_head(&t, &f);
+        int start = t > 6 ? t - 6 : 0;
+        for (int i = start; i < ntrk && i < start + 16; i++) {
+            const struct player_track *x = &trk[i];
+            l_init(&l); l_str(&l, i == t ? ">" : " "); l_dec(&l, (uint32_t)i + 1u, 2); l_str(&l, " ");
+            if (x->title[0]) l_str(&l, x->title); else l_up(&l, x->name, 22);
+            if (l.n > 26) { l.n = 26; l.s[26] = 0; }
+            while (l.n < 27) l_str(&l, " ");
+            if (x->bad) l_str(&l, x->why ? x->why : "BAD");
+            else if (x->rate) { l_dec(&l, x->rate / 100u, 1); l_str(&l, "/"); l_dec(&l, x->bits, 1); l_str(&l, x->ch == 1u ? " M" : ""); }
+            row(&l, x->bad ? RED : i == t ? YELLOW : WHITE);
+        }
+    }
+}
+
+static void ui_entry(void *arg)
+{
+    (void)arg;
+    rk_vop_init();
+    panel_init();
+    if (sys_hz > 100000000u)
+        rk_vop_timing(4, 16, 4);                /* the 200 MHz bus timing (M4D / M4N) */
+    else
+        rk_vop_timing(1, 2, 1);
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
+    uint32_t last = 0;
+    for (;;) {
+        uint32_t got;
+        (void)k_wait(BIT_INPUT, 250u * MS, &got);
+        struct input_event e;
+        int force = 0;
+        while (input_get(&e)) {
+            if (e.type != INPUT_PRESS) continue;
+            force = 1;
+            if (e.key == KEY_SELECT) page = (page + 1) % NPAGES;
+            if (e.key == KEY_START) player_cmd(PLAYER_PAUSE, 0);
+            if (e.key == KEY_RIGHT) player_cmd(PLAYER_NEXT, 0);
+            if (e.key == KEY_LEFT) player_cmd(PLAYER_PREV, 0);
+            if (e.key == KEY_UP) player_cmd(PLAYER_SEEK, 1);
+            if (e.key == KEY_DOWN) player_cmd(PLAYER_SEEK, -1);
+            if (e.key == KEY_A) apply_preset(preset + 1u);
+            if (e.key == KEY_B) player_cmd(PLAYER_MUTE, !player_st.muted);
+        }
+        int32_t w = input_wheel_take();
+        if (w) player_cmd(PLAYER_VOLUME, (int)w);
+        uint32_t t = now_ms();
+        if (force || t - last >= 500u) {
+            draw_page();
+            last = t;
+        }
+    }
+}
+/* ---- start ---------------------------------------------------------------------------------------- */
+static uint32_t s_main[512] __attribute__((aligned(8)));
+static uint32_t s_ui[768] __attribute__((aligned(8)));
+static const struct k_task_def main_def = { "main", main_entry, 0, s_main, 512, 11 };
+static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 768, 10 };
+
+void rk_irq8_handler(void)
+{
+    record(0x10);
+    REG32(NVIC_ICER(0)) = 1u << 8;
+}
+
+void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
+{
+    (void)st;
+    REG32(SYST_CSR) = 0;
+    REG32(SCB_SHCSR) = 0;
+    for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
+        REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
+        REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
+    }
+    cpu_dsb();
+    cpu_isb();
+
+    cru_gate(CLK_PCLK_GPIO0, 0);
+    cru_gate(CLK_PCLK_GPIO1, 0);
+    cru_gate(CLK_PCLK_GPIO2, 0);
+    cru_reset(RST_GPIO0, 0);
+    cru_reset(RST_GPIO1, 0);
+
+    gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
+    gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
+    gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
+    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
+    /* card detect (GPIO0_11) as a GPIO input */
+    gpio_set_input(BOARD_PIN_CARD_DETECT);
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
+    /* wheel A, PLAYON, wheel B: GPIO, pulls off (stock) */
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0C03u, 0u);
+    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
+    GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;
+    GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
+
+    if (persist->magic == PERSIST_MAGIC) {
+        prev_code = persist->code;
+        prev_phase = persist->phase;
+        boots = ++persist->boots;
+    } else {
+        prev_code = prev_phase = 0;
+        boots = persist->boots = 1;
+    }
+    persist->magic = PERSIST_MAGIC;
+    persist->code = 0;
+    persist->phase = 0;
+
+    rk_kport_time_init();
+    /* 200 MHz system clock (the M4D / M4N setting: VCO 400 MHz, / 1 / 2, core / 1, APB / 8, SRAM response cycles
+       on), so core B can run at PLL / 2 = 100 MHz, the fastest with single-cycle HIGHRAM (dualcore.md). Done before
+       any task starts: nothing else uses a PLL-derived clock yet. On a failed lock the system stays on the crystal. */
+    static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
+                                            .apb_log2 = 3 };
+    clk_rc = rk_clk_set(&c200, 0);
+    sys_hz = rk_clk_sys_hz();
+    k_init();
+    k_task_create(&t_main, &main_def);
+    k_task_create(&t_ui, &ui_def);
+    static const struct input_timing tm = INPUT_TIMING_DEFAULT;
+    input_init(sys_hz, 24, &tm, &t_ui, BIT_INPUT);
+
+    REG8(NVIC_IPR_BYTE(8)) = 0x00u;
+    REG32(NVIC_ICPR(0)) = 1u << 8;
+    REG32(NVIC_ISER(0)) = 1u << 8;
+    rk_kport_wd_start(9u);
+    k_wd_kick_interval(500u * MS);
+    k_start();
+}
+
+void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
+{
+    (void)frame; (void)exc_return;
+    record(0x20u | (ipsr & 15u));
+    cpu_system_reset();
+}
+
+void irq_unexpected(uint32_t ipsr)
+{
+    record(0x30u | ((ipsr - 16u) & 15u));
+    cpu_system_reset();
+}

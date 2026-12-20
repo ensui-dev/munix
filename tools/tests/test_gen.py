@@ -259,6 +259,17 @@ class CoreB(unittest.TestCase):
                       "--fullscreen\n", mk)
         self.assertNotIn("x.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
 
+    def test_wasm_app_gets_its_own_build(self):
+        c = self.app_comp(vm="wasm")
+        del c["component"]["ldscript"]
+        cfg = self.resolve([c, comp("a")])
+        mk = gen.emit_sources_mk(cfg, ["apps/x", "tests/a"], ".")
+        self.assertIn("GEN_WASM_APPS := x\n", mk)
+        self.assertIn("GEN_WAPP_x_SRCS := apps/x/x.c\n", mk)
+        self.assertIn("GEN_WAPP_x_FLAGS := --name 'X' --id org.munix.x --version 1.0.0 --wasm --perms display\n", mk)
+        self.assertIn("GEN_APPS := \n", mk)
+        self.assertTrue(any("[app] vm" in e for e in self.errors([self.app_comp(vm="lua")])))
+
     def test_app_manifest_checked(self):
         def errs(c):
             return self.errors([c])
@@ -305,7 +316,7 @@ class RealManifests(unittest.TestCase):
             os.path.join(ROOT, "tests/images/m3/image.toml"), ROOT)
         cfg = gen.resolve(soc, board, comps, product)
         mk = gen.emit_sources_mk(cfg, dirs, ROOT)
-        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
+        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/peq.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
         self.assertIn("soc/rknanod/coreb/exec_blob.S", mk)
 
 

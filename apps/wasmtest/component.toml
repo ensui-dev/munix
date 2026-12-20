@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# VM test (M11b): a module that tries what the native crash and corruption tests do; in the VM each attempt is
+# stopped by the interpreter, and the kernel and the other tasks never see it.
+[component]
+name = "app-wasmtest"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["wasmtest.c", "../../sdk/src/libc.c"]
+
+[app]
+file = "wasmtest"
+name = "VM test"
+id = "org.munix.wasmtest"
+version = "1.0.0"
+perms = ["display", "input"]
+vm = "wasm"

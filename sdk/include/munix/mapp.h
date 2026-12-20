@@ -19,6 +19,8 @@
 #define MAPP_MAGIC        0x5050414Du   /* "MAPP" */
 #define MAPP_VERSION      1u
 #define MAPP_TYPE_APP     1u
+#define MAPP_TYPE_WASM    2u            /* a WebAssembly module for the VM (M11b): the code image is the module padded
+                                           to 4 bytes, `entry` its exact length; no data image, bss, relocations */
 #define MAPP_DATA_LINK    0x40000000u
 #define MAPP_REL_IN_DATA  0x80000000u
 #define MAPP_REL_TO_DATA  0x40000000u
