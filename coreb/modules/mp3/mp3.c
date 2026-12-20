@@ -68,17 +68,22 @@ static int need(uint32_t n)
 }
 
 /* ---- bit reader over a byte array (side info, main data) --------------------------------------------- */
-struct br { const uint8_t *p; uint32_t pos, end; };   /* positions in bits; bytes past `end` read as 0 */
+/* positions in bits. The reader loads a whole word at the byte position (unaligned loads are fine on the Cortex-M3)
+   and never checks `end`: every buffer it reads has BR_PAD zero bytes after `end`, and the callers stop a part once
+   its position passes the end (the Huffman loops check per pair / quadruple, the scalefactors read at most 14
+   bytes from a position at or before the end). So bits past `end` read as 0 and no read leaves the buffer. */
+#define BR_PAD 32u
+struct br { const uint8_t *p; uint32_t pos, end; };
 
-static inline uint32_t br_peek(const struct br *b, unsigned n)   /* n <= 24 */
+static inline __attribute__((always_inline)) uint32_t br_peek(const struct br *b, unsigned n)   /* n <= 24 */
 {
-    uint32_t at = b->pos >> 3, v = 0;
-    for (unsigned k = 0; k < 4u; k++)
-        v = v << 8 | ((at + k) * 8u < b->end ? b->p[at + k] : 0u);
+    uint32_t v;
+    __builtin_memcpy(&v, b->p + (b->pos >> 3), 4);
+    v = __builtin_bswap32(v);
     return (v << (b->pos & 7u)) >> (32u - n);
 }
 
-static inline uint32_t br_get(struct br *b, unsigned n)
+static inline __attribute__((always_inline)) uint32_t br_get(struct br *b, unsigned n)
 {
     if (!n)
         return 0;
@@ -105,7 +110,7 @@ static uint32_t cbr_len;                        /* first audio frame's length, f
 static uint32_t cbr_kbps;                       /* its bitrate: CBR frame n starts at n * (144 or 72) * rate / fs */
 
 /* reservoir */
-static uint8_t res[RES_MAX + 8];
+static uint8_t res[RES_MAX + BR_PAD];
 static uint32_t res_len;
 
 /* per-frame working memory */
@@ -120,8 +125,10 @@ static uint8_t sf_l[2][22];                     /* long-block scalefactors per c
 static uint8_t sf_s[2][13][3];                  /* short-block scalefactors */
 static int32_t xr[2][576];                      /* spectrum, Q26 */
 static int32_t ov[2][32][18];                   /* IMDCT overlap */
-static int32_t vbuf[2][1024];                   /* synthesis V ring per channel */
-static uint32_t voff[2];
+/* synthesis V ring per channel, stored by output index (see synth()): vlo[j] = V[j] (j < 16), vhi[j] = V[32 + j]
+   (j <= 16), one entry per 64-value block, each written at its block b and at b + 16 */
+static int32_t vlo[2][16][32], vhi[2][17][32];
+static uint32_t vblk[2];
 static int32_t pcm[2][1152];                    /* this frame's samples, Q26 */
 static uint32_t pcm_len, pcm_pos;
 static unsigned mode, mode_ext;
@@ -370,7 +377,7 @@ static HOT void huffman(struct br *b, unsigned g, unsigned c, uint32_t part3_end
         r2 = SFB_L[sr_index][bnd > 22u ? 22u : bnd];
     }
     unsigned i = 0;
-    for (; i < bv; i += 2u) {
+    for (; i < bv && b->pos <= part3_end; i += 2u) {   /* a broken part can end inside its big values */
         unsigned t = x->table[i < r1 ? 0 : i < r2 ? 1 : 2];
         int32_t a = 0, bb = 0;
         if (t && HUFF[t].tab) {                 /* 0: all zero; 4 and 14 carry no codes (a broken stream) */
@@ -437,6 +444,37 @@ static inline int32_t requant(int32_t v, int e4)
     return v < 0 ? -(int32_t)m : (int32_t)m;
 }
 
+/* one band, o[i] = requant(ix[i], e4) for i in [from, to): the exponent's work done once per band. For |v| < 1024
+   the result is (|v|^(4/3) Q17 * g) >> r with g = 2^(e4 mod 4 / 4) (Q31) and r = 31 - floor(e4 / 4) - (e4 mod 4 ?
+   1 : 0), one UMULL and a shift (more exact than requant()'s two steps when r < 31, the same otherwise); zero stays
+   zero, escapes and extreme exponents take requant(). */
+static HOT void requant_band(int32_t *o, const int32_t *ix, unsigned from, unsigned to, int e4)
+{
+    unsigned b = (unsigned)(e4 & 3);
+    int r = 31 - (e4 >> 2) - (b ? 1 : 0);
+    uint32_t g = b ? (uint32_t)GAINFRAC[4u - b] : 0x80000000u;
+    if (r < 1) {
+        for (unsigned i = from; i < to; i++)
+            o[i] = requant(ix[i], e4);
+        return;
+    }
+    for (unsigned i = from; i < to; i++) {
+        int32_t v = ix[i];
+        if (!v) { o[i] = 0; continue; }
+        uint32_t a = (uint32_t)(v < 0 ? -v : v);
+        if (a >= 1024u) { o[i] = requant(v, e4); continue; }
+        uint64_t q = (uint64_t)POW43[a] * g;
+        uint32_t hi = (uint32_t)(q >> 32), lo = (uint32_t)q, m;
+        if (r >= 63)
+            m = 0;
+        else if (r >= 32)
+            m = hi >> (r - 32);
+        else
+            m = (hi >> (r - 1)) ? 0x7FFFFFFFu : (lo >> r | hi << (32 - r));
+        o[i] = v < 0 ? -(int32_t)m : (int32_t)m;
+    }
+}
+
 static void requantise(unsigned g, unsigned c, const int32_t *ix)
 {
     const struct granule *x = &gi[g][c];
@@ -450,7 +488,8 @@ static void requantise(unsigned g, unsigned c, const int32_t *ix)
         for (unsigned sfb = 0; sfb < 22u; sfb++) {
             unsigned end = SFB_L[sr_index][sfb + 1u];
             int e4 = base - (int)(sfm * (sf_l[c][sfb] + (x->preflag ? PRETAB[sfb] : 0u)));
-            for (; i < end; i++) o[i] = requant(ix[i], e4);
+            requant_band(o, ix, i, end, e4);
+            i = end;
         }
         return;
     }
@@ -458,15 +497,16 @@ static void requantise(unsigned g, unsigned c, const int32_t *ix)
         for (unsigned sfb = 0; sfb < mixed_long(); sfb++) {
             unsigned end = SFB_L[sr_index][sfb + 1u];
             int e4 = base - (int)(sfm * (sf_l[c][sfb] + (x->preflag ? PRETAB[sfb] : 0u)));
-            for (; i < end; i++) o[i] = requant(ix[i], e4);
+            requant_band(o, ix, i, end, e4);
+            i = end;
         }
     }
     for (unsigned sfb = x->mixed ? 3u : 0u; sfb < 13u; sfb++) {
         unsigned w0 = SFB_S[sr_index][sfb], width = SFB_S[sr_index][sfb + 1u] - w0;
         for (unsigned w = 0; w < 3u; w++) {
             int e4 = base - 8 * (int)x->subblock_gain[w] - (int)(sfm * sf_s[c][sfb][w]);
-            for (unsigned k = 0; k < width; k++, i++)
-                o[i] = requant(ix[i], e4);
+            requant_band(o, ix, i, i + width, e4);
+            i += width;
         }
     }
 }
@@ -577,29 +617,37 @@ static void reorder(unsigned c, const struct granule *x)
         xr[c][k] = tmp[k];
 }
 
-static void alias(unsigned c, unsigned subbands)
+static HOT void alias(unsigned c, unsigned subbands)
 {
     int32_t *o = xr[c];
-    for (unsigned sb = 1; sb < subbands; sb++)
-        for (unsigned i = 0; i < 8u; i++) {
-            int32_t a = o[18u * sb - 1u - i], b = o[18u * sb + i];
-            o[18u * sb - 1u - i] = (int32_t)(((int64_t)a * ALIAS_CS[i] - (int64_t)b * ALIAS_CA[i]) >> 31);
-            o[18u * sb + i] = (int32_t)(((int64_t)b * ALIAS_CS[i] + (int64_t)a * ALIAS_CA[i]) >> 31);
+    for (unsigned sb = 1; sb < subbands; sb++) {
+        int32_t *p = o + 18u * sb;
+        _Pragma("GCC unroll 8")
+        for (unsigned i = 0; i < 8u; i++) {     /* a cs - b ca as a cs + b (-ca): SMULL + SMLAL, the same sum */
+            int32_t a = p[-1 - (int)i], b = p[i];
+            p[-1 - (int)i] = (int32_t)(((int64_t)a * ALIAS_CS[i] + (int64_t)b * -ALIAS_CA[i]) >> 31);
+            p[i] = (int32_t)(((int64_t)b * ALIAS_CS[i] + (int64_t)a * ALIAS_CA[i]) >> 31);
         }
+    }
 }
 
 /* hybrid output: 18 time samples x 32 subbands for one channel */
 static int32_t hyb[18][32];
 
 static inline int32_t mq30(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 30); }
+/* (a c + b s) >> 30 with one rounding: SMULL + SMLAL */
+static inline int32_t mac30(int32_t a, int32_t c, int32_t b, int32_t s)
+{
+    return (int32_t)(((int64_t)a * c + (int64_t)b * s) >> 30);
+}
 
 /* one 3-point DFT in place on (r[0..2], i[0..2]) with stride st: X0 = a0 + a1 + a2, X1,2 = a0 - (a1 + a2) / 2
    -+ i sin(2 pi / 3) (a1 - a2) */
-static inline void dft3(int32_t *r, int32_t *im, unsigned st)
+static inline __attribute__((always_inline)) void dft3(int32_t *r, int32_t *im, unsigned st)
 {
     int32_t sr = r[st] + r[2u * st], si = im[st] + im[2u * st];
     int32_t dr = mq30(r[st] - r[2u * st], D4_S3), di = mq30(im[st] - im[2u * st], D4_S3);
-    int32_t tr = r[0] - sr / 2, ti = im[0] - si / 2;
+    int32_t tr = r[0] - (sr >> 1), ti = im[0] - (si >> 1);
     r[0] += sr;
     im[0] += si;
     r[st] = tr + di;
@@ -611,34 +659,41 @@ static inline void dft3(int32_t *r, int32_t *im, unsigned st)
 /* 18-point DCT-IV, z[k] = sum x[n] cos(pi (2n + 1)(2k + 1) / 72), Q26 in and out (Q24 inside): pre-rotation of the
    9 complex pairs (x[2n] + i x[17 - 2n]) e^-i pi (4n + 1) / 72, a 9-point FFT as 3 x 3 (index n = 3 n1 + n2,
    k = k1 + 3 k2), post-rotation e^-i pi k / 18; z[2k] = real part, z[17 - 2k] = -imaginary part. About 100
-   multiplications instead of 324. */
-static HOT void dct4_18(const int32_t *x, int32_t *z)
+   multiplications instead of 324; each rotation is two SMULL / SMLAL pairs, all loops unrolled. */
+static inline __attribute__((always_inline)) void dct4_18(const int32_t *x, int32_t *z)
 {
     int32_t r[9], im[9];
+    _Pragma("GCC unroll 9")
     for (unsigned n = 0; n < 9u; n++) {
         int32_t a = x[2u * n] >> 2, b = x[17u - 2u * n] >> 2, c = D4_PRE[2u * n], s = D4_PRE[2u * n + 1u];
-        r[n] = mq30(a, c) + mq30(b, s);         /* (a + ib)(c - is) */
-        im[n] = mq30(b, c) - mq30(a, s);
+        r[n] = mac30(a, c, b, s);               /* (a + ib)(c - is) */
+        im[n] = mac30(b, c, -a, s);
     }
+    _Pragma("GCC unroll 3")
     for (unsigned n2 = 0; n2 < 3u; n2++)       /* 3-point DFTs over n1 (stride 3) */
         dft3(r + n2, im + n2, 3u);
     /* twiddles W9^(n2 k1) on the element at 3 k1 + n2 (n2, k1 = 1..2: exponents 1, 2, 2, 4) */
     static const uint8_t at[4] = { 4, 7, 5, 8 }, tw[4] = { 0, 1, 1, 2 };
+    _Pragma("GCC unroll 4")
     for (unsigned m = 0; m < 4u; m++) {
         unsigned e = at[m];
         int32_t c = D4_TW[2u * tw[m]], s = D4_TW[2u * tw[m] + 1u], a = r[e], b = im[e];
-        r[e] = mq30(a, c) + mq30(b, s);
-        im[e] = mq30(b, c) - mq30(a, s);
+        r[e] = mac30(a, c, b, s);
+        im[e] = mac30(b, c, -a, s);
     }
+    _Pragma("GCC unroll 3")
     for (unsigned k1 = 0; k1 < 3u; k1++)       /* 3-point DFTs over n2 (stride 1), result at k1 + 3 k2 */
         dft3(r + 3u * k1, im + 3u * k1, 1u);
-    for (unsigned k1 = 0; k1 < 3u; k1++)
+    _Pragma("GCC unroll 3")
+    for (unsigned k1 = 0; k1 < 3u; k1++) {
+        _Pragma("GCC unroll 3")
         for (unsigned k2 = 0; k2 < 3u; k2++) {
             unsigned k = k1 + 3u * k2, from = 3u * k1 + k2;
             int32_t a = r[from], b = im[from], c = D4_POST[2u * k], s = D4_POST[2u * k + 1u];
-            z[2u * k] = (mq30(a, c) + mq30(b, s)) * 4;
-            z[17u - 2u * k] = -(mq30(b, c) - mq30(a, s)) * 4;
+            z[2u * k] = mac30(a, c, b, s) * 4;
+            z[17u - 2u * k] = mac30(a, s, -b, c) * 4;
         }
+    }
 }
 
 /* 36-point IMDCT = the DCT-IV z[], unfolded: y[i] = z[i + 9] (i < 9), -z[26 - i] (i < 27), -z[i - 27] */
@@ -647,11 +702,15 @@ static HOT void imdct_long(const int32_t *in, int32_t *ovl, unsigned bt, unsigne
     int32_t z[18];
     dct4_18(in, z);
     const int32_t *w = WIN_L + 36u * bt;
-    for (unsigned i = 0; i < 18u; i++) {
-        int32_t y0 = i < 9u ? z[i + 9u] : -z[26u - i];        /* y[i] */
-        int32_t y1 = i < 9u ? -z[8u - i] : -z[i - 9u];        /* y[18 + i] */
-        hyb[i][sb] = (int32_t)(((int64_t)y0 * w[i]) >> 31) + ovl[i];
-        ovl[i] = (int32_t)(((int64_t)y1 * w[18u + i]) >> 31);
+    _Pragma("GCC unroll 9")
+    for (unsigned i = 0; i < 9u; i++) {         /* y[i] = z[i + 9], y[18 + i] = -z[8 - i] */
+        hyb[i][sb] = (int32_t)(((int64_t)z[i + 9u] * w[i]) >> 31) + ovl[i];
+        ovl[i] = (int32_t)(((int64_t)-z[8u - i] * w[18u + i]) >> 31);
+    }
+    _Pragma("GCC unroll 9")
+    for (unsigned i = 9; i < 18u; i++) {        /* y[i] = -z[26 - i], y[18 + i] = -z[i - 9] */
+        hyb[i][sb] = (int32_t)(((int64_t)-z[26u - i] * w[i]) >> 31) + ovl[i];
+        ovl[i] = (int32_t)(((int64_t)-z[i - 9u] * w[18u + i]) >> 31);
     }
 }
 
@@ -674,73 +733,143 @@ static HOT void imdct_short(const int32_t *in, int32_t *ovl, unsigned sb)
 }
 
 /* fast unnormalised DCT-II, X[n] = sum x[k] cos(pi (2k + 1) n / 2N), by Lee's even / odd split (Q22 data, Q27
-   factors 1 / (2 cos(pi (2k + 1) / 2N)) from LEE: offsets 0, 16, 24, 28, 30 for N = 32, 16, 8, 4, 2) */
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic push                     /* the recursion fills a[], b[] whenever n > 1 (h >= 1): GCC cannot */
-#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"   /* see that through the recursion; zeroing would cost */
-#endif
-static HOT void dct2(const int32_t *x, int32_t *out, unsigned n, unsigned lvl)
+   factors 1 / (2 cos(pi (2k + 1) / 2N)) from LEE: offsets 0, 16, 24, 28, 30 for N = 32, 16, 8, 4, 2). One function
+   per size, all inlined into dct32 with their loops unrolled: the temporaries become registers and the recursion
+   disappears. */
+#define AINL static inline __attribute__((always_inline))
+AINL void dct2_2(const int32_t *x, int32_t *out)
 {
-    static const uint8_t off[5] = { 0, 16, 24, 28, 30 };
-    if (n == 2u) {                              /* X0 = x0 + x1, X1 = (x0 - x1) / (2 cos(pi / 4)) */
-        out[0] = x[0] + x[1];
-        out[1] = (int32_t)(((int64_t)(x[0] - x[1]) * LEE[30]) >> 27);
-        return;
-    }
-    int32_t a[16], b[16], A[16], B[17];
-    unsigned h = n >> 1;
-    const int32_t *f = LEE + off[lvl];
-    for (unsigned k = 0; k < h; k++) {
-        a[k] = x[k] + x[n - 1u - k];
-        b[k] = (int32_t)(((int64_t)(x[k] - x[n - 1u - k]) * f[k]) >> 27);
-    }
-    dct2(a, A, h, lvl + 1u);
-    dct2(b, B, h, lvl + 1u);
-    B[h] = 0;
-    for (unsigned m = 0; m < h; m++) {
-        out[2u * m] = A[m];
-        out[2u * m + 1u] = B[m] + B[m + 1u];
-    }
+    out[0] = x[0] + x[1];                       /* X1 = (x0 - x1) / (2 cos(pi / 4)) */
+    out[1] = (int32_t)(((int64_t)(x[0] - x[1]) * LEE[30]) >> 27);
 }
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
+#define DCT2_LEVEL(N, H, OFF, SUB)                                                                                \
+AINL void dct2_##N(const int32_t *x, int32_t *out)                                                                \
+{                                                                                                                 \
+    int32_t a[H], b[H], A[H], B[H + 1];                                                                           \
+    _Pragma("GCC unroll 16")                                                                                      \
+    for (unsigned k = 0; k < H; k++) {                                                                            \
+        a[k] = x[k] + x[N - 1u - k];                                                                              \
+        b[k] = (int32_t)(((int64_t)(x[k] - x[N - 1u - k]) * LEE[OFF + k]) >> 27);                                 \
+    }                                                                                                             \
+    dct2_##SUB(a, A);                                                                                             \
+    dct2_##SUB(b, B);                                                                                             \
+    B[H] = 0;                                                                                                     \
+    _Pragma("GCC unroll 16")                                                                                      \
+    for (unsigned m = 0; m < H; m++) {                                                                            \
+        out[2u * m] = A[m];                                                                                       \
+        out[2u * m + 1u] = B[m] + B[m + 1u];                                                                      \
+    }                                                                                                             \
+}
+DCT2_LEVEL(4, 2u, 28u, 2)
+DCT2_LEVEL(8, 4u, 24u, 4)
+DCT2_LEVEL(16, 8u, 16u, 8)
+DCT2_LEVEL(32, 16u, 0u, 16)
+
+/* the window D[] of 11172-3 Table 3-B.3 reordered for synth(): output j (1..15) and 32 - j share their V values, so
+   per tap i the four factors D[64i + j], D[64i + 32 + j], -D[64i + 32 - j], D[64i + 64 - j] lie together; then
+   output 0 (D[64i], D[64i + 32]) and output 16 (D[64i + 48]). Built once from SYNTH_D. */
+static int32_t SW[15 * 32 + 16 + 8];
+static uint8_t sw_ready;
+
+static void synth_init(void)
+{
+    if (sw_ready)
+        return;
+    for (unsigned j = 1; j < 16u; j++)
+        for (unsigned i = 0; i < 8u; i++) {
+            int32_t *w = SW + 32u * (j - 1u) + 4u * i;
+            w[0] = SYNTH_D[64u * i + j];
+            w[1] = SYNTH_D[64u * i + 32u + j];
+            w[2] = -SYNTH_D[64u * i + 32u - j];
+            w[3] = SYNTH_D[64u * i + 64u - j];
+        }
+    for (unsigned i = 0; i < 8u; i++) {
+        SW[480u + 2u * i] = SYNTH_D[64u * i];
+        SW[480u + 2u * i + 1u] = SYNTH_D[64u * i + 32u];
+        SW[496u + i] = SYNTH_D[64u * i + 48u];
+    }
+    sw_ready = 1;
+}
 
 /* one time step: 32 subband samples -> 32 PCM samples (11172-3 Figure A.2: matrixing, then the window D). The 64
    matrixing outputs V[i] = sum S[k] cos((16 + i)(2k + 1) pi / 64) are a 32-point DCT-II X[] read with its
-   symmetries: V[i] = X[16 + i] (i < 16), 0 (i = 16), -X[48 - i] (i < 48), -X[i - 48]. */
+   symmetries: V[i] = X[16 + i] (i < 16), 0 (i = 16), -X[48 - i] (i < 48), -X[i - 48]. So V[32 - j] = -V[j] and
+   V[64 - j] = V[32 + j] (j = 1..15): only V[0..15] and V[32..48] are kept (vlo, vhi).
+   The window: out[j] = sum over i < 8 of V_(b + 2i)[j] D[64i + j] + V_(b + 2i + 1)[32 + j] D[64i + 32 + j], with
+   V_k the block written k steps ago. Stored by j with each block at b and b + 16, the 16 taps of one output are at
+   fixed offsets from one pointer: the sums stay in registers, and outputs j and 32 - j share every load. The same
+   exact 64-bit products and sums as the direct form: the output is identical. */
 static HOT void synth(unsigned c, const int32_t *s, int32_t *out)
 {
-    voff[c] = (voff[c] - 64u) & 1023u;
-    int32_t *v = vbuf[c];
+    unsigned b = vblk[c] = (vblk[c] - 1u) & 15u;
     int32_t sh[32], X[32];
+    _Pragma("GCC unroll 32")
     for (unsigned k = 0; k < 32u; k++)
         sh[k] = s[k] >> 4;                      /* Q26 -> Q22: headroom for the butterflies */
-    dct2(sh, X, 32u, 0u);
-    uint32_t o = voff[c];
-    for (unsigned i = 0; i < 16u; i++)
-        v[(o + i) & 1023u] = X[16u + i] * 16;
-    v[(o + 16u) & 1023u] = 0;
-    for (unsigned i = 17; i < 48u; i++)
-        v[(o + i) & 1023u] = -X[48u - i] * 16;
-    for (unsigned i = 48; i < 64u; i++)
-        v[(o + i) & 1023u] = -X[i - 48u] * 16;
-    /* the window: out[j] = sum over i of V[o + 128i + j] D[64i + j] + V[o + 128i + 96 + j] D[64i + 32 + j]. o and
-       the offsets are multiples of 32, so each run of 32 V values is contiguous in the ring: pointer loops */
-    int64_t acc[32];                            /* started from the first term: no zeroing (it became a memset call) */
+    dct2_32(sh, X);
+    for (unsigned j = 0; j < 16u; j++) {
+        int32_t v = X[16u + j] * 16;
+        vlo[c][j][b] = v;
+        vlo[c][j][b + 16u] = v;
+    }
+    for (unsigned j = 0; j < 17u; j++) {
+        int32_t v = -X[16u - j] * 16;
+        vhi[c][j][b] = v;
+        vhi[c][j][b + 16u] = v;
+    }
     {
-        const int32_t *v0 = v + (o & 1023u), *v1 = v + ((o + 96u) & 1023u);
-        for (unsigned j = 0; j < 32u; j++)
-            acc[j] = (int64_t)v0[j] * SYNTH_D[j] + (int64_t)v1[j] * SYNTH_D[32u + j];
+        const int32_t *l = &vlo[c][0][b], *h = &vhi[c][0][b + 1u], *d = SW + 480;
+        int64_t a = 0;
+        _Pragma("GCC unroll 8")
+        for (unsigned i = 0; i < 8u; i++)
+            a += (int64_t)l[2u * i] * d[2u * i] + (int64_t)h[2u * i] * d[2u * i + 1u];
+        out[0] = (int32_t)(a >> 30);
     }
-    for (unsigned i = 1; i < 8u; i++) {
-        const int32_t *v0 = v + ((o + 128u * i) & 1023u), *d0 = SYNTH_D + 64u * i;
-        const int32_t *v1 = v + ((o + 128u * i + 96u) & 1023u), *d1 = d0 + 32;
-        for (unsigned j = 0; j < 32u; j++)
-            acc[j] += (int64_t)v0[j] * d0[j] + (int64_t)v1[j] * d1[j];
+    for (unsigned j = 1; j < 16u; j++) {
+        const int32_t *l = &vlo[c][j][b], *h = &vhi[c][j][b + 1u], *d = SW + 32u * (j - 1u);
+#if defined(__thumb2__)
+        /* GCC computes one sum after the other and spills the 16 shared V values; here both sums advance per tap
+           (6 loads, 4 SMLAL), all in registers */
+        uint32_t a0l = 0, a0h = 0, a1l = 0, a1h = 0, x, y, t;
+#define SYN_TAP(i)                                                                                                \
+        "ldr %[x], [%[l], #" #i " * 8]\n\t"                                                                       \
+        "ldr %[y], [%[h], #" #i " * 8]\n\t"                                                                       \
+        "ldr %[t], [%[d], #" #i " * 16]\n\t"                                                                      \
+        "smlal %[a0l], %[a0h], %[x], %[t]\n\t"                                                                    \
+        "ldr %[t], [%[d], #" #i " * 16 + 4]\n\t"                                                                  \
+        "smlal %[a0l], %[a0h], %[y], %[t]\n\t"                                                                    \
+        "ldr %[t], [%[d], #" #i " * 16 + 8]\n\t"                                                                  \
+        "smlal %[a1l], %[a1h], %[x], %[t]\n\t"                                                                    \
+        "ldr %[t], [%[d], #" #i " * 16 + 12]\n\t"                                                                 \
+        "smlal %[a1l], %[a1h], %[y], %[t]\n\t"
+        __asm__(SYN_TAP(0) SYN_TAP(1) SYN_TAP(2) SYN_TAP(3) SYN_TAP(4) SYN_TAP(5) SYN_TAP(6) SYN_TAP(7)
+                : [a0l] "+r"(a0l), [a0h] "+r"(a0h), [a1l] "+r"(a1l), [a1h] "+r"(a1h),
+                  [x] "=&r"(x), [y] "=&r"(y), [t] "=&r"(t)
+                : [l] "r"(l), [h] "r"(h), [d] "r"(d)
+                : "memory");
+#undef SYN_TAP
+        out[j] = (int32_t)(a0l >> 30 | a0h << 2);
+        out[32u - j] = (int32_t)(a1l >> 30 | a1h << 2);
+#else
+        int64_t a0 = 0, a1 = 0;
+        _Pragma("GCC unroll 8")
+        for (unsigned i = 0; i < 8u; i++) {
+            int32_t x = l[2u * i], y = h[2u * i];
+            a0 += (int64_t)x * d[4u * i] + (int64_t)y * d[4u * i + 1u];
+            a1 += (int64_t)x * d[4u * i + 2u] + (int64_t)y * d[4u * i + 3u];
+        }
+        out[j] = (int32_t)(a0 >> 30);
+        out[32u - j] = (int32_t)(a1 >> 30);
+#endif
     }
-    for (unsigned j = 0; j < 32u; j++)
-        out[j] = (int32_t)(acc[j] >> 30);
+    {
+        const int32_t *h = &vhi[c][16][b + 1u], *d = SW + 496;
+        int64_t a = 0;
+        _Pragma("GCC unroll 8")
+        for (unsigned i = 0; i < 8u; i++)
+            a += (int64_t)h[2u * i] * d[i];
+        out[16] = (int32_t)(a >> 30);
+    }
 }
 
 static void granule_out(unsigned g, unsigned c, uint32_t at)
@@ -751,11 +880,17 @@ static void granule_out(unsigned g, unsigned c, uint32_t at)
     unsigned long_sb = x->mixed ? SFB_L[sr_index][mixed_long()] / 18u : 0u;
     if (short_blk)
         reorder(c, x);
-    alias(c, short_blk ? long_sb : 32u);
-    /* subbands above the last nonzero line need no transform: their output is the overlap, then zero */
+    /* subbands above the last nonzero line need no transform: their output is the overlap, then zero. The alias
+       butterflies only reach one subband further (boundaries above that see zeros on both sides). */
     unsigned nz = 0;
     for (int i = 575; i >= 0; i--)
         if (xr[c][i]) { nz = (unsigned)i / 18u + 1u; break; }
+    unsigned al = short_blk ? long_sb : 32u;
+    if (al > nz + 1u)
+        al = nz + 1u;
+    alias(c, al);
+    if (nz && al > nz)
+        nz++;                                   /* the boundary at nz spread into subband nz */
     for (unsigned sb = nz; sb < 32u; sb++)
         for (unsigned i = 0; i < 18u; i++) {
             hyb[i][sb] = ov[c][sb][i];
@@ -802,7 +937,7 @@ static int decode_frame(const struct hdr *h)
     for (uint32_t i = 0; i < md_len; i++)
         res[res_len + i] = f[off + si_len + i];
     res_len += md_len;
-    for (uint32_t i = 0; i < 8u; i++) res[res_len + i] = 0;
+    for (uint32_t i = 0; i < BR_PAD; i++) res[res_len + i] = 0;
     ib_pos += h->len;
     unsigned ngr0 = mpeg1 ? 2u : 1u;
     if (!have) {
@@ -930,13 +1065,17 @@ static int mp3_probe(const uint8_t *h, uint32_t len)
 
 static void reset_state(void)
 {
+    synth_init();
     res_len = 0;
     pcm_len = pcm_pos = 0;
     for (unsigned c = 0; c < 2u; c++) {
         for (unsigned sb = 0; sb < 32u; sb++)
             for (unsigned i = 0; i < 18u; i++) ov[c][sb][i] = 0;
-        for (unsigned i = 0; i < 1024u; i++) vbuf[c][i] = 0;
-        voff[c] = 0;
+        for (unsigned i = 0; i < 32u; i++) {
+            for (unsigned j = 0; j < 16u; j++) vlo[c][j][i] = 0;
+            for (unsigned j = 0; j < 17u; j++) vhi[c][j][i] = 0;
+        }
+        vblk[c] = 0;
     }
 }
 
@@ -1010,6 +1149,18 @@ static int mp3_open(const struct coreb_svc *s, struct coreb_stream_info *info)
     return 0;
 }
 
+/* Q26 -> full-scale int32, clamped to the 27-bit range first (SSAT on the Cortex-M3) */
+static inline int32_t out_sample(int32_t v)
+{
+#if defined(__ARM_FEATURE_SAT)
+    v = __builtin_arm_ssat(v, 27);
+#else
+    if (v > 0x3FFFFFF) v = 0x3FFFFFF;
+    if (v < -0x4000000) v = -0x4000000;
+#endif
+    return (int32_t)((uint32_t)v << 5);
+}
+
 static HOT int mp3_decode(int32_t *out, uint32_t max)
 {
     for (;;) {
@@ -1034,13 +1185,15 @@ static HOT int mp3_decode(int32_t *out, uint32_t max)
         uint32_t n = avail < max ? avail : max;
         if (total_out && n > total_out - out_count)
             n = total_out - out_count;
-        for (uint32_t i = 0; i < n; i++)
-            for (unsigned c = 0; c < nch; c++) {
-                int32_t v = pcm[c][pcm_pos + i];
-                if (v > 0x3FFFFFF) v = 0x3FFFFFF;
-                if (v < -0x4000000) v = -0x4000000;
-                out[nch * i + c] = (int32_t)((uint32_t)v << 5);       /* Q26 -> full scale int32 */
+        const int32_t *l = pcm[0] + pcm_pos, *r = pcm[1] + pcm_pos;
+        if (nch == 2u)
+            for (uint32_t i = 0; i < n; i++) {
+                out[2u * i] = out_sample(l[i]);
+                out[2u * i + 1u] = out_sample(r[i]);
             }
+        else
+            for (uint32_t i = 0; i < n; i++)
+                out[i] = out_sample(l[i]);
         pcm_pos += n;
         out_count += n;
         return (int)n;
