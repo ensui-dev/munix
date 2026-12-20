@@ -1,0 +1,46 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * App loader (specs architecture.md § 5.2, steps 1 and 3): checks a .mapp container (munix/mapp.h) and lays the app
+ * out in its arena, in place. The caller reads the whole file to the start of the arena; the loader checks it,
+ * relocates the code and data images where they lie, zeroes the bss, the heap and the stack and writes the start
+ * block. The arena becomes the task's region:
+ *
+ *     header | code | data | bss | start block | heap ... | stack (top)
+ *
+ * The relocation words sit after the data image in the file; the bss is zeroed over them once they are applied.
+ * Creating the task (step 4) is the caller's: entry, stack and region come back in struct app_image.
+ */
+#ifndef MUNIX_APP_LOADER_H
+#define MUNIX_APP_LOADER_H
+
+#include <stdint.h>
+#include "munix/mapp.h"
+#include "munix/app.h"
+
+enum {
+    APP_LOAD_OK = 0,
+    APP_LOAD_EFORMAT = -1,              /* not a .mapp, another container version or type, inconsistent sizes */
+    APP_LOAD_EABI = -2,                 /* built for another ABI major, or a newer minor than the system's */
+    APP_LOAD_EHASH = -3,                /* the body's SHA-256 does not match */
+    APP_LOAD_ENOMEM = -4,               /* does not fit the arena */
+    APP_LOAD_ERELOC = -5,               /* a relocation outside its image */
+};
+
+struct app_image {
+    struct mapp_header h;               /* a copy: the arena copy belongs to the app once it runs */
+    uintptr_t code, data;               /* load addresses of the two images */
+    uintptr_t entry;                    /* _start, Thumb bit set */
+    struct app_start *start;            /* in the arena; the caller may fix perms and the window size */
+    uint32_t *stack;                    /* lowest word */
+    uint32_t stack_words;
+    uintptr_t region_base;              /* = the arena */
+    uint32_t region_size;
+};
+
+/* the file (len bytes) lies at the start of the arena, which is 8-byte aligned; abi = the system's
+   SYS_ABI_VERSION. On success *img describes the laid-out app. */
+int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img);
+const char *app_load_error(int e);
+
+#endif

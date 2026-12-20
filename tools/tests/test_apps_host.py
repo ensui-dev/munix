@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""App container and loader (M10b): sdk/tools/mkapp.py on a real app ELF, services/apps on the host.
+
+Builds tools/tests/data/reloc_app.c with the ARM toolchain against the SDK (crt0, app.ld), packs it with mkapp,
+places it with the loader compiled for the host (ASan + UBSan), and checks every relocated pointer, the layout,
+the zeroed areas and the start block; then the refusals (hash, magic, ABI, size, relocation, entry, stack) and
+mkapp's own (MOVW / MOVT code, bad id or name). SHA-256 is checked against hashlib.
+"""
+import hashlib
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+import mkapp  # noqa: E402
+
+ARM = "arm-none-eabi-gcc"
+HOSTCC = shutil.which("cc") or shutil.which("gcc")
+ARMFLAGS = ["-mcpu=cortex-m3", "-mthumb", "-Os", "-std=c11", "-ffreestanding", "-nostdlib", "-fno-common",
+            "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
+SYS_ABI = mkapp.sdk_abi()
+ARENA = 0x4000
+HDR = 128
+
+
+def ok_rc(out):
+    return int(out.split()[1])
+
+
+@unittest.skipUnless(shutil.which(ARM) and HOSTCC, "needs arm-none-eabi-gcc and a host C compiler")
+class AppsHost(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="munix-apps-")
+        cls.harness = os.path.join(cls.tmp, "test_app_loader")
+        subprocess.run([HOSTCC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=all", "-I" + os.path.join(ROOT, "services/apps/include"),
+                        "-I" + os.path.join(ROOT, "sdk/include"),
+                        os.path.join(ROOT, "services/apps/app_loader.c"), os.path.join(ROOT, "services/apps/sha256.c"),
+                        os.path.join(ROOT, "tests/host/test_app_loader.c"), "-o", cls.harness], check=True)
+        cls.elf = cls.arm_app(os.path.join(ROOT, "tools/tests/data/reloc_app.c"), "reloc")
+        with open(cls.elf, "rb") as f:
+            cls.elf_blob = f.read()
+        cls.mapp = mkapp.build(cls.elf_blob, "Reloc test", "org.munix.test.reloc", "1.2.3", ["display"], 1024)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def arm_app(cls, src, name, extra=()):
+        objs = []
+        for s in (src, os.path.join(ROOT, "sdk/src/crt0.c"), os.path.join(ROOT, "sdk/src/libc.c")):
+            o = os.path.join(cls.tmp, f"{name}-{os.path.basename(s)}.o")
+            subprocess.run([ARM, *ARMFLAGS, *extra, "-I" + os.path.join(ROOT, "sdk/include"), "-c", s, "-o", o],
+                           check=True)
+            objs.append(o)
+        elf = os.path.join(cls.tmp, name + ".elf")
+        subprocess.run([ARM, "-mcpu=cortex-m3", "-mthumb", "-nostdlib", "-nostartfiles", "-Wl,--gc-sections",
+                        "-Wl,--emit-relocs", "-Wl,--no-warn-rwx-segments", "-T", os.path.join(ROOT, "sdk/app.ld"),
+                        *objs, "-o", elf], check=True)
+        return elf
+
+    def place(self, blob, arena=ARENA, abi=SYS_ABI):
+        f = os.path.join(self.tmp, "in.mapp")
+        o = os.path.join(self.tmp, "arena.bin")
+        with open(f, "wb") as fh:
+            fh.write(blob)
+        r = subprocess.run([self.harness, "place", f, str(arena), str(abi), o], capture_output=True, text=True,
+                           check=True)
+        info = {}
+        for line in r.stdout.splitlines()[1:]:
+            k, *v = line.split()
+            info[k] = [int(x) for x in v] if len(v) > 1 else int(v[0])
+        with open(o, "rb") as fh:
+            return ok_rc(r.stdout), info, fh.read()
+
+    @staticmethod
+    def rehash(blob):
+        b = bytearray(blob)
+        b[96:128] = hashlib.sha256(bytes(b[HDR:])).digest()
+        return bytes(b)
+
+    # ---- SHA-256 ------------------------------------------------------------------------------------------
+    def test_sha256(self):
+        rnd = random.Random(7)
+        for n in (0, 1, 55, 56, 57, 63, 64, 65, 119, 120, 1000, 65536 + 17):
+            data = bytes(rnd.randrange(256) for _ in range(n))
+            p = os.path.join(self.tmp, "sha.bin")
+            with open(p, "wb") as f:
+                f.write(data)
+            out = subprocess.run([self.harness, "sha", p], capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out, hashlib.sha256(data).hexdigest(), f"length {n}")
+
+    # ---- a good app -----------------------------------------------------------------------------------------
+    def test_layout_and_relocations(self):
+        rc, info, mem = self.place(self.mapp)
+        self.assertEqual(rc, 0)
+        h = struct.unpack_from("<IHHIIIIIIIIII", self.mapp, 0)
+        code_size, data_size, bss_size, stack_size, entry = h[7], h[8], h[9], h[10], h[11]
+        self.assertEqual(info["code"], HDR)
+        self.assertEqual(info["data"], HDR + code_size)
+        self.assertEqual(info["entry"], HDR + entry)
+        self.assertEqual(info["entry"] & 1, 1)
+        bss_end = HDR + code_size + data_size + bss_size
+        self.assertEqual(info["start"], (bss_end + 7) & ~7)
+        self.assertEqual(info["stack"], ARENA - stack_size)
+        self.assertEqual(info["stack_words"], stack_size // 4)
+        self.assertEqual(info["region"], ARENA)
+        self.assertEqual(info["heap"], [info["start"] + 32, info["stack"] - info["start"] - 32])
+        self.assertEqual(info["perms"], 1)
+        self.assertEqual(info["abi"], SYS_ABI)
+
+        _secs, syms = mkapp.read_elf(self.elf_blob)
+        sym = {s["name"]: s["value"] for s in syms if s["name"]}
+        base = info["base_lo32"]
+        code, data = info["code"], info["data"]
+
+        def word(off):
+            return struct.unpack_from("<I", mem, off)[0]
+
+        def at(name):                            # arena offset of a symbol
+            v = sym[name]
+            return data + v - 0x40000000 if v >= 0x40000000 else code + v
+
+        def addr(v):                             # run-time address of a link-time value
+            return (base + (data + v - 0x40000000 if v >= 0x40000000 else code + v)) & 0xFFFFFFFF
+
+        self.assertEqual(word(at("code_ptr_in_rodata")), addr(sym["helper"]))
+        self.assertEqual(sym["helper"] & 1, 1, "Thumb bit kept")
+        self.assertEqual(word(at("data_ptr_in_rodata")), addr(sym["counter"]))
+        self.assertEqual(word(at("code_ptr_in_data")), addr(sym["helper"]))
+        self.assertEqual(word(at("data_ptr_in_data")), addr(sym["zeroed"] + 8))
+        self.assertEqual(word(at("counter")), 5)
+        g = word(at("greeting")) - base
+        self.assertEqual(mem[g:g + 6], b"HELLO\0")
+        # the bss (over the relocation words), heap and stack are zero; only the start block's fields are set
+        tail = bytearray(mem[data + data_size:])
+        st = info["start"] - (data + data_size)
+        tail[st:st + 32] = b"\0" * 32
+        self.assertEqual(bytes(tail), b"\0" * len(tail))
+
+    def test_fits_exactly(self):
+        h = struct.unpack_from("<IHHIIIIIIIIII", self.mapp, 0)
+        need = (HDR + h[7] + h[8] + h[9] + 7 & ~7) + 32 + h[10]
+        need = max(need, len(self.mapp))
+        self.assertEqual(self.place(self.mapp, need)[0], 0)
+        self.assertEqual(self.place(self.mapp, need - 8)[0], -4)
+
+    # ---- refusals -------------------------------------------------------------------------------------------
+    def test_refusals(self):
+        m = self.mapp
+        flip = bytearray(m)
+        flip[HDR + 5] ^= 1
+        self.assertEqual(self.place(bytes(flip))[0], -3, "hash")
+        bad = bytearray(m)
+        bad[0] ^= 1
+        self.assertEqual(self.place(bytes(bad))[0], -1, "magic")
+        self.assertEqual(self.place(m[:-4])[0], -1, "truncated")
+        self.assertEqual(self.place(m[:100])[0], -1, "shorter than a header")
+        self.assertEqual(self.place(m, abi=0x00020000)[0], -2, "another major")
+        self.assertEqual(self.place(m, abi=SYS_ABI - 1)[0], -2, "built for a newer minor")
+        self.assertEqual(self.place(m, abi=SYS_ABI + 5)[0], 0, "an older minor runs")
+        self.assertEqual(self.place(m, 512)[0], -4, "arena smaller than the file")
+
+        def patched(off, fmt, v, hash_fix=True):
+            b = bytearray(m)
+            struct.pack_into(fmt, b, off, v)
+            return self.rehash(bytes(b)) if hash_fix else bytes(b)
+        code_size, data_size, nrel = struct.unpack_from("<II", m, 24) + (struct.unpack_from("<I", m, 44)[0],)
+        rel0 = HDR + code_size + data_size
+        self.assertGreater(nrel, 0)
+        self.assertEqual(self.place(patched(rel0, "<I", code_size))[0], -5, "relocation past the code image")
+        self.assertEqual(self.place(patched(rel0, "<I", 0x80000000 | data_size))[0], -5, "past the data image")
+        self.assertEqual(self.place(patched(rel0, "<I", 2))[0], -5, "unaligned relocation")
+        self.assertEqual(self.place(patched(40, "<I", 2, False))[0], -1, "entry without the Thumb bit")
+        self.assertEqual(self.place(patched(40, "<I", code_size + 1, False))[0], -1, "entry outside the code")
+        self.assertEqual(self.place(patched(36, "<I", 512, False))[0], -1, "stack below the minimum")
+        self.assertEqual(self.place(patched(44, "<I", nrel + 1, False))[0], -1, "sizes disagree with the file")
+        self.assertEqual(self.place(patched(4, "<H", 2, False))[0], -1, "container version")
+
+    # ---- mkapp -----------------------------------------------------------------------------------------------
+    def test_mkapp_rejects(self):
+        elf = self.arm_app(os.path.join(ROOT, "tools/tests/data/reloc_app.c"), "pure", ("-mpure-code",))
+        with open(elf, "rb") as f:
+            blob = f.read()
+        with self.assertRaisesRegex(mkapp.AppError, "relocation type"):
+            mkapp.build(blob, "Pure", "org.munix.test.pure")
+        for bad_id in ("hello", "Org.munix.x", "org.munix." + "x" * 30, "org..x"):
+            with self.assertRaises(mkapp.AppError, msg=bad_id):
+                mkapp.build(self.elf_blob, "X", bad_id)
+        for bad_name in ("", "x" * 17, "caf\u00e9"):
+            with self.assertRaises(mkapp.AppError, msg=repr(bad_name)):
+                mkapp.build(self.elf_blob, bad_name, "org.munix.x")
+        with self.assertRaisesRegex(mkapp.AppError, "permission"):
+            mkapp.build(self.elf_blob, "X", "org.munix.x", perms=["network"])
+        with self.assertRaisesRegex(mkapp.AppError, "stack"):
+            mkapp.build(self.elf_blob, "X", "org.munix.x", stack=1000)
+
+    def test_mkapp_header(self):
+        m = self.mapp
+        (magic, ver, typ, abi, flags, perms, appver) = struct.unpack_from("<IHHIIII", m, 0)
+        self.assertEqual((magic, ver, typ, abi, flags, perms, appver),
+                         (0x5050414D, 1, 1, SYS_ABI, 0, 1, 1 << 16 | 2 << 8 | 3))
+        self.assertEqual(m[48:80].rstrip(b"\0"), b"org.munix.test.reloc")
+        self.assertEqual(m[80:96].rstrip(b"\0"), b"Reloc test")
+        self.assertEqual(m[96:128], hashlib.sha256(m[HDR:]).digest())
+        self.assertEqual(mkapp.build(self.elf_blob, "Reloc test", "org.munix.test.reloc", "1.2.3", ["display"], 1024),
+                         m, "reproducible")
+
+
+if __name__ == "__main__":
+    unittest.main()

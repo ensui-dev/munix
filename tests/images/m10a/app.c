@@ -58,6 +58,7 @@ static __attribute__((noreturn)) void run(void)
     uint32_t n = put(b, 0, "APP ABI ");
     n = put_hex(b, n, sys_abi());
     sys_log(b, n);
+    uint32_t bad = 0;
     for (uint32_t i = 0; i < 5u; i++) {
         sys_msg req = { { i, 0x1000u + i, 0, 0, 0, 0 } }, rep = { { 0 } };
         int32_t r = sys_ipc(0, &req, &rep);
@@ -67,11 +68,13 @@ static __attribute__((noreturn)) void run(void)
         n = put(b, n, " T ");
         n = put_dec(b, n, (uint32_t)(us / 1000u));
         n = put(b, n, " MS ECHO ");
-        n = put(b, n, r == SYS_OK && rep.w[0] == i + 1u && rep.w[1] == 0x1001u + i ? "OK" : "BAD");
+        int ok = r == SYS_OK && rep.w[0] == i + 1u && rep.w[1] == 0x1001u + i;
+        bad += !ok;
+        n = put(b, n, ok ? "OK" : "BAD");
         sys_log(b, n);
         sys_sleep(200);
     }
-    sys_exit(0);
+    sys_exit(bad ? 1 : 0);                      /* the mode expects EXIT 0: every call must get through */
 }
 
 static __attribute__((noreturn)) void bad_args(void)

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# Crash test (M10b sample app): faults, a stack overflow, hangs, bad syscall arguments. The system must stop the
+# app and carry on.
+[component]
+name = "app-crash"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["crash.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "crash"
+name = "Crash test"
+id = "org.munix.crashtest"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048

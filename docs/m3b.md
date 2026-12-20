@@ -92,7 +92,7 @@ done adds line 6 on both cores; A→B channels 2 and 3 add lines 11 and 12 on co
 10 and 12 on core A and nothing on core B. The stream plays from all three placements, the load toggles (30 MB/s
 in the model), placement and rate changes work. These confirm the image's logic, not the hardware.
 
-Image sha256 a2e20fa986464f1d47c988790e87e5ee899f13f6a716405479ede6c04e49561b (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
+Image sha256 62eea18278ff55813d72bc35cd0c50b987ef45e0efcbbe4c113d5e3da6636ec4 (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
 
 ## Runs
 None yet.

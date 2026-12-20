@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The syscall table of app ABI 1.0 (munix/sysno.h; specs architecture.md § 5.3-5.4, § 4.6 layer 2).
+ * The syscall table of app ABI 1.1 (munix/sysno.h; specs architecture.md § 5.3-5.4, § 4.6 layer 2).
  *
  * Runs in the calling task's thread, privileged (the port switched it for the duration of the call), so k_sleep(),
  * k_wait() and k_call() block as they do for any task. Nothing an app passes is trusted: pointers must lie in its
@@ -12,9 +12,9 @@
 
 void (*k_sys_log)(struct k_task *t, const char *text, uint32_t len);
 
-/* capability slots per task id; a slot is valid only for the task generation it was granted to, so a restarted
-   task starts with none */
-struct cap { struct k_endpoint *ep; uint16_t gen; };
+/* capability slots per task id; a slot is valid only for the life of the task it was granted to (k_task.life, not
+   the reply-token generation, which every call changes), so a restarted task starts with none */
+struct cap { struct k_endpoint *ep; uint16_t life; };
 static struct cap caps[K_MAX_TASKS][SYS_CAPS];
 
 int k_cap_grant(struct k_task *t, unsigned cap, struct k_endpoint *ep)
@@ -23,7 +23,7 @@ int k_cap_grant(struct k_task *t, unsigned cap, struct k_endpoint *ep)
         return K_EINVAL;
     uint32_t c = port_crit_enter();
     caps[t->id][cap].ep = ep;
-    caps[t->id][cap].gen = t->gen;
+    caps[t->id][cap].life = t->life;
     port_crit_exit(c);
     return K_OK;
 }
@@ -74,6 +74,8 @@ uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint3
         uint64_t us = k_now() / K_TICKS_PER_US;
         return ret((int32_t)(uint32_t)us, (uint32_t)(us >> 32));
     }
+    case SYS_TIME_MS:
+        return ret((int32_t)(uint32_t)(k_now() / K_TICKS_PER_MS), 0);
     case SYS_WAIT: {
         uint32_t got = 0;
         int r = k_wait((uint32_t)a0, a1 == SYS_FOREVER ? K_FOREVER : a1 == 0 ? K_NOWAIT : ms_to_ticks((uint32_t)a1), &got);
@@ -83,7 +85,7 @@ uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint3
         if (a0 >= SYS_CAPS || !k_user_range(me, a1, sizeof(k_msg_t)) || !k_user_range(me, a2, sizeof(k_msg_t)))
             return ret(a0 >= SYS_CAPS ? K_EINVAL : K_EFAULT, 0);
         struct cap cp = caps[me->id][a0];
-        if (!cp.ep || cp.gen != me->gen)
+        if (!cp.ep || cp.life != me->life)
             return ret(K_EINVAL, 0);
         k_msg_t req, rep;
         const uint32_t *src = (const uint32_t *)a1;

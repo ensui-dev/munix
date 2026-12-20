@@ -49,11 +49,16 @@ ui/console/         text console with an original 5x7 font (M4; font source tool
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
                     control block, SPSC rings, audio engine); codec modules in coreb/modules/ (module ABI:
                     munix/coreb_module.h; wav/, flac/ and mp3/: our own FLAC and MP3 decoders)
-sdk/                placeholder, MIT-licensed app SDK (M10)
+sdk/                MIT app SDK (M10): munix/sysno.h + sys.h (libsys), app.h (start block, display / input),
+                    mapp.h (container), src/crt0.c + libc.c, app.ld, tools/mkapp.py (ELF -> .mapp)
+apps/               sample apps on the SDK (MIT, M10b): hello, crash (crash tests), snake
+services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-place relocation and layout
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
 tools/fuzz_modules.sh  libFuzzer + ASan / UBSan on the core-B codec modules (tests/host/fuzz_module.c; regressions
                     in tests/host/fuzz_regress/, replayed by make test)
+tools/fuzz_apps.sh  libFuzzer + ASan / UBSan on the app loader (tests/host/fuzz_app.c)
+tools/m10b_card.py  the M10b card folder: the sample apps and three files the launcher must refuse
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
 third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (empty)
 tools/mkimage.py    RKnanoFW image builder and checker (`build`, `info`)
@@ -76,10 +81,11 @@ tests/images/m7d/   M7c with the ACODEC input power switches (LICFG4) on and raw
 tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 audio path, gapless same-rate joins, 30-minute soak
 tests/images/m8b/   M8 second half: the audio engine on both cores, WAV, FLAC and MP3 modules on core B, gapless, pause / skip / seek
 tests/images/m10a/  M10 first half: user tasks (unprivileged app, syscalls, crashes end only the app)
+tests/images/m10b/  M10 second half, part 1: apps from the microSD (launcher, display / input services, kill chord)
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, t10.md;
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, t10.md;
                     device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
 ```
 
@@ -97,7 +103,8 @@ See [docs/building.md](docs/building.md) and, before putting anything on a devic
   ([LICENSES/exceptions/MUNIX-module-exception.txt](LICENSES/exceptions/MUNIX-module-exception.txt), draft):
   changes to MUNIX and code linked into the kernel image stay open; separately built apps and codec modules
   that use only the documented module interface may carry any licence. Summary: [COPYING](COPYING).
-* SDK (public app headers, libsys, app linker script, mkapp): **MIT** ([LICENSES/MIT.txt](LICENSES/MIT.txt)).
+* SDK (public app headers, libsys, app linker script, mkapp) and the sample apps in `apps/`: **MIT**
+  ([LICENSES/MIT.txt](LICENSES/MIT.txt)).
 * `research/libxaac/`: Apache-2.0 (built with the Apache-2.0 libxaac sources; never part of an image).
 
 Every source file states its licence in an `SPDX-License-Identifier` line.

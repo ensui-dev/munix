@@ -162,6 +162,12 @@ static void test_ipc_rendezvous_and_inheritance(void)
     CHECK(srv->state == K_READY && srv->prio == 20);        /* inherited */
     CHECK(in.w[0] == 0xCAFE && in.w[5] == 6 && tok != 0);
     CHECK(fake_switch() == srv);                            /* 20 beats mid's 12 */
+    CHECK(k_caller(tok) == cli);                            /* the server can see who asks */
+    CHECK(k_caller(tok + 0x100) == 0);                      /* wrong generation */
+    CHECK(k_caller((tok & ~0xFFu) | 2u) == 0);              /* another task, not waiting on srv */
+    k_cur = mid;
+    CHECK(k_caller(tok) == 0);                              /* only the serving task gets an answer */
+    k_cur = srv;
     rep.w[0] = 0xBEEF;
     CHECK(k_reply(tok + 0x100, &rep) == K_EINVAL);          /* wrong generation */
     CHECK(k_reply(tok, &rep) == K_OK);
@@ -170,7 +176,8 @@ static void test_ipc_rendezvous_and_inheritance(void)
     CHECK(fake_switch_pending);
     CHECK(fake_switch() == cli);
     CHECK(k_reply(tok, &rep) == K_EINVAL);                  /* not a server of cli */
-    (void)mid;
+    k_cur = srv;
+    CHECK(k_caller(tok) == 0);                              /* answered: no longer waiting */
 }
 
 static void test_ipc_queue_order(void)
@@ -373,6 +380,8 @@ static void test_syscalls(void)
     /* time in microseconds */
     fake_time = 24u * 1500u;
     CHECK((uint32_t)k_syscall(0, 0, 0, 0, SYS_TIME) == 1500u);
+    fake_time = 24u * 1000u * 7u;                           /* 7 ms (ABI 1.1) */
+    CHECK((uint32_t)k_syscall(0, 0, 0, 0, SYS_TIME_MS) == 7u);
     /* wait: bits already there */
     u->notify_pending = 0x6;
     uint64_t w = k_syscall(0x2, 0, 0, 0, SYS_WAIT);
@@ -387,6 +396,16 @@ static void test_syscalls(void)
     CHECK(k_cap_grant(u, 0, &ep) == K_OK);
     CHECK(r0of(k_syscall(0, (uintptr_t)stacks[2], rep, 0, SYS_CALL)) == K_EFAULT);
     CHECK(r0of(k_syscall(0, req, (uintptr_t)&stacks[1][60], 0, SYS_CALL)) == K_EFAULT);
+    k_syscall(0, req, rep, 0, SYS_CALL);
+    CHECK(u->state == K_WAIT_SEND && ep.callers == u);
+    /* every call changes the reply-token generation (ipc.c); the grant must survive that (M10a granted against
+       the generation, so only an app's first call got through). The fake port cannot run a syscall call to its
+       reply (the request lives in k_syscall's frame), so take the queued call back and move the generation on. */
+    k_cur = s;
+    k_task_kill(u);
+    CHECK(mk_user(1, "u", 5, 0, 0) == u && k_cap_grant(u, 0, &ep) == K_OK);
+    k_cur = u;
+    u->gen = (uint16_t)(u->gen + 7u);
     k_syscall(0, req, rep, 0, SYS_CALL);
     CHECK(u->state == K_WAIT_SEND && ep.callers == u);
     /* a restarted task does not inherit its earlier grants */

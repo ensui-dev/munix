@@ -1,0 +1,55 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The MUNIX app container (.mapp, container version 1; specs architecture.md § 5.1), built on the host by
+ * sdk/tools/mkapp.py from an app ELF linked by sdk/app.ld:
+ *
+ *     struct mapp_header (128 bytes) | code image | data image | relocation words
+ *
+ * The code image (code + read-only data) is linked at 0, the data image at MAPP_DATA_LINK, the bss follows the
+ * data. Each relocation word names a 32-bit word that holds an absolute address: bit 31 set = the word lies in the
+ * data image (else in the code image), bit 30 set = it points into the data image (else into the code image); the
+ * loader adds that image's load address. sha256 covers everything after the header. All fields little-endian.
+ */
+#ifndef MUNIX_MAPP_H
+#define MUNIX_MAPP_H
+
+#include <stdint.h>
+
+#define MAPP_MAGIC        0x5050414Du   /* "MAPP" */
+#define MAPP_VERSION      1u
+#define MAPP_TYPE_APP     1u
+#define MAPP_DATA_LINK    0x40000000u
+#define MAPP_REL_IN_DATA  0x80000000u
+#define MAPP_REL_TO_DATA  0x40000000u
+#define MAPP_REL_OFF      0x3FFFFFFFu
+
+#define MAPP_F_FULLSCREEN 0x1u          /* the whole panel, no status bar */
+
+/* permissions (§ 5.4); each grants the capability slot of the same number (munix/app.h) */
+#define MAPP_P_DISPLAY    0x1u          /* draw into the app's window (or the panel, fullscreen) */
+#define MAPP_P_INPUT      0x2u          /* key and wheel events while in the foreground */
+
+#define MAPP_STACK_MIN    1024u
+#define MAPP_ID_LEN       32u
+#define MAPP_NAME_LEN     16u
+
+struct mapp_header {
+    uint32_t magic;
+    uint16_t version, type;
+    uint32_t abi;                       /* app ABI the app was built for (SYS_ABI_VERSION, major.minor) */
+    uint32_t flags;                     /* MAPP_F_* */
+    uint32_t perms;                     /* MAPP_P_* it asks for */
+    uint32_t app_version;               /* the app's own version, major << 16 | minor << 8 | patch */
+    uint32_t code_size, data_size;      /* bytes in the file, multiples of 4 */
+    uint32_t bss_size;
+    uint32_t stack_size;                /* bytes, multiple of 8, at least MAPP_STACK_MIN */
+    uint32_t entry;                     /* offset of _start in the code image, Thumb bit set */
+    uint32_t nrel;                      /* relocation words */
+    char id[MAPP_ID_LEN];               /* reverse-DNS id, NUL-padded */
+    char name[MAPP_NAME_LEN];           /* shown in the launcher, NUL-padded */
+    uint8_t sha256[32];                 /* of code image | data image | relocation words */
+};
+_Static_assert(sizeof(struct mapp_header) == 128, "mapp header size");
+
+#endif

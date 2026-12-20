@@ -1,0 +1,819 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * M10b, part 1: apps from the microSD (specs architecture.md § 5.1-5.5; M10 part 2). A launcher lists the .mapp
+ * files in /APPS, reads the chosen one into the app arena, checks it (SHA-256, ABI, sizes), relocates it in place
+ * (services/apps) and starts it as an unprivileged user task (M10a). The app reaches the system only through its
+ * capabilities: slot 0 the display service (its window below a status bar), slot 1 the input service (the keys the
+ * system forwards while it is in front). Power + B held 1 s stops any app (the kill chord, § 5.5).
+ *
+ * Tasks: beat (prio 20, 10 ms heartbeat), gfx (14, display service), inp (13, input service), shell (10, the
+ * launcher, the input consumer, the kill chord), app (5, user), idle.
+ * Only gfx and the shell draw. The shell draws only while gfx waits for a request: gfx has the higher priority and
+ * never blocks inside a request, so whenever the shell runs, no request is half drawn.
+ * Keys (launcher): Up / Down pick an app, A starts it, Function: log page.
+ *
+ * Never touched: any flash write (read-only storage driver), GPIO0_14, GPIO1_0.
+ */
+#include <stdint.h>
+#include "armv7m.h"
+#include "config.h"
+#include "rknanod/memmap.h"
+#include "rknanod/entry.h"
+#include "rknanod/gpio.h"
+#include "rknanod/cru.h"
+#include "rknanod/grf.h"
+#include "munix/kernel.h"
+#include "munix/ksys.h"
+#include "munix/port.h"
+#include "munix/port_user.h"
+#include "munix/rk_kport.h"
+#include "munix/rk_vop.h"
+#include "munix/rk_dmac.h"
+#include "munix/panel.h"
+#include "munix/console.h"
+#include "munix/input.h"
+#include "munix/rk_mshc.h"
+#include "munix/sdcard.h"
+#include "munix/part.h"
+#include "munix/fs.h"
+#include "munix/app_loader.h"
+
+#define MS K_TICKS_PER_MS
+#define BIT_INPUT 1u
+#define BIT_APP_END 2u
+#define SD_DMA_CH 1u
+
+/* ---- PMU-SRAM record ------------------------------------------------------------- */
+#define PERSIST_MAGIC 0x4D313042u                /* "M10B" */
+struct persist { uint32_t magic, boots, code, phase; };
+static volatile struct persist *const persist = (volatile struct persist *)CFG_BUF_M10B_PERSIST_BASE;
+static uint32_t prev_code, prev_phase, boots;
+static void record(uint32_t code) { persist->magic = PERSIST_MAGIC; persist->code = code; cpu_dsb(); }
+static void phase(uint32_t p) { persist->phase = p; cpu_dsb(); }
+
+/* ---- colours, lines, log --------------------------------------------------------------------- */
+#define BLACK  RGB565(0, 0, 0)
+#define WHITE  RGB565(255, 255, 255)
+#define YELLOW RGB565(255, 255, 0)
+#define CYAN   RGB565(0, 255, 255)
+#define GREEN  RGB565(0, 255, 0)
+#define RED    RGB565(255, 64, 64)
+#define GREY   RGB565(150, 150, 150)
+#define BAR    RGB565(0, 40, 90)
+
+#define LINE_CH 49
+struct line { char s[LINE_CH + 1]; int n; };
+static void l_init(struct line *l) { l->n = 0; l->s[0] = 0; }
+static void l_str(struct line *l, const char *s) { while (*s && l->n < LINE_CH) l->s[l->n++] = *s++; l->s[l->n] = 0; }
+static void l_dec(struct line *l, uint32_t v, int w) { char b[12]; l_str(l, con_dec(b, v, w)); }
+static void l_hex(struct line *l, uint32_t v, int w) { char b[12]; l_str(l, con_hex(b, v, w)); }
+static void l_pad(struct line *l) { while (l->n < LINE_CH) l->s[l->n++] = ' '; l->s[l->n] = 0; }
+static void l_up(struct line *l, const char *s, int max)
+{
+    for (int i = 0; s[i] && i < max && l->n < LINE_CH; i++)
+        l->s[l->n++] = s[i] >= 'a' && s[i] <= 'z' ? (char)(s[i] - 32) : s[i];
+    l->s[l->n] = 0;
+}
+
+#define LOG_N 18u
+static char logbuf[LOG_N][LINE_CH + 1];
+static volatile uint32_t log_head;
+static void log_line(struct line *l)
+{
+    uint32_t c = port_crit_enter();
+    uint32_t i = log_head % LOG_N;
+    for (int k = 0; k <= l->n; k++)
+        logbuf[i][k] = l->s[k];
+    log_head++;
+    port_crit_exit(c);
+}
+static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
+
+/* SYS_LOG lines from the app (the text is in its region, checked by the kernel) */
+static void app_log(struct k_task *t, const char *text, uint32_t len)
+{
+    (void)t;
+    struct line l;
+    l_init(&l);
+    l_str(&l, "APP: ");
+    for (uint32_t i = 0; i < len && l.n < LINE_CH; i++) {
+        char ch = text[i];
+        l.s[l.n++] = ch >= ' ' && ch <= '~' ? ch : '?';
+    }
+    l.s[l.n] = 0;
+    log_line(&l);
+}
+
+/* ---- tasks ------------------------------------------------------------------------------------ */
+static struct k_task t_beat, t_gfx, t_inp, t_shell, t_app;
+static volatile uint32_t beats, beat_late_max_us;
+
+static void beat_entry(void *arg)
+{
+    (void)arg;
+    k_wd_register(k_self(), 200u * MS);
+    k_time_t next = k_now() + 10u * MS;
+    for (;;) {
+        k_time_t now = k_now();
+        if (now < next)
+            k_sleep((uint32_t)(next - now));
+        now = k_now();
+        uint32_t late = (uint32_t)((now - next) / K_TICKS_PER_US);
+        if (late > beat_late_max_us) beat_late_max_us = late;
+        next += 10u * MS;
+        beats++;
+        k_wd_checkin();
+    }
+}
+
+/* the app in front: its window on the panel; requests from any other user task are refused */
+#define STATUS_H 12
+static volatile int app_running;
+static int win_x, win_y, win_w, win_h;
+
+/* 1 if the request's pointer range is the caller's to give: a user task's lies in its region */
+static int caller_range(uint32_t tok, uintptr_t p, uint32_t n)
+{
+    struct k_task *t = k_caller(tok);
+    if (!t)
+        return 0;
+    return !(t->flags & K_TASK_USER) || k_user_range(t, p, n);
+}
+static int caller_is_front_app(uint32_t tok)
+{
+    struct k_task *t = k_caller(tok);
+    return t && (!(t->flags & K_TASK_USER) || (t == &t_app && app_running));
+}
+
+/* ---- display service (APP_CAP_DISPLAY) -------------------------------------------------------- */
+static struct k_endpoint ep_gfx;
+static volatile uint32_t gfx_calls, gfx_refused, gfx_pixels;
+
+static int16_t lo16(uint32_t v) { return (int16_t)(v & 0xFFFFu); }
+static int16_t hi16(uint32_t v) { return (int16_t)(v >> 16); }
+
+/* window-relative rectangle -> panel rectangle, clipped; 0 if nothing is left */
+static int clip(int x, int y, int w, int h, int *x0, int *y0, int *x1, int *y1)
+{
+    if (w <= 0 || h <= 0)
+        return 0;
+    int a = x < 0 ? 0 : x, b = y < 0 ? 0 : y;
+    int c = x + w > win_w ? win_w : x + w, d = y + h > win_h ? win_h : y + h;
+    if (a >= c || b >= d)
+        return 0;
+    *x0 = win_x + a; *y0 = win_y + b; *x1 = win_x + c - 1; *y1 = win_y + d - 1;
+    return 1;
+}
+
+static int32_t gfx_do(uint32_t tok, k_msg_t *m)
+{
+    int x0, y0, x1, y1;
+    switch (m->w[0]) {
+    case APP_GFX_INFO:
+        m->w[1] = (uint32_t)win_w;
+        m->w[2] = (uint32_t)win_h;
+        return APP_OK;
+    case APP_GFX_FILL:
+        if (clip(lo16(m->w[1]), hi16(m->w[1]), lo16(m->w[2]), hi16(m->w[2]), &x0, &y0, &x1, &y1)) {
+            panel_fill(x0, y0, x1, y1, (uint16_t)m->w[3]);
+            gfx_pixels += (uint32_t)(x1 - x0 + 1) * (uint32_t)(y1 - y0 + 1);
+        }
+        return APP_OK;
+    case APP_GFX_TEXT: {
+        uint32_t len = m->w[4], scale = m->w[5];
+        if (len > 64u || scale < 1u || scale > 4u)
+            return SYS_EINVAL;
+        if (!caller_range(tok, m->w[3], len))
+            return SYS_EFAULT;
+        int x = lo16(m->w[1]), y = hi16(m->w[1]), cw = APP_FONT_W * (int)scale, chh = APP_FONT_H * (int)scale;
+        if (x < 0 || y < 0 || y + chh > win_h)
+            return APP_OK;                      /* clipped away: whole rows only */
+        char buf[65];
+        const char *src = (const char *)(uintptr_t)m->w[3];
+        uint32_t n = 0;
+        for (; n < len && x + (int)(n + 1u) * cw <= win_w; n++)
+            buf[n] = src[n] >= ' ' && src[n] <= '~' ? src[n] : '?';
+        buf[n] = 0;
+        if (n)
+            con_text(win_x + x, win_y + y, buf, (uint16_t)m->w[2], (uint16_t)(m->w[2] >> 16), (int)scale);
+        return APP_OK;
+    }
+    case APP_GFX_BLIT: {
+        int x = lo16(m->w[1]), y = hi16(m->w[1]), w = lo16(m->w[2]), h = hi16(m->w[2]);
+        if (w <= 0 || h <= 0 || w > PANEL_W || h > PANEL_H || (m->w[3] & 1u))
+            return SYS_EINVAL;
+        if (!caller_range(tok, m->w[3], (uint32_t)w * (uint32_t)h * 2u))
+            return SYS_EFAULT;
+        if (!clip(x, y, w, h, &x0, &y0, &x1, &y1))
+            return APP_OK;
+        const uint16_t *px = (const uint16_t *)(uintptr_t)m->w[3];
+        int sx = x0 - win_x - x, sy = y0 - win_y - y;          /* first visible source pixel */
+        panel_window(x0, y0, x1, y1);
+        for (int r = 0; r <= y1 - y0; r++) {
+            const uint16_t *row = px + (uint32_t)(sy + r) * (uint32_t)w + (uint32_t)sx;
+            for (int c = 0; c <= x1 - x0; c++)
+                panel_put(row[c]);
+        }
+        gfx_pixels += (uint32_t)(x1 - x0 + 1) * (uint32_t)(y1 - y0 + 1);
+        return APP_OK;
+    }
+    default:
+        return SYS_EINVAL;
+    }
+}
+
+static void gfx_entry(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        k_msg_t m;
+        uint32_t tok;
+        if (k_recv(&ep_gfx, &m, &tok) != K_OK)
+            continue;
+        gfx_calls++;
+        int32_t r = caller_is_front_app(tok) ? gfx_do(tok, &m) : SYS_ESTATE;
+        if (r != APP_OK)
+            gfx_refused++;
+        m.w[0] = (uint32_t)r;
+        (void)k_reply(tok, &m);
+    }
+}
+
+/* ---- input service (APP_CAP_INPUT) ------------------------------------------------------------- */
+static struct k_endpoint ep_inp;
+#define AQ 32u
+struct aev { uint8_t key, type; uint32_t t; };
+static struct aev aq[AQ];
+static volatile uint32_t aq_h, aq_t, aq_dropped;
+
+static void aq_clear(void) { uint32_t c = port_crit_enter(); aq_h = aq_t = 0; port_crit_exit(c); }
+static void aq_put(uint8_t key, uint8_t type, uint32_t t)
+{
+    uint32_t c = port_crit_enter();
+    if (aq_h - aq_t < AQ) { aq[aq_h % AQ] = (struct aev){ key, type, t }; aq_h++; }
+    else aq_dropped++;
+    port_crit_exit(c);
+}
+/* ms the oldest unread event has waited (0 = none): the hang flag */
+static uint32_t aq_age(uint32_t now)
+{
+    uint32_t c = port_crit_enter();
+    uint32_t a = aq_h != aq_t ? now - aq[aq_t % AQ].t : 0;
+    port_crit_exit(c);
+    return a;
+}
+
+static void inp_entry(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        k_msg_t m;
+        uint32_t tok;
+        if (k_recv(&ep_inp, &m, &tok) != K_OK)
+            continue;
+        int32_t r = SYS_EINVAL;
+        if (!caller_is_front_app(tok)) {
+            r = SYS_ESTATE;
+        } else if (m.w[0] == APP_IN_GET) {
+            uint32_t c = port_crit_enter();
+            if (aq_h != aq_t) {
+                struct aev e = aq[aq_t % AQ];
+                aq_t++;
+                m.w[1] = 1; m.w[2] = e.key; m.w[3] = e.type; m.w[4] = e.t;
+            } else {
+                m.w[1] = 0;
+            }
+            port_crit_exit(c);
+            r = APP_OK;
+        }
+        m.w[0] = (uint32_t)r;
+        (void)k_reply(tok, &m);
+    }
+}
+
+static uint8_t app_key(uint8_t k)
+{
+    switch (k) {
+    case KEY_UP: return APP_KEY_UP;
+    case KEY_DOWN: return APP_KEY_DOWN;
+    case KEY_LEFT: return APP_KEY_LEFT;
+    case KEY_RIGHT: return APP_KEY_RIGHT;
+    case KEY_A: return APP_KEY_A;
+    case KEY_B: return APP_KEY_B;
+    case KEY_SELECT: return APP_KEY_FN;
+    case KEY_START: return APP_KEY_PLAY;
+    default: return 0;
+    }
+}
+static uint8_t app_type(uint8_t t)
+{
+    return t == INPUT_PRESS ? APP_IN_PRESS : t == INPUT_LONG ? APP_IN_LONG : t == INPUT_REPEAT ? APP_IN_REPEAT
+                                                                                              : APP_IN_RELEASE;
+}
+
+/* ---- storage and the app list ------------------------------------------------------------------- */
+#define ARENA ((uint8_t *)CFG_BUF_M10B_ARENA_BASE)
+#define ARENA_SIZE CFG_BUF_M10B_ARENA_SIZE
+static struct sd_card card;
+static struct fs_vol vol;
+static struct fs_dir dir;
+static struct fs_entry ent;
+static uint32_t sect[128] __attribute__((aligned(8)));
+static volatile uint32_t read_errs;
+
+static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    if (sd_read((struct sd_card *)ctx, lba, n, dst)) {
+        read_errs++;
+        return -1;
+    }
+    return 0;
+}
+
+static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+static int name_cmp(const char *a, const char *b)
+{
+    while (*a && up(*a) == up(*b)) { a++; b++; }
+    return up(*a) - up(*b);
+}
+static int is_mapp(const char *n)
+{
+    int k = 0;
+    while (n[k]) k++;
+    return k > 5 && n[k - 5] == '.' && up(n[k - 4]) == 'M' && up(n[k - 3]) == 'A' && up(n[k - 2]) == 'P' &&
+           up(n[k - 1]) == 'P';
+}
+
+#define MAXAPPS 12
+#define NAMEC 24
+struct app_ent {
+    char file[NAMEC];
+    uint32_t cluster, size;
+    uint8_t contiguous, ok;
+    char name[MAPP_NAME_LEN + 1];
+    uint32_t version, perms, flags, code, data, bss, stack;
+    const char *why;                            /* why it cannot start, from the header check */
+    uint8_t death, ran;                         /* last run */
+    int32_t code_ret;
+};
+static struct app_ent apps[MAXAPPS];
+static int napps;
+static char folder[8] = "-";
+
+#define MAXRUNS 32
+static struct fs_extent runs[MAXRUNS];
+
+/* the file's extents; 0 = ok */
+static int extents_of(const struct app_ent *a, uint32_t *n)
+{
+    struct fs_entry e = { .attr = 0, .contiguous = a->contiguous, .cluster = a->cluster, .size = a->size };
+    uint32_t total = 0;
+    return fs_extents(&vol, &e, runs, MAXRUNS, n, &total);
+}
+
+static void read_header(struct app_ent *a)
+{
+    uint32_t n = 0;
+    a->ok = 0;
+    a->why = "NO DATA";
+    if (a->size < sizeof(struct mapp_header) || extents_of(a, &n) || !n || dev_read(&card, runs[0].lba, 1, sect))
+        return;
+    const struct mapp_header *h = (const struct mapp_header *)sect;
+    a->why = "NOT AN APP";
+    if (h->magic != MAPP_MAGIC || h->version != MAPP_VERSION || h->type != MAPP_TYPE_APP)
+        return;
+    for (unsigned i = 0; i < MAPP_NAME_LEN; i++)
+        a->name[i] = h->name[i] >= ' ' && h->name[i] <= '~' ? h->name[i] : 0;
+    a->name[MAPP_NAME_LEN] = 0;
+    a->version = h->app_version;
+    a->perms = h->perms;
+    a->flags = h->flags;
+    a->code = h->code_size;
+    a->data = h->data_size;
+    a->bss = h->bss_size;
+    a->stack = h->stack_size;
+    a->why = (h->abi >> 16) != (SYS_ABI_VERSION >> 16) || (h->abi & 0xFFFFu) > (SYS_ABI_VERSION & 0xFFFFu)
+                 ? "WRONG ABI" : a->size > ARENA_SIZE - 511u ? "TOO BIG" : 0;
+    a->ok = a->why == 0;
+}
+
+static void scan(void)
+{
+    struct fs_entry root = { .cluster = 0 }, sub;
+    int have = 0;
+    napps = 0;
+    if (fs_opendir(&vol, &dir, &root) == 0)
+        while (fs_readdir(&dir, &ent) > 0)
+            if ((ent.attr & FS_ATTR_DIR) && name_cmp(ent.name, "APPS") == 0) { sub = ent; have = 1; break; }
+    const char *f = have ? "/APPS" : "/";
+    int i = 0;
+    for (; f[i] && i < 7; i++) folder[i] = f[i];
+    folder[i] = 0;
+    if (fs_opendir(&vol, &dir, have ? &sub : &root))
+        return;
+    int n = 0;
+    while (n < MAXAPPS && fs_readdir(&dir, &ent) > 0) {
+        if ((ent.attr & FS_ATTR_DIR) || !is_mapp(ent.name) || ent.size > 0x7FFFFFFFu)
+            continue;
+        int k = n;
+        while (k > 0 && name_cmp(apps[k - 1].file, ent.name) > 0) { apps[k] = apps[k - 1]; k--; }
+        struct app_ent *a = &apps[k];
+        int j = 0;
+        for (; ent.name[j] && j < NAMEC - 1; j++) a->file[j] = ent.name[j];
+        a->file[j] = 0;
+        a->cluster = ent.cluster;
+        a->size = (uint32_t)ent.size;
+        a->contiguous = ent.contiguous;
+        a->name[0] = 0;
+        a->ran = 0;
+        n++;
+    }
+    napps = n;
+    for (int k = 0; k < napps; k++)
+        read_header(&apps[k]);
+}
+
+/* ---- app lifecycle ------------------------------------------------------------------------------- */
+static int cur_app = -1;
+static volatile uint32_t starts, loads_failed, load_us_last, load_us_max;
+static uint32_t app_t0_ms;
+
+static const char *death_name(uint8_t d)
+{
+    static const char *const n[] = { "-", "EXIT", "FAULT", "STACK", "KILLED", "SYSCALL" };
+    return d < 6u ? n[d] : "?";
+}
+
+/* the CFSR bits that name the cause (ARMv7-M B3.2.15) */
+static void l_cfsr(struct line *l, uint32_t c)
+{
+    static const struct { uint32_t bit; const char *n; } b[] = {
+        { 1u << 0, "IACCVIOL" }, { 1u << 1, "DACCVIOL" }, { 1u << 8, "IBUSERR" }, { 1u << 9, "PRECISERR" },
+        { 1u << 10, "IMPRECISERR" }, { 1u << 12, "STKERR" }, { 1u << 16, "UNDEFINSTR" }, { 1u << 17, "INVSTATE" },
+        { 1u << 18, "INVPC" }, { 1u << 19, "NOCP" }, { 1u << 24, "UNALIGNED" }, { 1u << 25, "DIVBYZERO" },
+    };
+    for (unsigned i = 0; i < sizeof b / sizeof b[0]; i++)
+        if (c & b[i].bit) { l_str(l, " "); l_str(l, b[i].n); }
+}
+
+static void draw_status(int force);
+
+static int start_app(int i)
+{
+    struct app_ent *a = &apps[i];
+    struct line l;
+    if (!a->ok)
+        return -1;
+    phase(0x20);
+    k_time_t t0 = k_now();
+    uint32_t n = 0, done = 0, need = (a->size + 511u) / 512u;
+    if (extents_of(a, &n)) { log_msg("LOAD: FILE EXTENTS FAILED"); loads_failed++; return -1; }
+    for (uint32_t r = 0; r < n && done < need; r++) {
+        uint32_t k = runs[r].sectors < need - done ? runs[r].sectors : need - done;
+        if (dev_read(&card, runs[r].lba, k, ARENA + done * 512u)) { log_msg("LOAD: READ ERROR"); loads_failed++; return -1; }
+        done += k;
+    }
+    if (done < need) { log_msg("LOAD: FILE SHORTER THAN ITS SIZE"); loads_failed++; return -1; }
+    k_time_t t1 = k_now();
+    struct app_image img;
+    int e = app_place(ARENA, ARENA_SIZE, a->size, SYS_ABI_VERSION, &img);
+    k_time_t t2 = k_now();
+    l_init(&l); l_str(&l, "LOAD "); l_up(&l, a->file, 12); l_str(&l, " "); l_dec(&l, a->size, 1);
+    l_str(&l, " B READ "); l_dec(&l, (uint32_t)((t1 - t0) / K_TICKS_PER_US), 1); l_str(&l, " PLACE ");
+    l_dec(&l, (uint32_t)((t2 - t1) / K_TICKS_PER_US), 1); l_str(&l, " US");
+    log_line(&l);
+    load_us_last = (uint32_t)((t2 - t0) / K_TICKS_PER_US);
+    if (load_us_last > load_us_max) load_us_max = load_us_last;
+    if (e != APP_LOAD_OK) {
+        l_init(&l); l_str(&l, "LOAD REFUSED: "); l_str(&l, app_load_error(e)); log_line(&l);
+        loads_failed++;
+        return -1;
+    }
+    /* the window and the grants: display and input are default-yes permissions (§ 5.4), nothing to ask */
+    int full = (img.h.flags & MAPP_F_FULLSCREEN) != 0;
+    win_x = 0;
+    win_y = full ? 0 : STATUS_H;
+    win_w = PANEL_W;
+    win_h = full ? PANEL_H : PANEL_H - STATUS_H;
+    img.start->win_w = (uint16_t)win_w;
+    img.start->win_h = (uint16_t)win_h;
+    img.start->perms = img.h.perms & (MAPP_P_DISPLAY | MAPP_P_INPUT);
+    struct k_task_def d = { .name = "app", .entry = (void (*)(void *))img.entry, .arg = img.start,
+                            .stack = img.stack, .stack_words = img.stack_words, .prio = 5 };
+    struct k_user_def u = { .region_base = img.region_base, .region_size = img.region_size, .owner = &t_shell,
+                            .owner_bits = BIT_APP_END };
+    aq_clear();
+    if (!k_task_create_user(&t_app, &d, &u)) { log_msg("TASK CREATE FAILED"); loads_failed++; return -1; }
+    if (img.start->perms & MAPP_P_DISPLAY) (void)k_cap_grant(&t_app, APP_CAP_DISPLAY, &ep_gfx);
+    if (img.start->perms & MAPP_P_INPUT) (void)k_cap_grant(&t_app, APP_CAP_INPUT, &ep_inp);
+    cur_app = i;
+    app_running = 1;
+    app_t0_ms = (uint32_t)(k_now() / MS);
+    starts++;
+    phase(0x21);
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    draw_status(1);
+    return 0;
+}
+
+static void app_ended(void)
+{
+    if (cur_app < 0)
+        return;
+    struct app_ent *a = &apps[cur_app];
+    a->ran = 1;
+    a->death = t_app.death;
+    a->code_ret = t_app.exit_code;
+    k_cap_revoke_all(&t_app);
+    app_running = 0;
+    aq_clear();
+    struct line l; l_init(&l);
+    l_str(&l, "END "); l_up(&l, a->name, MAPP_NAME_LEN); l_str(&l, ": "); l_str(&l, death_name(a->death));
+    if (a->death == K_DEATH_EXIT) { l_str(&l, " "); l_dec(&l, (uint32_t)a->code_ret, 1); }
+    if (a->death == K_DEATH_FAULT) { l_str(&l, " PC "); l_hex(&l, t_app.fault_pc, 8); l_cfsr(&l, t_app.fault_info); }
+    l_str(&l, " AFTER "); l_dec(&l, (uint32_t)(k_now() / MS) - app_t0_ms, 1); l_str(&l, " MS");
+    log_line(&l);
+    cur_app = -1;
+    phase(0x22);
+}
+
+/* ---- drawing --------------------------------------------------------------------------------------- */
+#define CORNER_R 62
+static int isqrt(int v) { int r = 0; while ((r + 1) * (r + 1) <= v) r++; return r; }
+static int inset(int y)
+{
+    int d = y < PANEL_H / 2 ? y : PANEL_H - 1 - (y + 7);
+    if (d >= CORNER_R) return 1;
+    int dy = CORNER_R - d;
+    return CORNER_R - isqrt(CORNER_R * CORNER_R - dy * dy) + 1;
+}
+static int row_y;
+static void row(struct line *l, uint16_t fg, uint16_t bg)
+{
+    int x = inset(row_y), max = (PANEL_W - 2 * x) / 6;
+    l_pad(l);
+    if (max < LINE_CH) l->s[max] = 0;
+    con_text(x, row_y, l->s, fg, bg, 1);
+    row_y += 9;
+}
+static void row_s(const char *s, uint16_t fg) { struct line l; l_init(&l); l_str(&l, s); row(&l, fg, BLACK); }
+
+static int page, sel;
+static uint32_t hang_ms;                        /* oldest unread event's age, shown in the status bar */
+static uint32_t chord_ms;                       /* Power + B held so far */
+
+static void draw_status(int force)
+{
+    static uint32_t last_hang, last_chord;
+    int hang = hang_ms >= 5000u;
+    if (!force && hang == (int)last_hang && (chord_ms > 0) == (last_chord > 0))
+        return;
+    last_hang = (uint32_t)hang;
+    last_chord = chord_ms;
+    if (cur_app < 0 || (apps[cur_app].flags & MAPP_F_FULLSCREEN))
+        return;
+    panel_fill(0, 0, PANEL_W - 1, STATUS_H - 1, hang ? RED : BAR);
+    struct line l; l_init(&l);
+    l_up(&l, apps[cur_app].name, MAPP_NAME_LEN);
+    l_str(&l, chord_ms ? "  STOPPING..." : hang ? "  NOT RESPONDING: POWER+B" : "  POWER+B: STOP");
+    con_text(48, 2, l.s, WHITE, hang ? RED : BAR, 1);
+}
+
+static void draw(void)
+{
+    struct line l;
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    row_y = 4;
+    l_init(&l); l_str(&l, "M10B APPS  "); l_str(&l, folder); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
+    l_str(&l, "/2"); row(&l, YELLOW, BLACK);
+    l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
+    l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " LATE "); l_dec(&l, beat_late_max_us, 1); l_str(&l, "US");
+    row(&l, prev_code ? RED : GREEN, BLACK);
+    if (page == 1) {
+        l_init(&l); l_str(&l, "STARTS "); l_dec(&l, starts, 1); l_str(&l, " FAILED "); l_dec(&l, loads_failed, 1);
+        l_str(&l, " GFX "); l_dec(&l, gfx_calls, 1); l_str(&l, "/"); l_dec(&l, gfx_refused, 1);
+        l_str(&l, " RDERR "); l_dec(&l, read_errs, 1); row(&l, CYAN, BLACK);
+        for (uint32_t i = log_head > LOG_N ? log_head - LOG_N : 0; i < log_head; i++) {
+            l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE, BLACK);
+        }
+        return;
+    }
+    l_init(&l); l_str(&l, " APP");
+    while (l.n < 18) l_str(&l, " ");
+    l_str(&l, "VER    KIB LAST"); row(&l, CYAN, BLACK);
+    if (!napps) row_s(" NO .MAPP FILES IN /APPS", GREY);
+    for (int i = 0; i < napps; i++) {
+        const struct app_ent *a = &apps[i];
+        l_init(&l); l_str(&l, i == sel ? ">" : " ");
+        l_up(&l, a->name[0] ? a->name : a->file, 16);
+        while (l.n < 18) l_str(&l, " ");
+        if (a->ok || a->name[0]) {
+            l_dec(&l, a->version >> 16, 1); l_str(&l, "."); l_dec(&l, (a->version >> 8) & 255u, 1); l_str(&l, ".");
+            l_dec(&l, a->version & 255u, 1);
+        }
+        while (l.n < 25) l_str(&l, " ");
+        l_dec(&l, (a->size + 1023u) / 1024u, 3); l_str(&l, " ");
+        if (!a->ok) l_str(&l, a->why);
+        else if (a->ran) {
+            l_str(&l, death_name(a->death));
+            if (a->death == K_DEATH_EXIT) { l_str(&l, " "); l_dec(&l, (uint32_t)a->code_ret, 1); }
+        } else l_str(&l, "-");
+        row(&l, !a->ok ? RED : i == sel ? YELLOW : WHITE, BLACK);
+    }
+    row_y += 4;
+    for (uint32_t i = log_head > 8u ? log_head - 8u : 0; i < log_head; i++) {
+        l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, GREY, BLACK);
+    }
+    row_y = PANEL_H - 22;
+    row_s("UP/DN PICK  A START  FN LOG", GREY);
+}
+
+/* ---- the shell ------------------------------------------------------------------------------------- */
+static int card_up(void)
+{
+    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); return -1; }
+    int e = sd_identify(&card, MSHC_SDMMC);
+    if (!e && card.is_sd && sd_set_width4(&card) == 0) {
+        sd_set_clock(&card, 25000000u);
+        if (sd_set_high_speed(&card) == 0)
+            sd_set_clock(&card, 50000000u);
+    }
+    card.dma = 1;
+    if (e) { log_msg("SD IDENTIFY FAILED"); return -1; }
+    static struct part_sd0 m;
+    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&m, (const uint8_t *)sect, card.sectors) ||
+        fs_mount(&vol, dev_read, &card, m.start, m.sectors)) {
+        log_msg("SD: NO VOLUME");
+        return -1;
+    }
+    return 0;
+}
+
+static void shell_entry(void *arg)
+{
+    (void)arg;
+    k_wd_register(k_self(), 2000u * MS);
+    rk_vop_init();
+    panel_init();
+    rk_vop_timing(1, 2, 1);
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
+    rk_dmac1_init();
+    mshc_use_dma((int)SD_DMA_CH);
+    phase(0x10);
+    if (card_up() == 0) {
+        scan();
+        struct line l; l_init(&l); l_str(&l, "CARD OK, "); l_str(&l, folder); l_str(&l, ": ");
+        l_dec(&l, (uint32_t)napps, 1); l_str(&l, " APPS"); log_line(&l);
+    }
+    phase(0x11);
+    draw();
+    uint32_t last = 0, chord_t0 = 0;
+    for (;;) {
+        uint32_t got = 0;
+        (void)k_wait(BIT_INPUT | BIT_APP_END, (app_running ? 20u : 250u) * MS, &got);
+        k_wd_checkin();
+        uint32_t t = (uint32_t)(k_now() / MS);
+        if (got & BIT_APP_END) {
+            app_ended();
+            chord_ms = 0;
+            draw();
+            last = t;
+        }
+        struct input_event e;
+        while (input_get(&e)) {
+            if (app_running) {
+                /* system keys stay here: Power, and every key while Power is held (the chord) */
+                uint8_t k = app_key(e.key);
+                if (k && !input_power_down()) {
+                    aq_put(k, app_type(e.type), e.t_ms);
+                    k_signal(&t_app, APP_EV_INPUT);
+                }
+                continue;
+            }
+            if (e.type != INPUT_PRESS && e.type != INPUT_REPEAT) continue;
+            if (e.key == KEY_SELECT) page = (page + 1) % 2;
+            if (e.key == KEY_UP && napps) sel = (sel + napps - 1) % napps;
+            if (e.key == KEY_DOWN && napps) sel = (sel + 1) % napps;
+            if (e.key == KEY_A && e.type == INPUT_PRESS && napps && start_app(sel) == 0)
+                continue;
+            draw();
+            last = t;
+        }
+        if (app_running) {
+            /* the kill chord: Power + B held 1 s (§ 5.5); Power is its own GPIO, B is on the ladder */
+            if (input_power_down() && input_key_down() == KEY_B) {
+                if (!chord_t0) chord_t0 = t ? t : 1u;
+                chord_ms = t - chord_t0 + 1u;
+                if (chord_ms >= 1000u) {
+                    int r = k_task_kill(&t_app);
+                    struct line l; l_init(&l); l_str(&l, "KILL CHORD HELD "); l_dec(&l, chord_ms, 1);
+                    l_str(&l, " MS: "); l_str(&l, r == K_OK ? "STOPPED" : "REFUSED"); log_line(&l);
+                    chord_t0 = 0;
+                }
+            } else {
+                chord_t0 = 0;
+                chord_ms = 0;
+            }
+            hang_ms = aq_age((uint32_t)(port_now() / MS));
+            draw_status(0);
+        } else if (t - last >= 1000u) {
+            draw();
+            last = t;
+        }
+    }
+}
+
+/* ---- start ------------------------------------------------------------------------------------------ */
+static uint32_t s_beat[256] __attribute__((aligned(8)));
+static uint32_t s_gfx[384] __attribute__((aligned(8)));
+static uint32_t s_inp[256] __attribute__((aligned(8)));
+static uint32_t s_shell[1024] __attribute__((aligned(8)));
+static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 256, 20 };
+static const struct k_task_def gfx_def = { "gfx", gfx_entry, 0, s_gfx, 384, 14 };
+static const struct k_task_def inp_def = { "inp", inp_entry, 0, s_inp, 256, 13 };
+static const struct k_task_def shell_def = { "shell", shell_entry, 0, s_shell, 1024, 10 };
+
+void rk_irq8_handler(void)
+{
+    record(0x10);                               /* watchdog pre-warning: the next timeout resets */
+    REG32(NVIC_ICER(0)) = 1u << 8;
+}
+
+void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
+{
+    (void)st;
+    REG32(SYST_CSR) = 0;
+    REG32(SCB_SHCSR) = 0;
+    for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
+        REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
+        REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
+    }
+    cpu_dsb();
+    cpu_isb();
+    cru_gate(CLK_PCLK_GPIO0, 0);
+    cru_gate(CLK_PCLK_GPIO1, 0);
+    cru_gate(CLK_PCLK_GPIO2, 0);
+    cru_reset(RST_GPIO0, 0);
+    cru_reset(RST_GPIO1, 0);
+    gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
+    gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
+    gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
+    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
+    /* card detect (GPIO0_11) as a GPIO input */
+    gpio_set_input(BOARD_PIN_CARD_DETECT);
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
+    /* wheel A, PLAYON, wheel B: GPIO, pulls off (stock) */
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0C03u, 0u);
+    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
+    GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;
+    GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
+
+    if (persist->magic == PERSIST_MAGIC) {
+        prev_code = persist->code;
+        prev_phase = persist->phase;
+        boots = ++persist->boots;
+    } else {
+        prev_code = prev_phase = 0;
+        boots = persist->boots = 1;
+    }
+    persist->magic = PERSIST_MAGIC;
+    persist->code = 0;
+    persist->phase = 0;
+
+    rk_kport_time_init();
+    port_user_init();
+    k_init();
+    k_ep_init(&ep_gfx);
+    k_ep_init(&ep_inp);
+    k_sys_log = app_log;
+    k_task_create(&t_beat, &beat_def);
+    k_task_create(&t_gfx, &gfx_def);
+    k_task_create(&t_inp, &inp_def);
+    k_task_create(&t_shell, &shell_def);
+    static const struct input_timing tm = INPUT_TIMING_DEFAULT;
+    input_init(48000000u, 24, &tm, &t_shell, BIT_INPUT);
+    REG8(NVIC_IPR_BYTE(8)) = 0x00u;
+    REG32(NVIC_ICPR(0)) = 1u << 8;
+    REG32(NVIC_ISER(0)) = 1u << 8;
+    rk_kport_wd_start(9u);
+    k_wd_kick_interval(500u * MS);
+    k_start();
+}
+
+/* a fault that is not a user task's own (fault_user_hook said no): record and reset */
+void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
+{
+    (void)frame; (void)exc_return;
+    record(0x20u | (ipsr & 15u));
+    cpu_system_reset();
+}
+
+void irq_unexpected(uint32_t ipsr)
+{
+    record(0x30u | ((ipsr - 16u) & 15u));
+    cpu_system_reset();
+}

@@ -243,6 +243,38 @@ class CoreB(unittest.TestCase):
         self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=("WAV",))])))
         self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=())])))
 
+    def app_comp(self, **app):
+        c = comp("app-x")
+        c["component"].update(layer="app", licence="MIT", ldscript="../../sdk/app.ld", sources=["x.c"])
+        c["app"] = {"file": "x", "name": "X", "id": "org.munix.x", "perms": ["display"], **app}
+        return c
+
+    def test_app_gets_its_own_build(self):
+        cfg = self.resolve([self.app_comp(fullscreen=True), comp("a")])
+        mk = gen.emit_sources_mk(cfg, ["apps/x", "tests/a"], ".")
+        self.assertIn("GEN_APPS := x\n", mk)
+        self.assertIn("GEN_APP_x_SRCS := apps/x/x.c\n", mk)
+        self.assertIn("GEN_APP_x_LD := sdk/app.ld\n", mk)
+        self.assertIn("GEN_APP_x_FLAGS := --name 'X' --id org.munix.x --version 1.0.0 --stack 2048 --perms display "
+                      "--fullscreen\n", mk)
+        self.assertNotIn("x.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
+
+    def test_app_manifest_checked(self):
+        def errs(c):
+            return self.errors([c])
+        self.assertTrue(any("[app] file" in e for e in errs(self.app_comp(file="Too-Long-Name"))))
+        self.assertTrue(any("[app] name" in e for e in errs(self.app_comp(name="x" * 17))))
+        self.assertTrue(any("[app] id" in e for e in errs(self.app_comp(id="hello"))))
+        self.assertTrue(any("[app] version" in e for e in errs(self.app_comp(version="1.0"))))
+        self.assertTrue(any("permission" in e for e in errs(self.app_comp(perms=["network"]))))
+        self.assertTrue(any("[app] stack" in e for e in errs(self.app_comp(stack=1000))))
+        c = self.app_comp()
+        c["irq"] = [{"line": 9}]
+        self.assertTrue(any("cannot claim [irq]" in e for e in errs(c)))
+        c = self.app_comp()
+        c["component"]["uses"] = ["led"]
+        self.assertTrue(any("board roles" in e for e in errs(c)))
+
     def test_core_b_claims_rejected(self):
         errs = self.errors([self.exec_comp(irq=[{"line": 9}])])
         self.assertTrue(any("not supported for core B" in e for e in errs), errs)

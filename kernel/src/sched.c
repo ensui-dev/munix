@@ -183,7 +183,7 @@ static struct k_task *create(struct k_task *t, const struct k_task_def *def, con
             lo < u->region_base || hi > u->region_base + u->region_size)
             return 0;                           /* a user task's stack lies inside its region */
     }
-    uint16_t gen = t->gen;                      /* reply tokens of an earlier life stay invalid */
+    uint16_t gen = t->gen, life = t->life;      /* reply tokens and capabilities of an earlier life stay invalid */
     uint8_t *p = (uint8_t *)t;
     for (size_t i = 0; i < sizeof *t; i++)
         p[i] = 0;
@@ -193,6 +193,7 @@ static struct k_task *create(struct k_task *t, const struct k_task_def *def, con
     }
     t->id = (uint8_t)slot;
     t->gen = (uint16_t)(gen + 1u);
+    t->life = (uint16_t)(life + 1u);
     task_name(t, def->name);
     t->base_prio = t->prio = def->prio;
     t->stack_base = def->stack;

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# App loader (M10b; specs architecture.md § 5.1-5.2): checks a .mapp container (SHA-256 of the body, ABI, sizes)
+# and lays the app out in its arena in place (relocations, bss, start block, stack). Pure memory work: the caller
+# reads the file and creates the task.
+[component]
+name = "app-loader"
+layer = "app-runtime"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["app-loader"]
+requires = ["sdk-headers"]
+sources = ["app_loader.c", "sha256.c"]
+include = ["include"]
