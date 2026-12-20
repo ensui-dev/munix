@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M11a: corruption detected and recovered (M11): the M10b system with guard zones around the app's memory, sealed
+# task structs, the integrity monitor (kernel/guard) and a controlled reboot that resumes the music.
+[component]
+name = "m11a"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "panel",
+            "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
+            "coreb-ctl", "player", "kernel-guard", "mod-wav", "mod-flac", "mod-mp3"]
+sources = ["main.c", "modules.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# WDT pre-warning
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "m11a_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# sector staging buffer for the player's stream feed (64 sectors)
+[[buffer]]
+name = "m11a_sectors"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x8000
+
+# core-B memory the engine uses (protocol 2.x, coreb_proto.h): module slots, input ring, PCM ring, scratch
+[[buffer]]
+name = "m11a_code_a"
+region = "HIGHRAM0"
+base = 0x01005000
+size = 0xE000
+
+[[buffer]]
+name = "m11a_data_a"
+region = "HIGHRAM1"
+base = 0x01023000
+size = 0xC000
+
+[[buffer]]
+name = "m11a_code_b"
+region = "HIGHRAM0"
+base = 0x01013000
+size = 0xD000
+
+[[buffer]]
+name = "m11a_data_b"
+region = "HIGHRAM1"
+base = 0x0102F000
+size = 0xC000
+
+[[buffer]]
+name = "m11a_in_ring"
+region = "HIGHRAM1"
+base = 0x0103B000
+size = 0x10000
+
+[[buffer]]
+name = "m11a_pcm_ring"
+region = "HIGHRAM1"
+base = 0x0104B000
+size = 0x10000
+
+[[buffer]]
+name = "m11a_scratch"
+region = "HIGHRAM1"
+base = 0x0105B000
+size = 0x1000
+
+# the app arena: 64-byte guard zones at both ends, the app's region between them: the file is read here and laid out in place (services/apps); 160 KiB, below
+# the loader-owned area at 0x0304A000
+[[buffer]]
+name = "m11a_arena"
+region = "SYSRAM0"
+base = 0x03020000
+size = 0x28000

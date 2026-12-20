@@ -11,6 +11,6 @@ origin = "own"
 licence = "GPL-2.0-only"
 core = "b"
 provides = ["coreb-exec"]
-sources = ["exec.c", "timeloop.S", "../../soc/rknanod/src/libc.c"]   # memset/memcpy GCC may emit
+sources = ["exec.c", "peq.c", "timeloop.S", "../../soc/rknanod/src/libc.c"]   # memset/memcpy GCC may emit
 include = ["../include", "../../soc/rknanod/include"]
 ldscript = "exec.ld"

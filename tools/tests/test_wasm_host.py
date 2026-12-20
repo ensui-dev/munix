@@ -1,0 +1,154 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+"""The WebAssembly interpreter (apps/wasmvm/wasm.c, M11b) on the host, under ASan + UBSan.
+
+tools/tests/data/wasm_ops.c is built twice: natively (the reference) and with clang for wasm32 (MVP features
+only). Every exported function must return the same value through the interpreter as natively. Then the traps
+(division by zero, overflow, out-of-bounds loads and stores, unreachable, deep recursion, a null and a mistyped
+function pointer), memory.grow / size, floats refused, and a few thousand mutated modules, which may fail to load
+or trap but must never make the interpreter touch memory outside its own (the sanitizers would stop it).
+"""
+import os
+import random
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+HOSTCC = shutil.which("cc") or shutil.which("gcc")
+CLANG = shutil.which("clang")
+WASMLD = shutil.which("wasm-ld")
+OPS = os.path.join(ROOT, "tools/tests/data/wasm_ops.c")
+
+# (function, args, result bits): args are i32 unless the function takes i64
+CASES = [
+    ("fib", [0], 32), ("fib", [1], 32), ("fib", [15], 32),
+    ("mul64", [123456789123, -987654321], 64), ("mul64", [-5, 7], 64),
+    ("div64", [-1000000000007, 13], 64), ("div64", [77, 0], 64), ("div64", [-(2 ** 63), -1 + 2], 64),
+    ("udiv32", [4000000000, 7], 32), ("udiv32", [5, 0], 32),
+    ("bits", [0], 32), ("bits", [1], 32), ("bits", [0x80000000], 32), ("bits", [0x0F0F00F0], 32),
+    ("bits64", [0], 64), ("bits64", [0x00F0000000000F00], 64), ("bits64", [2 ** 64 - 1], 64),
+    ("sext", [0x1F0], 32), ("sext", [0x7FFF8080], 32), ("sext", [-200], 32),
+    *[("sw", [i], 32) for i in range(-1, 12)],
+    ("mem", [3], 32), ("mem", [-77], 32),
+    ("glob", [4], 32),
+    ("indirect", [0, 5], 32), ("indirect", [1, 9], 32), ("indirect", [2, -3], 32),
+    ("loops", [0], 32), ("loops", [50], 32), ("loops", [400], 32),
+    ("pick", [3, 9], 32), ("pick", [-4, -9], 32),
+    ("shifts64", [-123456789012345, 13], 64), ("shifts64", [0x7123456789ABCDEF, 77], 64),
+    ("rot", [0x80000001, 1], 32), ("rot", [0x12345678, 36], 32),
+]
+I64_ARGS = {"mul64", "div64", "bits64", "shifts64"}
+
+
+def mask(v, bits):
+    return v & ((1 << bits) - 1)
+
+
+@unittest.skipUnless(HOSTCC and CLANG and WASMLD, "needs a host C compiler, clang and wasm-ld")
+class WasmHost(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="munix-wasm-")
+        cls.exe = os.path.join(cls.tmp, "test_wasm")
+        subprocess.run([HOSTCC, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=all", "-I" + os.path.join(ROOT, "apps/wasmvm"),
+                        os.path.join(ROOT, "apps/wasmvm/wasm.c"), os.path.join(ROOT, "tests/host/test_wasm.c"),
+                        "-o", cls.exe], check=True)
+        cls.wasm = cls.build_wasm(OPS, "ops")
+        # the native reference: the same file and a driver that calls each case
+        drv = os.path.join(cls.tmp, "drv.c")
+        with open(drv, "w") as f:
+            f.write('#include <stdio.h>\n#include <stdint.h>\n#include "' + OPS + '"\nint main(void){\n')
+            for fn, args, bits in CASES:
+                a = ", ".join(f"(int64_t){x}LL" if fn in I64_ARGS else f"(int32_t){mask(x, 32)}U" for x in args)
+                f.write(f'printf("%llu\\n",(unsigned long long)(uint{bits}_t){fn}({a}));\n')
+            f.write("return 0;}\n")
+        ref = os.path.join(cls.tmp, "ref")
+        subprocess.run([HOSTCC, "-std=gnu11", "-O1", "-fwrapv", "-w", drv, "-o", ref], check=True)
+        out = subprocess.run([ref], capture_output=True, text=True, check=True).stdout.split()
+        cls.expected = [int(x) for x in out]
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def build_wasm(cls, src, name, extra=()):
+        obj = os.path.join(cls.tmp, name + ".o")
+        out = os.path.join(cls.tmp, name + ".wasm")
+        subprocess.run([CLANG, "--target=wasm32", "-mcpu=mvp", "-O2", "-nostdlib", "-ffreestanding", *extra,
+                        "-c", src, "-o", obj], check=True)
+        subprocess.run([WASMLD, "--no-entry", "-z", "stack-size=16384", "--initial-memory=65536",
+                        "--max-memory=131072", obj, "-o", out], check=True)
+        return out
+
+    def call(self, fn, args, wasm=None):
+        a = [str(x if fn in I64_ARGS else mask(x, 32)) for x in args]
+        r = subprocess.run([self.exe, wasm or self.wasm, fn, *a], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r.stdout.split()
+
+    def test_results_match_native(self):
+        for (fn, args, bits), want in zip(CASES, self.expected):
+            out = self.call(fn, args)
+            self.assertEqual(out[0], "ok", f"{fn}{args}: {out}")
+            self.assertEqual(mask(int(out[1]), bits), want, f"{fn}{args}")
+
+    def test_traps(self):
+        cases = [("t_div0", [5, 0], "-22"), ("t_ovf", [-2 ** 31, -1], "-23"), ("t_oob", [65536 - 2], "-21"),
+                 ("t_oob", [0xFFFFFFF0], "-21"), ("t_oob_w", [70000], "-21"), ("t_unreach", [], "-20"),
+                 ("t_deep", [1], "-24"), ("t_null", [1], "-25"), ("t_sig", [], "-26")]
+        for fn, args, code in cases:
+            out = self.call(fn, args)
+            self.assertEqual(out[:2], ["err", code], f"{fn}: {out}")
+        self.assertEqual(self.call("t_oob", [65536 - 4]), ["ok", "0"])     # the last word is still inside
+
+    def test_memory_grow(self):
+        self.assertEqual(self.call("size", []), ["ok", "1"])
+        self.assertEqual(self.call("grow", [1]), ["ok", "1"])               # the harness gives 2 pages
+        self.assertEqual(self.call("grow", [5]), ["ok", str(2 ** 32 - 1)])  # beyond: -1
+
+    def test_refusals(self):
+        fsrc = os.path.join(self.tmp, "f.c")
+        with open(fsrc, "w") as f:
+            f.write('__attribute__((export_name("f"))) float f(float x) { return x * 2.5f; }\n')
+        out = self.call("f", [1], self.build_wasm(fsrc, "float"))
+        self.assertEqual(out[:2], ["load", "-3"])
+        isrc = os.path.join(self.tmp, "i.c")
+        with open(isrc, "w") as f:
+            f.write('__attribute__((import_module("munix"), import_name("nosuch"))) int nosuch(int);\n'
+                    '__attribute__((export_name("g"))) int g(int x) { return nosuch(x); }\n')
+        out = self.call("g", [1], self.build_wasm(isrc, "imp"))
+        self.assertEqual(out[:2], ["load", "-5"])
+        self.assertEqual(self.call("nope", [1])[:2], ["err", "-6"])
+        junk = os.path.join(self.tmp, "junk.wasm")
+        with open(junk, "wb") as f:
+            f.write(b"\0asm\2\0\0\0")
+        self.assertEqual(self.call("fib", [1], junk)[:2], ["load", "-1"])
+
+    def test_mutated_modules(self):
+        with open(self.wasm, "rb") as f:
+            good = f.read()
+        rnd = random.Random(11)
+        files = []
+        for i in range(1500):
+            b = bytearray(good)
+            for _ in range(rnd.choice((1, 1, 2, 4, 16))):
+                k = rnd.randrange(8, len(b))
+                b[k] = rnd.randrange(256) if rnd.random() < 0.7 else b[k] ^ (1 << rnd.randrange(8))
+            if rnd.random() < 0.1:
+                b = b[:rnd.randrange(8, len(b))]
+            p = os.path.join(self.tmp, f"m{i}.wasm")
+            with open(p, "wb") as f:
+                f.write(bytes(b))
+            files.append(p)
+        for k in range(0, len(files), 300):
+            r = subprocess.run([self.exe, "--load", *files[k:k + 300]], capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertEqual(len(r.stdout.split()), len(files[k:k + 300]))
+
+
+if __name__ == "__main__":
+    unittest.main()

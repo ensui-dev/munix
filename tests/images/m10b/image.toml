@@ -6,7 +6,7 @@ board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk",
               "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",
               "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",
-              "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "services/player",
+              "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "services/player", "services/library",
               "boards/ap30/panel", "ui/console", "services/input", "services/storage", "services/apps",
               "apps/hello", "apps/crash", "apps/snake", "tests/images/m10b"]
 image = "M10B.IMG"

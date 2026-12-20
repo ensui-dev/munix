@@ -46,6 +46,9 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 4 | **M8b** | the two-core audio engine: WAV, FLAC and MP3 modules on core B, gapless across codecs, seek / skip / pause, decode load at 200 / 100 MHz, the re-clock time per phase (M9 target < 30 ms), 30-minute soak | 50 min | card with `M8B`; M3b passed (setting a) | [m8b.md](m8b.md) |
 | 5 | **M10a** | user tasks: an unprivileged app's crashes (faults, stack overrun, hangs, bad syscalls) end only the app; the heartbeat and the watchdog keep going; the no-MPU limit shown | 10 min | nothing | [m10a.md](m10a.md) |
 | 6 | **M10b** | apps from the microSD **while music plays**: the `.mapp` loader (hash, ABI, relocation) on real card reads, three sample apps (hello, crash test, Snake) through the display and input services, the kill chord Power + B on real keys, the "not responding" flag; the music unbroken through every crash (M10's success criterion) | 20 min | card with `APPS` (m10b_card.py) and `MUSIC` (the M8b test set); earphones; listening | [m10b.md](m10b.md) |
+| 7 | **M11a** | corruption without an MPU: guard zones end an app that stores next to its memory; a store into kernel code, a task struct or the vector table reboots in a controlled way and the music resumes where it was; the limit (kernel data) shown | 15 min | card with `APPS` (m10b_card.py --apps build/m11a/apps) and `MUSIC`; earphones; listening | [m11a.md](m11a.md) |
+| 8 | **M11b** | the interpreted tier: a WebAssembly module's every escape attempt (kernel data, past its memory, null call, recursion, division, bad pointer, hang) trapped or refused while the music plays; Snake in the VM | 15 min | card with `APPS` (m10b_card.py --apps build/m11b/apps) and `MUSIC`; earphones | [m11b.md](m11b.md) |
+| 9 | **M12a** | the parametric EQ on core B: presets audible, FLAT bit-perfect, core B's EQ time per band (sets the band budget) | 15 min | card with `M8B`; earphones; listening | [m12a.md](m12a.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
@@ -58,6 +61,11 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 * **M8a:** pages 3 and 2 after one loop; page 2 after the keys; page 1 at the highest rate; page 1 at
   "30 MIN CLEAN", then page 2.
 * **M10a:** page 1 after Play (PASS 13 OF 13) and page 2; the hang test held for 20 s without a reset.
+* **M11a:** page 1 after each of the three reboots (REBOOTED line, PREV, the music row), page 2 after test 6
+  (VICTIM); by ear: the time without music at each reboot and whether it came back at the same place.
+* **M11b:** page 2 after the ten VM tests; page 1 (music rows, PREV 00); how Snake (VM) feels next to the native one.
+* **M12a:** page 1 with TEN BANDS on the 320 kbit/s MP3 and on a 192 kHz FLAC (CORE B EQ %, DECODE %, UNDERRUNS);
+  by ear: each preset, and FLAT against the EQ-free M8b.
 * **M10b:** the launcher (page 1, with the music rows) before and after the ten crash tests, the log page (page 2)
   after them; a photo of Snake and of Hello; the status bar turning red on a hung app; a video of the kill chord
   (Power first, then B) stopping the hang, with the time it took to feel; a note whether the tone broke anywhere.

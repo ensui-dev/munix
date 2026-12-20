@@ -29,7 +29,8 @@ arch/armv7m/        own ARMv7-M core-register header (no CMSIS); kernel CPU port
 soc/rknanod/        SoC layer: register headers (from the TRM), startup, vectors, linker fragment, soc.toml
 boards/ap30/        board.toml: pin roles, never-touch pins, key ladder
 kernel/             kernel core (M2): tasks, O(1) scheduler, notifications, endpoints with priority
-                    inheritance, tickless timers, watchdog check-in (munix/kernel.h, munix/port.h)
+                    inheritance, tickless timers, watchdog check-in (munix/kernel.h, munix/port.h); task seals and
+                    guard zones (M11); kernel/user: syscalls (M10); kernel/guard: the integrity monitor (M11)
 soc/rknanod/kport/  RKNanoD kernel port: monotonic clock (TIMER ch1), deadline (TIMER ch0), watchdog
 soc/rknanod/coreb/  core-B control from core A (M3): PD_HIGH power, load, start, kill switch, mailbox doorbell; module loader (M8b)
 soc/rknanod/vop/    VOP (i8080 LCD bus) driver (M4): modes, timing, FIFO drain before mode changes
@@ -51,14 +52,17 @@ coreb/              core-B executive (runs on core B, own ELF) and the shared pr
                     munix/coreb_module.h; wav/, flac/ and mp3/: our own FLAC and MP3 decoders)
 sdk/                MIT app SDK (M10): munix/sysno.h + sys.h (libsys), app.h (start block, display / input),
                     mapp.h (container), src/crt0.c + libc.c, app.ld, tools/mkapp.py (ELF -> .mapp)
-apps/               sample apps on the SDK (MIT, M10b): hello, crash (crash tests), snake
+apps/               sample apps on the SDK (MIT): hello, crash, snake (M10b), corrupt (M11a); wasmvm, the WebAssembly
+                    VM, our own interpreter (M11b); snake_vm and wasmtest: modules for the VM
 services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-place relocation and layout
-services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause)
+services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
+                    EQ coefficients in fixed point (M12a)
+services/library/   tag readers (M12a): ID3v2 / ID3v1, FLAC Vorbis comments, WAV RIFF INFO (host-tested, fuzzed)
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
 tools/fuzz_modules.sh  libFuzzer + ASan / UBSan on the core-B codec modules (tests/host/fuzz_module.c; regressions
                     in tests/host/fuzz_regress/, replayed by make test)
-tools/fuzz_apps.sh  libFuzzer + ASan / UBSan on the app loader (tests/host/fuzz_app.c)
+tools/fuzz_apps.sh  libFuzzer + ASan / UBSan on the app loader, the WebAssembly interpreter and the tag readers
 tools/m10b_card.py  the M10b card folder: the sample apps and three files the launcher must refuse
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
 third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (empty)
@@ -83,10 +87,13 @@ tests/images/m8a/   M8 first half: WAV files from the microSD through the M7 aud
 tests/images/m8b/   M8 second half: the audio engine on both cores, WAV, FLAC and MP3 modules on core B, gapless, pause / skip / seek
 tests/images/m10a/  M10 first half: user tasks (unprivileged app, syscalls, crashes end only the app)
 tests/images/m10b/  M10 second half: apps from the microSD while music plays (launcher, display / input services, kill chord, player)
+tests/images/m11a/  M11 first half: corruption detected and recovered (guard zones, task seals, integrity monitor, reboot to music)
+tests/images/m11b/  M11 second half: the interpreted tier (the WebAssembly VM as a system app, hostile modules trapped)
+tests/images/m12a/  M12 part 1: the parametric EQ on core B (fixed-point coefficients on core A, presets, time budget); tags
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, t10.md;
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, t10.md;
                     device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
 ```
 

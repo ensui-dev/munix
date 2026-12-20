@@ -67,6 +67,13 @@ enum k_death {
     K_DEATH_STACK,      /* stack canary overwritten */
     K_DEATH_KILLED,     /* k_task_kill() by another task */
     K_DEATH_SYSCALL,    /* a misuse of the syscall entry */
+    K_DEATH_GUARD,      /* wrote into a guard zone next to its region (M11) */
+};
+
+/* what k_corrupt() found (M11, specs architecture.md § 4.6 layer 3) */
+enum k_corrupt_what {
+    K_CORRUPT_SEAL = 1,     /* a task struct's fixed fields changed (where = the struct) */
+    K_CORRUPT_REGION = 2,   /* a checked memory range changed (where = the start of the 4 KiB chunk), kernel/guard */
 };
 
 typedef struct { uint32_t w[K_MSG_WORDS]; } k_msg_t;
@@ -133,6 +140,8 @@ struct k_task {
     uint32_t owner_bits;
     int32_t exit_code;
     uint32_t fault_pc, fault_info;
+    uint32_t guard_words;           /* user task: guard zone words on each side of its region (0 = none) */
+    uint32_t seal;                  /* hash of the fields fixed at creation (checked at every switch) */
 };
 
 struct k_endpoint {
@@ -156,6 +165,9 @@ struct k_user_def {
     uint32_t region_size;
     struct k_task *owner;           /* notified with owner_bits when the task ends (may be NULL) */
     uint32_t owner_bits;
+    uint32_t guard;                 /* bytes of guard zone just below and just above the region (0 = none; multiple
+                                       of 4, at most 256): filled at creation, checked whenever the task leaves the
+                                       CPU; the memory belongs to the caller, outside the region */
 };
 
 /* ---- setup -------------------------------------------------------------- */
@@ -213,6 +225,17 @@ void k_wd_kick_interval(uint32_t ticks);
 
 /* ---- port hook: the context switch asks for the next task ---------------- */
 struct k_task *k_switch(struct k_task *cur);
+
+/* ---- corruption (M11) ---------------------------------------------------- */
+/* Called with what / where when kernel state is found corrupted; it must not return (record, then reset). Runs in
+ * whatever context found it: the context switch (handler mode) or the monitor task. NULL: the CPU stops in a loop
+ * and the hardware watchdog resets it. */
+extern void (*k_corrupt_hook)(uint32_t what, uintptr_t where);
+void k_corrupt(uint32_t what, uintptr_t where) __attribute__((noreturn));
+/* 1 if t's seal still matches its fixed fields */
+int k_task_seal_ok(const struct k_task *t);
+/* the task in slot i (0 .. K_MAX_TASKS - 1), NULL if none */
+struct k_task *k_task_at(unsigned i);
 
 /* ---- introspection (tests, reports) -------------------------------------- */
 struct k_task *k_current(void);

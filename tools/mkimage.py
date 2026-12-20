@@ -166,13 +166,15 @@ def read_elf_data_ranges(blob: bytes):
     return sorted(ranges)
 
 
-EMBEDDED = re.compile(rb"^(rk_coreb_exec|rk_mod_[a-z0-9_]+)_(start|end)$")
+EMBEDDED = re.compile(rb"^(rk_coreb_exec|rk_mod_[a-z0-9_]+|rk_app_[a-z0-9_]+)_(start|end)$")
 
 
 def read_elf_embedded(blob: bytes):
-    """[start, end) of core-B binaries embedded in the core-A image (the executive, codec modules), from their
-    <name>_start / <name>_end symbols. Their bytes are core-B code and data, not core-A literal pools: the core-A
-    storage check skips them (core B never gets a storage driver; its code is checked when it is built)."""
+    """[start, end) of binaries embedded in the core-A image: the core-B executive and codec modules, and system
+    apps (rk_app_*, e.g. the WebAssembly VM), from their <name>_start / <name>_end symbols. Their bytes are not
+    core-A literal pools: the storage check skips them (core B never gets a storage driver; an app runs
+    unprivileged in its own arena, reaches the system through syscalls, and its stray stores are the no-MPU limit
+    of specs architecture.md § 4.6, not something a literal scan could rule out)."""
     (_t, _m, _v, _e, _ph, e_shoff, _f, _eh, _phes, _phn, e_shentsize, e_shnum,
      _shstr) = struct.unpack_from("<HHIIIIIHHHHHH", blob, 16)
     shdrs = [struct.unpack_from("<IIIIIIIIII", blob, e_shoff + i * e_shentsize) for i in range(e_shnum)]

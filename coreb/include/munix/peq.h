@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Parametric EQ on core B (M12a; specs architecture.md § 7.4): a preamp and up to PEQ_BANDS cascaded biquads per
+ * channel, run on each decoded block before it is packed into the PCM ring. Direct form I, coefficients in Q3.28
+ * (|c| < 8), samples as the modules produce them (32-bit, left-justified), 64-bit accumulation: with gains up to
+ * +12 dB (|b| <= 4, |a1| <= 2, |a2| <= 1) the five products of a step cannot overflow. Each result is rounded and
+ * saturated to 32 bits. Off (no bands, unity preamp) the samples pass untouched: bit-perfect.
+ * Portable C: core B and the host tests (tools/tests/test_peq_host.py) build the same file.
+ */
+#ifndef MUNIX_PEQ_H
+#define MUNIX_PEQ_H
+
+#include <stdint.h>
+
+#define PEQ_BANDS 10u
+#define PEQ_ONE   (1 << 28)             /* 1.0 in Q3.28 */
+
+struct peq_coef { int32_t b0, b1, b2, a1, a2; };    /* y = b0 x + b1 x1 + b2 x2 - a1 y1 - a2 y2 (a0 = 1) */
+
+struct peq {
+    uint32_t nbands;                    /* active bands, 0 = none */
+    int32_t pre;                        /* preamp, Q3.28 (PEQ_ONE = unity) */
+    struct peq_coef c[PEQ_BANDS];
+    int32_t st[2][PEQ_BANDS][4];        /* per channel and band: x1, x2, y1, y2 */
+};
+
+void peq_init(struct peq *q);
+void peq_reset(struct peq *q);          /* zero the filter state (after a flush or a seek) */
+/* n frames of interleaved samples (ch = 1 or 2), in place */
+void peq_run(struct peq *q, int32_t *s, uint32_t n, unsigned ch);
+static inline int peq_active(const struct peq *q) { return q->nbands || q->pre != PEQ_ONE; }
+
+#endif

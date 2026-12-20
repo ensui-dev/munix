@@ -33,6 +33,7 @@
 #include "munix/coreb_proto.h"
 #include "munix/coreb_module.h"
 #include "munix/player.h"
+#include "munix/tags.h"
 
 #define MS K_TICKS_PER_MS
 #define EV_MB0 2u
@@ -287,6 +288,67 @@ static uint32_t format_of(const char *n)
     return 0;
 }
 
+/* ---- tags (M12a part 2): read through the file's runs with a one-sector cache ------------------------------------ */
+static struct fs_extent truns[64];
+static uint32_t ntruns, tcache_lba = 0xFFFFFFFFu;
+static uint8_t *tcache;                         /* one sector: the start of the staging buffer (not feeding yet) */
+
+static int tag_read(void *ctx, uint32_t off, void *dst, uint32_t n)
+{
+    (void)ctx;
+    uint8_t *d = (uint8_t *)dst;
+    uint32_t done = 0;
+    while (done < n) {
+        uint32_t s = (off + done) / 512u, o = (off + done) % 512u, lba = 0;
+        for (uint32_t i = 0; i < ntruns; i++) {
+            if (s < truns[i].sectors) { lba = truns[i].lba + s; break; }
+            s -= truns[i].sectors;
+            if (i + 1u == ntruns) return (int)done;
+        }
+        if (!ntruns) return (int)done;
+        if (lba != tcache_lba) {
+            if (cfg->read(lba, 1, tcache)) { tcache_lba = 0xFFFFFFFFu; return -1; }
+            tcache_lba = lba;
+            player_st.tag_sectors++;
+        }
+        uint32_t k = 512u - o < n - done ? 512u - o : n - done;
+        for (uint32_t i = 0; i < k; i++) d[done + i] = tcache[o + i];
+        done += k;
+    }
+    return (int)done;
+}
+
+/* src into a 32-byte field, cut at a UTF-8 character boundary */
+static void copy_field(char *dst, const char *src)
+{
+    uint32_t n = 0;
+    while (src[n] && n < 31u) n++;
+    if (src[n])                                 /* cut: drop a partial character at the end */
+        while (n && ((uint8_t)src[n] & 0xC0u) == 0x80u) n--;
+    for (uint32_t i = 0; i < n; i++) dst[i] = src[i];
+    dst[n] = 0;
+}
+
+static void read_tags(struct player_track *t)
+{
+    struct fs_entry e = { .cluster = t->cluster, .size = t->size, .contiguous = t->contiguous };
+    uint32_t total = 0;
+    struct tags tg;
+    t->title[0] = t->artist[0] = t->album[0] = 0;
+    t->track_no = t->year = 0;
+    tcache_lba = 0xFFFFFFFFu;
+    if (fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)
+        return;
+    if (tags_read(tag_read, 0, t->size, &tg)) {
+        copy_field(t->title, tg.title);
+        copy_field(t->artist, tg.artist);
+        copy_field(t->album, tg.album);
+        t->track_no = tg.track;
+        t->year = tg.year;
+        player_st.tag_files++;
+    }
+}
+
 static void scan(void)
 {
     struct fs_entry root = { .cluster = 0 }, sub;
@@ -326,6 +388,17 @@ static void scan(void)
         n++;
     }
     ntrk = n;
+    tcache = cfg->stage;
+    for (int i = 0; i < n; i++)
+        read_tags(&trk[i]);
+}
+
+uint32_t player_name_hash(const char *name)
+{
+    uint32_t h = 2166136261u;
+    for (; *name; name++)
+        h = (h ^ (uint32_t)up((unsigned char)*name)) * 16777619u;
+    return h ? h : 1u;                          /* 0 means "no resume point" */
 }
 
 const struct player_track *player_tracks(int *n)
@@ -576,6 +649,8 @@ static int dac_start(void)
     return 0;
 }
 
+static void eq_send(uint32_t fs);
+
 /* (re)start the output at rate index ri and tell core B where the DMA starts */
 static int output_at(unsigned ri)
 {
@@ -621,6 +696,7 @@ static int output_at(unsigned ri)
         l_dec(&l, s->rc_on_us / 1000u); log_line(&l);
     }
     meas_last = port_now();                      /* the start-up waits are not a stall of the loop */
+    eq_send(rates[ri].fs);                       /* the EQ for this rate, before core B goes on */
     play_poll();
     uint32_t w[6] = { s->played, 0, 0, 0, 0, 0 };
     if (send(COREB_R_GO, w)) return -3;
@@ -761,6 +837,73 @@ static void jump(int t, uint32_t frame)
     unmute_at_seg = 1;
 }
 
+/* ---- the EQ (M12a) -------------------------------------------------------------------------------- */
+static struct eq_band eq_cfg[PEQ_BANDS];
+static unsigned eq_n;
+static int16_t eq_pre;
+static volatile int eq_dirty;
+
+void player_eq(const struct eq_band *bands, unsigned n, int16_t preamp_db10)
+{
+    if (n > PEQ_BANDS) n = PEQ_BANDS;
+    uint32_t k = port_crit_enter();
+    for (unsigned i = 0; i < n; i++) eq_cfg[i] = bands[i];
+    eq_n = n;
+    eq_pre = preamp_db10 > 0 ? 0 : preamp_db10;
+    eq_dirty = 1;
+    port_crit_exit(k);
+}
+
+/* Core B's time for the EQ: at most EQ_BUDGET_PCT of its clock. A biquad costs about EQ_CYCLES per sample and channel
+ * (five 64-bit multiply-accumulates: measured in ap30emu, M12a; to be calibrated by the device runs, T10). With more
+ * bands than that at the current rate, the bands with the smallest gain are left out (player_st.eq_skipped). */
+#define EQ_BUDGET_PCT 25u
+#define EQ_CYCLES 48u
+static unsigned eq_max_bands(uint32_t fs)
+{
+    uint64_t per_band = (uint64_t)EQ_CYCLES * 2u * fs;
+    uint64_t m = per_band ? ((uint64_t)player_st.coreb_hz * EQ_BUDGET_PCT / 100u) / per_band : 0u;
+    return m > PEQ_BANDS ? PEQ_BANDS : (unsigned)m;
+}
+
+/* the coefficients for output rate fs to core B: each band, then the count and the preamp */
+static void eq_send(uint32_t fs)
+{
+    struct coreb_rec x;
+    struct eq_band b[PEQ_BANDS];
+    uint32_t k = port_crit_enter();
+    unsigned n = eq_n;
+    int16_t pre = eq_pre;
+    for (unsigned i = 0; i < n; i++) b[i] = eq_cfg[i];
+    eq_dirty = 0;
+    port_crit_exit(k);
+    uint32_t used = 0, skipped = 0;
+    /* over the budget: drop the smallest gains (selection by repeated minimum; n <= 10) */
+    unsigned keep = eq_max_bands(fs);
+    uint8_t drop[PEQ_BANDS] = { 0 };
+    for (unsigned d = n > keep ? n - keep : 0u; d; d--) {
+        int best = -1;
+        for (unsigned i = 0; i < n; i++) {
+            int g = b[i].gain_db10 < 0 ? -b[i].gain_db10 : b[i].gain_db10;
+            int gb = best < 0 ? 0 : (b[best].gain_db10 < 0 ? -b[best].gain_db10 : b[best].gain_db10);
+            if (!drop[i] && (best < 0 || g < gb)) best = (int)i;
+        }
+        drop[best] = 1;
+    }
+    for (unsigned i = 0; i < n; i++) {
+        struct peq_coef c;
+        if (drop[i] || eq_coef(&b[i], fs, &c)) { skipped++; continue; }
+        uint32_t w[6] = { used, (uint32_t)c.b0, (uint32_t)c.b1, (uint32_t)c.b2, (uint32_t)c.a1, (uint32_t)c.a2 };
+        if (call(COREB_R_EQ, w, &x) || x.w[0]) { player_st.eq_errors++; continue; }
+        used++;
+    }
+    uint32_t w[6] = { COREB_EQ_CTL, used, (uint32_t)(used || pre ? eq_preamp(pre) : PEQ_ONE), 0, 0, 0 };
+    if (call(COREB_R_EQ, w, &x) || x.w[0]) player_st.eq_errors++;
+    player_st.eq_bands = used;
+    player_st.eq_skipped = skipped;
+    player_st.eq_sends++;
+}
+
 /* ---- commands ----------------------------------------------------------------------------------- */
 static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_vol;
 
@@ -887,12 +1030,27 @@ void player_task(void *arg)
         player_st.state = -2;
         idle_forever();
     }
+    k_time_t ts0 = k_now();
     scan();
+    player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     {
         struct line l; l_init(&l); l_str(&l, "FOLDER "); l_str(&l, player_st.folder); l_str(&l, ": "); l_dec(&l, (uint32_t)ntrk);
         l_str(&l, " FILES"); log_line(&l);
+        l_init(&l); l_str(&l, "TAGS "); l_dec(&l, player_st.tag_files); l_str(&l, " OF "); l_dec(&l, (uint32_t)ntrk);
+        l_str(&l, ", "); l_dec(&l, player_st.tag_sectors); l_str(&l, " SECTORS, SCAN "); l_dec(&l, player_st.scan_ms);
+        l_str(&l, " MS"); log_line(&l);
     }
-    if (ntrk) (void)open_feed(0);
+    int first = 0, resume = 0;
+    for (int i = 0; cfg->resume_hash && i < ntrk && !resume; i++)
+        if (player_name_hash(trk[i].name) == cfg->resume_hash) { first = i; resume = 1; }
+    if (ntrk && open_feed(first) == 0 && resume && cfg->resume_frame) {
+        /* the resume point: the SEGMENT of the stream just opened seeks to the frame (as after a skip) */
+        pending_seek_id = next_id;
+        pending_seek_frame = cfg->resume_frame;
+        player_st.resumed = 1;
+        struct line l; l_init(&l); l_str(&l, "RESUME "); l_up(&l, trk[first].name, 24); l_str(&l, " @");
+        l_dec(&l, cfg->resume_frame); log_line(&l);
+    }
     player_st.state = 1;
 
     phase(0x20);
@@ -942,6 +1100,8 @@ void player_task(void *arg)
             t_int = now_ms();
         }
         commands();
+        if (eq_dirty && s->out_on)
+            eq_send(s->out_fs);
         k_sleep(2u * MS);
     }
 }

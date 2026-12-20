@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Integrity monitor (M11; specs architecture.md § 4.6 layer 3): CRC-32 per 4 KiB chunk of the memory that never
+# changes after boot, and every task struct's seal, checked by a task one priority step above the apps.
+[component]
+name = "kernel-guard"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel-guard"]
+requires = ["kernel"]
+sources = ["src/guard.c"]
+include = ["include"]

@@ -1,14 +1,14 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * MUNIX syscall numbers, app ABI 1.1 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
+ * MUNIX syscall numbers, app ABI 1.2 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
  * Stable: numbers are only ever appended, never reused. Calling convention (ARMv7-M): SVC #0, the number in r12,
  * arguments in r0-r3, results in r0 (status or value) and r1.
  */
 #ifndef MUNIX_SYSNO_H
 #define MUNIX_SYSNO_H
 
-#define SYS_ABI_VERSION 0x00010001u     /* major.minor = 1.1 */
+#define SYS_ABI_VERSION 0x00010002u     /* major.minor = 1.2 (1.2: the start block's launch data, munix/app.h) */
 
 enum {
     SYS_ABI = 0,        /* -> r0 = SYS_ABI_VERSION */

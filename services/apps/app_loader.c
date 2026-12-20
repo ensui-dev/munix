@@ -19,6 +19,38 @@ const char *app_load_error(int e)
     }
 }
 
+int app_check(const void *file, uint32_t len, uint32_t abi, struct mapp_header *hp)
+{
+    const uint8_t *a = (const uint8_t *)file;
+    struct mapp_header h;
+    if (len < sizeof h)
+        return APP_LOAD_EFORMAT;
+    for (unsigned i = 0; i < sizeof h; i++)
+        ((uint8_t *)&h)[i] = a[i];
+    if (h.magic != MAPP_MAGIC || h.version != MAPP_VERSION || (h.type != MAPP_TYPE_APP && h.type != MAPP_TYPE_WASM))
+        return APP_LOAD_EFORMAT;
+    if ((h.abi >> 16) != (abi >> 16) || (h.abi & 0xFFFFu) > (abi & 0xFFFFu))
+        return APP_LOAD_EABI;
+    uint64_t body = (uint64_t)h.code_size + h.data_size + (uint64_t)h.nrel * 4u;
+    if ((h.code_size | h.data_size | h.bss_size) & 3u || sizeof h + body != len)
+        return APP_LOAD_EFORMAT;
+    if (h.type == MAPP_TYPE_WASM && (h.data_size || h.bss_size || h.nrel || h.entry > h.code_size ||
+                                     h.entry + 4u <= h.code_size || h.entry < 8u))
+        return APP_LOAD_EFORMAT;
+    struct sha256 s;
+    uint8_t d[32];
+    sha256_init(&s);
+    sha256_update(&s, a + sizeof h, (uint32_t)body);
+    sha256_final(&s, d);
+    unsigned diff = 0;
+    for (unsigned i = 0; i < 32; i++)
+        diff |= d[i] ^ h.sha256[i];
+    if (diff)
+        return APP_LOAD_EHASH;
+    *hp = h;
+    return APP_LOAD_OK;
+}
+
 int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img)
 {
     uint8_t *a = (uint8_t *)arena;
@@ -79,6 +111,8 @@ int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, stru
     st->perms = h.perms;
     st->heap_base = (uintptr_t)(a + heap_at);
     st->heap_size = (uint32_t)(stack_at - heap_at);
+    st->region_base = (uintptr_t)a;
+    st->region_size = top;
 
     img->h = h;
     img->code = code;

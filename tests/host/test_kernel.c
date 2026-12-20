@@ -8,6 +8,8 @@
 #include <string.h>
 #include "fake_port.h"
 #include "munix/ksys.h"
+#include "munix/kguard.h"
+#include <setjmp.h>
 
 extern struct k_task *k_cur;            /* kernel-internal; the tests act as the CPU */
 
@@ -440,6 +442,98 @@ static void test_wd_timer_kick(void)
     k_wd_kick_interval(0);
 }
 
+/* M11: guard zones end a user task that wrote next to its region; a changed task struct or a changed checked
+   chunk calls k_corrupt() (here a hook that jumps back into the test). */
+static jmp_buf corrupt_jmp;
+static uint32_t corrupt_what;
+static uintptr_t corrupt_where;
+static void corrupt_hook(uint32_t what, uintptr_t where)
+{
+    corrupt_what = what;
+    corrupt_where = where;
+    longjmp(corrupt_jmp, 1);
+}
+
+static uint32_t garena[16 + 64 + 16];
+
+static struct k_task *mk_guarded(int i)
+{
+    struct k_task_def d = { .name = "g", .entry = dummy, .stack = garena + 16 + 32, .stack_words = 32, .prio = 4 };
+    struct k_user_def u = { .region_base = (uintptr_t)(garena + 16), .region_size = 64 * 4, .guard = 64 };
+    return k_task_create_user(&tk[i], &d, &u);
+}
+
+static void test_guard_zones(void)
+{
+    reset();
+    struct k_task *s = mk(0, "s", 2), *g = mk_guarded(1);
+    CHECK(g && g->guard_words == 16);
+    CHECK(garena[0] != 0 && garena[15] != garena[0] && garena[16 + 64] != 0);   /* filled, address-dependent */
+    k_cur = g;
+    CHECK(fake_switch() == g && g->state == K_READY);                          /* intact: keeps running */
+    garena[15] ^= 1u;                                                           /* just below the region */
+    k_cur = g;
+    fake_switch();
+    CHECK(g->state == K_EXITED && g->death == K_DEATH_GUARD);
+    k_cur = s;
+    CHECK(mk_guarded(1) == g && garena[15] != (garena[15] ^ 1u));              /* refilled on the next start */
+    garena[16 + 64 + 15] = 0;                                                   /* the top of the upper zone */
+    k_cur = g;
+    fake_switch();
+    CHECK(g->state == K_EXITED && g->death == K_DEATH_GUARD);
+    /* refused: a guard that is not whole words, too big, or below the start of memory */
+    struct k_task_def d = { .name = "x", .entry = dummy, .stack = garena + 16 + 32, .stack_words = 32, .prio = 4 };
+    struct k_user_def u = { .region_base = (uintptr_t)(garena + 16), .region_size = 64 * 4, .guard = 6 };
+    CHECK(k_task_create_user(&tk[2], &d, &u) == 0);
+    u.guard = 260;
+    CHECK(k_task_create_user(&tk[2], &d, &u) == 0);
+}
+
+static void test_seals_and_monitor(void)
+{
+    reset();
+    k_corrupt_hook = corrupt_hook;
+    struct k_task *a = mk(0, "a", 5), *b = mk(1, "b", 3);
+    CHECK(k_task_seal_ok(a) && k_task_seal_ok(b));
+    /* a task struct hit by a stray store: found at the next switch away from it */
+    b->stack_words++;
+    corrupt_what = 0;
+    if (setjmp(corrupt_jmp) == 0) {
+        k_cur = b;
+        fake_switch();
+    }
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == K_CORRUPT_SEAL && corrupt_where == (uintptr_t)b);
+    b->stack_words--;
+    CHECK(k_task_seal_ok(b));
+    /* ... and by the monitor, even for a task that is not switched */
+    b->region_end = 4;
+    corrupt_what = 0;
+    if (setjmp(corrupt_jmp) == 0)
+        (void)kg_step();
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == K_CORRUPT_SEAL && corrupt_where == (uintptr_t)b);
+    b->region_end = 0;
+    /* the CRC (IEEE check value) and the chunks */
+    CHECK(kg_crc32("123456789", 9) == 0xCBF43926u);
+    static uint32_t mem[2500];                  /* 10000 bytes: chunks of 4096, 4096, 1808 */
+    for (unsigned i = 0; i < 2500; i++) mem[i] = i * 2654435761u;
+    CHECK(kg_add(mem, sizeof mem) == 0);
+    unsigned passes0 = kg_stats.passes;
+    int ended = 0;
+    for (int i = 0; i < 8 && !ended; i++) ended = kg_step();
+    CHECK(ended && kg_stats.passes == passes0 + 1);
+    ((uint8_t *)mem)[8192 + 100] ^= 0x10;       /* one bit in the third chunk */
+    corrupt_what = 0;
+    if (setjmp(corrupt_jmp) == 0)
+        for (int i = 0; i < 8; i++) (void)kg_step();
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == K_CORRUPT_REGION && corrupt_where == (uintptr_t)mem + 8192);
+    ((uint8_t *)mem)[8192 + 100] ^= 0x10;
+    CHECK(kg_add(0, 4) < 0 && kg_add(mem, 0) < 0 && kg_add((uint8_t *)mem + 1, 4) < 0);
+    k_corrupt_hook = 0;
+}
+
 int main(void)
 {
     test_scheduler();
@@ -456,6 +550,8 @@ int main(void)
     test_stack_canary();
     test_syscalls();
     test_wd_timer_kick();
+    test_guard_zones();
+    test_seals_and_monitor();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

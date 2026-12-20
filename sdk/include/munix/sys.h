@@ -1,9 +1,13 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * libsys: the calls a MUNIX app makes (app ABI 1.1, munix/sysno.h). Inline wrappers around SVC #0: the number goes
+ * libsys: the calls a MUNIX app makes (app ABI 1.2, munix/sysno.h). Inline wrappers around SVC #0: the number goes
  * in r12, arguments in r0-r3, results come back in r0 (status or value) and r1. r2, r3, r12 and the flags are
  * clobbered, as for any function call.
+ *
+ * Built for WebAssembly (__wasm__, the interpreted tier, M11b) the same calls are imports of module "munix" that
+ * the VM provides; raw IPC (sys_call4, sys_ipc) does not exist there: a VM app reaches services only through the
+ * VM's functions (munix/app.h).
  */
 #ifndef MUNIX_SYS_H
 #define MUNIX_SYS_H
@@ -12,6 +16,25 @@
 #include "munix/sysno.h"
 
 typedef struct { uint32_t w[SYS_MSG_WORDS]; } sys_msg;
+
+#if defined(__wasm__)
+#define SYS_WASM_IMPORT(n) __attribute__((import_module("munix"), import_name(n)))
+SYS_WASM_IMPORT("abi") uint32_t sys_abi(void);
+SYS_WASM_IMPORT("exit") __attribute__((noreturn)) void sys_exit(int32_t code);
+SYS_WASM_IMPORT("yield") void sys_yield(void);
+SYS_WASM_IMPORT("sleep") void sys_sleep(uint32_t ms);
+SYS_WASM_IMPORT("time_us") uint64_t sys_time_us(void);
+SYS_WASM_IMPORT("time_ms") uint32_t sys_time_ms(void);
+SYS_WASM_IMPORT("wait") int32_t sys_wait_wasm(uint32_t mask, uint32_t timeout_ms, uint32_t *got);
+SYS_WASM_IMPORT("log") int32_t sys_log(const char *text, uint32_t len);
+static inline int32_t sys_wait(uint32_t mask, uint32_t timeout_ms, uint32_t *got)
+{
+    uint32_t g = 0;
+    int32_t r = sys_wait_wasm(mask, timeout_ms, &g);
+    if (got) *got = g;
+    return r;
+}
+#else
 
 #if defined(__arm__)
 static inline uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)
@@ -59,4 +82,5 @@ static inline int32_t sys_log(const char *text, uint32_t len)
     return sys_r0(sys_call4(SYS_LOG, (uint32_t)(uintptr_t)text, len, 0, 0));
 }
 
+#endif /* __wasm__ */
 #endif
