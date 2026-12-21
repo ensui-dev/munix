@@ -71,6 +71,7 @@ check**. These are MUNIX's own choices, so they get the same treatment:
 | D1 | EQ budget 25 % of core B | M12a | the device's cycle counts (T10, M12a run), then the budget |
 | D2 | Task priorities and stack sizes of the test images | all | stack high-water marks are reported by M10a / M11a; review after the device runs |
 | D3 | 16 KiB read chunks, 32-block storage reads | M13a | U3 / U8 above |
+| D5 | Test pages redraw by clearing the whole panel, then drawing row by row, every 250 ms (M3b ... T14) | all test images | **seen on the device (M10a, 2026-12-21):** the screen flickers once about every 290 ms, one dark, half-drawn frame in seven at 24 fps. The panel refreshes from its own memory, so the cause is the clear-then-draw, not its timing. Move the test pages to the display service (whole frames sent between the panel's refreshes, T13) or to clearing once and overwriting rows in place; T13's device run confirms the first |
 
 ## Where the experiments run
 | Image | Experiments | How |
