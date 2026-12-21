@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Display service: a full frame buffer in the panel's native order, drawn by the CPU, flushed by DMAC1 at the panel's
+# pace (MUNIX specs architecture.md § 4.1, D-006; display_input.md § Panel orientation, § Bus timing, § Tearing).
+[component]
+name = "service-display"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["disp"]
+requires = ["kernel", "vop", "dmac", "panel", "console"]
+sources = ["disp.c"]
+include = ["include"]

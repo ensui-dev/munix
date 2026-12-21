@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T13: the display service against direct drawing (docs/design_review.md D4).
+[component]
+name = "t13"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "dmac", "disp", "clk"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# the frame buffer where the memory plan puts it (architecture.md § 4.1): 296 x 240 x 2 bytes, up to SYSRAM1
+[[buffer]]
+name = "t13_fb"
+region = "SYSRAM0"
+base = 0x0302D500
+size = 0x22B00

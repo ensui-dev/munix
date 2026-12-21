@@ -28,16 +28,16 @@ int con_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int sc)
     if (y < 0 || y + h > PANEL_H || last <= first)
         return x + n * w;
     panel_window(x + first * w, y, x + last * w - 1, y + h - 1);
-    for (int py = 0; py < h; py++) {
-        int row = py / sc;
-        for (int k = first; k < last; k++) {
-            uint8_t bits = row < 7 ? font(s[k])[row] : 0u;
-            for (int px = 0; px < w; px++) {
-                int col = px / sc;
-                panel_put(col < 5 && ((bits >> (4 - col)) & 1u) ? fg : bg);
+    for (int row = 0; row < 8; row++)            /* glyph rows, each repeated sc times; no per-pixel division */
+        for (int sy = 0; sy < sc; sy++)
+            for (int k = first; k < last; k++) {
+                uint32_t bits = row < 7 ? font(s[k])[row] : 0u;
+                for (int col = 0; col < 6; col++) {
+                    uint16_t v = col < 5 && ((bits >> (4 - col)) & 1u) ? fg : bg;
+                    for (int sx = 0; sx < sc; sx++)
+                        panel_put(v);
+                }
             }
-        }
-    }
     return x + n * w;
 }
 
