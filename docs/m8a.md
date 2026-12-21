@@ -102,7 +102,7 @@ Fixed in the image during the pre-check, before any device run:
   miss a full ring turn at 192 kHz (85 ms ring). The counters are now set again from the live DMA position after
   those steps.
 
-Image sha256 0cdea7f4f718b478efdbb0efb5462f4d176c75bdc16051fefde3de36ed6eab1e (2026-12-19: the DAC driver polls PDN_DONE every 0.5 ms; `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8a/image.toml`).
+Image sha256 4202622826feab7750eb037ec20db2272d8d2dd601bc23578bfa502b706e6e14 (2026-12-19: the DAC driver polls PDN_DONE every 0.5 ms; `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8a/image.toml`).
 
 ## Runs
 None yet.

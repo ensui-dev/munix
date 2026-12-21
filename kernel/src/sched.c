@@ -159,10 +159,15 @@ static uint32_t seal_of(const struct k_task *t)
         (uint32_t)(uintptr_t)t->stack_base, t->stack_words, (uint32_t)t->region_base, (uint32_t)t->region_end,
         (uint32_t)(uintptr_t)t->owner, t->owner_bits, t->life, t->guard_words, 0x4D554E58u,
     };
-    uint32_t h = 2166136261u;                   /* FNV-1a over the words' bytes */
+    /* FNV-1a over whole words, then a final mix: every step is a bijection of the changed word, so a change in any
+       single word always changes the seal; a change in several escapes with ~2^-32. One multiply per word instead
+       of one per byte: the seal is checked twice at every switch (design review K1, 15 % of core A's busy time) */
+    uint32_t h = 2166136261u;
     for (unsigned i = 0; i < 11u; i++)
-        for (unsigned b = 0; b < 4u; b++)
-            h = (h ^ ((v[i] >> (8u * b)) & 0xFFu)) * 16777619u;
+        h = (h ^ v[i]) * 16777619u;
+    h ^= h >> 15;
+    h *= 0x2C1B3C6Du;
+    h ^= h >> 12;
     return h;
 }
 int k_task_seal_ok(const struct k_task *t) { return t->seal == seal_of(t); }
@@ -292,12 +297,19 @@ struct k_task *k_task_create_user(struct k_task *t, const struct k_task_def *def
 static void idle_entry(void *arg)
 {
     (void)arg;
+    k_time_t last = 0;
     for (;;) {
-        uint32_t c = port_crit_enter();
-        int ok = k_wd_all_ok(port_now());
-        port_crit_exit(c);
-        if (ok)
-            port_wd_kick();
+        /* the watchdog needs a kick every few hundred ms, not at every wake-up: check the tasks at most every
+           50 ms (design review K2: at 11,000 wake-ups a second the check was 4 % of core A's busy time) */
+        k_time_t now = port_now();
+        if (now - last >= 50u * (k_time_t)K_TICKS_PER_MS) {
+            last = now;
+            uint32_t c = port_crit_enter();
+            int ok = k_wd_all_ok(now);
+            port_crit_exit(c);
+            if (ok)
+                port_wd_kick();
+        }
         port_idle_wait();
     }
 }

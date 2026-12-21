@@ -4,29 +4,41 @@
 #include "munix/panel.h"
 #include "munix/console.h"
 
-static void glyph(int x, int y, char ch, uint16_t fg, uint16_t bg, int s)
+static const uint8_t *font(char ch)
 {
     unsigned c = (unsigned char)ch;
-    const uint8_t *g = console_font5x7[(c >= 0x20u && c <= 0x7Eu ? c : '?') - 0x20u];
-    int w = 6 * s, h = 8 * s;
-    if (x < 0 || y < 0 || x + w > PANEL_W || y + h > PANEL_H)
-        return;
-    panel_window(x, y, x + w - 1, y + h - 1);
-    for (int py = 0; py < h; py++) {
-        int row = py / s;
-        uint8_t bits = row < 7 ? g[row] : 0u;
-        for (int px = 0; px < w; px++) {
-            int col = px / s;
-            panel_put(col < 5 && ((bits >> (4 - col)) & 1u) ? fg : bg);
-        }
-    }
+    return console_font5x7[(c >= 0x20u && c <= 0x7Eu ? c : '?') - 0x20u];
 }
 
-int con_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale)
+/* One panel window for the whole string, filled row by row across the glyphs: the window costs two FIFO drains
+ * (a command / pixel mode switch each way), so one per string instead of one per character (design review D4:
+ * per-character windows were most of a test page's drawing time). Characters that do not fit whole are left out,
+ * as before. */
+int con_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int sc)
 {
-    for (; *s; s++, x += 6 * scale)
-        glyph(x, y, *s, fg, bg, scale);
-    return x;
+    int w = 6 * sc, h = 8 * sc, n = 0;
+    while (s[n])
+        n++;
+    int first = 0, last;
+    while (first < n && x + first * w < 0)
+        first++;
+    last = first;
+    while (last < n && x + (last + 1) * w <= PANEL_W)
+        last++;
+    if (y < 0 || y + h > PANEL_H || last <= first)
+        return x + n * w;
+    panel_window(x + first * w, y, x + last * w - 1, y + h - 1);
+    for (int py = 0; py < h; py++) {
+        int row = py / sc;
+        for (int k = first; k < last; k++) {
+            uint8_t bits = row < 7 ? font(s[k])[row] : 0u;
+            for (int px = 0; px < w; px++) {
+                int col = px / sc;
+                panel_put(col < 5 && ((bits >> (4 - col)) & 1u) ? fg : bg);
+            }
+        }
+    }
+    return x + n * w;
 }
 
 static char *fmt(char *buf, uint32_t v, unsigned base, int width)
