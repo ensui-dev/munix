@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T12: input wake-ups, fixed sampling against the low-wake mode (docs/design_review.md I2).
+[component]
+name = "t12"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]

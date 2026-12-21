@@ -51,6 +51,19 @@ Verdicts: **keep** (a hardware limit or fact, or already better than stock), **c
 | I1 | Long press / repeat times | stock nominal values | any | A user-experience choice | **your call** with the player UI |
 | P1 | Core B's power domain off until needed | off | on | Power | **keep** |
 
+## Kernel, input and drawing (from a core-A profile, 2026-12-20)
+A PC-sample profile of core A in ap30emu while M12a plays an MP3 (25 s): core A busy about 16 % of the time, and of
+that **36 % in `port_now` (busy-waits), 15 % the task seals, 23 % drawing the test page, 4 % the idle task's watchdog
+check**. These are MUNIX's own choices, so they get the same treatment:
+
+| # | Choice | Was | Alternatives | Evidence | Verdict |
+|---|---|---|---|---|---|
+| K1 | Task-seal hash (M11a), checked for both tasks at every switch | FNV-1a over the bytes of 11 words (44 multiplies) | the same over whole words plus a final mix (11 multiplies): every step a bijection, so a change in any one word always changes the seal, several words escape with ~2^-32 as before | seal_of 118k → 39k profile samples; kernel host tests (seal tamper cases) pass | **changed** |
+| K2 | The idle task's watchdog check | all tasks checked and the watchdog kicked at every wake-up | at most every 50 ms (the hardware timeout is over a second) | `k_wd_all_ok` 4 % of core A's busy time → gone from the profile | **changed** |
+| D4 | Text drawing (`con_text`) | a panel window per character: two FIFO drains (busy-waits) each | one window per string, the pixels streamed row by row across the glyphs | core A's busy samples 664k → 427k (−46 % with K1 / K2: 792k at the start), frames unchanged (T10 / M6b pages compared pixel by pixel: only their measured numbers differ) | **changed**; a product UI should draw into the frame buffer and flush by DMA (D-006), with no per-call drains at all |
+| I2 | Input sampling at rest | the wheel sampled at 10 kHz (M5: no step lost; stock samples at 5 kHz) and the key ladder every 1 ms, all the time: > 11,000 wake-ups a second with nothing touched | low-wake: a GPIO2 edge interrupt (TRM ch19; GPIO2 is the always-on bank) starts the same 10 kHz sampling, 50 quiet ms stop it; the ladder every 10 ms at rest (the stock key scan), 1 ms while a key moves | ap30emu (T12): at rest task switches 2001 → 202 per second, wheel samples 10000 → 0; turns of +5, +30, −12 detents counted exactly | **experiment** T12 (new): the same turns, slow and fast, in both modes (the emulator's encoder does not bounce; the device's does: up to 39 edges per detent); then the default |
+| K3 | `port_now` (four APB reads with a consistency guard) | as M2 built it | three reads | the doubled low-word read is M2's guard against an unexplained counter read; the remaining calls are the drawing busy-waits (D4) | **keep** |
+
 ## Own defaults chosen without measurement
 | # | Choice | Where | Next step |
 |---|---|---|---|
@@ -64,7 +77,10 @@ Verdicts: **keep** (a hardware limit or fact, or already better than stock), **c
 | M12a | C4 core B at 200 MHz; C2 the 0.5 ms PLL wait; A3 FLAC on HIFIACC | start with Up, Down, Left (HIFI) or Right (VERIFY) held; compare with a normal start |
 | M13a | U3 overlap, U5 bounce, U6 current, U7 minimal reset, U1 FIFO sizes (read only) | key A, log lines, a USB power meter, key B + re-plug, the register rows |
 | T11 (new) | C6 burst, U8 / D3 read size, S2 spinning against sleeping | runs by itself, one table |
+| T12 (new) | I2 low-wake input | key A switches the mode; wake-ups per second and the wheel count on one page |
 
 Rebuilding with these changes also changed the binaries of images that already passed on the device (M3, M6a, M6b,
 M7b-d) and of queued ones: the shared drivers gained the new options, with their defaults doing exactly what they did
-before (no extra register write). Their pages carry the new hashes.
+before (no extra register write). Their pages carry the new hashes. The kernel and drawing changes of K1, K2 and
+D4 (2026-12-20) are in every image: the device runs of M2-M7 were made with the earlier kernel; the next run of any
+image (the queue) uses the new one.

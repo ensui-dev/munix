@@ -15,3 +15,7 @@ requires = ["kernel", "port-soc", "adc"]
 sources = ["input.c"]
 include = ["include"]
 uses = ["power_key", "wheel_a", "wheel_b"]
+
+# GPIO2 (wheel phases): the low-wake mode's edge interrupt
+[[irq]]
+line = 36

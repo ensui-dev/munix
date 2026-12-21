@@ -60,6 +60,8 @@ struct input_stats {
     uint32_t adc_errors;
     int32_t  wheel_x4;                           /* raw x4 position */
     uint8_t  wheel_state;                        /* bit 0 A, bit 1 B */
+    uint32_t wheel_irqs, wheel_runs;             /* low-wake: GPIO2 edge interrupts, sampling runs started */
+    uint32_t slow_ticks;                         /* low-wake: 10 ms ladder ticks */
 };
 
 /* Before k_start(): pins, SysTick, the service task. notify / bits: signalled
@@ -79,6 +81,9 @@ int input_adc_last(unsigned ch);                /* last code, -1 if never sample
 uint32_t input_battery_mv(void);                /* mean of the last 16 channel-0 samples */
 void input_adc_watch(uint32_t mask);            /* extra channels sampled every 50 ms */
 void input_get_stats(struct input_stats *s);
+/* low-wake mode (design review I2): the wheel's 10 kHz sampling only while it moves (GPIO2 edge interrupts start
+   it), the key ladder every 10 ms at rest; off (0) by default: the M5-proven fixed sampling */
+void input_set_lowwake(int on);
 void input_clear_stats(void);
 const char *input_key_name(unsigned key);
 const char *input_type_name(unsigned type);

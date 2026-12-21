@@ -57,13 +57,64 @@ static inline uint8_t wheel_read(void)
     return (uint8_t)(((v >> WA_BIT) & 1u) | (((v >> WB_BIT) & 1u) << 1));
 }
 
+/* ---- low-wake mode (design review I2): the 10 kHz sampling runs only while the wheel moves. An edge on either
+ * phase (GPIO2, IRQ 36: edge-sensitive, polarity = the opposite of the level each pin rests at, TRM ch19) starts
+ * SysTick; 50 ms without a change stops it and re-arms the edges. Decoding stays the sampled x4 decoder that M5
+ * proved (raw edge counting over-counts the bounce 3-5x, display_input.md), only its idle wake-ups go. */
+static volatile uint8_t lowwake, sampling;
+static volatile uint32_t quiet, wheel_irqs, wheel_runs;
+#define WHEEL_QUIET (INPUT_WHEEL_HZ / 20u)          /* 50 ms of samples without a change */
+#define WHEEL_MASK  ((1u << WA_BIT) | (1u << WB_BIT))
+
+static void systick_on(int on)
+{
+    REG32(SYST_CVR) = 0;
+    REG32(SYST_CSR) = on ? (SYST_CSR_ENABLE | SYST_CSR_TICKINT | SYST_CSR_CLKSOURCE) : 0u;
+}
+
+static void wheel_arm(void)                       /* from SysTick only (or before it runs) */
+{
+    uintptr_t b = WHEEL_BASE;
+    uint32_t v = REG32(b + GPIO_EXT_PORT);
+    REG32(b + GPIO_INTMASK) |= WHEEL_MASK;
+    REG32(b + GPIO_INTTYPE_LEVEL) |= WHEEL_MASK;                                /* edge */
+    REG32(b + GPIO_INT_POLARITY) = (REG32(b + GPIO_INT_POLARITY) & ~WHEEL_MASK) | (~v & WHEEL_MASK);
+    REG32(b + GPIO_EOI) = WHEEL_MASK;
+    REG32(b + GPIO_INTEN) |= WHEEL_MASK;
+    REG32(b + GPIO_INTMASK) &= ~WHEEL_MASK;
+    if ((REG32(b + GPIO_EXT_PORT) ^ v) & WHEEL_MASK) {  /* moved while arming: keep sampling */
+        REG32(b + GPIO_INTMASK) |= WHEEL_MASK;
+        return;
+    }
+    sampling = 0;
+    systick_on(0);
+}
+
+void rk_irq36_handler(void)                       /* GPIO2: a wheel phase changed */
+{
+    uintptr_t b = WHEEL_BASE;
+    REG32(b + GPIO_INTMASK) |= WHEEL_MASK;
+    REG32(b + GPIO_EOI) = WHEEL_MASK;
+    wheel_irqs++;
+    if (!sampling) {
+        sampling = 1;
+        quiet = 0;
+        wheel_runs++;
+        systick_on(1);
+    }
+}
+
 void SysTick_Handler(void)
 {
     uint8_t s = wheel_read(), o = wh.state;
     uint32_t n = wh.samples + 1u;
     wh.samples = n;
-    if (s == o)
+    if (s == o) {
+        if (lowwake && sampling && ++quiet >= WHEEL_QUIET)
+            wheel_arm();
         return;
+    }
+    quiet = 0;
     wh.state = s;
     if ((s ^ o) == 3u) {
         wh.invalid++;
@@ -75,7 +126,7 @@ void SysTick_Handler(void)
     if (d >= BOARD_WHEEL_STEPS_PER_DETENT || d <= -BOARD_WHEEL_STEPS_PER_DETENT) {
         int32_t k = d / BOARD_WHEEL_STEPS_PER_DETENT;
         wh.det_pos += k * BOARD_WHEEL_STEPS_PER_DETENT;
-        if ((int32_t)(wh.mask_until - n) > 0)
+        if ((int32_t)(wh.mask_until - (uint32_t)(port_now() / MS)) > 0)
             wh.masked += (uint32_t)(k < 0 ? -k : k);
         else
             wh.detents += k * BOARD_WHEEL_UP_SIGN;
@@ -86,8 +137,30 @@ void input_set_core_hz(uint32_t core_hz)
 {
     REG32(SCB_SHPR3) = (REG32(SCB_SHPR3) & 0x00FFFFFFu) | ((uint32_t)PRIO_FAST << 24);
     REG32(SYST_RVR) = core_hz / INPUT_WHEEL_HZ - 1u;
-    REG32(SYST_CVR) = 0;
-    REG32(SYST_CSR) = SYST_CSR_ENABLE | SYST_CSR_TICKINT | SYST_CSR_CLKSOURCE;
+    if (!lowwake || sampling)
+        systick_on(1);
+}
+
+void input_set_lowwake(int on)
+{
+    uint32_t c = port_crit_enter();
+    if (on && !lowwake) {
+        lowwake = 1;
+        REG8(NVIC_IPR_BYTE(36)) = PRIO_FAST;
+        REG32(NVIC_ICPR(1)) = 1u << (36u - 32u);
+        REG32(NVIC_ISER(1)) = 1u << (36u - 32u);
+        sampling = 1;                            /* SysTick ends it after 50 quiet ms and arms the edges */
+        quiet = 0;
+        systick_on(1);
+    } else if (!on && lowwake) {
+        lowwake = 0;
+        REG32(WHEEL_BASE + GPIO_INTMASK) |= WHEEL_MASK;
+        REG32(WHEEL_BASE + GPIO_INTEN) &= ~WHEEL_MASK;
+        REG32(NVIC_ICER(1)) = 1u << (36u - 32u);
+        sampling = 1;
+        systick_on(1);
+    }
+    port_crit_exit(c);
 }
 
 int32_t input_wheel_take(void)
@@ -262,7 +335,7 @@ static void power_sample(uint32_t t)
     /* R-IN-4: no volume change from pressing the wheel: detents are dropped while PLAYON is high and for
        wheel_mask_ms after it goes low (M5b: a 100 ms window around the edges alone let a turn while held through) */
     if (r || t - pw.t_change < tmg.wheel_mask_ms)
-        wh.mask_until = wh.samples + (uint32_t)tmg.wheel_mask_ms * (INPUT_WHEEL_HZ / 1000u);
+        wh.mask_until = (uint32_t)(port_now() / MS) + tmg.wheel_mask_ms;
     if (r != pw.level && t - pw.t_change >= tmg.power_debounce_ms) {
         pw.level = r;
         if (r)
@@ -311,8 +384,16 @@ static void input_entry(void *arg)
     rk_adc_init();
     uint32_t last_det = 0;
     k_time_t next = port_now();
+    uint32_t idle_since = 0;
     for (uint32_t n = 0;; n++) {
-        next += MS;
+        /* low-wake: every 10 ms while nothing is pressed (the stock scan rate) after 200 ms of rest, 1 ms otherwise */
+        uint32_t tnow = (uint32_t)(port_now() / MS);
+        int idle = !lad.down && !pw.raw && pw.h.key == KEY_NONE;
+        if (!idle)
+            idle_since = tnow;
+        uint32_t step = lowwake && idle && tnow - idle_since >= 200u ? 10u : 1u;
+        st.slow_ticks += step == 10u;
+        next += (k_time_t)step * MS;
         k_time_t now = port_now();
         if (now < next)
             k_sleep((uint32_t)(next - now));
@@ -325,7 +406,7 @@ static void input_entry(void *arg)
             ladder_sample(code, t);
         power_sample(t);
 
-        if (n % 10u == 0u) {
+        if (n % 10u == 0u || step == 10u) {
             int b = adc(BOARD_ADC_BATTERY);
             if (b >= 0) {
                 bat[bat_i] = (uint16_t)b;
@@ -358,6 +439,8 @@ void input_get_stats(struct input_stats *s)
 {
     *s = st;
     s->wheel_invalid = wh.invalid;
+    s->wheel_irqs = wheel_irqs;
+    s->wheel_runs = wheel_runs;
     s->wheel_masked = wh.masked;
     s->wheel_samples = wh.samples;
     s->wheel_x4 = wh.pos;
