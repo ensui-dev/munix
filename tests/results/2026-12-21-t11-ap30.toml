@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T11 on an AP30: storage read rate by DMA burst and read size, internal SD NAND and microSD, sleeping against spinning.
+
+[run]
+date = "2026-12-21"
+image = "t11"
+procedure = "docs/t11.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "T11.IMG"
+image_sha256 = "618a2965bd4a861780f0f13d932a2209f635b035e84237c01077fc514b2aecf5"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t11/image.toml"
+written = "first 1 MiB of T11.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB (SDCS3/512GB), UHS-I U3 V30 A1, exFAT; reads only, from sector 0x10000"
+
+[method]
+readout = "page photographed while running and at DONE; best of 3 passes of 4 MiB per cell; photos are not published"
+
+[[boot]]
+values = { internal_kibs = { s8 = [8005, 8000, 8000], s32 = [16000, 16000, 16000], s128 = [18287, 18286, 18287], s256 = [19348, 19374, 19350], s256_spin = 19696 }, microsd_kibs = { s8 = [4007, 4007, 4007], s32 = [11160, 11151, 11209], s128 = [17289, 17249, 17249], s256 = [19735, 19714, 19717], s256_spin = 19940 } }
+derived = { burst_effect = "none: every row within 0.5 % across 4 / 8 / 16 words", sleep_cost_256 = "internal 1.8 %, microSD 1.0 %", microsd_64k_over_16k = "+55 %", internal_64k_over_16k = "+14 %" }
+
+[[check]]
+criterion = "both devices found and measured; DONE reached"
+pass = true
+
+[notes]
+text = """
+Decisions (design_review.md): C6 keep the burst at 16 (no difference); S2 keep sleeping during the DMA (1-2 %);
+U8 64 KiB chunks are worth +55 % on the card (next: M13a's buffer region).
+The internal device's 8- and 32-sector cells come out at exactly 0.500 ms and 1.000 ms per read (8000 / 16000 KiB/s in
+all three burst columns), the 128-sector cell at 3.50 ms: round per-command times, probably the SD NAND's own
+internal timing [inferred, not checked]. The card's small reads are slower than the emulator's default model
+(8 sectors: 4007 against 7400 KiB/s; about 1 ms per command, as M6a measured).
+"""
