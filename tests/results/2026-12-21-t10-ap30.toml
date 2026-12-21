@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T10 on an AP30: access-cost table at 48 / 200 MHz (core B 48 / 100 MHz), Q18 (VOP CON write after a store), A16 (I2S alignment after an underrun).
+
+[run]
+date = "2026-12-21"
+image = "t10"
+procedure = "docs/t10.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "T10.IMG"
+image_sha256 = "337c768bf0d9c3e843f8275e8bc79372a714dd51a5fd577d2896de4ffbd106dd"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t10/image.toml"
+written = "first 1 MiB of T10.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+headphones = "earphones on the 3.5 mm plug, not worn; each earpiece held near the ear in turn"
+
+[method]
+readout = "pages photographed and filmed over two boots (page 1 both boots, page 4 both boots); A16 answered by ear; photos and videos are not published"
+
+[[boot]]
+label = "boot 1, cycles per op (48 MHz / 200 MHz; G rows core B 48 / 100 MHz)"
+values = { A = [4.12, 15.51], B1 = [1.24, 2.26], B2 = [1.11, 1.26], B3 = [1.87, 3.48], C1 = [25.99, 28.98], C2 = [21.00, 25.98], D = [29.99, 36.99], E1 = [1.99, 3.97], E2 = [1.99, 4.24], E3 = [1.99, 4.01], E4 = [2.87, 5.97], F1 = [8.37, 12.51], F2 = [7.76, 11.76], F3 = [9.37, 14.51], F4 = [8.75, 13.76], G0 = [1.25, 1.25], G1 = [9.41, 7.26], G2 = [8.65, 5.76], G3 = [12.41, 12.11], G4 = [8.70, 7.63] }
+
+[[boot]]
+label = "boot 2, cycles per op (48 MHz column identical to boot 1)"
+values = { A = 15.47, B1 = 2.27, B2 = 1.24, B3 = 3.48, C1 = 28.99, C2 = 25.99, D = 36.98, E1 = 4.00, E2 = 4.25, E3 = 4.01, E4 = 5.98, F1 = 12.49, F2 = 11.74, F3 = 14.47, F4 = 13.76, G0 = 1.25, G1 = 7.26, G2 = 5.76, G3 = 12.12, G4 = 7.62 }
+raw_200mhz = "ticks / base: A 7862/745 B1 1360/734 B2 853/735 B3 1966/745 C1 14494/734 C2 16956/4179 D 22356/4179 E1 2214/735 E2 2333/735 E3 2214/734 E4 3196/745 F1 6383/734 F2 6015/734 F3 7366/745 F4 7009/734 G0 1599/1350 G1 7506/1350 G2 6037/1350 G3 12290/1349 G4 7862/1350"
+raw_48mhz = "ticks / base (boot 1): A 9218/2816 B1 3322/2816 B2 3069/2827 B3 4609/2816 C1 54010/2816 C2 56067/13057 D 74492/13057 E1 4862/2816 E2 4862/2816 E3 4862/2816 E4 6655/2816 F1 17919/2816 F2 16665/2816 F3 19976/2816 F4 18700/2816 G0 3333/2816 G1 20042/2816 G2 18502/2827 G3 26213/2827 G4 18590/2816"
+
+[[check]]
+criterion = "page 1: both columns filled, no ERR, DONE, 200 MHz reached (log 200 MHZ SWITCH OK)"
+pass = true
+
+[[check]]
+criterion = "page 3 (Q18): R red; A and B each clearly red, blue or black"
+pass = true
+detail = "R red, A red (RAMWR on the bus completes), B blue (the byte queued behind RAMWR went out too); same when the page redrew"
+
+[[check]]
+criterion = "page 2 (A16): nine readable answers with a clear pattern"
+pass = true
+detail = "all 9 LEFT (trial 0 after the set-up, which underran; trials 1-8 after 2 ms + 1..8 slots): keeps alignment; MCLK 11289 kHz"
+
+[[check]]
+criterion = "no reset (PREV 00)"
+pass = true
+
+[notes]
+text = """
+A16: the I2S controller keeps the left / right alignment after an underrun (audio.md § I2S controller).
+Q18: a CON write right after a store does not drop the RAMWR on the bus, nor one byte queued behind it
+(display_input.md § Sequencing). ap30emu modelled both differently (A16: channel swap on odd gaps; Q18: B red,
+the waiting entry dropped); its session was told.
+The test pages flicker (clear and redraw straight to the panel): design-review D5, not a panel fault.
+"""
