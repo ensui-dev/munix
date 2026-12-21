@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M11a on an AP30: guard zones around app memory, task seals, kernel-hit reboots that resume the music.
+
+[run]
+date = "2026-12-21"
+image = "m11a"
+procedure = "docs/m11a.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "M11A.IMG"
+image_sha256 = "84d04ad402bf42f7260050a2675607bfb47c1ebb5a7a9917ad99f42f29063ae0"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m11a/image.toml"
+written = "first 1 MiB of M11A.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT; /APPS = tools/m10b_card.py --apps build/m11a/apps; /MUSIC = the M8b test set"
+headphones = "earphones on the 3.5 mm plug, not worn"
+
+[method]
+readout = "page 1 photographed after each test; tests 2-6 filmed; the music listened to at each reboot; photos and videos are not published"
+
+[[check]]
+criterion = "0 and 1 end the app with GUARD, the music unbroken; 5 and 6 exit 0 (the limit shown)"
+pass = true
+detail = "write below / above own memory: GUARD (after 17061 / 7844 ms); write free memory and write kernel data: EXIT 0, NOT SEEN (THE LIMIT)"
+
+[[check]]
+criterion = "2, 3 and 4 each reboot within a second with the right reason and address, the music resumes the same track near the same place"
+pass = true
+detail = "2: REBOOTED MEMORY 0305F000 CHANGED, PREV 42, PH 21 (twice; resumed 03_GAPLESS_C.FLAC @817286 and 04_48K24_EXT.FLAC @97460); 3: TASK STRUCT 0300F390 CHANGED, PREV 41 (resumed 02_GAPLESS_B.MP3 @563318); 4: MEMORY 03004000 CHANGED, PREV 42 (resumed 02_GAPLESS_B.MP3 @857910). The screen dark for a fraction of a second on video; by ear the music stopped at the key press and came back as the launcher reappeared"
+
+[[check]]
+criterion = "no other reboot, no other break in the music"
+pass = true
+detail = "underruns 0 + 0, B 0, GAPS 0 throughout"
+
+[notes]
+text = """
+The resume point could not be judged by ear: the gapless test files are one steady 441 Hz tone, so any position in
+them sounds the same. The screens show each resume mid-file in the same track (the sample offset on the PLAY line).
+A test file whose position can be heard (a pitch that steps every second, or counted beeps) would let a listener
+check the at-most-half-a-second rule; added to the test-set to-do in docs/m8b.md.
+"""

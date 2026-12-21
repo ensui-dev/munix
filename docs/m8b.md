@@ -130,6 +130,10 @@ the card's root and add your own WAV and FLAC files (CD rips at -5 or -8, hi-res
 For part 3, encode one gapless file as MP3 with LAME (`lame -b 320 02_GAPLESS_B.WAV 02_GAPLESS_B.MP3`, then delete
 the WAV), so the tone runs WAV -> MP3 -> FLAC, and add a few of your own MP3 files (CBR and VBR).
 
+**To do (from M11a R1, 2026-12-21):** a test file whose playback position can be heard, for example a tone that
+steps up a semitone every second or a counted beep pattern, so a listener can tell whether a resume (M11a) or a seek
+lands where it should. The gapless tone files cannot show it: every position sounds the same.
+
 ## Procedure
 Run M3b first: M8b streams the PCM ring from HIGHRAM1, which is what M3b's soak tests (risk R2).
 1. **Earphones on the 3.5 mm plug, not in or on the ears.** Nothing on the 4.4 mm jack.

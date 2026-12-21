@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M11b on an AP30: the WebAssembly VM tier: ten hostile modules and Snake in the VM, while the player plays /MUSIC.
+
+[run]
+date = "2026-12-21"
+image = "m11b"
+procedure = "docs/m11b.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "M11B.IMG"
+image_sha256 = "b6a5bea2c212f11fe6a1337b4688e67818bdffdf81ca87ca4d40eaff3b2dabc0"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m11b/image.toml"
+written = "first 1 MiB of M11B.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT; /APPS = tools/m10b_card.py --apps build/m11b/apps; /MUSIC = the M8b test set"
+headphones = "earphones on the 3.5 mm plug, not worn"
+
+[method]
+readout = "page 1 photographed after each case, page 2 twice; Snake (VM) played by hand; photos are not published"
+
+[[check]]
+criterion = "the ten VM test cases end as in the table"
+pass = true
+detail = "0 write kernel data 0300D7C0: WASM TRAP OUT OF BOUNDS, EXIT 121; 1 task struct: EXIT 121; 2 past own memory: EXIT 121; 3 null function: BAD TABLE ENTRY, EXIT 125; 4 recursion: STACK EXHAUSTED, EXIT 124; 5 divide by zero: EXIT 122; 6 unreachable: EXIT 120; 7 bad pointer to gfx_text: REFUSED (EFAULT), STILL RUNNING (twice), B: EXIT 0; 8 hang: KILL CHORD HELD 1001 MS, KILLED; 9: EXIT 5"
+
+[[check]]
+criterion = "the music unbroken throughout (underruns 0 + 0, B 0); no reboot (PREV 00)"
+pass = true
+detail = "underruns 0 + 0, B 0, GAPS 0 in every photo; PREV 00 BOOT 1; heartbeat lateness 33-71 us"
+
+[[check]]
+criterion = "Snake (VM) plays like the native one"
+pass = true
+detail = "the tester felt little if any difference from the native Snake; ended EXIT 10 (score)"
+
+[notes]
+text = """
+Page 2 at the end: STARTS 17, FAILED 0, GFX 4091/0, RDERR 0, BLK 11997; GUARD 113 KiB, 690 passes, 606 ms per pass,
+VICTIM 11111111 unchanged (case 0's write never reached kernel data, unlike M11a test 6 natively).
+Loads: wasmvm.mapp 10804 B read 673-1091 us, placed 8.6 ms; a VM app (wasmtest 2132 B) logs read 10.4-12.3 ms,
+place 1.1 ms (the read figure includes starting the VM host). Starting WEBASSEMBLY VM on its own: VM: NO MODULE,
+EXIT 1, as designed. Cosmetic: for VM apps the version and size columns run together (VM 1.0.0004).
+"""
