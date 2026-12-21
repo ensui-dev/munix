@@ -135,6 +135,44 @@ int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks)
     return RK_CLK_OK;
 }
 
+/* Core A's divider (and the APB divider) only, the PLL left running (core B's clock comes from the PLL through its
+ * own divider, so it does not change): design review C8, the stock firmware also lowers the system core at run time
+ * (platform.md § Stock clock policy). The order keeps pclk at or below the larger of its old and new values: raising,
+ * the APB divider first; lowering, the core first. SRAM response cycles on before a rise past RESP_SYS_HZ, off after
+ * a fall below it. The caller pauses its DMA channels around the call (the stock firmware suspends DMAC1 channels
+ * 0-4, the I2S channel keeps running: the audio clock is the ACODEC PLL). */
+int rk_clk_core_div(unsigned core_div, unsigned apb_log2)
+{
+    uint32_t pll = rk_clk_pll_now_hz();
+    if (!pll || !core_div || core_div > 8u || apb_log2 > 3u)
+        return RK_CLK_EINVAL;
+    uint32_t old = rk_clk_sys_hz(), sys = pll / core_div;
+    uint32_t c = port_crit_enter();
+    if (sys >= old) {
+        if (sys >= RESP_SYS_HZ)
+            GRF_REG(GRF_INTER_CON0) = RK_MASKED(RESP_SYS_BITS, RESP_SYS_BITS);
+        cpu_dsb();
+        CRU_REG(CRU_CLKSEL_CON(1)) = RK_MASKED(0x0300u, (uint32_t)apb_log2 << 8);
+        cpu_dsb();
+        delay_us(2);
+        CRU_REG(CRU_CLKSEL_CON(0)) = RK_MASKED(0x0007u, (uint32_t)(core_div - 1u));
+        cpu_dsb();
+        delay_us(2);
+    } else {
+        CRU_REG(CRU_CLKSEL_CON(0)) = RK_MASKED(0x0007u, (uint32_t)(core_div - 1u));
+        cpu_dsb();
+        delay_us(2);
+        CRU_REG(CRU_CLKSEL_CON(1)) = RK_MASKED(0x0300u, (uint32_t)apb_log2 << 8);
+        cpu_dsb();
+        delay_us(2);
+        if (sys < RESP_SYS_HZ)
+            GRF_REG(GRF_INTER_CON0) = RK_MASKED(RESP_SYS_BITS, 0u);
+        cpu_dsb();
+    }
+    port_crit_exit(c);
+    return RK_CLK_OK;
+}
+
 /* ---- audio clock ------------------------------------------------------------------------------------------------ */
 #define ACODEC(off)      REG32(RK_ACODEC_BASE + (off))
 #define PLLCFG(n)        (0x200u + 4u * (n))

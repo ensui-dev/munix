@@ -35,6 +35,9 @@ uint32_t rk_clk_pclk_hz(void);
 /* Switch the system core to a new PLL setting. lock_ticks (may be NULL): time
  * from PLL power-up to lock, in TIMER ch1 ticks. */
 int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks);
+/* Change only core A's divider and the APB divider, the PLL (and core B) untouched; the caller pauses its DMA
+ * channels around it. design review C8. */
+int rk_clk_core_div(unsigned core_div, unsigned apb_log2);
 
 /* Audio clock (specs audio.md § Audio clock tree; TRM 9.3.1, ch3.7): the ACODEC PLL from the 24 MHz oscillator,
  * clk_acodec_pll = the PLL (CRU MODE_CON bit 5), clk_i2s1 = PLL / 5 (CLKSEL3). Rates: 44.1, 48, 88.2, 96, 176.4,

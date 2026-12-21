@@ -21,6 +21,7 @@ Verdicts: **keep** (a hardware limit or fact, or already better than stock), **c
 | C3 | I2C speed to the DAC | 400 kHz | up to 1 MHz (CS43198 DS1156F2: I2C up to 1 MHz) | The SoC's I2C controller is specified for up to 400 kbit/s (TRM ch1 features) | **keep** (SoC limit) |
 | C4 | Core B clock | PLL / 2 = 100 MHz | PLL / 1 = 200 MHz with one more HIGHRAM response cycle (`GRF_INTER_CON0` bits 15:14, TRM ch4; the TRM's single-cycle limit is ~150 MHz, so 100 MHz was stock's choice, not a limit); a 133 MHz step would need another PLL set-up | ap30emu (models the response cycle): MP3 320 kbit/s 37 % → 28 %, ten EQ bands 37 % instead of 42 %: about 1.3× the capacity (memory accesses cost the same time), all ten bands fit with 35 % left | **experiment** M12a, Up held at start: core B at 200 MHz (`rk_coreb_set_clock` now sets the response cycles above 150 MHz); decode and EQ shares, stability over a 30-minute soak, battery drain if measurable |
 | C5 | DMAC1 master assignment (memory on master 2 for VOP, on master 1 for I2S) | as listed | swapped | Matters only under contention (display + audio + storage DMA at once) | **experiment** T11: the three DMA streams together, SD throughput and audio underruns per assignment |
+| C8 | Core A's clock while playing | stock: 96 MHz base, 200 MHz for UI / display, raised per activity; MUNIX so far: 200 MHz all the time | 100 or 50 MHz while playing (PLL and core B unchanged), 200 MHz for UI work | ap30emu (T14): playback unbroken at 50 MHz and through every switch; core A about 10-20 % busy at 50 MHz; `rk_clk_core_div()` added | **experiment** T14: the current drawn (USB meter with a full battery) or the battery drop per level; then a clock policy by activity |
 | C6 | SD/eMMC FIFO burst (`FIFOTH` burst 16, RX watermark 15) | stock value | 4 or 8 words (TRM-documented fields, `mshc_set_burst()`) | M6b: 19.8 / 18.9 MB/s with the stock value; ap30emu does not model the FIFO timing (all bursts equal) | **experiment** T11 (new image): the burst × read-size table on both devices |
 | C7 | I2S DMA on DMAC1 channel 5 | channel 5 | any free channel; the channel's priority | The channel number is arbitrary; what matters is the arbitration priority against storage and display DMA | **experiment** T11 together with C5 |
 
@@ -79,6 +80,7 @@ check**. These are MUNIX's own choices, so they get the same treatment:
 | T11 (new) | C6 burst, U8 / D3 read size, S2 spinning against sleeping | runs by itself, one table |
 | T12 (new) | I2 low-wake input | key A switches the mode; wake-ups per second and the wheel count on one page |
 | T13 (new) | D4 the display service against direct drawing; tearing | key A switches; B a sweep for a 240 fps video |
+| T14 (new) | C8 core A at 200 / 100 / 50 MHz while playing | key A cycles; a USB power meter or the battery drop |
 
 Rebuilding with these changes also changed the binaries of images that already passed on the device (M3, M6a, M6b,
 M7b-d) and of queued ones: the shared drivers gained the new options, with their defaults doing exactly what they did
