@@ -54,6 +54,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 11 | **T11** | storage read tuning: DMA burst 4 / 8 / 16 words × read size 8-256 sectors on both devices, spinning against sleeping during the DMA (design review C6, U8, D3, S2) | 5 min | any microSD card | [t11.md](t11.md) |
 | 12 | **T12** | input wake-ups: the wheel and keys in the fixed sampling M5 proved against the low-wake mode (edge-started wheel sampling, 10 ms key scan at rest): every detent counted in both, wake-ups at rest (design review I2) | 10 min | nothing | [t12.md](t12.md) |
 | 13 | **T13** | the display service (frame buffer in native order, DMA flushes paced at the panel period) against direct drawing: free CPU at the same 60 fps, flush times, tearing (240 fps video of a sweeping bar) | 10 min | a phone that records 240 fps | [t13.md](t13.md) |
+| 14 | **T14** | core A at 200 / 100 / 50 MHz while the music plays (core B unchanged): playback unbroken through the switches, the free CPU, and the current drawn per level (design review C8) | 20 min (+ 60 min for the battery method) | card with music; earphones; a USB power meter if at hand | [t14.md](t14.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
@@ -74,6 +75,7 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 * **T11:** the page at DONE.
 * **T12:** the page at rest and after the turns, in each mode.
 * **T13:** the page in each mode after 10 s; the 240 fps sweep video.
+* **T14:** page 1 at each clock level; the meter readings (or battery mV before / after).
 * **M12a experiments:** page 1 after a start with Up held (TEN BANDS on the MP3) and at "30 MIN CLEAN"; page 1 after
   the folder looped once with Down held; a note on clicks at rate changes; page 1 with Right held after the two
   short-block FLACs (VERIFY row, TIME row), and with Left held on a 96 kHz FLAC (DECODE share).
