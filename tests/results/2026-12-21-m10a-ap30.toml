@@ -56,8 +56,9 @@ detail = "mode 12 started four times in a row, each START / END 12: EXIT 0 (run 
 
 [notes]
 text = """
-Page 2 showed the run log (START / APP / END lines), not CFSR bits, so the fault causes were checked by each mode's
-ending on page 1 (GOT = EXPECT for all 13), not bit by bit. VICTIM reads 22222222 right after mode 12 and 11111111
+Page 2 is the run log; a fault's END line carries its PC and CFSR bits, but page 2 was photographed after the hang
+tests, when those lines had scrolled out. So the fault causes were checked by each mode's ending on page 1 (GOT =
+EXPECT for all 13), not bit by bit. VICTIM reads 22222222 right after mode 12 and 11111111
 after the image's own reset of the word: mode 12 shows the no-MPU limit (an app can write a kernel word), as designed.
 The screen flickers about every 290 ms (one dark frame in 7 at 24 fps): the test page clears the whole panel and
 redraws row by row every 250 ms, straight to the panel. A drawing artefact of the test UI, not of the panel timing;

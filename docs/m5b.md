@@ -39,8 +39,9 @@ Have the 3.5 mm and 4.4 mm plugs ready. Photos after each step.
 1. After `rk reset` with the cable in, the **charge screen** shows. Photo. Tap the wheel → monitor.
 2. **Keys:** press each of the 8 buttons once (Up, Down, Left, Right, Select, Start, B, A); one PRESS and one SHORT REL
    each, with the right name. Hold Up 2 s: LONG, then REPEATs about 8 per second, then LONG REL. Photo.
-3. **Wheel:** hold A 3 s (counters cleared). Turn exactly one full turn (15 clicks) up at a normal pace: WHEEL +15,
-   VOL 65. Then two full turns down **as fast as you can**: TOTAL should end at −15 (15 − 30), INVALID 0. Photo.
+3. **Wheel:** hold A 3 s (counters cleared). Turn 15 clicks up at a normal pace: WHEEL +15,
+   VOL 65. Then 30 clicks down **as fast as you can**: TOTAL should end at −15 (15 − 30), INVALID 0. Photo. (One
+   revolution is 12 clicks, T12 2026-12-21, not 15 as first written here.)
 4. **Wheel press and turning:** press the wheel in and turn it slightly while pressing, a few times; MASKED may count,
    VOL should not move. Photo.
 5. **Jacks:** 4.4 mm plug in, 2 s, out; then 3.5 mm in, 2 s, out. Photo of the log.
