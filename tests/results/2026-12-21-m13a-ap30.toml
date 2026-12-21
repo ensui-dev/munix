@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M13a on an AP30: USB mass storage (read-only) of the internal user volume and the microSD; vendor reboot to the loader.
+
+[run]
+date = "2026-12-21"
+image = "m13a"
+procedure = "docs/m13a.md"
+result = "partial"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "M13A.IMG"
+image_sha256 = "1d41321bde100009160fe60b4e5fe5c70d10e69000c01d6de2f094e66d4cf495"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m13a/image.toml"
+written = "first 1 MiB of M13A.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT"
+host = "Linux laptop, xHCI root port, usb-storage driver"
+
+[method]
+readout = "screen photographed; host side: lsusb, kernel log, read-only mounts, sha256 of files, dd read rate, tools/usbwritetest.py (WRITE(10) of the sector's own bytes through /dev/sg), tools/usbreboot.py; photos are not published"
+
+[[boot]]
+values = { SNPSID = "4F54291A", GRXFSIZ = "00000093", GNPTXFSIZ = "00800093", DIEPTXF1 = "00100113", DIEPTXF2 = "03000000", DIEPTXF3 = "03000000", HWCFG1 = "00000040", HWCFG2 = "0820CC42", HWCFG3 = "01340480", HWCFG4 = "09E04061" }
+derived = { read_rate_overlapped = "3.8 MB/s (200 MiB, dd iflag=direct)", read_rate_one_at_a_time = "3.6 MB/s", infail = 0, stalls = 0, bot_resets = 0, vbus_bounce = "0 edges on every change (5 changes)" }
+
+[[check]]
+criterion = "enumerates at high speed as 1209:0001 with two LUNs of the right sizes; both mount read-only; a copied file matches its checksum; no reset loops"
+pass = true
+detail = "480M, 'MUNIX AP30'; sdb 442368 blocks (216 MiB), sdc 977131520 blocks (466 GiB), both 'Write Protect is on'; 05_88K32.WAV sha256 9972c026... equal to the original; snake.mapp equal; no reset loops while attached"
+
+[[check]]
+criterion = "every write fails; nothing on either volume changes"
+pass = true
+detail = "the kernel refuses to open the write-protected disks; WRITE(10) of LBA 100000's own bytes sent through SG_IO: CHECK CONDITION, sense key 7 DATA PROTECT, twice (full and minimal reset), WRITES REFUSED 2"
+
+[[check]]
+criterion = "the card swap and the re-plug work without a reset of the player"
+pass = true
+detail = "MICROSD OUT / IN while attached; two re-plugs: VBUS OFF, USB DISCONNECT, VBUS ON, USB CONNECT, a new enumeration each time"
+
+[[check]]
+criterion = "the minimal reset (U7) works like the full one"
+pass = true
+detail = "B: RESET MINIMAL, re-plug: USB CONNECT (MINIMAL RESET), enumerated, files read back identical, the write refused"
+
+[[check]]
+criterion = "the vendor command lands in loader mode"
+pass = false
+detail = "usbreboot.py: status 0, the player detached (host: reset, descriptor read -71, disconnect); then nothing enumerated for 2 min 40 s; the screen kept the M13a page without a 'REBOOT TO LOADER' log line (the page redraws every 250 ms, the reboot path sleeps 150 ms before the reset). An 8 s Power hold with D-pad Right brought up the loader normally. Whether the core reset and the loader stayed invisible on USB, or the reset never happened, was not determined"
+
+[notes]
+text = """
+Shared-FIFO mode (HWCFG4 bit 25 = 0) with the reset FIFO sizes: the non-periodic TX FIFO is 128 words, one 512-byte
+packet, and the driver sends one packet per transfer, so each IN packet waits for the previous one. At about 135 us
+per packet that gives the measured 3.6-3.8 MB/s; the card itself reads 11-17 MB/s at these sizes (T11). Overlapping
+the card reads (U3) added 5 %. HWCFG3 gives a 308-word FIFO in all (RX 147 + NPTX 128 + TX1 16 used).
+The on-screen READ RATE stayed 0 KB/s (display bug). The host reported the card's exFAT volume as not cleanly
+unmounted; MUNIX refused every write, so the flag was set before (probably a power cut while another firmware had the
+volume mounted).
+U6 (current drawn) not measured: no USB power meter.
+"""
