@@ -59,6 +59,7 @@ services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-pl
 services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
                     EQ coefficients in fixed point (M12a)
 services/library/   tag readers (M12a): ID3v2 / ID3v1, FLAC Vorbis comments, WAV RIFF INFO (host-tested, fuzzed)
+services/display/   display service: full frame buffer in the panel's native order, DMA flushes paced at the panel period
 services/usb/       USB mass storage, read-only (M13a): descriptors, Bulk-Only Transport, SCSI, loader-reboot command
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/mkmod.py      module ELF -> .mmod container for core B (relocations, CRC; coreb/include/munix/coreb_module.h)
@@ -99,9 +100,10 @@ tests/images/m13a/  M13 part 1: USB mass storage, read-only (internal user volum
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)
+tests/images/t13/   T13: the display service against direct drawing (free CPU, flush time, tearing)
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, m13a.md, t10.md, t11.md, t12.md;
+docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, m13a.md, t10.md, t11.md, t12.md, t13.md;
                     device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
                     design_review.md: every choice once taken from the stock firmware, its alternatives, the verdict and the experiments
 ```
