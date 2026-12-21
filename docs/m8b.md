@@ -232,7 +232,8 @@ Part 3 (MP3), host and emulator:
   skipped without qemu-arm, path in `QEMU_ARM`), 10 min of libFuzzer (168,096 inputs, clean), and the 60 s tone
   across WAV -> MP3 -> FLAC in the emulator (0 underruns, no gap; the joins unchanged, the residual there comes
   from the encoder's edges). Left: the 32-point DCT still spills (about 1/3 of the synthesis time); the device
-  run gives the real figures.
+  run gives the real figures. An iterative DCT on two ping-pong arrays (2026-12-21, bit-identical) measured slower in
+  ap30emu (synthesis 428k → 565k profile samples, its copies became memcpy calls): the unrolled form stays.
 * Re-clock, emulator: 70 ms (OFF 50 with 69 PDN polls, START 6, the remaining ~14 ms the output-on step) with the
   emulator's first DAC model, which raised PDN_DONE a fixed 48 ms after `PDN_HP`. Since ap30emu 3a10cc3 the model
   follows M7b / M7c (PDN_DONE when the mute ramp has finished; an immediate mute has none): **22 ms** (OFF 2). The
