@@ -31,4 +31,23 @@
 
 #define PMU_REG(off)        REG32(RK_PMU_BASE + (off))
 
+/* Reboot with a loader marker (0 = leave REG3 as it is: the loader then boots the slot it marked). The minimal part
+ * of the specs' reboot sequence (platform.md § 4) that every caller needs: SysTick stopped and every NVIC line
+ * disabled and un-pended, so nothing runs between the marker write and the reset request. Peripheral shutdown
+ * (backlight, USB, DMA) belongs to the caller, which knows what it started.
+ * Device facts [AP30 docs/recovery.md]: after a 0x18AF reboot the loader attaches to USB only on a VBUS edge, so the
+ * cable must be re-plugged (stock behaves the same); the panel keeps its last picture unless the backlight is off. */
+static inline __attribute__((noreturn)) void rk_reboot(uint32_t marker)
+{
+    cpu_irq_disable();
+    REG32(SYST_CSR) = 0;
+    for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
+        REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
+        REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
+    }
+    if (marker)
+        PMU_REG(PMU_SYS_REG(3)) = 0xFFFF0000u | (marker & 0xFFFFu);
+    cpu_system_reset();
+}
+
 #endif

@@ -31,7 +31,7 @@ struct usbd_ops {                                /* all called from rk_usbd_serv
 
 struct rk_usbd_info {                            /* register reads for the report */
     uint32_t snpsid, hwcfg[4], grxfsiz, gnptxfsiz, dieptxf[3];
-    uint32_t resets, enums, setups, stalls, in_fail;   /* counters */
+    uint32_t resets, enums, setups, stalls, in_fail, multi;   /* counters (multi: multi-packet IN transfers) */
     uint8_t speed, address, connected, suspended;
 };
 

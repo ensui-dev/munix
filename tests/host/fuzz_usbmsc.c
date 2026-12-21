@@ -22,7 +22,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     luns[0] = (struct usbmsc_lun){ "A", 4096, 1, f_read, (void *)0 };
     luns[1] = (struct usbmsc_lun){ "B", 70, 1, f_read, (void *)1 };
     fake_m = &m;
-    usbmsc_init(&m, (n && (d[0] & 1u)) ? &fake_io_async : &fake_io, luns, 2, "0123456789AB");
+    usbmsc_init(&m, fake_io_for(n ? d[0] : 0u), luns, 2, "0123456789AB");
     usbmsc_enum_done(&m, 0);
     size_t i = 0;
     while (i < n) {

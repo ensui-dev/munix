@@ -156,29 +156,30 @@ static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
     k_signal(&t_rd, BIT_READ_REQ);
     return 0;
 }
-static const struct usbmsc_io io = {
+static struct usbmsc_io io = {
     rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
     rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
-    read_start,
+    read_start, USBMSC_CHUNK * 512u,
 };
 static volatile int card_in, card_changed;
 static volatile unsigned mode_serial, mode_skip;    /* experiment keys: A = no overlap, B = minimal core reset (U7) */
+static volatile unsigned mode_single;                /* Up: one packet per IN transfer, as R1 (U10) */
 static const struct usbd_ops ops = {
     usbmsc_reset, usbmsc_enum_done, usbmsc_setup, usbmsc_out, usbmsc_in_done, usbmsc_suspend,
 };
 static volatile int vbus, usb_on, storage_done;
-static volatile uint32_t kbs, attach_ms, vbus_edges, vbus_last;
+static volatile uint32_t kbs, kbs_max, attach_ms, vbus_edges, vbus_last;
 #define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
 static uint32_t blocks_then, ms_then;
 
 static void reboot_to_loader(void)
 {
-    log_msg("REBOOT TO LOADER USB MODE");
-    k_sleep(100u * MS);                          /* the host has the CSW; let it see the detach */
+    log_msg("REBOOT TO LOADER: RE-PLUG THE CABLE");
+    k_sleep(400u * MS);                          /* the host has the CSW; the page shows the line (250 ms redraw) */
     rk_usbd_stop();
+    gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);  /* black screen: the cue, as stock */
     k_sleep(50u * MS);
-    PMU_REG(PMU_SYS_REG(3)) = 0xFFFF0000u | PMU_MARK_LOADER_REQ;
-    cpu_system_reset();
+    rk_reboot(PMU_MARK_LOADER_REQ);              /* the loader attaches on the next VBUS edge [AP30] */
 }
 
 static void rd_entry(void *arg)
@@ -247,6 +248,7 @@ static void usb_entry(void *arg)
         }
         (void)usbmsc_retry(&msc);
         msc.no_prefetch = (uint8_t)mode_serial;
+        io.max_in = mode_single ? 0u : USBMSC_CHUNK * 512u;
         if (msc.reboot_loader && msc.state == MSC_IDLE)
             reboot_to_loader();
 
@@ -269,7 +271,8 @@ static void usb_entry(void *arg)
             log_msg(l.s);
         }
         if (v && !usb_on && t - vbus_since >= VBUS_STABLE_MS) {   /* design_review U5 (stock: 500 ms) */
-            rk_usbd_set_skip(mode_skip ? USBD_SKIP_PCGCCTL | USBD_SKIP_GAHBCFG7 | USBD_SKIP_GRSTCTL3 : 0u);
+            rk_usbd_set_skip(mode_skip ? USBD_SKIP_PCGCCTL | USBD_SKIP_GRSTCTL3 : 0u);   /* GAHBCFG bit 7 is
+                                                                 NPTxFEmpLvl, needed by multi-packet IN: kept */
             rk_usbd_start(&ops, &msc, &t_usb, BIT_USB);
             usb_on = 1;
             attach_ms = t;
@@ -284,6 +287,8 @@ static void usb_entry(void *arg)
         if (t - ms_then >= 1000u) {                         /* read rate over the last second */
             uint32_t b = msc.stats.read_blocks;
             kbs = (b - blocks_then) / 2u * 1000u / (t - ms_then);
+            if (kbs > kbs_max)
+                kbs_max = kbs;                  /* the best second: still readable after the transfer */
             blocks_then = b;
             ms_then = t;
         }
@@ -328,10 +333,13 @@ static void draw(void)
     l_init(&l); l_str(&l, "READ ERR "); l_dec(&l, msc.stats.read_errors, 1); l_str(&l, " WRITES REFUSED ");
     l_dec(&l, msc.stats.writes_refused, 1); l_str(&l, " UNKNOWN "); l_dec(&l, msc.stats.unknown, 1);
     row(&l, msc.stats.read_errors ? RED : WHITE);
-    l_init(&l); l_str(&l, "LAST OP "); l_hex(&l, msc.stats.last_op, 2); l_str(&l, "  READ RATE "); l_dec(&l, kbs, 1);
-    l_str(&l, " KB/S  BOT RESETS "); l_dec(&l, msc.stats.resets, 1); row(&l, CYAN);
+    l_init(&l); l_str(&l, "OP "); l_hex(&l, msc.stats.last_op, 2); l_str(&l, " KB/S NOW "); l_dec(&l, kbs, 1);
+    l_str(&l, " MAX "); l_dec(&l, kbs_max, 1); l_str(&l, "  BOT RST "); l_dec(&l, msc.stats.resets, 1); row(&l, CYAN);
     l_init(&l); l_str(&l, "A: READS "); l_str(&l, mode_serial ? "ONE AT A TIME" : "OVERLAPPED");
     l_str(&l, "  B: RESET "); l_str(&l, mode_skip ? "MINIMAL" : "FULL"); row(&l, YELLOW);
+    l_init(&l); l_str(&l, "UP: IN TRANSFERS "); l_str(&l, mode_single ? "ONE PACKET" : "16 KIB MULTI-PACKET");
+    { struct rk_usbd_info ui; rk_usbd_info(&ui); l_str(&l, "  N "); l_dec(&l, ui.multi, 1); }
+    row(&l, YELLOW);
     l_init(&l); l_str(&l, "SNPSID "); l_hex(&l, u.snpsid, 8); l_str(&l, " RXF "); l_hex(&l, u.grxfsiz, 8); row(&l, GREY);
     l_init(&l); l_str(&l, "NPTXF "); l_hex(&l, u.gnptxfsiz, 8); l_str(&l, " TXF1-3 "); l_hex(&l, u.dieptxf[0], 8);
     row(&l, GREY);
@@ -360,6 +368,7 @@ static void ui_entry(void *arg)
         while (input_get(&e)) {
             if (e.type != INPUT_PRESS) continue;
             if (e.key == KEY_A) mode_serial = !mode_serial;
+            if (e.key == KEY_UP) mode_single = !mode_single;
             if (e.key == KEY_B) mode_skip = !mode_skip;          /* used at the next connect (re-plug) */
         }
         draw();
