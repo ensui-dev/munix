@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M10b on an AP30: apps loaded from the card while the player plays /MUSIC; crash tests, kill chord, refusals.
+
+[run]
+date = "2026-12-21"
+image = "m10b"
+procedure = "docs/m10b.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "M10B.IMG"
+image_sha256 = "8718ee114c36fc8585af72312d989083328f4d860ef3b977fe5e704ee8dd4212"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m10b/image.toml"
+written = "first 1 MiB of M10B.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT; /APPS from tools/m10b_card.py, /MUSIC = the M8b test set (01 WAV, 02 MP3 320k, 03 FLAC gapless tone; 04-08 FLAC except 05 WAV; 09-11 refused) at the top level of an existing Music folder whose subfolders the player skips"
+headphones = "earphones on the 3.5 mm plug, not worn"
+
+[method]
+readout = "pages 1 and 2 photographed through the run; the HANG chord filmed; the tone listened to throughout; photos and videos are not published"
+
+[[check]]
+criterion = "list and refusals as in the card table; no reset (PREV 00, BOOT 1) through the whole run"
+pass = true
+detail = "junk NOT AN APP, newabi WRONG ABI, short listed then LOAD REFUSED: NOT AN APP; PREV 00 BOOT 1 throughout"
+
+[[check]]
+criterion = "crash tests end as expected"
+pass = true
+detail = "NVIC write FAULT PRECISERR (PC 03020280), undefined FAULT UNDEFINSTR (03020298), divide FAULT DIVBYZERO (030202A8), jump to 0 FAULT INVSTATE (PC 00000000), stack STACK, HANG and CPSID+HANG KILLED (chord held 1001 ms, bar red NOT RESPONDING then STOPPING), bad arguments refused and the app ran on (B: EXIT 0), EXIT 3, SVC #1 SYSCALL"
+
+[[check]]
+criterion = "Hello and Snake draw, take keys and end as asked; the chord stops a running game"
+pass = true
+detail = "Hello: keys counted, colour changes, EXIT 0 (heap 156 KiB checked OK, window 296x228); Snake: EXIT 7 (score 7), EXIT 0, then KILLED by the chord"
+
+[[check]]
+criterion = "heartbeat lateness below a millisecond"
+pass = true
+detail = "LATE 31-73 us"
+
+[[check]]
+criterion = "the music never stops or breaks; underruns 0 + 0 and B 0 at the end"
+pass = true
+detail = "underruns 0 + 0, B 0 in every photo; by ear no break or click noticed (the listener notes small ones could have been missed)"
+
+[notes]
+text = """
+App loads: crash.mapp 1648 B read 672-883 us, placed 3.8-4.0 ms; short.mapp read 673-883 us then refused.
+Playback across rates: 44.1 / 48 / 88.2 / 96 / 192 kHz with MCLK 11289 / 12288 / 11289 / 24576 / 24576 kHz, re-clock
+19-24 ms; 09 float, 10 broken and 11 22 kHz skipped with a reason. Page 2 at the end of the crash tests: STARTS 32,
+FAILED 14, GFX 6448/24, RDERR 0, BLK 191.
+Two things to look at (not pass criteria): GAPS (core A's playback poll more than 30 ms late; the ring holds about
+186 ms at 44.1 kHz, so no underrun) stayed 0 through the first pass of the folder, then rose to 20, mostly one per
+track change, not on every change; ap30emu showed 0. And in several photos the list's version / size / result
+columns stood one row below the names, while other photos of the same page were aligned.
+"""
