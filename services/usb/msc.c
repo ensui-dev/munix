@@ -201,8 +201,8 @@ static void data_in_next(struct usbmsc *m)
            round wait */
     }
     unsigned c = m->cur;
-    uint32_t n = m->blen[c] - m->buf_pos;
-    if (n > m->mps) n = m->mps;
+    uint32_t n = m->blen[c] - m->buf_pos, most = m->io->max_in > m->mps ? m->io->max_in : m->mps;
+    if (n > most) n = most;                      /* the rest of the buffer in one transfer, if the driver can */
     if (n > m->data_left) n = m->data_left;
     if (m->io->ep_write(USBMSC_EP_IN & 0x7Fu, (const uint8_t *)m->buf[c] + m->buf_pos, n) == 0) {
         m->buf_pos += n;

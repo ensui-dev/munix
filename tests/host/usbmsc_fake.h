@@ -2,8 +2,8 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * A fake USB device controller for services/usb/msc.c on the host (test_usbmsc.c, fuzz_usbmsc.c): records what the
- * class sends, checks the invariants every caller of the controller must keep (an IN packet never larger than the
- * endpoint's max packet size, no IN packet queued before the last one completed, storage reads inside the LUN and
+ * class sends, checks the invariants every caller of the controller must keep (an IN write never larger than the
+ * endpoint's max packet size, or than max_in for the multi-packet variants, and then word-aligned in whole packets, no IN packet queued before the last one completed, storage reads inside the LUN and
  * inside the transfer buffer), and serves LUN reads from a pattern.
  */
 #ifndef USBMSC_FAKE_H
@@ -21,7 +21,7 @@ static struct {
     unsigned ep0_len, ep0_count, status_count, ep0_stalls;
     unsigned address;
     unsigned mps[4];                             /* opened bulk endpoints */
-    uint8_t in[512];
+    uint8_t in[USBMSC_CHUNK * 512u];             /* one IN write: a packet, or a multi-packet transfer */
     unsigned in_len, in_queued;                  /* an IN packet waits for in_done */
     unsigned out_armed;
     unsigned stalled_in, stalled_out;
@@ -47,9 +47,11 @@ static void f_ep_open(unsigned ep, unsigned type, unsigned mps)
     F.mps[(ep & 0x80u) ? 1 : 0] = mps;
 }
 static void f_ep_close_all(void) { F.mps[0] = F.mps[1] = 0; F.in_queued = 0; F.out_armed = 0; }
+static unsigned fake_max_in;                     /* the io in use: 0 or its max_in */
 static int f_ep_write(unsigned ep, const void *d, unsigned len)
 {
-    if (ep != 1u || !F.mps[1] || len > F.mps[1] || F.in_queued) FAKE_FAIL();
+    if (ep != 1u || !F.mps[1] || F.in_queued) FAKE_FAIL();
+    if (len > F.mps[1] && (len > fake_max_in || ((uintptr_t)d & 3u))) FAKE_FAIL();   /* multi-packet rules */
     if (F.fifo_full) { F.fifo_full--; return -1; }
     memcpy(F.in, d, len);
     F.in_len = len;
@@ -68,7 +70,7 @@ static int f_ep_stalled(unsigned ep) { return ep == 0x81u ? (int)F.stalled_in : 
 
 static const struct usbmsc_io fake_io = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush, 0,
+    f_ep_stall, f_ep_stalled, f_ep_flush, 0, 0,
 };
 
 /* LUN data: byte i of block b = (b * 7 + i + lun * 13) & 0xFF */
@@ -104,7 +106,23 @@ static int fake_complete(void)
 }
 static const struct usbmsc_io fake_io_async = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start,
+    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start, 0,
 };
+/* the same with multi-packet IN transfers (a whole 16 KiB buffer per write) */
+static const struct usbmsc_io fake_io_multi = {
+    f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
+    f_ep_stall, f_ep_stalled, f_ep_flush, 0, USBMSC_CHUNK * 512u,
+};
+static const struct usbmsc_io fake_io_async_multi = {
+    f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
+    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start, USBMSC_CHUNK * 512u,
+};
+/* mode bit 0: asynchronous reads, bit 1: multi-packet IN */
+static const struct usbmsc_io *fake_io_for(unsigned mode)
+{
+    static const struct usbmsc_io *const t[4] = { &fake_io, &fake_io_async, &fake_io_multi, &fake_io_async_multi };
+    fake_max_in = t[mode & 3u]->max_in;
+    return t[mode & 3u];
+}
 
 #endif

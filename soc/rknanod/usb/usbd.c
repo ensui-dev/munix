@@ -39,6 +39,20 @@ static uint8_t rx_ep;                            /* rx_buf holds a packet of thi
 static uint16_t rx_len;
 static uint16_t ep_mps[MAX_EP];
 
+/* A multi-packet bulk IN transfer (design_review U10): DIEPTSIZ holds the whole transfer, and the interrupt handler
+   pushes each packet into the TX FIFO as soon as the FIFO is empty, without waking the task. On the AP30 the
+   controller runs in shared-FIFO mode with a 128-word non-periodic FIFO (one 512-byte packet) [AP30 M13a], so with a
+   packet per transfer and a task wake-up per packet the host found the FIFO empty and retried a microframe later
+   (3.8 MB/s measured). The empty signal is GINTSTS.NPTxFEmp in shared mode, DIEPINTn.TxFEmp in dedicated mode
+   (GHWCFG4 bit 25) [TRM RK3128 ch26]. */
+static struct {
+    const uint32_t *p;                           /* next word to push (word-aligned buffer) */
+    uint32_t left;                               /* bytes not yet pushed */
+    uint8_t ep, active, dedicated;
+} tx;
+static void tx_push(void);
+static void tx_cancel(void);
+
 static void delay_us(uint32_t us)
 {
     k_time_t end = port_now() + (k_time_t)us * K_TICKS_PER_US;
@@ -175,6 +189,7 @@ void rk_usbd_start(const struct usbd_ops *o, void *ctx, struct k_task *t, uint32
 void rk_usbd_stop(void)
 {
     REG32(NVIC_ICER(0)) = 1u << RK_USB_IRQ;
+    tx_cancel();
     USB_REG(USB_DCTL) |= DCTL_SFTDISCON;
     phy(0);
     usb_reset(RST_USBPHY, 1);
@@ -188,6 +203,17 @@ void rk_usbd_stop(void)
 
 void rk_irq5_handler(void)
 {
+    if (tx.active)
+        tx_push();                               /* the FIFO-empty interrupt: refill here, no task wake-up */
+    uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~GINT_NPTXFEMP;
+    if (g == GINT_IEP && tx.dedicated) {         /* dedicated mode: an IEP that is only the TxFEmp level is ours */
+        uint32_t d = USB_REG(USB_DAINT) & USB_REG(USB_DAINTMSK) & 0xFFFFu;
+        uint32_t own = tx.active ? 1u << tx.ep : 0u;
+        if (!(d & ~own) && !(own && (USB_REG(USB_DIEPINT(tx.ep)) & USB_REG(USB_DIEPMSK))))
+            g = 0;
+    }
+    if (!g)
+        return;
     REG32(NVIC_ICER(0)) = 1u << RK_USB_IRQ;      /* level interrupt: masked until the task has served it */
     if (owner)
         k_signal(owner, owner_bit);
@@ -196,7 +222,62 @@ void rk_irq5_handler(void)
 void rk_usbd_info(struct rk_usbd_info *i) { *i = st; }
 
 /* ---- packets ------------------------------------------------------------------------------------------- */
+static void tx_empty_irq(int on)                 /* the FIFO-empty interrupt for the transfer in tx */
+{
+    if (tx.dedicated) {
+        uint32_t m = USB_REG(USB_DIEPEMPMSK);
+        USB_REG(USB_DIEPEMPMSK) = on ? (m | 1u << tx.ep) : (m & ~(1u << tx.ep));
+    } else {
+        uint32_t m = USB_REG(USB_GINTMSK);
+        USB_REG(USB_GINTMSK) = on ? (m | GINT_NPTXFEMP) : (m & ~GINT_NPTXFEMP);
+    }
+}
+
+/* push every whole packet of the transfer that fits now; ends the empty interrupt when all are in.
+   Interrupt context, or the task with the USB line masked. */
+static void tx_push(void)
+{
+    unsigned mps = ep_mps[tx.ep];
+    while (tx.left) {
+        uint32_t n = tx.left < mps ? tx.left : mps, words = (n + 3u) / 4u;
+        uint32_t s = USB_REG(USB_GNPTXSTS);
+        if (GNPTXSTS_FREE_WORDS(s) < words || !GNPTXSTS_FREE_QUEUE(s))
+            break;
+        volatile uint32_t *fifo = &USB_FIFO(tx.ep);
+        for (uint32_t i = 0; i < words; i++)
+            *fifo = tx.p[i];
+        tx.p += words;
+        tx.left -= n;
+    }
+    if (!tx.left) {
+        tx_empty_irq(0);
+        tx.active = 0;
+    }
+}
+
+static void tx_cancel(void)
+{
+    if (tx.active)
+        tx_empty_irq(0);
+    tx.active = 0;
+    tx.left = 0;
+}
+
+static int usb_line_masked(void) { return !(REG32(NVIC_ISER(0)) & (1u << RK_USB_IRQ)); }
+static int write_packet_locked(unsigned ep, const uint8_t *p, unsigned len);
 static int write_packet(unsigned ep, const uint8_t *p, unsigned len)
+{
+    if (tx.active && tx.ep == ep)                /* the endpoint's multi-packet transfer is still going */
+        return -1;
+    int was_masked = usb_line_masked();
+    REG32(NVIC_ICER(0)) = 1u << RK_USB_IRQ;      /* one FIFO for EP0 and bulk IN: no handler push in between */
+    int r = write_packet_locked(ep, p, len);
+    if (!was_masked)
+        REG32(NVIC_ISER(0)) = 1u << RK_USB_IRQ;
+    return r;
+}
+
+static int write_packet_locked(unsigned ep, const uint8_t *p, unsigned len)
 {
     uint32_t words = (len + 3u) / 4u;
     for (unsigned tries = 0;; tries++) {
@@ -310,9 +391,32 @@ void rk_usbd_ep_close_all(void)
 
 int rk_usbd_ep_write(unsigned ep, const void *data, unsigned len)
 {
-    if (!ep || ep >= MAX_EP || len > ep_mps[ep])
+    if (!ep || ep >= MAX_EP || !ep_mps[ep])
         return -1;
-    return write_packet(ep, (const uint8_t *)data, len);
+    if (len <= ep_mps[ep])
+        return write_packet(ep, (const uint8_t *)data, len);
+    uint32_t pkts = (len + ep_mps[ep] - 1u) / ep_mps[ep];
+    if (((uintptr_t)data & 3u) || pkts > EPTSIZ_PKTS_MAX || len > 0x7FFFFu || tx.active)
+        return -1;
+    int was_masked = usb_line_masked();
+    REG32(NVIC_ICER(0)) = 1u << RK_USB_IRQ;      /* the handler pushes too: none until the transfer is set up */
+    USB_REG(USB_DIEPTSIZ(ep)) = len | pkts << EPTSIZ_PKTS_SHIFT;
+    uint32_t c = USB_REG(USB_DIEPCTL(ep));
+    uint32_t v = (c & (EPCTL_MPS_MASK | EPCTL_TYPE_MASK)) | EPCTL_ACTIVE |
+                 ((c & EPCTL_DPID) ? EPCTL_SETD1PID : EPCTL_SETD0PID);
+    USB_REG(USB_DIEPCTL(ep)) = v;
+    USB_REG(USB_DIEPCTL(ep)) = v | EPCTL_EPENA | EPCTL_CNAK;
+    tx.p = (const uint32_t *)data;
+    tx.left = len;
+    tx.ep = (uint8_t)ep;
+    tx.dedicated = (USB_REG(USB_GHWCFG(4)) & GHWCFG4_DEDFIFO) ? 1u : 0u;
+    tx.active = 1;
+    tx_empty_irq(1);
+    tx_push();                                   /* the first packet(s) now */
+    st.multi++;
+    if (!was_masked)
+        REG32(NVIC_ISER(0)) = 1u << RK_USB_IRQ;
+    return 0;
 }
 
 void rk_usbd_ep_arm(unsigned ep)
@@ -358,6 +462,8 @@ void rk_usbd_ep_flush(unsigned ep_addr)
         USB_REG(USB_DIEPCTL(n)) = USB_REG(USB_DIEPCTL(n)) | EPCTL_EPDIS | EPCTL_SNAK;
         delay_us(10);
     }
+    if (tx.active && tx.ep == n)
+        tx_cancel();
     USB_REG(USB_GRSTCTL) |= GRSTCTL_TXFFLSH;     /* TxFNum 0: the shared FIFO 0 */
     (void)poll_clear(GRSTCTL_TXFFLSH);
     USB_REG(USB_DIEPINT(n)) = 0xFFu;
@@ -419,7 +525,7 @@ static void rx_status(void)
 void rk_usbd_service(void)
 {
     for (unsigned guard = 0; guard < 64u; guard++) {
-        uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK);
+        uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~GINT_NPTXFEMP;   /* the handler's */
         if (!g)
             break;
         if (g & GINT_ERLYSUSP)
@@ -432,6 +538,7 @@ void rk_usbd_service(void)
             }
         }
         if (g & GINT_USBRST) {
+            tx_cancel();
             device_init();
             st.resets++;
             st.address = 0;

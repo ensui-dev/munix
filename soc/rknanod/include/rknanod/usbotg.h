@@ -18,7 +18,9 @@
 #define USB_GOTGINT        0x004u
 #define USB_GAHBCFG        0x008u
 #define   GAHBCFG_GLBL_INTR      (1u << 0)
-#define   GAHBCFG_BIT7           (1u << 7)       /* set at reset by the stock driver (§ 2.7, meaning open) */
+#define   GAHBCFG_BIT7           (1u << 7)       /* NPTxFEmpLvl: 1 = NPTxFEmp when the shared TX FIFO is completely
+                                                    empty, 0 = half empty [TRM RK3128 ch26 GAHBCFG]; stock sets it */
+#define   GAHBCFG_NPTXFEMPLVL    GAHBCFG_BIT7
 #define USB_GRSTCTL        0x010u
 #define   GRSTCTL_CSFTRST        (1u << 0)
 #define   GRSTCTL_BIT3           (1u << 3)       /* set after the flushes (§ 2.7, meaning open) */
@@ -29,6 +31,8 @@
 #define USB_GINTSTS        0x014u
 #define USB_GINTMSK        0x018u
 #define   GINT_RXFLVL            (1u << 4)
+#define   GINT_NPTXFEMP          (1u << 5)       /* shared-FIFO mode: the non-periodic TX FIFO empty (level per
+                                                    GAHBCFG.NPTxFEmpLvl) and a request-queue slot free [TRM RK3128 ch26] */
 #define   GINT_ERLYSUSP          (1u << 10)
 #define   GINT_USBSUSP           (1u << 11)
 #define   GINT_USBRST            (1u << 12)
@@ -53,6 +57,7 @@
 #define   GNPTXSTS_FREE_QUEUE(v) (((v) >> 16) & 0xFFu)
 #define USB_GSNPSID        0x040u                /* read only */
 #define USB_GHWCFG(n)      (0x044u + 4u * ((n) - 1u))   /* 1..4, read only */
+#define   GHWCFG4_DEDFIFO        (1u << 25)      /* 1 = a TX FIFO per IN endpoint; the AP30 reads 0 (shared) [AP30 M13a] */
 #define USB_DIEPTXF(n)     (0x100u + 4u * (n))   /* 1..3, read only */
 
 #define USB_DCFG           0x800u
@@ -68,6 +73,7 @@
 #define USB_DOEPMSK        0x814u
 #define USB_DAINT          0x818u
 #define USB_DAINTMSK       0x81Cu
+#define USB_DIEPEMPMSK     0x834u                /* dedicated-FIFO mode: bit n enables DIEPINTn.TxFEmp [TRM RK3128 ch26] */
 
 #define USB_DIEPCTL(n)     (0x900u + 0x20u * (n))
 #define USB_DIEPINT(n)     (0x908u + 0x20u * (n))
@@ -88,6 +94,9 @@
 #define   EPCTL_EPDIS            (1u << 30)
 #define   EPCTL_EPENA            (1u << 31)
 #define   EPINT_XFERCOMPL        (1u << 0)
+#define   EPINT_TXFEMP           (1u << 7)       /* IN, dedicated-FIFO mode, read-only level */
+#define   EPTSIZ_PKTS_SHIFT      19u
+#define   EPTSIZ_PKTS_MAX        0x3FFu
 #define   EPTSIZ_PKT1            (1u << 19)      /* packet count 1 */
 #define   DOEPTSIZ0_SETUP        0x20080040u     /* SETUP count 1, packet count 1, 64 bytes */
 #define USB_PCGCCTL        0xE00u

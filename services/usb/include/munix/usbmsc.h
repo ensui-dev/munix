@@ -37,6 +37,9 @@ struct usbmsc_io {
     /* optional: start filling buf with n blocks of lun from lba in another task; it ends with usbmsc_read_done()
        in the owner task. NULL: the LUN's read callback, synchronously. 0 = started. */
     int (*read_start)(unsigned lun, uint32_t lba, uint32_t n, void *buf);
+    /* most bytes one ep_write may take (a multi-packet transfer; the buffer stays untouched until in_done);
+       0 = one packet. Data is passed in whole packets except at the end of the data phase. */
+    unsigned max_in;
 };
 
 struct usbmsc_lun {

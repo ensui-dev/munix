@@ -115,7 +115,7 @@ static void run(unsigned speed, int async)
     luns[0] = (struct usbmsc_lun){ "AP30 INTERNAL", 442368, 1, f_read, (void *)0 };
     luns[1] = (struct usbmsc_lun){ "AP30 MICROSD", 1000, 1, f_read, (void *)1 };
     fake_m = &m;
-    usbmsc_init(&m, async ? &fake_io_async : &fake_io, luns, 2, "0123456789AB");
+    usbmsc_init(&m, fake_io_for((unsigned)async), luns, 2, "0123456789AB");
     usbmsc_reset(&m);
     usbmsc_enum_done(&m, speed);
     unsigned mps = speed ? 64u : 512u;
@@ -237,9 +237,9 @@ static void run(unsigned speed, int async)
 
 int main(void)
 {
-    for (int async = 0; async < 2; async++) {
-        run(0, async);                           /* high speed, 512-byte packets */
-        run(1, async);                           /* full speed, 64-byte packets */
+    for (int mode = 0; mode < 4; mode++) {       /* bit 0 asynchronous reads, bit 1 multi-packet IN */
+        run(0, mode);                            /* high speed, 512-byte packets */
+        run(1, mode);                            /* full speed, 64-byte packets */
     }
     printf("ok %d\n", checks);
     return 0;
