@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M10a on an AP30: unprivileged user tasks, fault containment, kill key, heartbeat under hangs.
+
+[run]
+date = "2026-12-21"
+image = "m10a"
+procedure = "docs/m10a.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "M10A.IMG"
+image_sha256 = "347890fdeda702e2daf02befa9de4460dfec9d95f26a28413ef16e68499c7019"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m10a/image.toml"
+written = "first 1 MiB of M10A.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+
+[method]
+readout = "pages 1 and 2 photographed; modes 6 and 7 filmed while hung (about 60 s and 36 s); photos and videos are not published"
+
+[[boot]]
+values = { PREV = "00", PH = "00", BOOT = "1" }
+
+[[check]]
+criterion = "PASS 13 OF 13 after Play (all modes)"
+pass = true
+
+[[check]]
+criterion = "no reset during the whole run (PREV 00, BOOT stays 1)"
+pass = true
+
+[[check]]
+criterion = "heartbeat never stops; lateness stays in the low milliseconds"
+pass = true
+detail = "BEATS 1657 at start, 7231 after Play, 46205 at the end; LATE 45 us at rest, 55 us after the 13 modes, 11 us during and after the hangs"
+
+[[check]]
+criterion = "mode 6 (hang) held far past the watchdog period, no reset, B kills it"
+pass = true
+detail = "held about 60 s (BEATS 25108 -> 32702 on video); log: APP: HANG, KILL KEY: OK, END 6: KILLED"
+
+[[check]]
+criterion = "mode 7 (CPSID I + hang) held, no reset, B kills it"
+pass = true
+detail = "held about 36 s (BEATS about 38100 -> 41364); log: APP: CPSID I, HANG, KILL KEY: OK, END 7: KILLED"
+
+[[check]]
+criterion = "an ended app starts again in the same slot"
+pass = true
+detail = "mode 12 started four times in a row, each START / END 12: EXIT 0 (run instead of mode 0 twice)"
+
+[notes]
+text = """
+Page 2 showed the run log (START / APP / END lines), not CFSR bits, so the fault causes were checked by each mode's
+ending on page 1 (GOT = EXPECT for all 13), not bit by bit. VICTIM reads 22222222 right after mode 12 and 11111111
+after the image's own reset of the word: mode 12 shows the no-MPU limit (an app can write a kernel word), as designed.
+The screen flickers about every 290 ms (one dark frame in 7 at 24 fps): the test page clears the whole panel and
+redraws row by row every 250 ms, straight to the panel. A drawing artefact of the test UI, not of the panel timing;
+the display service (T13) removes it. Recorded as design-review item D5.
+"""
