@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T13 on an AP30: the display service (frame buffer, paced DMA flushes) against direct drawing.
+
+[run]
+date = "2026-12-21"
+image = "t13"
+procedure = "docs/t13.md"
+result = "pass"
+
+[build]
+source_commit = "f7d5f52"
+image_file = "T13.IMG"
+image_sha256 = "8dd27e150175a53c63a9455654612a786c23e8ce235b80429db11e48734d39a8"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t13/image.toml"
+written = "first 1 MiB of T13.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after); FW2 kept the official firmware V1.8.3"
+
+[method]
+readout = "three 240 fps slow-motion videos (service mode about 20 s, direct mode about 20 s, the sweep straight on and at a slant); page values read from the frames; brightness per frame measured over 600 frames; videos are not published"
+
+[[boot]]
+values = { service_fps = 60, service_flush_last_us = 4820, service_flush_max_us = 4867, service_free_k = 16390, direct_fps = "60 (59 once)", direct_free_k = 9337 }
+derived = { service_cpu_left_vs_direct = "+75 % (emulator +65 %)" }
+
+[[check]]
+criterion = "both modes draw the page correctly (text upright, the bar moving left to right)"
+pass = true
+
+[[check]]
+criterion = "service mode: FPS 60, flushes of about 4.7 ms, FREE clearly higher than direct"
+pass = true
+detail = "60 fps, flush 4820 us (max 4867, emulator 4.82 / 4.87 ms), FREE 16.39 M against 9.34 M rounds/s"
+
+[[check]]
+criterion = "sweep: the bar stays straight in most frames"
+pass = true
+detail = "straight and whole in every frame looked at, straight on and at a slant; no torn frame seen"
+
+[notes]
+text = """
+Direct mode shows torn frames in slow motion (the moving block split horizontally, once sheared); in service mode the
+block was whole in every frame checked, and the screen brightness has no dips over 600 frames (M10a's
+clear-and-redraw page dips about every 290 ms).
+FREE on the device is higher than in ap30emu in both modes (16.39 / 9.34 M against 14.30 / 8.69 M).
+Test-page defect found: after leaving the sweep (B), the page showed remains of the white bar, because the page redraws
+only its own cells. Fixed after the run (the frame buffer is cleared when the sweep ends); the fixed image is
+e9bf13f96c44c5f4..., not the image run here.
+"""

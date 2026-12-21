@@ -124,7 +124,11 @@ static void ui_entry(void *arg)
                     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
                 }
             }
-            if (e.key == KEY_B && use_disp) sweep = !sweep;
+            if (e.key == KEY_B && use_disp) {
+                sweep = !sweep;
+                if (!sweep)                      /* the page redraws only its own cells: clear the sweep's bar */
+                    disp_fill(0, 0, DISP_W - 1, DISP_H - 1, BLACK);
+            }
         }
         if (sweep && use_disp) sweep_frame(n); else frame(n);
         if (use_disp) {
