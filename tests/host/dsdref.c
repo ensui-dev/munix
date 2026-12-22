@@ -11,7 +11,7 @@
  * Definitions it shares with the module: before the stream, the bit pattern of the idle byte 0x69 repeats; S1
  * decimates by 16, its output j ending with the last bit of byte 2j + 1; DSD64 then S3, DSD128 S2 then S3; a
  * half-band output i covers inputs 2i .. 2i + taps - 1 of a sequence that starts with taps - 1 zeros; output frame
- * k is S3 output k + DELAY (11 for DSD64, 13 for DSD128); after the stream, the idle pattern again.
+ * k is S3 output k (the output lags the music by the filters' delay); after the stream, the idle pattern again.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -57,7 +57,7 @@ int main(int argc, char **argv)
     fclose(f);
     const int32_t *h1 = m == 1 ? dsd_s1_1 : dsd_s1_2;
     int L = m == 1 ? DSD_S1_TAPS_1 : DSD_S1_TAPS_2;
-    const int T2 = DSD_S2_TAPS, T3 = DSD_S3_TAPS, delay = m == 1 ? 11 : 13;
+    const int T2 = DSD_S2_TAPS, T3 = DSD_S3_TAPS, delay = 0;
     long n3 = frames + delay, n2 = 2 * n3 + T3, n1 = m == 1 ? n2 : 2 * n2 + T2;
     int32_t *out = calloc((size_t)(frames * ch), 4);
     double *y1 = malloc(sizeof(double) * (size_t)(n1 + T2 + T3)), *y2 = malloc(sizeof(double) * (size_t)(n2 + T3));

@@ -48,7 +48,10 @@ static int h_hifi(int32_t *s, uint32_t n, const int32_t *q, unsigned o, unsigned
     return -1;                                   /* no accelerator on the host */
 }
 static uint32_t h_accel(uint32_t what, uint32_t arg) { (void)what; (void)arg; return 0; }   /* mode CPU */
-static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel };
+static uint32_t cont;                            /* the second open of an input claims to continue the first */
+static uint32_t h_cont(void) { return cont; }
+static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel,
+                                      h_cont };
 
 #define FRAMES_MAX 400000u                      /* per pass: about 9 s at 44.1 kHz */
 #define CALLS_MAX 20000u
@@ -108,12 +111,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
         m->close();
     }
-    /* the same bytes as the next stream: open must reset everything */
+    /* the same bytes as the next stream: open must reset everything; half the inputs claim it continues the first
+       (module ABI 1.3), whatever state the first left */
     f_pos = 0;
     memset(&info, 0x5A, sizeof info);
+    cont = seed & 1u;
     if (m->open(&svc, &info) >= 0) {
+        cont = 0;
+        if (info.channels < 1u || info.channels > 2u || info.rate == 0u || info.rate > COREB_RATE_MAX)
+            __builtin_trap();
         (void)pass(&info, 4096u, seed ^ 1u);
         m->close();
     }
+    cont = 0;
     return 0;
 }

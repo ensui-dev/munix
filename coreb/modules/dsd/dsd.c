@@ -28,10 +28,14 @@
  * Gain: a stream of all ones is full scale (int32 range); SA-CD's 0 dB (50 % modulation) is -6 dBFS, its
  * allowed peaks (+3 dB) are -3 dBFS, so nothing clips. Output: int32 per sample, MSB-aligned.
  *
- * Each file is self-contained: the filters start from DSD silence (the idle pattern 0x69), the chain's delay
- * (DELAY output frames) is dropped at the start and the end is filtered against silence, so a stream gives
- * exactly its sample count / decimation frames. A gapless join of two files is therefore not sample-exact within
- * those few frames (about 0.1 ms): the filters do not see across files (docs/design_review.md A5).
+ * Gapless: a stream gives exactly its sample count / decimation frames, and output frame k is the filters' output
+ * after k frames of input, so the output lags the music by the chain's delay (11 frames for DSD64, 13 for DSD128,
+ * ~0.13 ms). When the executive says a stream continues the previous one (module ABI 1.3, svc->continues) and the
+ * previous one ended cleanly at the same rate and channel count, the filters keep their state: the delayed tail of
+ * the previous file comes out at the start of this one and the join is sample-exact (only bytes past the last whole
+ * output frame, < 4 x m per channel, are dropped). Otherwise the filters start from DSD silence (the idle pattern
+ * 0x69): a stream starts with the filters' rise from silence, and the last ~0.13 ms of a file that nothing continues
+ * stays in the filters.
  *
  * All state is in this module's data slot.
  */
@@ -64,7 +68,7 @@
 _Static_assert(DSD_S2_TAPS % 4u == 3u && DSD_S3_TAPS % 4u == 3u, "half-band lengths");
 _Static_assert(NSIDE2 == (DSD_S2_TAPS + 1u) / 4u && NSIDE3 == (DSD_S3_TAPS + 1u) / 4u, "half-band sides");
 _Static_assert(DSD_S1_TAPS_1 % 8u == 0u && DSD_S1_TAPS_2 % 8u == 0u, "S1 in whole bytes");
-_Static_assert(DELAY64 == 11u && DELAY128 == 13u, "delays");
+_Static_assert(DELAY64 == 11u && DELAY128 == 13u, "the delays documented above");
 _Static_assert(WARM > 2u * (DELAY128 + 1u), "warm-up covers the filters' memory");
 
 static const struct coreb_svc *svc;
@@ -83,7 +87,9 @@ static uint32_t data_bytes;                     /* data bytes per channel the fi
 static uint32_t st_len, st_pos;                 /* staged bytes per channel, the next one to take */
 static uint32_t taken;                          /* data bytes per channel taken so far */
 static uint32_t audio_bytes;                    /* bytes per channel that are audio (DSF: the sample count) */
-static uint32_t frames_total, frames_out, skip_out, delay;
+static uint32_t frames_total, frames_out, skip_out;
+static uint8_t ended_clean, prev_m, prev_ch, prev_lsb;   /* the last stream ran to its end: may be continued */
+static uint32_t prev_rate;
 
 static uint32_t le32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
@@ -277,12 +283,30 @@ static int dsd_open(const struct coreb_svc *s, struct coreb_stream_info *info)
     }
     m = (uint8_t)mul;
     nt = (uint8_t)(m == 1u ? NT1 : NT2);
+    int carry = ended_clean && svc->abi >= 0x00010003u && svc->continues && svc->continues() && m == prev_m &&
+                channels == prev_ch && rate == prev_rate;
+    ended_clean = 0;
     build_tables();
     frames_total = audio_bytes / (4u * m);
     frames_out = 0;
-    delay = m == 1u ? DELAY64 : DELAY128;
-    skip_out = delay;
-    restart(0);
+    skip_out = 0;
+    if (carry) {                                /* keep the filters: the join is sample-exact */
+        if (lsb_first != prev_lsb)
+            for (unsigned c = 0; c < channels; c++)
+                for (unsigned i = 0; i < H1; i++) {
+                    uint8_t b = inb[c][i], r = 0;
+                    for (unsigned j = 0; j < 8u; j++) r = (uint8_t)(r | ((b >> j) & 1u) << (7u - j));
+                    inb[c][i] = r;              /* the history in the new stream's bit order */
+                }
+        taken = 0;
+        st_len = st_pos = 0;
+    } else {
+        restart(0);
+    }
+    prev_m = m;
+    prev_ch = channels;
+    prev_lsb = lsb_first;
+    prev_rate = rate;
     info->rate = rate / (32u * m);
     info->channels = channels;
     info->bits = 1;
@@ -414,7 +438,7 @@ static int dsd_decode(int32_t *out, uint32_t max)
 {
     if (!svc)
         return COREB_DEC_END;
-    while (skip_out) {                          /* the chain's delay, or the warm-up before a seek target */
+    while (skip_out) {                          /* the warm-up before a seek target */
         uint32_t k = skip_out < max ? skip_out : max;
         if (k > OUT_MAX) k = OUT_MAX;
         if (!k || !run(out, k)) {
@@ -426,8 +450,10 @@ static int dsd_decode(int32_t *out, uint32_t max)
     uint32_t n = frames_total - frames_out;
     if (n > max) n = max;
     if (n > OUT_MAX) n = OUT_MAX;
-    if (!n)
+    if (!n) {
+        ended_clean = 1;                        /* every frame given: the next stream may continue this one */
         return COREB_DEC_END;
+    }
     if (!run(out, n)) {
         frames_total = frames_out;              /* cut file or aborted: end here */
         return COREB_DEC_END;
@@ -454,7 +480,8 @@ static int dsd_seek(uint32_t frame, uint32_t *byte_pos, uint32_t *actual)
     }
     uint32_t start_frame = at / (4u * m);       /* exact: a block is a multiple of 8 bytes */
     restart(at);
-    skip_out = frame - start_frame + delay;     /* pipeline output r is input time start_frame + r - delay */
+    skip_out = frame - start_frame;             /* pipeline output r is output frame start_frame + r */
+    ended_clean = 0;
     frames_out = frame;
     *byte_pos = pos;
     *actual = frame;
