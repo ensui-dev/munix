@@ -90,6 +90,7 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
   (Power first, then B) stopping the hang, with the time it took to feel; a note whether the tone broke anywhere.
 * **M8b:** pages 2 and 3 after one loop; page 2 after the keys; page 1 at 44.1 kHz FLAC, 96 kHz, 192 kHz and a
   320 kbit/s MP3; page 2 and page 1 after one more loop for the re-clock lines; page 1 at "30 MIN CLEAN".
+* **T15 battery:** the BATTERY row with and without USB; a rundown if there is time (T15 steps 7-8).
 * **T16:** each file's screen (picture, size, scale, time), then the first files in the 96 box.
 * **Every image with a log page** (M3b, M8a, M8b, M12a, M13a, T10, T14, T15): one photo of the log page at the
   end of the run, for its `STACK FREE` row (design review D2).
