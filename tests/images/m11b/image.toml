@@ -20,3 +20,4 @@ data_limit = 0x03010000
 
 [options]
 "storage.fat_window" = 1                     # RAM: two volumes; this image passed before the window (8) existed
+"storage.dir_window" = 1                     # RAM, as the FAT window

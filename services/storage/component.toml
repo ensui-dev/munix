@@ -18,3 +18,8 @@ include = ["include"]
 type = "int"
 default = 8
 doc = "FAT sectors read and cached at a time, per volume (512 bytes each): a long FAT32 chain costs one card read per 128 x fat_window clusters."
+
+[options.dir_window]
+type = "int"
+default = 8
+doc = "Directory sectors read at a time (within a cluster), per open directory (512 bytes each): a folder of many long-named files costs a card command per 128 entries instead of 16."

@@ -143,6 +143,10 @@ class TagsHost(unittest.TestCase):
         g1, g2 = self.read(MP3_BODY + v1, id3(3, [frame(3, "TIT2", text(0, "From v2"))]) + MP3_BODY + v1)
         self.assertEqual(g1, (2, "V1 Title", "V1 Artist", "V1 Album", 5, 1987))
         self.assertEqual(g2, (3, "From v2", "V1 Artist", "V1 Album", 5, 1987))       # v2 first, v1 fills the gaps
+        # title, artist and album all in v2: the v1 block at the end is not read (a card read saved per file)
+        full = id3(3, [frame(3, "TIT2", text(0, "T")), frame(3, "TPE1", text(0, "A")), frame(3, "TALB", text(0, "B"))])
+        g3 = self.read(full + MP3_BODY + v1)[0]
+        self.assertEqual(g3, (1, "T", "A", "B", 0, 0))
 
     def test_flac_and_wav(self):
         f1 = flac(["TITLE=Flac Title", "artist=Lower Key", "ALBUM=Ålbum", "TRACKNUMBER=04", "DATE=2003"])

@@ -63,6 +63,9 @@ uint32_t rk_coreb_exec_size(void);
 struct coreb_ctrl *rk_coreb_ctrl_init(uint32_t core_b_hz);
 /* Clear both mailbox status registers, wait 5 us, release core B. */
 void rk_coreb_release(void);
+/* TIMER ch1's raw low word just before the last release (24 MHz down-counter; with the control block's t_reset /
+   t_ready: core B's start-up split) */
+extern volatile uint32_t rk_coreb_t_release;
 uint32_t rk_coreb_hw_status(void);
 
 /* A placed codec module (rk_coreb_module_place). */

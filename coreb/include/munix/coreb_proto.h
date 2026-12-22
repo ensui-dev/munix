@@ -155,7 +155,10 @@ struct coreb_ctrl {
     volatile uint32_t acc_verified; /* B: subframes computed both ways (VERIFY) */
     volatile uint32_t acc_mismatch; /* B: of those, the ones that differ */
     volatile uint32_t acc_cpu_us;   /* B: CPU time of the verified subframes, microseconds (wraps) */
-    uint32_t reserved[4];
+    /* B (start-up split, T10, for ap30emu's model): TIMER ch1's raw low word (a down-counter at 24 MHz) at the
+       executive's first instruction and just before READY; core A stamps the release itself (rk_coreb_t_release) */
+    volatile uint32_t t_reset, t_ready;
+    uint32_t reserved[2];
     struct coreb_ring cmd;          /* A -> B */
     struct coreb_ring evt;          /* B -> A */
     /* audio engine: free-running counters; ring index = counter % ring size */

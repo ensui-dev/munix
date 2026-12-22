@@ -274,12 +274,15 @@ struct coreb_ctrl *rk_coreb_ctrl_init(uint32_t core_b_hz)
     return c;
 }
 
+volatile uint32_t rk_coreb_t_release;
+
 void rk_coreb_release(void)
 {
     MBOX_REG(MBOX_A2B_STATUS) = 0xFu;
     MBOX_REG(MBOX_B2A_STATUS) = 0xFu;
     cpu_dsb();
     delay_ticks(5u * TICKS_PER_US);
+    rk_coreb_t_release = REG32(COREB_TIME_TIMER);   /* the start-up split (T10): core B's clock starts here */
     cru_reset(RST_CAL_CORE, 0);
     cpu_dsb();
 }

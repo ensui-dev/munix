@@ -34,6 +34,15 @@ typedef int (*fs_read_fn)(void *ctx, uint32_t lba, uint32_t n, void *buf);
 #include "config.h"
 #endif
 #endif
+/* directory sectors read at a time (storage.dir_window, default 8, within one cluster): listing a folder of many
+ * long-named files costs a card command per 128 entries instead of per 16 */
+#ifndef FS_DIR_WINDOW
+#ifdef CFG_STORAGE_DIR_WINDOW
+#define FS_DIR_WINDOW ((uint32_t)CFG_STORAGE_DIR_WINDOW)
+#else
+#define FS_DIR_WINDOW 8u
+#endif
+#endif
 #ifndef FS_FAT_WINDOW
 #ifdef CFG_STORAGE_FAT_WINDOW
 #define FS_FAT_WINDOW ((uint32_t)CFG_STORAGE_FAT_WINDOW)
@@ -73,8 +82,8 @@ struct fs_dir {
     uint8_t contiguous;
     uint32_t left;                               /* contiguous: clusters left after the current one */
     uint8_t end;
-    uint32_t buf_lba;
-    uint32_t buf[128];
+    uint32_t buf_lba, buf_n;                     /* the sectors in buf: buf_lba .. buf_lba + buf_n - 1 */
+    uint32_t buf[128u * FS_DIR_WINDOW];
 };
 
 struct fs_extent { uint32_t lba, sectors; };
