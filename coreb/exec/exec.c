@@ -768,6 +768,7 @@ __attribute__((naked, used)) void exec_reset(void)
 void __attribute__((noreturn, used)) exec_main(void)
 {
     struct coreb_ctrl *c = CTRL;
+    c->t_reset = REG32(COREB_TIME_TIMER);       /* first: the start-up split (T10) */
     for (uint32_t *p = __bss_start; p < __bss_end; p++)
         *p = 0;
     REG32(SCB_VTOR) = COREB_EXEC_ADDR;
@@ -804,6 +805,7 @@ void __attribute__((noreturn, used)) exec_main(void)
     REG32(NVIC_ISER(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
 
     peq_init(&eq);
+    c->t_ready = REG32(COREB_TIME_TIMER);
     c->state = COREB_ST_READY;
     uint32_t w[6] = { COREB_ABI, c->probe_cpuid, c->probe_mpu_type, c->probe_ictr,
                       c->probe_cpu_id, COREB_MOD_ABI };

@@ -372,13 +372,17 @@ int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t)
     t->found = 0;
     t->pic_kind = t->pic_type = 0;
     t->pic_off = t->pic_len = 0;
-    uint8_t m[12];
+    uint8_t m[12], head[12];
+    int have_head = !get(&s, 0, head, 12);      /* read once: the RIFF check below must not cost a second read */
     uint32_t off = id3v2(&s, 0, t);
     if (off > size) off = size;
     if (!get(&s, off, m, 4) && same(m, "fLaC", 4))
         flac(&s, off, t);
-    else if (!get(&s, 0, m, 12) && same(m, "RIFF", 4) && same(m + 8, "WAVE", 4))
+    else if (have_head && same(head, "RIFF", 4) && same(head + 8, "WAVE", 4))
         riff(&s, t);
-    id3v1(&s, t);
+    /* ID3v1 only fills what is still empty: with the three shown fields found, it is not worth a card read at the
+       end of every file during a scan (the year and track it might add are rarely missing from ID3v2) */
+    if (!t->title[0] || !t->artist[0] || !t->album[0])
+        id3v1(&s, t);
     return t->found;
 }

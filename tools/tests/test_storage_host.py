@@ -31,6 +31,7 @@ class StorageHost(unittest.TestCase):
             exe = os.path.join(cls.tmp, "test_storage_w%d" % w)
             setattr(cls, "exe%d" % w, exe)
             subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-DFS_FAT_WINDOW=%du" % w,
+                            "-DFS_DIR_WINDOW=%du" % (1 if w == 1 else 3),
                             "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                             "-I", os.path.join(ROOT, "services/storage/include"), "-o", exe]
                            + [os.path.join(ROOT, s) for s in SRCS], check=True)
@@ -78,6 +79,10 @@ class StorageHost(unittest.TestCase):
         img = os.path.join(self.tmp, "fat32w.img")
         f = fsimage.Fat32(img, 80000)
         f.add_file(f.root, "long chain.bin", fsimage.data(5, 3000000))           # 5860 clusters: 46 FAT sectors
+        many = f.add_dir(f.root, "A folder of many long names")                  # a directory of 8 clusters
+        for i in range(24):
+            f.add_file(many, "Track %02d, a long name.flac" % i, fsimage.data(100 + i, 700 + i),
+                       path="/A folder of many long names")
         f.next_free = 2 + (80000 - f.data) - 40                                  # the volume's last clusters
         f.add_file(f.root, "at the end.bin", fsimage.data(6, 30 * 512 + 3), gap=0)
         f.finish()

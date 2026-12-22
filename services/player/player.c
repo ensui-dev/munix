@@ -302,30 +302,46 @@ static uint32_t format_of(const char *n)
     return 0;
 }
 
-/* ---- tags (M12a part 2): read through the file's runs with a one-sector cache ------------------------------------ */
+/* ---- tags (M12a part 2): read through the file's runs with a cache of TAG_GROUP sectors ------------------------- */
+/* A card command costs ~0.7 ms, its size adds little (0.55 us a sector; storage.md, T11), so tags are read in
+ * groups of 16 sectors: the header, the text frames and the start of a picture frame come in one command, and
+ * what follows a picture (the padding, a FLAC stream behind the ID3 tag) usually in one more (a 64-file folder:
+ * 320 single-sector reads before, 128 after; design review D7). */
+#define TAG_GROUP 16u
 static struct fs_extent truns[64];
-static uint32_t ntruns, tcache_lba = 0xFFFFFFFFu;
-static uint8_t *tcache;                         /* one sector: the start of the staging buffer (not feeding yet) */
+static uint32_t ntruns, tcache_grp = 0xFFFFFFFFu, tcache_n, tgroup;
+static uint8_t *tcache;                         /* the start of the staging buffer (not feeding yet) */
 
 static int tag_read(void *ctx, uint32_t off, void *dst, uint32_t n)
 {
     (void)ctx;
     uint8_t *d = (uint8_t *)dst;
     uint32_t done = 0;
+    if (!ntruns) return 0;
     while (done < n) {
-        uint32_t s = (off + done) / 512u, o = (off + done) % 512u, lba = 0;
-        for (uint32_t i = 0; i < ntruns; i++) {
-            if (s < truns[i].sectors) { lba = truns[i].lba + s; break; }
-            s -= truns[i].sectors;
-            if (i + 1u == ntruns) return (int)done;
+        uint32_t sec = (off + done) / 512u, grp = sec - sec % tgroup;
+        if (grp != tcache_grp) {
+            /* the group's sectors through the runs (a group may span runs; it ends early at the file's end) */
+            uint32_t got = 0;
+            while (got < tgroup) {
+                uint32_t s = grp + got, lba = 0, left = 0;
+                for (uint32_t i = 0; i < ntruns; i++) {
+                    if (s < truns[i].sectors) { lba = truns[i].lba + s; left = truns[i].sectors - s; break; }
+                    s -= truns[i].sectors;
+                }
+                if (!left) break;
+                uint32_t m = tgroup - got < left ? tgroup - got : left;
+                if (cfg->read(lba, m, tcache + got * 512u)) { tcache_grp = 0xFFFFFFFFu; return -1; }
+                player_st.tag_sectors++;        /* card reads */
+                got += m;
+            }
+            if (!got) return (int)done;         /* past the runs */
+            tcache_grp = grp;
+            tcache_n = got;
         }
-        if (!ntruns) return (int)done;
-        if (lba != tcache_lba) {
-            if (cfg->read(lba, 1, tcache)) { tcache_lba = 0xFFFFFFFFu; return -1; }
-            tcache_lba = lba;
-            player_st.tag_sectors++;
-        }
-        uint32_t k = 512u - o < n - done ? 512u - o : n - done;
+        uint32_t o = (off + done) - tcache_grp * 512u;
+        if (o >= tcache_n * 512u) return (int)done;
+        uint32_t k = tcache_n * 512u - o < n - done ? tcache_n * 512u - o : n - done;
         for (uint32_t i = 0; i < k; i++) d[done + i] = tcache[o + i];
         done += k;
     }
@@ -350,7 +366,7 @@ static void read_tags(struct player_track *t)
     struct tags tg;
     t->title[0] = t->artist[0] = t->album[0] = 0;
     t->track_no = t->year = 0;
-    tcache_lba = 0xFFFFFFFFu;
+    tcache_grp = 0xFFFFFFFFu;
     if (fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)
         return;
     if (tags_read(tag_read, 0, t->size, &tg)) {
@@ -403,6 +419,7 @@ static void scan(void)
     }
     ntrk = n;
     tcache = cfg->stage;
+    tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
     for (int i = 0; i < n; i++)
         read_tags(&trk[i]);
 }
@@ -1087,7 +1104,7 @@ void player_task(void *arg)
         struct line l; l_init(&l); l_str(&l, "FOLDER "); l_str(&l, player_st.folder); l_str(&l, ": "); l_dec(&l, (uint32_t)ntrk);
         l_str(&l, " FILES"); log_line(&l);
         l_init(&l); l_str(&l, "TAGS "); l_dec(&l, player_st.tag_files); l_str(&l, " OF "); l_dec(&l, (uint32_t)ntrk);
-        l_str(&l, ", "); l_dec(&l, player_st.tag_sectors); l_str(&l, " SECTORS, SCAN "); l_dec(&l, player_st.scan_ms);
+        l_str(&l, ", "); l_dec(&l, player_st.tag_sectors); l_str(&l, " READS, SCAN "); l_dec(&l, player_st.scan_ms);
         l_str(&l, " MS"); log_line(&l);
     }
     int first = 0, resume = 0;

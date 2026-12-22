@@ -147,6 +147,7 @@ static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
     }
 }
 
+static volatile uint32_t start_seen;            /* raw timer when core A saw READY, 0 = not within the spin */
 static int coreb_start(uint32_t want_hz)
 {
     uint32_t t;
@@ -166,8 +167,20 @@ static int coreb_start(uint32_t want_hz)
         return -3;
     (void)rk_coreb_ctrl_init(hz);
     rk_coreb_release();
+    /* the start-up split: core A watches the event ring without sleeping for 2 ms and stamps READY's arrival in the
+       same clock core B stamps with (TIMER ch1's raw low word, a 24 MHz down-counter) */
+    start_seen = 0;
+    {
+        k_time_t spin = port_now() + 2u * MS;
+        struct coreb_rec r;
+        while (port_now() < spin)
+            if (coreb_ring_pop(&CB->evt, &r) == 1 && r.type == COREB_R_READY) {
+                start_seen = REG32(COREB_TIME_TIMER);
+                break;
+            }
+    }
     k_time_t end = k_now() + 500u * MS;
-    for (;;) {
+    for (; !start_seen;) {
         struct coreb_rec r;
         if (coreb_ring_pop(&CB->evt, &r) == 1 && r.type == COREB_R_READY)
             break;
@@ -376,6 +389,37 @@ static void run_core_b_into(struct res *r, const struct item *it)
 }
 static void run_core_b(int set, unsigned i) { run_core_b_into(&res[set][i], &items[i]); }
 
+/* core B's start-up split (added 2026-12-22 for ap30emu's model): release -> the executive's first instruction (BA),
+ -> READY posted (CB), -> core A sees it (RA); 24 MHz ticks, best and worst of NSPLIT starts, per core-B clock */
+#define NSPLIT 5u
+struct split { uint32_t hz; int32_t lo[3], hi[3]; uint8_t n, err; };
+static struct split splits[3];
+static void split_run(struct split *sp, uint32_t want_hz)
+{
+    for (unsigned k = 0; k < 3; k++) { sp->lo[k] = INT32_MAX; sp->hi[k] = INT32_MIN; }
+    for (unsigned i = 0; i < NSPLIT; i++) {
+        int e = coreb_start(want_hz);
+        sp->hz = coreb_hz;
+        if (e || !start_seen) { sp->err++; continue; }
+        uint32_t a = rk_coreb_t_release, b = CB->t_reset, c = CB->t_ready, r = start_seen;
+        int32_t d[3] = { (int32_t)(a - b), (int32_t)(b - c), (int32_t)(c - r) };  /* down-counter: earlier - later */
+        for (unsigned k = 0; k < 3; k++) {
+            if (d[k] < sp->lo[k]) sp->lo[k] = d[k];
+            if (d[k] > sp->hi[k]) sp->hi[k] = d[k];
+        }
+        sp->n++;
+    }
+    struct line l;
+    l_init(&l); l_str(&l, "B START "); l_dec(&l, sp->hz / 1000000u, 1); l_str(&l, " MHZ TICKS ");
+    for (unsigned k = 0; k < 3; k++) {
+        if (sp->lo[k] < 0) l_str(&l, "-");
+        l_dec(&l, (uint32_t)(sp->lo[k] < 0 ? -sp->lo[k] : sp->lo[k]), 1); l_str(&l, "/");
+        if (sp->hi[k] < 0) l_str(&l, "-");
+        l_dec(&l, (uint32_t)(sp->hi[k] < 0 ? -sp->hi[k] : sp->hi[k]), 1); l_str(&l, " ");
+    }
+    log_line(&l);
+}
+
 /* page 5's last row (added 2026-12-22 for the DSD module's cost, design review A5 / C4): core B restarted at 200 MHz,
  * which sets GRF_INTER_CON0's HIGHRAM response cycle, then G0-G2 again (items 15-17); then back to 100 MHz */
 #define NB2 3u
@@ -385,6 +429,7 @@ static volatile int b2_rc = 99;
 static volatile uint32_t b2_hz;
 static void run_b200(void)
 {
+    split_run(&splits[2], 200000000u);
     b2_rc = coreb_start(200000000u);
     b2_hz = coreb_hz;
     for (unsigned k = 0; k < NB2; k++) {
@@ -625,6 +670,7 @@ static void main_entry(void *arg)
 
     timing_state = 1;
     phase(0x10);
+    split_run(&splits[0], 100000000u);         /* core B at 48 MHz here (the PLL is off) */
     b_rc[0] = coreb_start(100000000u);
     run_set(0);
 
@@ -641,6 +687,7 @@ static void main_entry(void *arg)
     l_dec(&l, rk_clk_sys_hz() / 1000000u, 1); l_str(&l, " MHZ"); log_line(&l);
 
     timing_state = 2;
+    split_run(&splits[1], 100000000u);
     b_rc[1] = coreb_start(100000000u);
     run_set(1);
     run_b200();
@@ -772,6 +819,23 @@ static void draw_timing(unsigned from, unsigned to)
         row(&l, WHITE);
     }
     if (from) {
+        l_init(&l); l_str(&l, "B START US MIN/MAX: >1ST INSN >READY >A SEES"); row(&l, CYAN);
+        for (unsigned k = 0; k < 3; k++) {
+            const struct split *sp = &splits[k];
+            l_init(&l); l_dec(&l, sp->hz / 1000000u, 3); l_str(&l, " ");
+            if (!sp->n) { l_str(&l, sp->err ? "ERR" : "-"); row(&l, sp->err ? RED : WHITE); continue; }
+            for (unsigned j = 0; j < 3; j++) {  /* 24 ticks a microsecond: one decimal; a skew shows as negative */
+                for (int h = 0; h < 2; h++) {
+                    int32_t v = h ? sp->hi[j] : sp->lo[j];
+                    uint32_t t = (uint32_t)(v < 0 ? -v : v) * 10u / 24u;
+                    if (v < 0) l_str(&l, "-");
+                    l_dec(&l, t / 10u, 1); l_str(&l, "."); l_dec(&l, t % 10u, 1);
+                    if (!h) l_str(&l, "/");
+                }
+                l_str(&l, j < 2u ? " " : "");
+            }
+            row(&l, WHITE);
+        }
         l_init(&l); l_str(&l, "B "); l_dec(&l, b2_hz / 1000000u, 1); l_str(&l, " MHZ +RESP G0/G1/G2 ");
         for (unsigned k = 0; k < NB2; k++) {
             if (!res_b2[k].done) l_str(&l, "-");

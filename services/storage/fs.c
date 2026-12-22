@@ -138,12 +138,17 @@ static int next_rec(struct fs_dir *d, uint8_t *out)
     if (!clus_ok(d->v, d->cluster))
         return FS_ERANGE;
     uint32_t lba = clus_lba(d->v, d->cluster) + d->sec;
-    if (lba != d->buf_lba) {
-        if (d->v->read(d->v->ctx, lba, 1, d->buf))
+    if (d->buf_lba == 0xFFFFFFFFu || lba < d->buf_lba || lba - d->buf_lba >= d->buf_n) {
+        uint32_t n = d->v->spc - d->sec;        /* the rest of this cluster, at most the window */
+        if (n > FS_DIR_WINDOW)
+            n = FS_DIR_WINDOW;
+        d->buf_lba = 0xFFFFFFFFu;
+        if (d->v->read(d->v->ctx, lba, n, d->buf))
             return FS_EIO;
         d->buf_lba = lba;
+        d->buf_n = n;
     }
-    const uint8_t *p = (const uint8_t *)d->buf + d->off;
+    const uint8_t *p = (const uint8_t *)d->buf + (lba - d->buf_lba) * 512u + d->off;
     for (int i = 0; i < 32; i++)
         out[i] = p[i];
     d->off += 32u;
