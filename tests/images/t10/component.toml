@@ -52,3 +52,10 @@ name = "t10_h1"
 region = "HIGHRAM1"
 base = 0x01050000
 size = 0x100
+
+# page 5 item H7: a store target in SYSRAM1 (the code bank), past the image's code region (which ends at 0x03088000)
+[[buffer]]
+name = "t10_s1"
+region = "SYSRAM1"
+base = 0x0308F000
+size = 0x100

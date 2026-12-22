@@ -17,9 +17,10 @@ uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 [[irq]]
 line = 5
 
-# the mass-storage class state with its two 16 KiB transfer buffers (DMA target of the storage reads)
+# the mass-storage class state with its two 64 KiB transfer buffers (DMA target of the storage reads;
+# service-usb-msc.chunk_sectors = 128 in image.toml, design_review U8)
 [[buffer]]
 name = "m13a_msc"
 region = "SYSRAM0"
 base = 0x03010000
-size = 0x9000
+size = 0x21000

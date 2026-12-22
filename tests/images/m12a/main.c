@@ -108,12 +108,13 @@ static int card_read(uint32_t lba, uint32_t n, void *dst) { return sd_read(&card
 static void plog(const char *s) { log_msg(s); }
 
 extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
-    rk_mod_mp3_start[], rk_mod_mp3_end[];
-static const struct player_mod mods[3] = {
+    rk_mod_mp3_start[], rk_mod_mp3_end[], rk_mod_dsd_start[], rk_mod_dsd_end[];
+static const struct player_mod mods[4] = {
     { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
+    { rk_mod_dsd_start, rk_mod_dsd_end },
 };
 static struct player_cfg pcfg = {
-    .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 3,
+    .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 4,
     .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = phase,
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
@@ -184,6 +185,26 @@ static void row(struct line *l, uint16_t fg)
 }
 static void row_s(const char *s, uint16_t fg) { struct line l; l_init(&l); l_str(&l, s); row(&l, fg); }
 
+/* the stack headroom of every task (k_stack_unused): bytes never touched so far, for design review D2 */
+static void stack_rows(void)
+{
+    struct line l;
+    l_init(&l); l_str(&l, "STACK FREE:");
+    for (unsigned i = 0; i < K_MAX_TASKS; i++) {
+        const struct k_task *t = k_task_at(i);
+        if (!t) continue;
+        if (l.n + 1 + (int)K_NAME_LEN + 1 + 5 > LINE_CH) { row(&l, GREY); l_init(&l); l_str(&l, "  "); }
+        l_str(&l, " ");
+        for (unsigned k = 0; k < K_NAME_LEN && t->name[k]; k++) {
+            char c = t->name[k];
+            char s[2] = { c >= 'a' && c <= 'z' ? (char)(c - 32) : c, 0 };
+            l_str(&l, s);
+        }
+        l_str(&l, " "); l_dec(&l, k_stack_unused(t), 1);
+    }
+    row(&l, GREY);
+}
+
 #define NPAGES 3
 static int page;
 static uint32_t ui_t_last, ui_dec_last, ui_load_pct, ui_dsp_last, ui_dsp_pct;
@@ -219,11 +240,10 @@ static void l_ppm(struct line *l, uint32_t x100, uint32_t fs)
 }
 static void l_ms(struct line *l, uint32_t frames, uint32_t fs) { l_dec(l, fs ? (uint32_t)((uint64_t)frames * 1000u / fs) : 0u, 1); l_str(l, "MS"); }
 
-static void draw_page(void)
+static void draw_page_rows(void)
 {
     struct line l;
     const struct player_stats *P = &player_st;
-    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
     l_init(&l); l_str(&l, "M12A EQ ON CORE B  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1); l_str(&l, "/3");
     row(&l, YELLOW);
@@ -247,7 +267,7 @@ static void draw_page(void)
             l_str(&l, P->paused ? "PAUSED " : "PLAYING "); l_dec(&l, trk[t].rate, 1); l_str(&l, " HZ "); l_dec(&l, trk[t].bits, 1);
             l_str(&l, " BIT "); l_str(&l, trk[t].ch == 1u ? "MONO " : "STEREO ");
             l_mmss(&l, f / trk[t].rate); l_str(&l, "/"); l_mmss(&l, trk[t].frames / trk[t].rate);
-        } else l_str(&l, "STOPPED");
+        } else l_str(&l, P->paused ? "PAUSED" : "STOPPED");
         row(&l, P->paused ? YELLOW : ok ? GREEN : RED);
         l_init(&l); l_str(&l, "VOLUME -"); l_dec(&l, (uint32_t)P->vol_db, 1); l_str(&l, " DB");
         l_str(&l, P->muted ? " MUTED" : ""); l_str(&l, P->repeat ? " REPEAT ONE" : ""); row(&l, WHITE);
@@ -284,6 +304,11 @@ static void draw_page(void)
         uint32_t res = P->coreb_ok ? CB->pcm_resyncs : 0u;
         l_init(&l); l_str(&l, "UNDERRUNS A "); l_dec(&l, P->underruns, 1); l_str(&l, "+"); l_dec(&l, P->i2s_underruns, 1);
         l_str(&l, " B "); l_dec(&l, res, 1); l_str(&l, " STOPS "); l_dec(&l, P->ring_stops, 1); l_str(&l, " GAPS "); l_dec(&l, P->gaps, 1);
+    if (P->gaps) {                    /* (the longest late poll / the slowest card read, stream or files) */
+        l_str(&l, " ("); l_dec(&l, P->gap_us_max / 1000u, 1); l_str(&l, "/");
+        l_dec(&l, (P->read_us_max > P->fs_read_us_max ? P->read_us_max : P->fs_read_us_max) / 1000u, 1);
+        l_str(&l, "MS)");
+    }
         row(&l, P->underruns || res || P->ring_stops ? RED : WHITE);
         l_init(&l); l_str(&l, "READS "); l_dec(&l, P->reads, 1); l_str(&l, " MAX "); l_dec(&l, P->read_us_max / 1000u, 1); l_str(&l, "MS ");
         l_dec(&l, P->read_us_sum ? (uint32_t)(P->read_bytes * 1000000u / 1024u / P->read_us_sum) : 0u, 1); l_str(&l, " KB/S ERR ");
@@ -310,8 +335,12 @@ static void draw_page(void)
         row_s("A EQ PRESET  B MUTE  WHEEL VOL  FN PAGE", GREY);
         row_s("HEADPHONES ON THE PLUG, NOT ON THE HEAD", RED);
     } else if (page == 1) {
+        stack_rows();
         row_s("LOG:", CYAN);
-        for (uint32_t i = log_head > LOG_N ? log_head - LOG_N : 0; i < log_head; i++) {
+        uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;
+        uint32_t fit = row_y < PANEL_H - 12 ? (uint32_t)(PANEL_H - 12 - row_y) / 9u : 0u;
+        if (nlog > fit) nlog = fit;
+        for (uint32_t i = log_head - nlog; i < log_head; i++) {
             l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE);
         }
     } else {
@@ -333,6 +362,23 @@ static void draw_page(void)
             row(&l, x->bad ? RED : i == t ? YELLOW : WHITE);
         }
     }
+}
+
+/* design_review D5: rows overwrite themselves (padded to full width on black), so the screen is cleared only when
+   the page changes; otherwise just the rows below the last one drawn are cleared. Clearing the whole panel before
+   every redraw showed as a flicker on the device (M10a R1). */
+static void draw_page(void)
+{
+    static int last_page = -1, last_end = PANEL_H;
+    if (page != last_page) {
+        panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+        last_page = page;
+        last_end = 0;
+    }
+    draw_page_rows();
+    if (row_y < last_end)
+        panel_fill(0, row_y, PANEL_W - 1, last_end - 1, BLACK);
+    last_end = row_y < PANEL_H ? row_y : PANEL_H;
 }
 
 static void ui_entry(void *arg)

@@ -961,6 +961,26 @@ static void row(struct line *l, uint16_t fg)
 }
 static void row_s(const char *s, uint16_t fg) { struct line l; l_init(&l); l_str(&l, s); row(&l, fg); }
 
+/* the stack headroom of every task (k_stack_unused): bytes never touched so far, for design review D2 */
+static void stack_rows(void)
+{
+    struct line l;
+    l_init(&l); l_str(&l, "STACK FREE:");
+    for (unsigned i = 0; i < K_MAX_TASKS; i++) {
+        const struct k_task *t = k_task_at(i);
+        if (!t) continue;
+        if (l.n + 1 + (int)K_NAME_LEN + 1 + 5 > LINE_CH) { row(&l, GREY); l_init(&l); l_str(&l, "  "); }
+        l_str(&l, " ");
+        for (unsigned k = 0; k < K_NAME_LEN && t->name[k]; k++) {
+            char c = t->name[k];
+            char s[2] = { c >= 'a' && c <= 'z' ? (char)(c - 32) : c, 0 };
+            l_str(&l, s);
+        }
+        l_str(&l, " "); l_dec(&l, k_stack_unused(t), 1);
+    }
+    row(&l, GREY);
+}
+
 #define NPAGES 3
 static int page;
 
@@ -974,10 +994,9 @@ static void l_ppm(struct line *l, uint32_t x100, uint32_t fs)
 }
 static void l_ms(struct line *l, uint32_t frames, uint32_t fs) { l_dec(l, (uint32_t)((uint64_t)frames * 1000u / fs), 1); l_str(l, "MS"); }
 
-static void draw_page(void)
+static void draw_page_rows(void)
 {
     struct line l;
-    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
     l_init(&l); l_str(&l, "M8A WAV PLAYBACK  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1); l_str(&l, "/3");
     row(&l, YELLOW);
@@ -1040,8 +1059,12 @@ static void draw_page(void)
         row_s("A REPEAT ONE  B MUTE  WHEEL VOL  FN PAGE", GREY);
         row_s("HEADPHONES ON THE PLUG, NOT ON THE HEAD", RED);
     } else if (page == 1) {
+        stack_rows();
         row_s("LOG:", CYAN);
-        for (uint32_t i = log_head > LOG_N ? log_head - LOG_N : 0; i < log_head; i++) {
+        uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;
+        uint32_t fit = row_y < PANEL_H - 12 ? (uint32_t)(PANEL_H - 12 - row_y) / 9u : 0u;
+        if (nlog > fit) nlog = fit;
+        for (uint32_t i = log_head - nlog; i < log_head; i++) {
             l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE);
         }
     } else {
@@ -1059,6 +1082,23 @@ static void draw_page(void)
             row(&l, x->opened && x->bad ? RED : i == t ? YELLOW : WHITE);
         }
     }
+}
+
+/* design_review D5: rows overwrite themselves (padded to full width on black), so the screen is cleared only when
+   the page changes; otherwise just the rows below the last one drawn are cleared. Clearing the whole panel before
+   every redraw showed as a flicker on the device (M10a R1). */
+static void draw_page(void)
+{
+    static int last_page = -1, last_end = PANEL_H;
+    if (page != last_page) {
+        panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+        last_page = page;
+        last_end = 0;
+    }
+    draw_page_rows();
+    if (row_y < last_end)
+        panel_fill(0, row_y, PANEL_W - 1, last_end - 1, BLACK);
+    last_end = row_y < PANEL_H ? row_y : PANEL_H;
 }
 
 static struct k_task t_audio, t_ui;

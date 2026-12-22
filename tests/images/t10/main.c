@@ -147,7 +147,7 @@ static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
     }
 }
 
-static int coreb_start(void)
+static int coreb_start(uint32_t want_hz)
 {
     uint32_t t;
     coreb_ok = 0;
@@ -155,7 +155,7 @@ static int coreb_start(void)
         return -1;
     if (rk_coreb_power_on(10u * MS, &t) != 0)
         return -2;
-    uint32_t hz = rk_coreb_set_clock(100000000u);
+    uint32_t hz = rk_coreb_set_clock(want_hz);  /* above ~150 MHz this also sets the HIGHRAM response cycle */
     coreb_hz = hz;
     rk_mbox_init();
     rk_mbox_enable(COREB_DB_CTRL);
@@ -200,6 +200,18 @@ uint32_t t10_bn_al(uint32_t, uint32_t, uint32_t, uint32_t);
 uint32_t t10_bn_un(uint32_t, uint32_t, uint32_t, uint32_t);
 uint32_t t10_bw_al(uint32_t, uint32_t, uint32_t, uint32_t);
 uint32_t t10_bw_un(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_addw(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_chase(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_strreg(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_strldr(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_dsb(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_isb(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_dmb(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_msrbp(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_mrsbp(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_cpsie(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_pushpop(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_spin(uint32_t, uint32_t, uint32_t, uint32_t);
 
 #define ITERS 512u                               /* x 8 = 4096 operations per run */
 #define OPS (ITERS * 8u)
@@ -211,7 +223,7 @@ void rk_irq13_handler(void) { }
 void rk_irq14_handler(void) { }
 
 /* how an item is run and what its baseline is */
-enum { K_LOAD, K_STORE, K_FN, K_SVC, K_IRQ1, K_IRQ2, K_B_LOAD, K_B_STORE };
+enum { K_LOAD, K_STORE, K_FN, K_FNA, K_CHASE, K_SVC, K_IRQ1, K_IRQ2, K_B_LOAD, K_B_STORE };
 struct item { const char *id, *name; uint8_t kind; uint32_t addr; loop_fn fn; };
 static const struct item items[] = {
     { "A",  "APB LOAD TIMER",       K_LOAD,  TIMER1_CUR, 0 },
@@ -234,7 +246,23 @@ static const struct item items[] = {
     { "G2", "B SYSRAM0 STORE",       K_B_STORE, CFG_BUF_T10_S0_BASE + 0x40u, 0 },
     { "G3", "B APB LOAD TIMER",    K_B_LOAD,  COREB_TIME_TIMER, 0 },
     { "G4", "B APB STORE UART", K_B_STORE, COREB_TIME_UART_SCR, 0 },
+    /* page 5 (added for ap30emu's load / store / barrier model, 2026-12-21): per instruction or per pair */
+    { "H1", "ADD.W 32-BIT",         K_FN,    0, t10_addw },
+    { "H2", "LDR CHASE S0",      K_CHASE, CFG_BUF_T10_S0_BASE + 0x80u, t10_chase },
+    { "H3", "STR [R0,R3] S0",    K_FNA,   CFG_BUF_T10_S0_BASE + 0x90u, t10_strreg },
+    { "H4", "STR+LDR S0 PAIR",   K_FNA,   CFG_BUF_T10_S0_BASE + 0xA0u, t10_strldr },
+    { "H5", "DSB",                    K_FN,    0, t10_dsb },
+    { "H5I", "ISB",                    K_FN,    0, t10_isb },
+    { "H5M", "DMB",                    K_FN,    0, t10_dmb },
+    { "H6", "MSR BASEPRI",            K_FN,    0, t10_msrbp },
+    { "H6R", "MRS BASEPRI",            K_FN,    0, t10_mrsbp },
+    { "H6C", "CPSID+CPSIE",       K_FN,    0, t10_cpsie },
+    { "H7", "SYSRAM1 STORE",   K_STORE, CFG_BUF_T10_S1_BASE, 0 },
+    { "H8", "APB STORE UART",         K_STORE, COREB_TIME_UART_SCR, 0 },
+    { "H9", "PUSH+POP 8 REGS",   K_FN,    0, t10_pushpop },
+    { "H10", "SPIN BODY S0",      K_FNA,   CFG_BUF_T10_S0_BASE + 0xB0u, t10_spin },
 };
+#define NIT1 20u                                 /* page 1: A-G; page 5: the H items */
 #define NIT (sizeof items / sizeof items[0])
 
 struct res { uint32_t ticks, base, hz; int32_t c100; uint8_t done; int8_t err; };
@@ -286,6 +314,14 @@ static void run_core_a(int set, unsigned i)
         r->base = run_min(t10_nop, 0, 0);
         r->c100 = cyc100(r->ticks, r->base, hz, OPS, 100);
         break;
+    case K_CHASE:
+        REG32(it->addr) = it->addr;              /* the word points at itself */
+        /* fall through */
+    case K_FNA:
+        r->ticks = run_min(it->fn, it->addr, 0);
+        r->base = run_min(t10_nop, it->addr, 0);
+        r->c100 = cyc100(r->ticks, r->base, hz, OPS, 100);
+        break;
     case K_SVC:
     case K_IRQ1:
     case K_IRQ2: {
@@ -320,10 +356,8 @@ static void run_core_a(int set, unsigned i)
     r->done = 1;
 }
 
-static void run_core_b(int set, unsigned i)
+static void run_core_b_into(struct res *r, const struct item *it)
 {
-    const struct item *it = &items[i];
-    struct res *r = &res[set][i];
     uint32_t best = 0xFFFFFFFFu, bbase = 0xFFFFFFFFu, hz = 0;
     for (int k = 0; k < 3; k++) {
         uint32_t w[6] = { it->kind == K_B_LOAD ? COREB_TIME_LDR : COREB_TIME_STR, it->addr, OPS, 0, 0, 0 };
@@ -339,6 +373,29 @@ static void run_core_b(int set, unsigned i)
     r->hz = hz;
     r->c100 = cyc100(best, bbase, hz, OPS, 100);
     r->done = 1;
+}
+static void run_core_b(int set, unsigned i) { run_core_b_into(&res[set][i], &items[i]); }
+
+/* page 5's last row (added 2026-12-22 for the DSD module's cost, design review A5 / C4): core B restarted at 200 MHz,
+ * which sets GRF_INTER_CON0's HIGHRAM response cycle, then G0-G2 again (items 15-17); then back to 100 MHz */
+#define NB2 3u
+#define G0_AT (NIT1 - 5u)
+static struct res res_b2[NB2];
+static volatile int b2_rc = 99;
+static volatile uint32_t b2_hz;
+static void run_b200(void)
+{
+    b2_rc = coreb_start(200000000u);
+    b2_hz = coreb_hz;
+    for (unsigned k = 0; k < NB2; k++) {
+        if (coreb_ok) run_core_b_into(&res_b2[k], &items[G0_AT + k]);
+        else { res_b2[k].err = -9; res_b2[k].done = 1; }
+    }
+    struct line l;
+    l_init(&l); l_str(&l, "B "); l_dec(&l, b2_hz / 1000000u, 1); l_str(&l, " MHZ G0-G2 ");
+    for (unsigned k = 0; k < NB2; k++) { l_dec(&l, res_b2[k].ticks, 1); l_str(&l, "/"); l_dec(&l, res_b2[k].base, 1); l_str(&l, " "); }
+    log_line(&l);
+    (void)coreb_start(100000000u);
 }
 
 static void log_set(int set)
@@ -568,7 +625,7 @@ static void main_entry(void *arg)
 
     timing_state = 1;
     phase(0x10);
-    b_rc[0] = coreb_start();
+    b_rc[0] = coreb_start(100000000u);
     run_set(0);
 
     phase(0x18);
@@ -584,8 +641,9 @@ static void main_entry(void *arg)
     l_dec(&l, rk_clk_sys_hz() / 1000000u, 1); l_str(&l, " MHZ"); log_line(&l);
 
     timing_state = 2;
-    b_rc[1] = coreb_start();
+    b_rc[1] = coreb_start(100000000u);
     run_set(1);
+    run_b200();
     timing_state = 3;
     phase(0x60);
     for (;;) {
@@ -618,7 +676,27 @@ static void row(struct line *l, uint16_t fg)
 }
 static void row_s(const char *s, uint16_t fg) { struct line l; l_init(&l); l_str(&l, s); row(&l, fg); }
 
-#define NPAGES 4
+/* the stack headroom of every task (k_stack_unused): bytes never touched so far, for design review D2 */
+static void stack_rows(void)
+{
+    struct line l;
+    l_init(&l); l_str(&l, "STACK FREE:");
+    for (unsigned i = 0; i < K_MAX_TASKS; i++) {
+        const struct k_task *t = k_task_at(i);
+        if (!t) continue;
+        if (l.n + 1 + (int)K_NAME_LEN + 1 + 5 > LINE_CH) { row(&l, GREY); l_init(&l); l_str(&l, "  "); }
+        l_str(&l, " ");
+        for (unsigned k = 0; k < K_NAME_LEN && t->name[k]; k++) {
+            char c = t->name[k];
+            char s[2] = { c >= 'a' && c <= 'z' ? (char)(c - 32) : c, 0 };
+            l_str(&l, s);
+        }
+        l_str(&l, " "); l_dec(&l, k_stack_unused(t), 1);
+    }
+    row(&l, GREY);
+}
+
+#define NPAGES 5
 static int page;
 
 /* Q18: a 24 x 24 square at (x, y), variant 0 reference, 1 RAMWR on the bus then CON at once, 2 the same with a
@@ -677,19 +755,29 @@ static void draw_q18(void)
     rk_vop_timing(4, 16, 4);
 }
 
-static void draw_timing(void)
+static void draw_timing(unsigned from, unsigned to)
 {
     struct line l;
     l_init(&l); l_str(&l, "CYCLES/OP, BEST OF 3"); l_to(&l, 22); l_dec(&l, set_hz[0] / 1000000u, 1); l_str(&l, " MHZ");
     l_to(&l, 31); l_dec(&l, set_hz[1] / 1000000u, 1); l_str(&l, " MHZ"); row(&l, CYAN);
-    for (unsigned i = 0; i < NIT; i++) {
-        l_init(&l); l_str(&l, items[i].id); l_to(&l, 3); l_str(&l, items[i].name);
+    for (unsigned i = from; i < to; i++) {
+        l_init(&l); l_str(&l, items[i].id); l_to(&l, from ? 4 : 3); l_str(&l, items[i].name);
         for (int s = 0; s < 2; s++) {
             l_to(&l, s ? 31 : 22);
             const struct res *r = &res[s][i];
             if (!r->done) l_str(&l, "-");
             else if (r->err) { l_str(&l, "ERR "); l_dec(&l, (uint32_t)-r->err, 1); }
             else l_c(&l, r->c100);
+        }
+        row(&l, WHITE);
+    }
+    if (from) {
+        l_init(&l); l_str(&l, "B "); l_dec(&l, b2_hz / 1000000u, 1); l_str(&l, " MHZ +RESP G0/G1/G2 ");
+        for (unsigned k = 0; k < NB2; k++) {
+            if (!res_b2[k].done) l_str(&l, "-");
+            else if (res_b2[k].err) { l_str(&l, "ERR "); l_dec(&l, (uint32_t)-res_b2[k].err, 1); }
+            else l_c(&l, res_b2[k].c100);
+            l_str(&l, " ");
         }
         row(&l, WHITE);
     }
@@ -740,18 +828,23 @@ static void draw_page(void)
     struct line l;
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
-    static const char *const names[NPAGES] = { "TIMING", "A16 I2S", "Q18 VOP", "LOG" };
+    static const char *const names[NPAGES] = { "TIMING", "A16 I2S", "Q18 VOP", "LOG", "TIMING 2" };
     l_init(&l); l_str(&l, "T10 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
-    l_str(&l, "/4  FN: PAGE"); row(&l, YELLOW);
+    l_str(&l, "/5  FN: PAGE"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " CLK "); l_dec(&l, rk_clk_sys_hz() / 1000000u, 1);
     l_str(&l, " MHZ"); row(&l, prev_code ? RED : GREEN);
-    if (page == 0) draw_timing();
+    if (page == 0) draw_timing(0, NIT1);
+    else if (page == 4) draw_timing(NIT1, NIT);
     else if (page == 1) draw_a16();
     else if (page == 2) draw_q18();
     else {
+        stack_rows();
         row_s("LOG:", CYAN);
-        for (uint32_t i = log_head > LOG_N ? log_head - LOG_N : 0; i < log_head; i++) {
+        uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;
+        uint32_t fit = row_y < PANEL_H - 12 ? (uint32_t)(PANEL_H - 12 - row_y) / 9u : 0u;
+        if (nlog > fit) nlog = fit;
+        for (uint32_t i = log_head - nlog; i < log_head; i++) {
             l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE);
         }
     }

@@ -42,7 +42,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | # | Image | Answers | Time | Needs | Page |
 |---|---|---|---|---|---|
 | 1 | **M3b** | DMAC1 reach into HIGHRAM and PMU-SRAM; which IRQ lines reach core B (T1 steps 5-6); the audio ring played from HIGHRAM1 under core-B load (AU-A13, risk R2 for M8b) | 50 min (soak matrix 4 × 10 min) | earphones | [m3b.md](m3b.md) |
-| 2 | **T10** | timing calibration on both cores at 48 / 200 MHz (emulator accuracy); VOP CON write after a store (display Q18); I2S frame alignment after an underrun (audio A16) | 10 min | earphones; listening (A16) | [t10.md](t10.md): **R1 pass 2026-12-21** |
+| 2 | **T10** | timing calibration on both cores at 48 / 200 MHz (emulator accuracy); VOP CON write after a store (display Q18); I2S frame alignment after an underrun (audio A16) | 10 min | earphones; listening (A16) | [t10.md](t10.md): **R1 pass 2026-12-21**; **R2 to run** (5 min, no earphones): a photo of the new page 5 (H1-H10, and core B at 200 MHz) |
 | 3 | **M8a** | WAV playback on core A from the microSD, gapless joins, keys, read times; the 30-minute soak (AU-A4, still open from M7) | 45 min | card with `M8A` | [m8a.md](m8a.md) |
 | 4 | **M8b** | the two-core audio engine: WAV, FLAC and MP3 modules on core B, gapless across codecs, seek / skip / pause, decode load at 200 / 100 MHz, the re-clock time per phase (M9 target < 30 ms), 30-minute soak | 50 min | card with `M8B`; M3b passed (setting a) | [m8b.md](m8b.md) |
 | 5 | **M10a** | user tasks: an unprivileged app's crashes (faults, stack overrun, hangs, bad syscalls) end only the app; the heartbeat and the watchdog keep going; the no-MPU limit shown | 10 min | nothing | [m10a.md](m10a.md): **R1 pass 2026-12-21** |
@@ -55,6 +55,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 12 | **T12** | input wake-ups: the wheel and keys in the fixed sampling M5 proved against the low-wake mode (edge-started wheel sampling, 10 ms key scan at rest): every detent counted in both, wake-ups at rest (design review I2) | 10 min | nothing | [t12.md](t12.md): **R1 pass 2026-12-21** |
 | 13 | **T13** | the display service (frame buffer in native order, DMA flushes paced at the panel period) against direct drawing: free CPU at the same 60 fps, flush times, tearing (240 fps video of a sweeping bar) | 10 min | a phone that records 240 fps | [t13.md](t13.md): **R1 pass 2026-12-21** |
 | 14 | **T14** | core A at 200 / 100 / 50 MHz while the music plays (core B unchanged): playback unbroken through the switches, the free CPU, and the current drawn per level (design review C8) | 20 min (+ 60 min for the battery method) | card with music; earphones; a USB power meter if at hand | [t14.md](t14.md) |
+| 15 | **T15** | the power manager: screen off by timeout and Power, pocket control (play/pause, prev / next, wheel with the screen off), the panel asleep and core A at 50 MHz while off, the current per policy (design review P1-P3) | 20 min | card with music; earphones; a USB power meter for step 5 | [t15.md](t15.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
@@ -66,6 +67,7 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
   then page 4 again.
 * **M8a:** pages 3 and 2 after one loop; page 2 after the keys; page 1 at the highest rate; page 1 at
   "30 MIN CLEAN", then page 2.
+* **GAPS on the player pages** (M10b, M11a/b, M12a, T14 since 2026-12-21): `GAPS n (a/b MS)` = n late position polls, a = the longest, b = the slowest card read. Photograph it whenever n > 0 (design review D6).
 * **M10a:** page 1 after Play (PASS 13 OF 13) and page 2; the hang test held for 20 s without a reset.
 * **M11a:** page 1 after each of the three reboots (REBOOTED line, PREV, the music row), page 2 after test 6
   (VICTIM); by ear: the time without music at each reboot and whether it came back at the same place.
@@ -78,7 +80,8 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 * **T14:** page 1 at each clock level; the meter readings (or battery mV before / after).
 * **M12a experiments:** page 1 after a start with Up held (TEN BANDS on the MP3) and at "30 MIN CLEAN"; page 1 after
   the folder looped once with Down held; a note on clicks at rate changes; page 1 with Right held after the two
-  short-block FLACs (VERIFY row, TIME row), and with Left held on a 96 kHz FLAC (DECODE share).
+  short-block FLACs (VERIFY row, TIME row), and with Left held on a 96 kHz FLAC (DECODE share); **A5 DSD** (copy the two
+  files of the session folder `m12a_dsd/` into `/M8B` after the M8b run): page 1 during each, normal start and Up held.
 * **M13a:** the page right after the computer mounted both disks (the FIFO / HWCFG rows), after the `dd` read and
   after the refused writes; `lsusb` and the dmesg lines of the attach; whether `usbreboot.py` reached loader mode.
 * **M10b:** the launcher (page 1, with the music rows) before and after the ten crash tests, the log page (page 2)
@@ -86,6 +89,8 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
   (Power first, then B) stopping the hang, with the time it took to feel; a note whether the tone broke anywhere.
 * **M8b:** pages 2 and 3 after one loop; page 2 after the keys; page 1 at 44.1 kHz FLAC, 96 kHz, 192 kHz and a
   320 kbit/s MP3; page 2 and page 1 after one more loop for the re-clock lines; page 1 at "30 MIN CLEAN".
+* **Every image with a log page** (M3b, M8a, M8b, M12a, M13a, T10, T14, T15): one photo of the log page at the
+  end of the run, for its `STACK FREE` row (design review D2).
 
 ## Checks without a test image
 No flash write; any time the player runs its normal firmware.

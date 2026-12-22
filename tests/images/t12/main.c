@@ -80,7 +80,7 @@ static void draw(void)
     row(&l, GREY);
     l_init(&l); l_str(&l, "KEYS "); l_dec(&l, presses, 1); l_str(&l, "  LAST "); l_str(&l, last_key); row(&l, WHITE);
     row_y += 6;
-    l_init(&l); l_str(&l, "TURN ONE FULL TURN (15) EACH WAY, SLOW"); row(&l, GREY);
+    l_init(&l); l_str(&l, "TURN ONE FULL TURN (12) EACH WAY, SLOW"); row(&l, GREY);
     l_init(&l); l_str(&l, "THEN FAST, IN BOTH MODES. B: COUNT TO 0"); row(&l, GREY);
 }
 

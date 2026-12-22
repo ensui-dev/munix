@@ -12,3 +12,8 @@ licence = "GPL-2.0-only"
 provides = ["usb-msc"]
 sources = ["msc.c"]
 include = ["include"]
+
+[options.chunk_sectors]
+type = "int"
+default = 32
+doc = "Sectors per storage read and per transfer buffer (two of them in the class state): 32 = 16 KiB, 128 = 64 KiB (design_review U8)."

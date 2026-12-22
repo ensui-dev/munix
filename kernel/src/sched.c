@@ -129,6 +129,14 @@ static int canary_ok(const struct k_task *t)
     return 1;
 }
 
+uint32_t k_stack_unused(const struct k_task *t)
+{
+    uint32_t n = 0;
+    while (n < t->stack_words && t->stack_base[n] == STACK_FILL)
+        n++;
+    return n * 4u;
+}
+
 /* Guard zones (M11): the words just below and just above a user task's region hold a pattern that depends on each
  * word's address, so neither a stray store nor a block copy of the zone from elsewhere leaves them intact. */
 #define GUARD_PAT 0x6A4B3C2Du

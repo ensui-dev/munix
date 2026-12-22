@@ -11,7 +11,7 @@
  *    status has gone (tools/usbreboot.py); the MaskROM variant is refused;
  *  - the screen shows the controller's FIFO-size and hardware-configuration registers after reset (the open
  *    question of § 2.3), the link state and the transfer counters.
- *  - experiments (docs/design_review.md): A switches the reads between overlapped (the next 16 KiB fill runs in the
+ *  - experiments (docs/design_review.md): A switches the reads between overlapped (the next 64 KiB fill runs in the
  *    reader task while the USB task sends the current one) and one at a time (U3); B makes the next connect use a
  *    core reset without the three writes of unknown meaning (U7); every VBUS change is sampled for its bounce (U5).
  * Nothing is written to any storage. Leave with the 8 s Power hold, or unplug and hold Power.
@@ -305,6 +305,26 @@ static void row(struct line *l, uint16_t fg)
     row_y += 10;
 }
 
+/* the stack headroom of every task (k_stack_unused): bytes never touched so far, for design review D2 */
+static void stack_rows(void)
+{
+    struct line l;
+    l_init(&l); l_str(&l, "STACK FREE:");
+    for (unsigned i = 0; i < K_MAX_TASKS; i++) {
+        const struct k_task *t = k_task_at(i);
+        if (!t) continue;
+        if (l.n + 1 + (int)K_NAME_LEN + 1 + 5 > LINE_CH) { row(&l, GREY); l_init(&l); l_str(&l, "  "); }
+        l_str(&l, " ");
+        for (unsigned k = 0; k < K_NAME_LEN && t->name[k]; k++) {
+            char c = t->name[k];
+            char s[2] = { c >= 'a' && c <= 'z' ? (char)(c - 32) : c, 0 };
+            l_str(&l, s);
+        }
+        l_str(&l, " "); l_dec(&l, k_stack_unused(t), 1);
+    }
+    row(&l, GREY);
+}
+
 static void draw(void)
 {
     struct line l;
@@ -337,18 +357,22 @@ static void draw(void)
     l_str(&l, " MAX "); l_dec(&l, kbs_max, 1); l_str(&l, "  BOT RST "); l_dec(&l, msc.stats.resets, 1); row(&l, CYAN);
     l_init(&l); l_str(&l, "A: READS "); l_str(&l, mode_serial ? "ONE AT A TIME" : "OVERLAPPED");
     l_str(&l, "  B: RESET "); l_str(&l, mode_skip ? "MINIMAL" : "FULL"); row(&l, YELLOW);
-    l_init(&l); l_str(&l, "UP: IN TRANSFERS "); l_str(&l, mode_single ? "ONE PACKET" : "16 KIB MULTI-PACKET");
+    l_init(&l); l_str(&l, "UP: IN TRANSFERS "); l_str(&l, mode_single ? "ONE PACKET" : "64 KIB MULTI-PACKET");
     { struct rk_usbd_info ui; rk_usbd_info(&ui); l_str(&l, "  N "); l_dec(&l, ui.multi, 1); }
     row(&l, YELLOW);
-    l_init(&l); l_str(&l, "SNPSID "); l_hex(&l, u.snpsid, 8); l_str(&l, " RXF "); l_hex(&l, u.grxfsiz, 8); row(&l, GREY);
+    l_init(&l); l_str(&l, "SNPSID "); l_hex(&l, u.snpsid, 8); l_str(&l, " RXF "); l_hex(&l, u.grxfsiz, 8); l_str(&l, " NPTXSTS "); l_hex(&l, u.gnptxsts, 8);
+    row(&l, GREY);
     l_init(&l); l_str(&l, "NPTXF "); l_hex(&l, u.gnptxfsiz, 8); l_str(&l, " TXF1-3 "); l_hex(&l, u.dieptxf[0], 8);
     row(&l, GREY);
     l_init(&l); l_str(&l, "       "); l_hex(&l, u.dieptxf[1], 8); l_str(&l, " "); l_hex(&l, u.dieptxf[2], 8); row(&l, GREY);
     l_init(&l); l_str(&l, "HWCFG "); l_hex(&l, u.hwcfg[0], 8); l_str(&l, " "); l_hex(&l, u.hwcfg[1], 8); row(&l, GREY);
     l_init(&l); l_str(&l, "      "); l_hex(&l, u.hwcfg[2], 8); l_str(&l, " "); l_hex(&l, u.hwcfg[3], 8); row(&l, GREY);
+    stack_rows();
     row_y += 4;
-    uint32_t h = log_head;
-    for (uint32_t k = h > LOG_N ? h - LOG_N : 0; k < h; k++) {
+    uint32_t h = log_head, nlog = h < LOG_N ? h : LOG_N;
+    uint32_t fit = row_y < PANEL_H - 12 ? (uint32_t)(PANEL_H - 12 - row_y) / 9u : 0u;
+    if (nlog > fit) nlog = fit;
+    for (uint32_t k = h - nlog; k < h; k++) {
         l_init(&l); l_str(&l, logbuf[k % LOG_N]); row(&l, GREY);
     }
 }

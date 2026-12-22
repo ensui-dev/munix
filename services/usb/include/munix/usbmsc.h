@@ -18,7 +18,21 @@
 #include <stdint.h>
 
 #define USBMSC_MAX_LUN   4u
-#define USBMSC_CHUNK     32u                     /* sectors read from storage at a time (16 KiB) */
+/* sectors read from storage at a time, and the size of each of the two transfer buffers: the image option
+   service-usb-msc.chunk_sectors (default 32 = 16 KiB; design_review U8: the card reads 55 % faster in 64 KiB pieces
+   [AP30 T11]). The host tests build it both ways. */
+#if defined(__has_include)
+#if __has_include("config.h")
+#include "config.h"
+#endif
+#endif
+#ifndef USBMSC_CHUNK
+#ifdef CFG_SERVICE_USB_MSC_CHUNK_SECTORS
+#define USBMSC_CHUNK     ((unsigned)CFG_SERVICE_USB_MSC_CHUNK_SECTORS)
+#else
+#define USBMSC_CHUNK     32u
+#endif
+#endif
 #define USBMSC_EP_IN     0x81u
 #define USBMSC_EP_OUT    0x01u
 
@@ -82,7 +96,8 @@ struct usbmsc {
     uint8_t csw[13];
     uint8_t ep0[64];
     struct usbmsc_stats stats;
-    uint32_t buf[2][USBMSC_CHUNK * 128u];        /* 2 x 16 KiB, word-aligned (last member: usbmsc_init keeps it) */
+    uint32_t buf[2][USBMSC_CHUNK * 128u];        /* 2 x USBMSC_CHUNK sectors, word-aligned (last member: usbmsc_init
+                                                    keeps it) */
 };
 
 /* serial: 12 hex digits (the caller derives them from the device), luns: up to USBMSC_MAX_LUN */

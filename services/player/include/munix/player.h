@@ -40,7 +40,7 @@ struct player_cfg {
     uint8_t *stage;                             /* sector staging buffer, stage_sect * 512 bytes */
     uint32_t stage_sect;
     const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
-    const struct player_mod *mods;              /* up to 3; loaded into the two core-B slots on demand */
+    const struct player_mod *mods;              /* up to 4; loaded into the two core-B slots on demand */
     unsigned nmods;
     uint32_t coreb_hz;                          /* core-B clock to ask for (100 MHz with a 200 MHz system) */
     uint32_t accel_mode;                        /* COREB_ACC_CPU (0) / _HIFI / _VERIFY: FLAC on HIFIACC (design_review A3) */
@@ -79,6 +79,8 @@ struct player_stats {
     volatile uint32_t reads, read_errs, read_us_max;
     volatile uint64_t read_bytes, read_us_sum;
     volatile uint32_t underruns, i2s_underruns, ring_stops, gaps;
+    volatile uint32_t gap_us_max, fs_read_us_max;   /* the longest late poll; the slowest file-system read (open,
+                                                       directory, module load), as read_us_max is for the stream */
     volatile uint32_t meas_fs_x100, meas_min_x100, meas_max_x100;
     volatile uint32_t reclocks, rc_off_us, rc_pdn_us, rc_start_us, rc_on_us, rc_total_us, rc_max_us;
     volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;

@@ -23,11 +23,16 @@ CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or sh
 @unittest.skipUnless(CC, "needs a host C compiler")
 class UsbMscHost(unittest.TestCase):
     def test_usbmsc(self):
+        for chunk in ([], ["-DUSBMSC_CHUNK=128u"]):     # the default 16 KiB buffers, and 64 KiB (design_review U8)
+            with self.subTest(chunk=chunk):
+                self.run_one(chunk)
+
+    def run_one(self, chunk):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "test_usbmsc")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/usb/include", "-Itests/host",
-                    "tests/host/test_usbmsc.c", "services/usb/msc.c", "-o", exe]
-            r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],
+                    *chunk, "tests/host/test_usbmsc.c", "services/usb/msc.c", "-o", exe]
+            r = subprocess.run(base[:9] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[9:],
                                cwd=ROOT, capture_output=True, text=True)
             if r.returncode != 0:
                 r = subprocess.run(base, cwd=ROOT, capture_output=True, text=True)
