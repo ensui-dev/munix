@@ -50,6 +50,12 @@ struct player_cfg {
     uint32_t resume_hash, resume_frame;         /* start at this track (player_name_hash of its name) and frame
                                                    instead of the first file; 0 = from the start (M11 "reboot to
                                                    music") */
+    /* card swaps (may be NULL: the card is never removed): whether a card is in (the player debounces it), and,
+       after an insertion, identify it and find the volume (0 = ready, *start / *sectors set). Removed: playback
+       stops where it is (no track is marked bad for the failed reads); back: remount, rescan, and the same file
+       resumes at the same frame (playing or paused as before), else the folder starts from its first file. */
+    int (*card_present)(void);
+    int (*card_attach)(uint32_t *part_start, uint32_t *part_sectors);
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME };
@@ -72,6 +78,8 @@ uint32_t player_name_hash(const char *name);
 struct player_stats {
     volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log) */
     volatile int resumed;                       /* 1: started at the configured resume point */
+    volatile int card_out;                      /* 1: the card is out (playback held at its position) */
+    volatile uint32_t card_swaps, card_resumes; /* removals seen; insertions that found the same file again */
     volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;
     volatile uint32_t coreb_hz, out_fs, mclk_hz, in_wr, played;
     char folder[16];
