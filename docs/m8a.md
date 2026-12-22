@@ -102,7 +102,7 @@ Fixed in the image during the pre-check, before any device run:
   miss a full ring turn at 192 kHz (85 ms ring). The counters are now set again from the live DMA position after
   those steps.
 
-Image sha256 a0c6a41fbb4179a536592d82b8c0c35c2adec9e5d572006364fbb8882b6aab2e (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2) (2026-12-19: the DAC driver polls PDN_DONE every 0.5 ms; `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8a/image.toml`).
+Image sha256 10bc70533609b3bfb0b63bd3761e6102a346d85fc518f0f97c81d84414c4e8b7 (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2) (2026-12-19: the DAC driver polls PDN_DONE every 0.5 ms; `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8a/image.toml`).
 
 ## Runs
-None yet.
+None yet.; the FAT read 8 sectors at a time; a jump to the track just opened re-reads nothing (the 44 ms stall at a rate change, ap30emu)

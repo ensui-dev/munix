@@ -13,3 +13,8 @@ provides = ["part", "fs", "blk"]
 requires = ["kernel"]
 sources = ["part.c", "fs.c", "blk.c"]
 include = ["include"]
+
+[options.fat_window]
+type = "int"
+default = 8
+doc = "FAT sectors read and cached at a time, per volume (512 bytes each): a long FAT32 chain costs one card read per 128 x fat_window clusters."
