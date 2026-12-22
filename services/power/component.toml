@@ -10,5 +10,5 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["power-manager"]
-sources = ["pm.c"]
+sources = ["pm.c", "battery.c"]
 include = ["include"]

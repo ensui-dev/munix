@@ -37,6 +37,7 @@
 #include "munix/coreb_proto.h"
 #include "munix/player.h"
 #include "munix/pm.h"
+#include "munix/battery.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -247,6 +248,9 @@ static void l_ms(struct line *l, uint32_t frames, uint32_t fs) { l_dec(l, fs ? (
 /* ---- power manager --------------------------------------------------------------------------------- */
 static struct pm pm;
 static volatile int ui_hold;                     /* no drawing while the screen is off */
+static struct bat bat;                           /* the battery monitor (below) */
+static int usb_present(void);
+static void battery_off(const char *why) __attribute__((noreturn));
 static unsigned pol_ix;
 #define NPOL 5
 static const char *const pol_name[NPOL] = { "MUNIX", "NO SLEEP", "NO CLK", "STOCK 0", "STOCK 3" };
@@ -302,6 +306,12 @@ static void draw_page_rows(void)
     row(&l, CYAN);
     l_init(&l); l_str(&l, "OFF TIME "); l_dec(&l, pm.st.off_ms_total / 1000u, 1); l_str(&l, " S IN ");
     l_dec(&l, pm.st.ons, 1); l_str(&l, " WAKES"); row(&l, CYAN);
+    l_init(&l); l_str(&l, "BATTERY "); l_dec(&l, bat.mv, 1); l_str(&l, " MV ");
+    if (bat.charging) l_str(&l, "USB POWER");
+    else if (bat.settling) l_str(&l, "SETTLING");
+    else { l_dec(&l, bat.level, 1); l_str(&l, " %"); }
+    l_str(&l, bat.warned ? "  LOW" : "");
+    row(&l, bat.warned ? RED : WHITE);
 
     if (page == 0) {
         int t = -1; uint32_t f = 0;
@@ -443,6 +453,10 @@ static void ui_entry(void *arg)
         rk_vop_timing(1, 1, 1);                 /* 48 MHz: 1/1/1 drew right in M4 */
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
+    bat_init(&bat, 0);
+    k_sleep(200u * MS);                         /* the input service's battery average fills */
+    if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present()))
+        battery_off("BATTERY TOO LOW TO START");
     {
         struct pm_policy p0 = policy(0);
         pm_init(&pm, &pm_ops, &p0, now_ms());
@@ -480,12 +494,35 @@ static void ui_entry(void *arg)
         if (w && pm_wheel(&pm, w, tnow) == PM_PASS) player_cmd(PLAYER_VOLUME, (int)w);
         uint32_t t = now_ms();
         pm_tick(&pm, t);
+        unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);
+        if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
+        if (be & BAT_EV_OFF) battery_off("BATTERY EMPTY: POWER OFF");
+        if (be & (BAT_EV_LEVEL | BAT_EV_CHARGER)) force = 1;
         if (!ui_hold && (force || t - last >= 500u)) {
             draw_page();
             last = t;
         }
     }
 }
+/* ---- the battery (services/power/battery.c, design review P4) ------------------------------------------- */
+static int usb_present(void) { return (GRF_REG(GRF_SOC_USB_STATUS) >> 1) & 1u; }
+/* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
+static void battery_off(const char *why)
+{
+    log_msg(why);
+    ui_hold = 1;
+    player_cmd(PLAYER_MUTE, 1);
+    if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+    k_sleep(300u * MS);
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    con_text(80, 112, "BATTERY EMPTY", RED, BLACK, 2);
+    k_sleep(1000u * MS);
+    gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    panel_sleep(1);
+    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
+    for (;;) k_sleep(1000u * MS);               /* still running: USB power or the Power key holds the supply */
+}
+
 /* ---- start ---------------------------------------------------------------------------------------- */
 static uint32_t s_main[512] __attribute__((aligned(8)));
 static uint32_t s_ui[768] __attribute__((aligned(8)));
