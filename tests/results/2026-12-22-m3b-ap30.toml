@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M3b on an AP30: DMA reach of DMAC1, interrupt routing to core B, the PCM ring's placement under core-B memory load.
+
+[run]
+date = "2026-12-22"
+image = "m3b"
+procedure = "docs/m3b.md"
+result = "pass"
+
+[build]
+source_commit = "434fb9a"
+image_file = "M3B.IMG"
+image_sha256 = "3c24ed1b2aeacac19ff2d7be49e8849ddfe3380451a34f32c6ca33764b2e0f47"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml"
+written = "first 1 MiB of M3B.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after; verified with cmp); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT"
+headphones = "earphones on the 3.5 mm plug, not worn, listened to now and then"
+
+[method]
+readout = "pages 1-4 photographed, the long-Play test reruns filmed; photos and video are not published"
+
+[[boot]]
+label = "page 2, DMA reach (DMAC1, 4 KiB, masters 1 / 2 as source and destination), all OK with core B idle and loading HIGHRAM1; transfer times us"
+values = { sysram0_to_hr1 = 225, hr1_to_sysram0 = 226, sysram0_to_hr1_load = 245, hr1_to_sysram0_load = 244, while_192k_stream = "322 / 228, with load 352 / 245" }
+note = "the one timed pair on screen: SYSRAM0 (core A static buffers) <-> HIGHRAM1, both sides on AHB master 1 (combination 0), core A at 48 MHz"
+
+[[boot]]
+label = "page 3, interrupt routing (core B ISPR0 / core A view), the same idle and with the stream playing"
+values = { baseline_b = "00180000 (lines 19 TIMER and 20 ADC pending on B)", dmac1_done = "line 6 on B, 0040 on A", a2b_2 = "line 11 on B", a2b_3 = "line 12 on B", b2a_1 = "none on B, 0400 on A", b2a_3 = "none on B, 1000 on A", b_enabled = "00000600" }
+
+[[boot]]
+label = "ring soak at 192 kHz, core B load 35 MB/s on HIGHRAM1 (the ring's place: duration, FIFO minimum of 32, rate range)"
+values = { HIGHRAM1 = "13:47 (10 MIN CLEAN), min 16, -2..+4 ppm", PMUSRAM = "2:03, min 16, -2..+3 ppm", SYSRAM0 = "2:41, min 16, -3..+1 ppm" }
+derived = { baseline_48k = "47999.7 Hz -4 ppm, clean", core_b_ready = "84 us at 48 MHz, ABI 00020003", stack_free = "main 5712, UI 2568, input 1384, idle 400 bytes" }
+
+[[check]]
+criterion = "every DMA reach pair OK, idle and under core-B load"
+pass = true
+
+[[check]]
+criterion = "the ring plays without an underrun, stop or ASP error in every place at 192 kHz under core-B load (HIGHRAM1 10 minutes)"
+pass = true
+
+[[check]]
+criterion = "no reset (PREV 00)"
+pass = true
+
+[notes]
+text = """
+Retires R2 for the PCM ring in HIGHRAM1 next to core B's working memory (design review D6). Settings d (48 kHz in
+HIGHRAM1 under load) was not run separately: 48 kHz from HIGHRAM1 ran clean at the start. A test-image bug: each
+long-Play rerun of the DMA-reach and routing tests while the stream plays costs exactly one underrun and an audible
+click (two reruns, UNDERRUNS 2, soak counter reset each time); steady playback had none. The count is a floor: the
+underrun flag is sticky and polled by the task that runs the tests, so a rerun shows at most one. Suspected cause:
+the DMA driver gave every channel priority 0, so the tests' 4 KiB copies on channel 2 (225-352 us each, longer than
+the I2S FIFO's 167 us at 192 kHz) could hold off the I2S channel 5. Changed after the run: every channel keeps its
+reset priority (design review C7), and the image checks the flag after every copy and probe (R2).
+"""

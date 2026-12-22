@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M13a R2 on an AP30: multi-packet bulk IN (U10), 64 KiB card reads, one-packet fallback, vendor reboot to the loader.
+
+[run]
+date = "2026-12-22"
+image = "m13a"
+procedure = "docs/m13a.md"
+result = "partial"
+
+[build]
+source_commit = "3f2a374"
+image_file = "M13A.IMG"
+image_sha256 = "aa8f2e33ffd913e60801eaa7909ee4f6704420d4a9a27f4f521e8e4e804a9a70"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m13a/image.toml"
+written = "first 1 MiB of M13A.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after; verified with cmp); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT"
+host = "Linux laptop, xHCI root port, usb-storage driver"
+
+[method]
+readout = "screen photographed; host side: kernel log, dd read rate, tools/usbreboot.py, rk tur; photos are not published"
+
+[[boot]]
+values = { GNPTXSTS_idle = "00020080", HWCFG2 = "0820CC42" }
+derived = { nptx_queue_depth = "2 (GNPTXSTS NPTxQSpcAvail 2 at idle; HWCFG2 bits 23:22 = 0)", read_rate_one_packet = "4.1 MB/s (200 MiB in 51.3 s, dd iflag=direct, 1536 reads, 0 errors)" }
+
+[[check]]
+criterion = "multi-packet bulk IN (the default) serves reads"
+pass = false
+detail = "the first READ(10) never completed: the host timed out and reset the device again and again over about 3 minutes (kernel hung-task reports for the reading process); the screen: 7-8 transfers started, READ ERR 0, INFAIL 0, GNPTXSTS 00020080"
+
+[[check]]
+criterion = "one packet per transfer (Up) serves reads, faster than R1"
+pass = true
+detail = "4.1 MB/s with 64 KiB card reads, against 3.8 MB/s in R1 with 16 KiB"
+
+[[check]]
+criterion = "the vendor command lands in loader mode"
+pass = false
+detail = "usbreboot.py: status 0, the screen went black and stayed black; no 2207:262d, also not after a re-plug (wrong advice: a re-plug leaves the loader in its power-down spin); Power + D-pad Right for 8 s brought up the loader"
+
+[notes]
+text = """
+The multi-packet path assumes more request-queue room than the controller has: its queue holds 2 entries, ap30emu
+modelled 8 (its session was told). The loader reboot runs after rk_usbd_stop(), which leaves the USB PHY and controller
+held in reset with their clocks gated; a SYSRESETREQ does not reset the CRU, and stock's reboot first returns CRU
+gates, soft resets and the GRF iomux to their reset values. Both are to be fixed before R3.
+"""

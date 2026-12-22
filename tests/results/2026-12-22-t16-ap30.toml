@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T16 on an AP30: cover art, JPEG decoding into a 176 x 176 box (services/image).
+
+[run]
+date = "2026-12-22"
+image = "t16"
+procedure = "docs/t16.md"
+result = "pass"
+
+[build]
+source_commit = "434fb9a"
+image_file = "T16.IMG"
+image_sha256 = "515204b28ee13d0dd365982aa2ada0dc98c05c941897cc26e9d3c7ab77ddc164"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t16/image.toml"
+written = "first 1 MiB of T16.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after; verified with cmp); FW2 kept the official firmware V1.8.3"
+card = "Kingston Canvas Select Plus microSDXC 512 GB, exFAT"
+headphones = "none"
+
+[method]
+readout = "every file's screen photographed and filmed; photos and video are not published"
+
+[[boot]]
+label = "time per cover, all of it, ms (device / ap30emu v0.1.1-16)"
+values = { "01" = [96, 92], "02" = [215, 194], "03" = [526, 486], "04" = [154, 140], "05" = [123, 109], "07_mp3" = [287, 261], "08_flac" = [321, 295] }
+
+[[check]]
+criterion = "every JPEG and both embedded covers show the right picture, uncut, the right shape, the right colours"
+pass = true
+detail = "01-05, 07 (MP3) and 08 (FLAC) correct, names readable, 04 wide"
+
+[[check]]
+criterion = "06 says PROGRESSIVE: NOT YET, 09 UNSUPPORTED; nothing hangs or resets"
+pass = true
+
+[[check]]
+criterion = "the 96 x 96 box (A)"
+pass = false
+detail = "not exercised in this run"
+
+[notes]
+text = """
+The device takes 8-14 % longer than ap30emu v0.1.1-16 on every picture (the emulator was expected to overcharge; it
+undercharges): a 600 x 600 MP3 cover costs 287 ms, a 1000 x 1000 FLAC cover 321 ms, at 200 MHz. For the player: a
+cover decoded once per track and kept, never per redraw (design review A6). The 96 box runs the same decoder at a
+coarser DCT scale; it remains to be photographed.
+"""

@@ -8,6 +8,10 @@
  * mode and flow-control mode set; LLIs on master 1). The last LLI ends the
  * chain with LLP = 0 and its LLP enables cleared, as the TRM asks (the stock
  * driver leaves them set and relies on LLP = 0, which the TRM also accepts).
+ * Each channel keeps its reset priority, the channel number (CFG CH_PRIOR, 7
+ * highest): I2S on channel 5 outranks card reads on 1 and the display on 0.
+ * Writing 0 (all equal) let a 4 KiB memory copy on channel 2 starve a 192 kHz
+ * stream for one underrun (M3b R1, design review C7).
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -72,7 +76,7 @@ static int dma_start(unsigned ch, int to_mem, uintptr_t per, unsigned request, u
     DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
     /* memory side: software handshake; peripheral side: its hardware request line */
-    CH(ch, DMAC_CFG_LO) = to_mem ? DMAC_CFG_HS_SEL_DST : DMAC_CFG_HS_SEL_SRC;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | (to_mem ? DMAC_CFG_HS_SEL_DST : DMAC_CFG_HS_SEL_SRC);
     CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
                           (to_mem ? DMAC_CFG_HI_SRC_PER(request) : DMAC_CFG_HI_DEST_PER(request));
 
@@ -121,7 +125,7 @@ int rk_dma_m2m_start(unsigned ch, void *dst, const void *src, uint32_t items, un
     DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_HS_SEL_SRC | DMAC_CFG_HS_SEL_DST;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | DMAC_CFG_HS_SEL_SRC | DMAC_CFG_HS_SEL_DST;
     CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1);
     CH(ch, DMAC_SAR) = (uint32_t)(uintptr_t)src;
     CH(ch, DMAC_DAR) = (uint32_t)(uintptr_t)dst;
@@ -171,7 +175,7 @@ int rk_dma_m2p_ring(unsigned ch, const struct rk_dma_m2p *p, const void *buf, ui
     DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
     DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_HS_SEL_SRC;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | DMAC_CFG_HS_SEL_SRC;
     CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
                           DMAC_CFG_HI_DEST_PER(p->request);
     cpu_dsb();                                  /* LLIs in RAM before the DMAC fetches them */
