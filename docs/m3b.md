@@ -92,7 +92,21 @@ done adds line 6 on both cores; A→B channels 2 and 3 add lines 11 and 12 on co
 10 and 12 on core A and nothing on core B. The stream plays from all three placements, the load toggles (30 MB/s
 in the model), placement and rate changes work. These confirm the image's logic, not the hardware.
 
-Image sha256 3c24ed1b2aeacac19ff2d7be49e8849ddfe3380451a34f32c6ca33764b2e0f47 (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2; the core-B executive tells a module when a stream continues the previous one (module ABI 1.3); input low-wake by default (T12 passed); the core-B executive stamps its start (T10 split)) (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
+Image sha256 6d4307545d6b44f7dc5f26c5ef8bb96ff34b7871d0ba0ffb40260209fcf6be64 (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2; the core-B executive tells a module when a stream continues the previous one (module ABI 1.3); input low-wake by default (T12 passed); the core-B executive stamps its start (T10 split); DMA channels keep their reset priorities (design review C7); the underrun flag checked after every test copy and probe (TEST UNDERRUNS line); page 5: every test copy's time) (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
 
 ## Runs
-None yet.
+R1, 2026-12-22, **pass** (image sha256 3c24ed1b...). Full record: `tests/results/2026-12-22-m3b-ap30.toml`.
+* **DMA reach:** every pair OK, core B idle and loading HIGHRAM1; 4 KiB SYSRAM0 <-> HIGHRAM1 225 / 226 us (245 /
+  244 under load; 322 / 228 while a 192 kHz stream plays).
+* **Interrupt routing:** DMAC1 done -> line 6 on core B; A2B mailbox channels 2 / 3 -> lines 11 / 12; B2A channels
+  reach core A only; lines 19 (timer) and 20 (ADC) pending on core B from the start.
+* **The ring under load** (192 kHz, core B loading HIGHRAM1 at 35 MB/s): HIGHRAM1 13:47 (10 MIN CLEAN), PMU-SRAM
+  2:03, SYSRAM0 2:41, no underrun, stop or ASP error, FIFO minimum 16 of 32, rate within +-4 ppm. Retires R2.
+* **Each long-Play rerun of the tests during playback cost an underrun and an audible click** (one counted per rerun:
+  a floor, the sticky flag is polled by the task that runs the tests). Suspected cause: all DMA channels had
+  priority 0, so a 4 KiB test copy on channel 2 could hold off the I2S channel; the driver now keeps each channel's
+  reset priority (design review C7), and the image checks the flag after every copy and probe. **R2** (3 min): 192
+  kHz playing with the core-B load on, hold Play twice, photograph the log page: the line `TEST UNDERRUNS n FIRST s
+  LAST s` (s = load << 8 | region << 4 | direction << 2 | masters for a copy, 0x300 + probe for routing); 0 = fixed.
+  Then page 5 (new): every copy's time in us, 4 regions x 2 directions x 4 master pairs, idle and under load, from
+  the last run of the tests (its bottom row says whether audio played), for ap30emu's DMA model.

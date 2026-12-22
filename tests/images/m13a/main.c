@@ -174,12 +174,12 @@ static uint32_t blocks_then, ms_then;
 
 static void reboot_to_loader(void)
 {
-    log_msg("REBOOT TO LOADER: RE-PLUG THE CABLE");
+    log_msg("REBOOT TO LOADER: LEAVE THE CABLE IN");
     k_sleep(400u * MS);                          /* the host has the CSW; the page shows the line (250 ms redraw) */
     rk_usbd_stop();
     gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);  /* black screen: the cue, as stock */
     k_sleep(50u * MS);
-    rk_reboot(PMU_MARK_LOADER_REQ);              /* the loader attaches on the next VBUS edge [AP30] */
+    rk_reboot(PMU_MARK_LOADER_REQ);              /* clocks, resets and the PHY back to reset values first */
 }
 
 static void rd_entry(void *arg)

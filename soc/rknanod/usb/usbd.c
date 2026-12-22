@@ -44,13 +44,21 @@ static uint16_t ep_mps[MAX_EP];
    controller runs in shared-FIFO mode with a 128-word non-periodic FIFO (one 512-byte packet) [AP30 M13a], so with a
    packet per transfer and a task wake-up per packet the host found the FIFO empty and retried a microframe later
    (3.8 MB/s measured). The empty signal is GINTSTS.NPTxFEmp in shared mode, DIEPINTn.TxFEmp in dedicated mode
-   (GHWCFG4 bit 25) [TRM RK3128 ch26]. */
+   (GHWCFG4 bit 25) [TRM RK3128 ch26].
+   The transfer and packet counters are as wide as GHWCFG3 bits 3:0 / 6:4 say (11 + n and 4 + n bits): on the AP30
+   both are the narrowest (0x01340480: at most 2047 bytes and 15 packets per transfer) [AP30 M13a R1; TRM RK3128 ch26
+   GHWCFG3], so a 64 KiB write programmed as one transfer wrapped the size and hung (M13a R2). A write is therefore
+   cut into chunks of whole packets that fit both counters (3 packets on the AP30); each chunk's XferCompl starts the
+   next one, in the handler or in the task, and only the last one reaches ops->in_done. */
 static struct {
     const uint32_t *p;                           /* next word to push (word-aligned buffer) */
-    uint32_t left;                               /* bytes not yet pushed */
-    uint8_t ep, active, dedicated;
+    uint32_t left;                               /* bytes of the current chunk not yet pushed */
+    uint32_t rest;                               /* bytes after the current chunk */
+    uint32_t chunk;                              /* bytes per chunk (whole packets) */
+    uint8_t ep, active, dedicated, waiting;      /* waiting: chunk pushed, more to come after its XferCompl */
 } tx;
 static void tx_push(void);
+static int tx_next_chunk(void);
 static void tx_cancel(void);
 
 static void delay_us(uint32_t us)
@@ -204,6 +212,8 @@ void rk_usbd_stop(void)
 
 void rk_irq5_handler(void)
 {
+    if (tx.active && tx.waiting)
+        tx_next_chunk();
     if (tx.active)
         tx_push();                               /* the FIFO-empty interrupt: refill here, no task wake-up */
     uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~GINT_NPTXFEMP;
@@ -252,8 +262,38 @@ static void tx_push(void)
     }
     if (!tx.left) {
         tx_empty_irq(0);
-        tx.active = 0;
+        if (tx.rest)
+            tx.waiting = 1;                      /* the next chunk after this one's XferCompl */
+        else
+            tx.active = 0;
     }
+}
+
+static void tx_program(uint32_t n)               /* the endpoint armed for the next n bytes (whole packets) */
+{
+    uint32_t mps = ep_mps[tx.ep];
+    USB_REG(USB_DIEPTSIZ(tx.ep)) = n | ((n + mps - 1u) / mps) << EPTSIZ_PKTS_SHIFT;
+    uint32_t c = USB_REG(USB_DIEPCTL(tx.ep));
+    uint32_t v = (c & (EPCTL_MPS_MASK | EPCTL_TYPE_MASK)) | EPCTL_ACTIVE |
+                 ((c & EPCTL_DPID) ? EPCTL_SETD1PID : EPCTL_SETD0PID);   /* the data toggle carries on */
+    USB_REG(USB_DIEPCTL(tx.ep)) = v;
+    USB_REG(USB_DIEPCTL(tx.ep)) = v | EPCTL_EPENA | EPCTL_CNAK;
+    tx.left = n;
+    tx.rest -= n;
+}
+
+/* the current chunk has been pushed: when its XferCompl is in, clear it and start the next chunk. Returns 1 when a
+   chunk was started. Handler, or the task with the USB line masked. */
+static int tx_next_chunk(void)
+{
+    if (!(USB_REG(USB_DIEPINT(tx.ep)) & EPINT_XFERCOMPL))
+        return 0;
+    USB_REG(USB_DIEPINT(tx.ep)) = EPINT_XFERCOMPL;
+    tx.waiting = 0;
+    tx_program(tx.rest < tx.chunk ? tx.rest : tx.chunk);
+    tx_empty_irq(1);
+    tx_push();
+    return 1;
 }
 
 static void tx_cancel(void)
@@ -261,7 +301,9 @@ static void tx_cancel(void)
     if (tx.active)
         tx_empty_irq(0);
     tx.active = 0;
+    tx.waiting = 0;
     tx.left = 0;
+    tx.rest = 0;
 }
 
 static int usb_line_masked(void) { return !(REG32(NVIC_ISER(0)) & (1u << RK_USB_IRQ)); }
@@ -396,20 +438,23 @@ int rk_usbd_ep_write(unsigned ep, const void *data, unsigned len)
         return -1;
     if (len <= ep_mps[ep])
         return write_packet(ep, (const uint8_t *)data, len);
-    uint32_t pkts = (len + ep_mps[ep] - 1u) / ep_mps[ep];
-    if (((uintptr_t)data & 3u) || pkts > EPTSIZ_PKTS_MAX || len > 0x7FFFFu || tx.active)
+    if (((uintptr_t)data & 3u) || tx.active)
+        return -1;
+    uint32_t h3 = USB_REG(USB_GHWCFG(3));
+    uint32_t xmax = (1u << (11u + (h3 & 0xFu))) - 1u, pmax = (1u << (4u + ((h3 >> 4) & 7u))) - 1u;
+    uint32_t k = xmax / ep_mps[ep];
+    if (k > pmax)
+        k = pmax;
+    if (!k)
         return -1;
     int was_masked = usb_line_masked();
     REG32(NVIC_ICER(0)) = 1u << RK_USB_IRQ;      /* the handler pushes too: none until the transfer is set up */
-    USB_REG(USB_DIEPTSIZ(ep)) = len | pkts << EPTSIZ_PKTS_SHIFT;
-    uint32_t c = USB_REG(USB_DIEPCTL(ep));
-    uint32_t v = (c & (EPCTL_MPS_MASK | EPCTL_TYPE_MASK)) | EPCTL_ACTIVE |
-                 ((c & EPCTL_DPID) ? EPCTL_SETD1PID : EPCTL_SETD0PID);
-    USB_REG(USB_DIEPCTL(ep)) = v;
-    USB_REG(USB_DIEPCTL(ep)) = v | EPCTL_EPENA | EPCTL_CNAK;
     tx.p = (const uint32_t *)data;
-    tx.left = len;
     tx.ep = (uint8_t)ep;
+    tx.chunk = k * ep_mps[ep];
+    tx.rest = len;
+    tx.waiting = 0;
+    tx_program(len < tx.chunk ? len : tx.chunk);
     tx.dedicated = (USB_REG(USB_GHWCFG(4)) & GHWCFG4_DEDFIFO) ? 1u : 0u;
     tx.active = 1;
     tx_empty_irq(1);
@@ -573,6 +618,13 @@ void rk_usbd_service(void)
                     continue;
                 uint32_t i = USB_REG(USB_DIEPINT(n)) & USB_REG(USB_DIEPMSK);
                 USB_REG(USB_DIEPINT(n)) = i;
+                if ((i & EPINT_XFERCOMPL) && tx.active && tx.waiting && n == tx.ep) {
+                    tx.waiting = 0;                  /* a chunk, not the whole write (cleared above): carry on */
+                    tx_program(tx.rest < tx.chunk ? tx.rest : tx.chunk);
+                    tx_empty_irq(1);
+                    tx_push();
+                    i &= ~EPINT_XFERCOMPL;
+                }
                 if (i & EPINT_XFERCOMPL) {
                     if (n == 0)
                         ep0_next();

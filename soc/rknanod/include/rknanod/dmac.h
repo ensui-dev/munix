@@ -59,6 +59,7 @@
 #define DMAC_CTL_HI_DONE        (1u << 12)
 
 /* CFG low word */
+#define DMAC_CFG_CH_PRIOR(p)    ((uint32_t)(p) << 5) /* 7 highest, 0 lowest; reset value = the channel number */
 #define DMAC_CFG_CH_SUSP        (1u << 8)
 #define DMAC_CFG_FIFO_EMPTY     (1u << 9)
 #define DMAC_CFG_HS_SEL_DST     (1u << 10) /* 1 = software handshake */

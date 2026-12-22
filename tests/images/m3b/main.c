@@ -226,6 +226,26 @@ static uint16_t reach_us[2][NREG][2][4];
 
 static uint32_t pattern(uint32_t i, uint32_t seed) { return (i * 2654435761u) ^ seed; }
 
+/* Underruns during the tests: the main loop polls the I2S underrun flag, but the same task runs the tests, and the
+   flag is sticky, so the main loop saw at most one per rerun (M3b R1: exactly one per long-Play rerun). Check it after
+   every copy and probe instead: the count, and the first and last step that saw one (ld << 8 | rg << 4 | dir << 2 |
+   m for a copy, 0x300 + probe for the routing). */
+static uint32_t t_ur, t_ur_first, t_ur_last;
+static int ur_playing(void);
+static void ur_add(uint32_t n);
+static uint32_t t_fs;                            /* the tests' last run: the rate playing (0 = no audio) */
+static unsigned t_place;
+static void ur_snap(void);
+static void ur_check(uint32_t step)
+{
+    if (ur_playing() && (rk_i2s1_status() & 2u)) {
+        rk_i2s1_clear_underrun();
+        if (!t_ur++)
+            t_ur_first = step;
+        t_ur_last = step;
+    }
+}
+
 static void reach_one(int ld, unsigned rg, int dir, unsigned m)
 {
     uint32_t *src = dir ? regions[rg].buf : s0_a, *dst = dir ? s0_a : regions[rg].buf;
@@ -241,6 +261,7 @@ static void reach_one(int ld, unsigned rg, int dir, unsigned m)
     e = rk_dma_wait_poll(TEST_CH, 10u * MS);
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     reach_us[ld][rg][dir][m] = (uint16_t)(us > 0xFFFFu ? 0xFFFFu : us);
+    ur_check((uint32_t)ld << 8 | rg << 4 | (uint32_t)dir << 2 | m);
     if (e == RK_DMA_EERROR) { reach[ld][rg][dir][m] = R_ERR; return; }
     if (e == RK_DMA_ETIMEOUT) { reach[ld][rg][dir][m] = R_TIMEOUT; return; }
     uint32_t bad = 0;
@@ -307,6 +328,7 @@ static void route_probe(int p)
     default:
         break;
     }
+    ur_check(0x300u + (uint32_t)p);
     k_sleep(50u * MS);                                                           /* the background gets the same time */
     x->a0 = REG32(NVIC_ISPR(0)) & a_lines;
     if (!x->err)
@@ -338,6 +360,10 @@ static volatile int tests_running;
 static void run_tests(void)
 {
     tests_running = 1;
+    t_ur = t_ur_first = t_ur_last = 0;
+    ur_snap();
+    if (ur_playing() && (rk_i2s1_status() & 2u))
+        rk_i2s1_clear_underrun();                /* one from before the tests belongs to the main loop's count */
     if (!coreb_ok) { log_msg("TESTS: CORE B NOT RUNNING"); tests_running = 0; return; }
     int was = load_on;
     if (was) set_load(0);
@@ -353,6 +379,12 @@ static void run_tests(void)
     for (int p = 0; p < NPROBE; p++)
         route_probe(p);
     log_msg("IRQ ROUTING DONE");
+    if (ur_playing()) {
+        struct line l; l_init(&l); l_str(&l, "TEST UNDERRUNS "); l_dec(&l, t_ur, 1);
+        if (t_ur) { l_str(&l, " FIRST "); l_hex(&l, t_ur_first, 3); l_str(&l, " LAST "); l_hex(&l, t_ur_last, 3); }
+        log_line(&l);
+        ur_add(t_ur);
+    }
     if (was) set_load(1);
     tests_running = 0;
 }
@@ -400,8 +432,12 @@ static struct cs43198_trace tr;
 static struct cs43198_id id;
 static volatile unsigned cur = 1, place = 1;     /* 48 kHz, HIGHRAM1 */
 static volatile int playing, muted_dac, vol_db = 40;
+static volatile uint32_t underruns;
+static int ur_playing(void) { return playing; }
+static void ur_add(uint32_t n) { underruns += n; }
+static void ur_snap(void) { t_fs = playing ? rates[cur].fs : 0u; t_place = place; }
 static volatile uint32_t mclk_hz, lock_us;
-static volatile uint32_t underruns, ring_stops, int2_acc, dac_errs;
+static volatile uint32_t ring_stops, int2_acc, dac_errs;
 static volatile uint8_t fifo_now, fifo_min = 0xFF;
 
 static void fill_ring(uint32_t *ring, unsigned period)
@@ -736,7 +772,7 @@ static void stack_rows(void)
     row(&l, GREY);
 }
 
-#define NPAGES 4
+#define NPAGES 5
 static int page;
 
 static void l_fs(struct line *l, uint32_t x100) { l_dec(l, x100 / 100u, 1); l_str(l, "."); l_dec(l, (x100 % 100u) / 10u, 1); }
@@ -757,7 +793,7 @@ static void draw_page_rows(void)
 {
     struct line l;
     row_y = 4;
-    l_init(&l); l_str(&l, "M3B DMA REACH / IRQ / RING  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1); l_str(&l, "/4");
+    l_init(&l); l_str(&l, "M3B DMA REACH / IRQ / RING  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1); l_str(&l, "/5");
     row(&l, YELLOW);
     const struct rk_i2c_stats *s = rk_i2c_stats(DAC_BUS);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
@@ -846,6 +882,31 @@ static void draw_page_rows(void)
         l_init(&l); l_str(&l, "CORE B ENABLED "); l_hex(&l, coreb_iser0, 8); l_str(&l, " "); l_hex(&l, coreb_iser1, 2);
         row(&l, GREY);
         row_s("LINES: 6 DMAC1 9-12 MBOX 19 TIMER 20 ADC", GREY);
+    } else if (page == 4) {
+        /* every copy's time (ap30emu's DMAC model): the last run of the tests, so during playback after a long Play */
+        row_s("COPY TIMES US, 4 KIB, MASTERS SRC/DST", CYAN);
+        row_s("              TO THE REGION     FROM IT", GREY);
+        row_s("              11  12  21  22    11  12  21  22", GREY);
+        for (int ld = 0; ld < 2; ld++) {
+            row_s(ld ? "CORE B LOAD ON HIGHRAM1:" : "CORE B IDLE:", WHITE);
+            for (unsigned rg = 0; rg < NREG; rg++) {
+                l_init(&l); l_str(&l, " "); l_str(&l, regions[rg].name); while (l.n < 13) l_str(&l, " ");
+                for (int dir = 0; dir < 2; dir++) {
+                    for (unsigned m = 0; m < 4u; m++) {
+                        uint32_t us = reach_us[ld][rg][dir][m];
+                        if (us > 999u) us = 999u;
+                        if (us < 100u) l_str(&l, " ");
+                        if (us < 10u) l_str(&l, " ");
+                        l_dec(&l, us, 1); l_str(&l, " ");
+                    }
+                    if (!dir) l_str(&l, "  ");
+                }
+                row(&l, WHITE);
+            }
+        }
+        l_init(&l); l_str(&l, t_fs ? "TAKEN WHILE PLAYING " : "TAKEN WITHOUT AUDIO");
+        if (t_fs) { l_dec(&l, t_fs, 1); l_str(&l, " HZ, RING "); l_str(&l, places[t_place].name); }
+        row(&l, GREY);
     } else {
         stack_rows();
         row_s("LOG:", CYAN);

@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T10 R2 on an AP30: page 5 (H1-H10, core-A load / store / barrier costs), core B at 200 MHz (B-200 row), core B start-up split.
+
+[run]
+date = "2026-12-22"
+image = "t10"
+procedure = "docs/t10.md"
+result = "pass"
+
+[build]
+source_commit = "434fb9a"
+image_file = "T10.IMG"
+image_sha256 = "e2bbcf8d28aae9015b344e573589e973656e994dfad8d49431d0b8d23401f6e5"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t10/image.toml"
+written = "first 1 MiB of T10.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before and restored after; verified with cmp); FW2 kept the official firmware V1.8.3"
+headphones = "none"
+
+[method]
+readout = "pages 1, 4 and 5 photographed; photos are not published"
+
+[[boot]]
+label = "page 5, cycles per op (48 MHz / 200 MHz; H4, H6C, H9 per pair)"
+values = { H1 = [1.00, 1.99], H2 = [2.99, 3.98], H3 = [2.99, 3.02], H4 = [3.25, 4.22], H5 = [1.00, 1.99], H5I = [2.99, 3.98], H5M = [1.00, 2.01], H6 = [1.00, 2.00], H6R = [1.00, 1.98], H6C = [3.00, 3.13], H7 = [2.25, 2.75], H8 = [3.62, 15.50], H9 = [19.99, 20.99], H10 = [5.87, 6.86] }
+raw_200mhz = "ticks / base: H1 1221/734 H2 2203/734 H3 1728/735 H4 2332/745 H5 1221/734 H5I 2214/745 H5M 1231/734 H6 1230/734 H6R 1231/745 H6C 1782/734 H7 1598/734 H8 7862/734 H9 10573/745 H10 3629/745"
+
+[[boot]]
+label = "page 1 at 200 MHz (raw ticks / base), within 0.05 cycles of R1 on every row (G4 at 48 MHz 8.62, R1 8.70)"
+raw_200mhz = "A 7873/734 B1 1350/735 B2 854/734 B3 1965/734 C1 14494/734 C2 16956/4179 D 22367/4179 E1 2214/745 E2 2333/734 E3 2214/734 E4 3196/745 F1 6394/735 F2 6016/745 F3 7366/735 F4 7009/734 G0 1598/1350 G1 7496/1350 G2 6027/1360 G3 12290/1350 G4 7862/1350"
+
+[[boot]]
+label = "B-200 row: core B at 200 MHz with the extra HIGHRAM response cycle (GRF_INTER_CON0 15:14), cycles per op"
+values = { G0 = 2.25, G1 = 10.40, G2 = 8.66 }
+raw = "G0 1350/735 G1 5357/734 G2 4503/734"
+
+[[boot]]
+label = "core B start-up split, us min / max over five starts: release -> first instruction, -> READY posted, -> core A sees READY"
+values = { b48 = [[1.3, 1.3], [45.3, 45.3], [15.5, 15.5]], b100 = [[0.4, 0.8], [21.5, 22.0], [6.3, 6.7]], b200 = [[0.4, 0.9], [17.5, 18.0], [4.9, 5.4]] }
+raw_200mhz = "ticks (24 MHz) min / max: 11/22, 421/432, 118/130"
+
+[[check]]
+criterion = "page 5 filled in both sets, no ERR; page 1 repeats R1"
+pass = true
+
+[[check]]
+criterion = "the B-200 row and the start split filled for every clock; no reset (PREV 00)"
+pass = true
+
+[notes]
+text = """
+Core B's first instruction follows the release within about 1 us: there is no hidden hardware delay. The time to READY
+is the executive's own start (zeroing bss, probing, the ABI check), 25 % slower than ap30emu modelled at 48 and 100 MHz
+and 60 % slower at 200 MHz. At 200 MHz core B pays the extra response cycle on its own memory (G0 2.25 against 1.25)
+and loads from SYSRAM0 cost 10.4 cycles: running core B at 200 MHz does not double its speed on memory-bound code
+(design review C4, A5). H8, a core-A store to an APB register (UART1 SCR), costs 15.5 cycles at 200 MHz against 3.6 at
+48 MHz. ap30emu's session refitted its load / store model from these rows.
+"""
