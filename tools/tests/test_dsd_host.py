@@ -9,6 +9,9 @@ raw bit streams; tests/host/dsdref.c computes the same filter chain tap by tap i
     DSDIFF, mono and stereo, DSD64, DSD128 and the 48 kHz family;
   * rate, channels, frame count; each channel's tone at its frequency and level;
   * a seek gives exactly the samples of a straight decode from the requested frame;
+  * gapless (module ABI 1.3): a stream cut into two files, decoded one after the other with "continues", gives exactly
+    the samples of the whole, also when the parts differ in container and bit order (DSF LSB first + DSDIFF);
+    told "does not continue", the second part starts from silence and differs right after the join;
   * DSD256, DST compression and broken headers are refused; cut and damaged files end without a crash
     (AddressSanitizer / UBSan when available);
   * the committed dsd_coef.h is what tools/dsdfilt.py generates.
@@ -44,6 +47,38 @@ def ints(path):
     with open(path, "rb") as f:
         b = f.read()
     return list(struct.unpack("<%di" % (len(b) // 4), b))
+
+
+REV = bytes(int("{:08b}".format(b)[::-1], 2) for b in range(256))
+
+
+def write_dsf(path, chans, rate, lsb=True):
+    """chans: per channel, bytes in time order MSB first"""
+    blk, ch, n = 4096, len(chans), len(chans[0])
+    groups = (n + blk - 1) // blk
+    data = bytearray()
+    for g in range(groups):
+        for c in chans:
+            part = c[g * blk:(g + 1) * blk].ljust(blk, b"\0")
+            data += part.translate(REV) if lsb else part
+    hdr = b"DSD " + struct.pack("<QQQ", 28, 28 + 52 + 12 + len(data), 0)
+    hdr += b"fmt " + struct.pack("<QIIIIIIQII", 52, 1, 0, 2 if ch == 2 else 1, ch, rate, 1 if lsb else 8, n * 8, blk, 0)
+    hdr += b"data" + struct.pack("<Q", 12 + len(data))
+    with open(path, "wb") as f:
+        f.write(hdr + data)
+
+
+def write_dff(path, chans, rate):
+    ch, n = len(chans), len(chans[0])
+    snd = bytes(b for i in range(n) for c in chans for b in (c[i],))
+    chnl = struct.pack(">H", ch) + b"".join(b"SLFT" if i == 0 and ch == 2 else b"SRGT" if ch == 2 else b"C   "
+                                          for i in range(ch))
+    props = b"SND " + b"FS  " + struct.pack(">QI", 4, rate) + b"CHNL" + struct.pack(">Q", len(chnl)) + chnl + \
+        b"CMPR" + struct.pack(">Q", 4 + 1 + 14) + b"DSD " + bytes([14]) + b"not compressed" + b"\0"
+    body = b"DSD " + b"FVER" + struct.pack(">QI", 4, 0x01050000) + b"PROP" + struct.pack(">Q", len(props)) + props
+    body += b"DSD " + struct.pack(">Q", len(snd)) + snd + (b"\0" if len(snd) & 1 else b"")
+    with open(path, "wb") as f:
+        f.write(b"FRM8" + struct.pack(">Q", len(body)) + body)
 
 
 def goertzel(x, f, fs):
@@ -132,6 +167,36 @@ class DsdHost(unittest.TestCase):
                     self.assertEqual(int(head[4]), target)
                     want = full[target * 2:(target + 256) * 2]
                     self.assertEqual(part, want)
+
+    def chain(self, mode, out, *files):
+        r = subprocess.run([self.mod, mode, out] + list(files), capture_output=True, text=True, timeout=120, env=ENV)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return ints(out)
+
+    def test_gapless_chain(self):
+        for mult in (1, 2):
+            with self.subTest(mult=mult):
+                p, nbits = self.make("dff", mult, 2, 0.1, 997.0, 0.5, 8)
+                with open(p + ".bits", "rb") as f:
+                    raw = f.read()
+                n = len(raw) // 2
+                chans = [raw[:n], raw[n:]]
+                frame = 4 * mult                                   # bytes per output frame and channel
+                k = (n // 2) // frame * frame + 7 * frame          # the join, on a frame boundary
+                rate = 2822400 * mult
+                whole, a, b = (os.path.join(self.tmp.name, "g%d_%s" % (mult, x)) for x in ("w.dff", "a.dsf", "b.dff"))
+                write_dff(whole, chans, rate)
+                write_dsf(a, [c[:k] for c in chans], rate, lsb=True)
+                write_dff(b, [c[k:] for c in chans], rate)
+                rc, head, ref = self.decode(whole)
+                self.assertEqual(rc, 0, head)
+                got = self.chain("--chain", whole + ".chain", a, b)
+                self.assertEqual(len(got), len(ref))
+                self.assertEqual(got, ref)                         # sample-exact across the join
+                cut = self.chain("--cut", whole + ".cut", a, b)
+                j = (k // frame) * 2                               # first sample of the second part
+                self.assertEqual(cut[:j], ref[:j])
+                self.assertNotEqual(cut[j:j + 40], ref[j:j + 40])  # from silence: differs right after the join
 
     def test_refused(self):
         p, _ = self.make("dsf", 4, 2, 0.01)

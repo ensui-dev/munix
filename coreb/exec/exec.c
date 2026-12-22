@@ -357,8 +357,15 @@ static uint32_t svc_accel(uint32_t what, uint32_t arg)
     default: return 0;
     }
 }
+/* gapless continuation (module ABI 1.3): set when a stream's decode() ended it, cleared by anything that puts a gap
+ * or a cut between two streams (flush, seek, an error, silence written while idle, a different module) */
+static int chain_ok;
+static const struct coreb_module *chain_cm;
+static uint32_t cont_now;
+static uint32_t svc_continues(void) { return cont_now; }
+
 static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us, svc_size,
-                                      svc_hifi_lpc, svc_accel };
+                                      svc_hifi_lpc, svc_accel, svc_continues };
 
 /* ---- streams -------------------------------------------------------------------------------- */
 static const struct coreb_module *module_for(uint32_t fmt)
@@ -371,6 +378,7 @@ static const struct coreb_module *module_for(uint32_t fmt)
 
 static void end_stream(int status)
 {
+    chain_ok = 0;                               /* decode_step sets it again for a natural end */
     post6(COREB_E_END, cur.id, (uint32_t)status, CTRL->pcm_wr, CTRL->in_rd, 0, 0);
     if (cm && cm->close)
         cm->close();
@@ -416,7 +424,10 @@ static void start_stream(void)
     }
     for (unsigned i = 0; i < sizeof info / 4u; i++)
         ((uint32_t *)&info)[i] = 0;
+    cont_now = chain_ok && chain_cm == cm ? 1u : 0u;
+    chain_ok = 0;
     int r = cm->open(&svc, &info);
+    cont_now = 0;
     if (abort_req)
         return;
     if (r < 0) {
@@ -464,7 +475,12 @@ static void decode_step(void)
         seg_frame += (uint32_t)n;
         return;
     }
+    const struct coreb_module *m = cm;
     end_stream(n);
+    if (n == COREB_DEC_END) {                   /* decoded to its end: the next queued stream may continue it */
+        chain_ok = 1;
+        chain_cm = m;
+    }
 }
 
 /* idle, or waiting for core A to re-clock, with the output running: keep a little silence ahead of the DMA (in the
@@ -477,6 +493,7 @@ static void idle_step(void)
         uint32_t fill = COREB_PCM_FRAMES - 1u - space;
         if (fill < 2u * COREB_PCM_LEAD) {
             uint32_t n = 2u * COREB_PCM_LEAD - fill;
+            chain_ok = 0;                       /* silence between two streams: no longer a gapless join */
             pcm_zero(CTRL->pcm_wr, n);
             cpu_dsb();
             CTRL->pcm_wr += n;
@@ -488,6 +505,7 @@ static void idle_step(void)
 
 static void do_flush(uint32_t seq)
 {
+    chain_ok = 0;                               /* also when idle after a natural end: what follows is a cut */
     qt = qh;
     if (cur_valid)
         end_stream(0);                          /* reported as ended; core A ignores it after its FLUSH */

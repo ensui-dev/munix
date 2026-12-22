@@ -6,6 +6,9 @@
  *
  *   test_module FILE OUT.raw                  decode the whole stream
  *   test_module FILE OUT.raw SEEK COUNT       open, seek to frame SEEK, decode COUNT frames
+ *   test_module --chain OUT.raw FILE...       decode the files one after another into one output, each open after
+ *                                             the first told that it continues the previous stream (ABI 1.3)
+ *   test_module --cut OUT.raw FILE...         the same, told that it does not
  *
  * OUT.raw: the module's output as int32 little-endian (MSB-aligned samples, interleaved). stdout: one line
  * "rate channels bits frames_lo actual_seek_frame".
@@ -13,6 +16,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "munix/coreb_module.h"
 
 extern const struct coreb_module coreb_module_entry;
@@ -45,10 +49,63 @@ static int h_hifi(int32_t *s, uint32_t n, const int32_t *q, unsigned o, unsigned
     return -1;                                   /* no accelerator on the host */
 }
 static uint32_t h_accel(uint32_t what, uint32_t arg) { (void)what; (void)arg; return 0; }   /* mode CPU */
-static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel };
+static uint32_t cont;                            /* --chain: the next open continues the previous stream */
+static uint32_t h_cont(void) { return cont; }
+static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel,
+                                      h_cont };
+
+/* one whole file into out (the --chain / --cut modes); 0 or the failing step */
+static int whole(const struct coreb_module *m, const char *path, FILE *out)
+{
+    in = fopen(path, "rb");
+    if (!in)
+        return 4;
+    fseek(in, 0, SEEK_END);
+    in_size = (uint32_t)ftell(in);
+    fseek(in, 0, SEEK_SET);
+    in_pos = 0;
+    struct coreb_stream_info info = { 0 };
+    int r = m->open(&svc, &info);
+    if (r < 0) {
+        printf("open %d\n", r);
+        fclose(in);
+        return 6;
+    }
+    static int32_t buf[512 * 2];
+    for (;;) {
+        int n = m->decode(buf, 512u);
+        if (n == COREB_DEC_END)
+            break;
+        if (n < 0 || n > 512) {
+            printf("decode %d\n", n);
+            fclose(in);
+            return 8;
+        }
+        fwrite(buf, 4, (size_t)n * info.channels, out);       /* the host is little-endian */
+    }
+    m->close();
+    fclose(in);
+    printf("%u %u %u %u\n", (unsigned)info.rate, (unsigned)info.channels, (unsigned)info.bits,
+           (unsigned)info.frames_lo);
+    return 0;
+}
 
 int main(int argc, char **argv)
 {
+    if (argc >= 4 && (!strcmp(argv[1], "--chain") || !strcmp(argv[1], "--cut"))) {
+        const struct coreb_module *m = &coreb_module_entry;
+        FILE *out = fopen(argv[2], "wb");
+        if (!out)
+            return 4;
+        for (int i = 3; i < argc; i++) {
+            cont = i > 3 && !strcmp(argv[1], "--chain");
+            int e = whole(m, argv[i], out);
+            if (e)
+                return e;
+        }
+        fclose(out);
+        return 0;
+    }
     if (argc != 3 && argc != 5) {
         fprintf(stderr, "usage: %s FILE OUT [SEEK COUNT]\n", argv[0]);
         return 2;

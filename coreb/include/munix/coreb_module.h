@@ -26,7 +26,7 @@
 #define MMOD_VERSION      1u
 #define MMOD_TYPE_DECODER 1u
 #define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
-#define COREB_MOD_ABI     0x00010002u   /* module ABI major.minor = 1.2 (1.2: svc->hifi_lpc / accel; 1.1: svc->size) */
+#define COREB_MOD_ABI     0x00010003u   /* module ABI major.minor = 1.3 (1.3: svc->continues; 1.2: svc->hifi_lpc / accel; 1.1: svc->size) */
 #define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
 
 /* relocation word: bit 31 = the word lives in the data image (else code image), bit 30 = it points into the
@@ -87,6 +87,11 @@ struct coreb_svc {
     /* 1.2: accelerator experiment control (docs/design_review.md A3): COREB_ACC_MODE returns the mode core A chose;
      * COREB_ACC_VERIFIED / COREB_ACC_MISMATCH / COREB_ACC_CPU_US count (arg = how many / microseconds) */
     uint32_t (*accel)(uint32_t what, uint32_t arg);
+    /* 1.3, valid during open(): 1 when this stream continues the previous one with no gap: the previous stream was
+     * decoded by this same module to its end (decode() returned COREB_DEC_END), and nothing came between (no flush,
+     * no seek, no silence written, no error). A module whose filters span samples (DSD) may then keep its state, so
+     * the join is sample-exact; any module may ignore it. */
+    uint32_t (*continues)(void);
 };
 #define COREB_ACC_MODE      0u
 #define COREB_ACC_VERIFIED  1u
