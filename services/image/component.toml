@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Picture decoding for cover art: a sequential JPEG decoder (ITU-T T.81, JFIF), host-tested against libjpeg through
+# Pillow and fuzzed (tools/tests/test_jpeg_host.py, tests/host/fuzz_jpeg.c). Portable C, no hardware access.
+[component]
+name = "image"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["jpeg"]
+requires = []
+sources = ["jpeg.c"]
+include = ["include", "."]

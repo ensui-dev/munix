@@ -118,6 +118,61 @@ static void id3_frame(struct tags *t, const char *id, uint8_t *d, uint32_t n)
     }
 }
 
+/* a picture at [off, off + len) of a kind named by mime (or a v2.2 three-letter format): keep the front cover, else
+   the first one */
+static void picture(struct src *s, struct tags *t, uint32_t off, uint32_t len, const uint8_t *mime, uint32_t mn,
+                    unsigned type)
+{
+    if (!len || off > s->size || len > s->size - off)
+        return;
+    if (t->pic_kind && (t->pic_type == 3 || type != 3))
+        return;
+    unsigned kind = TAGS_PIC_OTHER;
+    if ((mn == 10 && same(mime, "image/jpeg", 10)) || (mn == 9 && same(mime, "image/jpg", 9)) ||
+        (mn == 3 && same(mime, "JPG", 3)))
+        kind = TAGS_PIC_JPEG;
+    else if ((mn == 9 && same(mime, "image/png", 9)) || (mn == 3 && same(mime, "PNG", 3)))
+        kind = TAGS_PIC_PNG;
+    t->pic_kind = (uint8_t)kind;
+    t->pic_type = (uint8_t)type;
+    t->pic_off = off;
+    t->pic_len = len;
+}
+
+/* APIC (v2.3 / 2.4) or PIC (v2.2) frame body at p, fl bytes: text encoding, MIME type (v2.2: 3-letter format),
+   picture type, description, then the picture */
+#define APIC_HEAD 256u
+static void id3_picture(struct src *s, struct tags *t, unsigned ver, uint32_t p, uint32_t fl)
+{
+    uint8_t h[APIC_HEAD];
+    uint32_t n = fl < APIC_HEAD ? fl : APIC_HEAD;
+    if (n < 4 || get(s, p, h, n))
+        return;
+    unsigned enc = h[0];
+    uint32_t i, mn, mi = 1;
+    if (ver == 2) {
+        mn = 3;
+        i = 4;
+    } else {
+        for (i = 1; i < n && h[i]; i++)
+            ;
+        if (i >= n) return;
+        mn = i - 1;
+        i++;
+    }
+    if (i >= n || enc > 3) return;
+    unsigned type = h[i++];
+    if (enc == 1 || enc == 2) {                 /* UTF-16 description: a two-byte terminator */
+        while (i + 1 < n && (h[i] || h[i + 1])) i += 2;
+        i += 2;
+    } else {
+        while (i < n && h[i]) i++;
+        i++;
+    }
+    if (i > n || i >= fl) return;               /* description longer than the window: not worth more reads */
+    picture(s, t, p + i, fl - i, h + mi, mn, type);
+}
+
 static uint32_t unsync(uint8_t *d, uint32_t n)      /* drop the 0x00 inserted after each 0xFF */
 {
     uint32_t w = 0;
@@ -167,7 +222,12 @@ static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
             char id[4] = { (char)fh[0], (char)fh[1], (char)fh[2], ver == 2 ? 0 : (char)fh[3] };
             id3_frame(t, id, d + skip, n - skip);
         }
-        p += fl;                                /* everything else (pictures, comments) skipped unread */
+        int apic = ver == 2 ? same(fh, "PIC", 3) : same(fh, "APIC", 4);
+        if (apic && !compressed && !tag_unsync && !(ver == 4 && (fflags & 0x02))) {
+            uint32_t dli = ver == 4 && (fflags & 0x01) ? 4u : 0u;    /* data length indicator */
+            if (fl > dli) id3_picture(s, t, ver, p + dli, fl - dli);
+        }
+        p += fl;                                /* everything else (comments, ...) skipped unread */
     }
     return total;
 }
@@ -240,8 +300,28 @@ static void flac(struct src *s, uint32_t off, struct tags *t)
         if (get(s, p, h, 4)) return;
         uint32_t len = (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
         p += 4;
-        if ((h[0] & 0x7F) == 4) { vorbis(s, p, len, t); return; }
-        if (h[0] & 0x80 || len > s->size - p) return;           /* the last block, or broken */
+        if (len > s->size - p) return;                          /* broken */
+        if ((h[0] & 0x7F) == 4) vorbis(s, p, len, t);
+        if ((h[0] & 0x7F) == 6 && len >= 32) {                  /* PICTURE (RFC 9639 8.8) */
+            uint8_t b[8];
+            if (get(s, p, b, 8)) return;
+            uint32_t type = be32(b), mn = be32(b + 4);
+            if (mn <= 64 && 8u + mn + 4u <= len) {
+                uint8_t mime[64], dl[4];
+                if (get(s, p + 8, mime, mn) || get(s, p + 8 + mn, dl, 4)) return;
+                uint32_t q = 8u + mn + 4u, desc = be32(dl);
+                if (desc <= len - q && len - q - desc >= 20u) {
+                    q += desc + 16u;                            /* width, height, depth, colours */
+                    uint8_t pl[4];
+                    if (get(s, p + q, pl, 4)) return;
+                    uint32_t plen = be32(pl);
+                    q += 4;
+                    if (plen <= len - q)
+                        picture(s, t, p + q, plen, mime, mn, type > 255 ? 0u : type);
+                }
+            }
+        }
+        if (h[0] & 0x80) return;                                /* the last block */
         p += len;
     }
 }
@@ -290,6 +370,8 @@ int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t)
     t->title[0] = t->artist[0] = t->album[0] = 0;
     t->track = t->year = 0;
     t->found = 0;
+    t->pic_kind = t->pic_type = 0;
+    t->pic_off = t->pic_len = 0;
     uint8_t m[12];
     uint32_t off = id3v2(&s, 0, t);
     if (off > size) off = size;

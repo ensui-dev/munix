@@ -56,6 +56,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 13 | **T13** | the display service (frame buffer in native order, DMA flushes paced at the panel period) against direct drawing: free CPU at the same 60 fps, flush times, tearing (240 fps video of a sweeping bar) | 10 min | a phone that records 240 fps | [t13.md](t13.md): **R1 pass 2026-12-21** |
 | 14 | **T14** | core A at 200 / 100 / 50 MHz while the music plays (core B unchanged): playback unbroken through the switches, the free CPU, and the current drawn per level (design review C8) | 20 min (+ 60 min for the battery method) | card with music; earphones; a USB power meter if at hand | [t14.md](t14.md) |
 | 15 | **T15** | the power manager: screen off by timeout and Power, pocket control (play/pause, prev / next, wheel with the screen off), the panel asleep and core A at 50 MHz while off, the current per policy (design review P1-P3) | 20 min | card with music; earphones; a USB power meter for step 5 | [t15.md](t15.md) |
+| 16 | **T16** | cover art: the JPEG decoder and embedded covers (MP3 APIC, FLAC PICTURE) on the device: right pictures at the right size, refusals with reasons, the decode time per cover (user pain p-coverart-unreliable) | 10 min | the card with `/COVERS` (session folder `t16_covers`) | [t16.md](t16.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.
@@ -89,6 +90,7 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
   (Power first, then B) stopping the hang, with the time it took to feel; a note whether the tone broke anywhere.
 * **M8b:** pages 2 and 3 after one loop; page 2 after the keys; page 1 at 44.1 kHz FLAC, 96 kHz, 192 kHz and a
   320 kbit/s MP3; page 2 and page 1 after one more loop for the re-clock lines; page 1 at "30 MIN CLEAN".
+* **T16:** each file's screen (picture, size, scale, time), then the first files in the 96 box.
 * **Every image with a log page** (M3b, M8a, M8b, M12a, M13a, T10, T14, T15): one photo of the log page at the
   end of the run, for its `STACK FREE` row (design review D2).
 

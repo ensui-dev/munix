@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[component]
+name = "t16"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "dmac", "mshc", "sdcard", "part", "fs", "tags", "jpeg"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+[[buffer]]
+name = "t16_sectors"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x1000
+
+[[buffer]]
+name = "t16_work"
+region = "SYSRAM0"
+base = 0x03011000
+size = 0x8000

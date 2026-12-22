@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t16"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "boards/ap30/panel", "ui/console", "services/input", "services/storage", "services/library",
+              "services/image", "tests/images/t16"]
+image = "T16.IMG"
+# reads the microSD only (read-only driver)
+mkimage_flags = "--storage-in mshc_"
+
+[image]
+data_limit = 0x03010000
