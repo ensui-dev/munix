@@ -17,5 +17,10 @@ include = ["include"]
 uses = ["power_key", "wheel_a", "wheel_b"]
 
 # GPIO2 (wheel phases): the low-wake mode's edge interrupt
+[options.lowwake]
+type = "int"
+default = 1
+doc = "1: low-wake input sampling from the start (design review I2, T12 passed); 0: fixed 10 kHz wheel / 1 ms keys."
+
 [[irq]]
 line = 36

@@ -273,7 +273,8 @@ static void h_backlight(int on) { gpio_write(BOARD_PIN_BACKLIGHT, on ? BOARD_BAC
 static void h_panel_sleep(int on) { panel_sleep(on); }
 static void h_hold(int hold) { ui_hold = hold; }
 static void h_clock_low(int low) { set_clock(low ? 2u : 0u); }
-static void h_lowwake(int on) { input_set_lowwake(on); }
+/* the screen-off step; waking returns to the image's default (input.lowwake): never below it */
+static void h_lowwake(int on) { input_set_lowwake(on || CFG_INPUT_LOWWAKE); }
 static void h_changed(int off) { log_msg(off ? "SCREEN OFF" : "SCREEN ON"); }
 static const struct pm_ops pm_ops = { h_backlight, h_panel_sleep, h_hold, h_clock_low, h_lowwake, h_changed };
 

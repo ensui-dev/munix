@@ -11,3 +11,6 @@ mkimage_flags = "--forbid-storage"
 
 [image]
 data_limit = 0x03010000
+
+[options]
+"input.lowwake" = 0                           # T12 starts in the fixed mode and compares (A switches)

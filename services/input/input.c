@@ -495,4 +495,7 @@ void input_init(uint32_t core_hz, uint8_t prio, const struct input_timing *tm,
     struct k_task_def d = def;
     d.prio = prio;
     k_task_create(&t_input, &d);
+#if !defined(CFG_INPUT_LOWWAKE) || CFG_INPUT_LOWWAKE
+    input_set_lowwake(1);                        /* the default since T12 passed on the device (design review I2) */
+#endif
 }

@@ -82,7 +82,9 @@ uint32_t input_battery_mv(void);                /* mean of the last 16 channel-0
 void input_adc_watch(uint32_t mask);            /* extra channels sampled every 50 ms */
 void input_get_stats(struct input_stats *s);
 /* low-wake mode (design review I2): the wheel's 10 kHz sampling only while it moves (GPIO2 edge interrupts start
-   it), the key ladder every 10 ms at rest; off (0) by default: the M5-proven fixed sampling */
+   it), the key ladder every 10 ms at rest. On from input_init() (image option input.lowwake, default 1) since T12
+   passed on the device (2026-12-21: every detent counted, slow and fast; keys as immediate; at rest 202 task
+   switches a second instead of 2002, no wheel samples); 0 = the M5-proven fixed sampling. */
 void input_set_lowwake(int on);
 void input_clear_stats(void);
 const char *input_key_name(unsigned key);
