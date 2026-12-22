@@ -70,12 +70,16 @@ int fs_next_cluster(struct fs_vol *v, uint32_t c, uint32_t *next)
     uint32_t sec = c / 128u;                     /* 4-byte entries on both formats */
     if (sec >= v->fat_sectors)
         return FS_ERANGE;
-    if (v->fat_cached != sec) {
-        if (v->read(v->ctx, v->fat_lba + sec, 1, v->fat_buf))
+    if (v->fat_cached == 0xFFFFFFFFu || sec < v->fat_cached || sec - v->fat_cached >= FS_FAT_WINDOW) {
+        uint32_t base = sec - sec % FS_FAT_WINDOW, cnt = v->fat_sectors - base;
+        if (cnt > FS_FAT_WINDOW)
+            cnt = FS_FAT_WINDOW;
+        v->fat_cached = 0xFFFFFFFFu;             /* a failed read leaves nothing cached */
+        if (v->read(v->ctx, v->fat_lba + base, cnt, v->fat_buf))
             return FS_EIO;
-        v->fat_cached = sec;
+        v->fat_cached = base;
     }
-    uint32_t n = v->fat_buf[c % 128u];
+    uint32_t n = v->fat_buf[c - v->fat_cached * 128u];
     if (v->type == FS_FAT32) {
         n &= 0x0FFFFFFFu;
         *next = n >= 0x0FFFFFF8u ? END_OF_CHAIN : n;

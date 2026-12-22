@@ -17,3 +17,6 @@ mkimage_flags = "--storage-in mshc_"
 # data + bss end below the app arena's neighbourhood (the arena is 0x03020000-0x03047FFF)
 [image]
 data_limit = 0x03010000
+
+[options]
+"storage.fat_window" = 1                     # RAM: two volumes; this image passed before the window (8) existed

@@ -535,9 +535,20 @@ static int file_bytes(uint32_t off, uint8_t *dst, uint32_t n)
     return 0;
 }
 
+/* the track whose runs[] and rd_data_* are loaded (-1 = none): a re-open of the same track (a jump to the track the
+ * feed loop just opened, a seek inside the playing one) needs no card reads. Before 2026-12-22 every jump re-read the
+ * cluster chain: on a FAT32 card ~70 single-sector reads for a 35 MB file, one 44 ms stall of the loop (ap30emu). */
+static int loaded = -1;
+
 static int open_track(int i)
 {
     struct track *t = &trk[i];
+    if (loaded == i) {                           /* runs[], rd_data_*, t->fs ... are this track's */
+        t->opened = 1;
+        rd_pos = rd_data_off;
+        return 0;
+    }
+    loaded = -1;
     struct fs_entry e = { .cluster = t->cluster, .size = t->size, .contiguous = t->contiguous };
     uint32_t total = 0;
     int r = fs_extents(&vol, &e, runs, MAXRUNS, &nruns, &total);
@@ -580,6 +591,7 @@ static int open_track(int i)
             t->fs = fs; t->ch = (uint8_t)ch; t->bits = (uint8_t)bits; t->frames = len / rd_bpf;
             t->bad = 0;
             t->why = 0;
+            loaded = i;
             return 0;
         }
         off += 8u + csz + (csz & 1u);

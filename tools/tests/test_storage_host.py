@@ -27,6 +27,13 @@ class StorageHost(unittest.TestCase):
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                         "-I", os.path.join(ROOT, "services/storage/include"), "-o", cls.exe]
                        + [os.path.join(ROOT, s) for s in SRCS], check=True)
+        for w in (1, 5):                                            # the FAT read 1 / 5 sectors at a time
+            exe = os.path.join(cls.tmp, "test_storage_w%d" % w)
+            setattr(cls, "exe%d" % w, exe)
+            subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-DFS_FAT_WINDOW=%du" % w,
+                            "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                            "-I", os.path.join(ROOT, "services/storage/include"), "-o", exe]
+                           + [os.path.join(ROOT, s) for s in SRCS], check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -64,6 +71,29 @@ class StorageHost(unittest.TestCase):
         self.assertEqual(self.listing(out), fsimage.expected_lines(stored), out)
         frag = [l for l in out.splitlines() if "fragmented.bin" in l][0]
         self.assertTrue(frag.endswith(" 21"), frag)                    # gap 1: every cluster its own run
+
+    @unittest.skipUnless(shutil.which("mkfs.fat"), "no mkfs.fat")
+    def test_fat_window(self):
+        """FS_FAT_WINDOW: the same files, far fewer reads for a long chain; a window cut short at the FAT's end"""
+        img = os.path.join(self.tmp, "fat32w.img")
+        f = fsimage.Fat32(img, 80000)
+        f.add_file(f.root, "long chain.bin", fsimage.data(5, 3000000))           # 5860 clusters: 46 FAT sectors
+        f.next_free = 2 + (80000 - f.data) - 40                                  # the volume's last clusters
+        f.add_file(f.root, "at the end.bin", fsimage.data(6, 30 * 512 + 3), gap=0)
+        f.finish()
+        if shutil.which("fsck.fat"):
+            r = subprocess.run(["fsck.fat", "-n", img], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        outs = {}
+        last = (2 + (80000 - f.data) - 1) // 128
+        self.assertEqual(last, f.fatsz - 1)                                      # its FAT entries: the last sector
+        self.assertNotEqual(f.fatsz % 5, 0)                                      # w5: a window cut short there
+        for name, exe in (("w8", self.exe), ("w1", self.exe1), ("w5", self.exe5)):
+            r = subprocess.run([exe, img, "0"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout)
+            self.assertEqual(self.listing(r.stdout), fsimage.expected_lines(f.stored), r.stdout)
+            outs[name] = int([l for l in r.stdout.splitlines() if l.startswith("R ")][0].split()[1])
+        self.assertLessEqual(outs["w8"] + 38, outs["w1"], outs)
 
     @unittest.skipUnless(shutil.which("mkfs.fat"), "no mkfs.fat")
     def test_fat32_extent_limit(self):

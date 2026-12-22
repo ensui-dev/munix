@@ -173,5 +173,7 @@ int main(int argc, char **argv)
         return 1;
     }
     printf("M %s spc %u clusters %u\n", v.type == FS_EXFAT ? "exfat" : "fat32", v.spc, v.clusters);
-    return walk(&v, 0, "", 0) ? 1 : 0;
+    int e = walk(&v, 0, "", 0);
+    printf("R %ld\n", reads);                  /* device reads for the whole walk (FS_FAT_WINDOW's effect) */
+    return e ? 1 : 0;
 }

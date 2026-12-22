@@ -26,6 +26,22 @@
 
 typedef int (*fs_read_fn)(void *ctx, uint32_t lba, uint32_t n, void *buf);
 
+/* FAT sectors read and kept at a time (the image option storage.fat_window, default 8 = 4 KiB per volume): a card
+ * answers a single-sector read in about the time of an 8-sector one (~0.65 ms of access against 0.55 us a sector,
+ * T11 / ap30emu), so walking a long FAT32 chain costs one read per 1024 clusters instead of one per 128. */
+#if defined(__has_include)
+#if __has_include("config.h")
+#include "config.h"
+#endif
+#endif
+#ifndef FS_FAT_WINDOW
+#ifdef CFG_STORAGE_FAT_WINDOW
+#define FS_FAT_WINDOW ((uint32_t)CFG_STORAGE_FAT_WINDOW)
+#else
+#define FS_FAT_WINDOW 8u
+#endif
+#endif
+
 struct fs_vol {
     fs_read_fn read;
     void *ctx;
@@ -37,8 +53,8 @@ struct fs_vol {
     uint32_t clusters;                           /* data clusters */
     uint32_t root;                               /* root directory cluster */
     char label[12];
-    uint32_t fat_cached;                         /* FAT sector in fat_buf, 0xFFFFFFFF = none */
-    uint32_t fat_buf[128];
+    uint32_t fat_cached;                         /* first FAT sector in fat_buf, 0xFFFFFFFF = none */
+    uint32_t fat_buf[128u * FS_FAT_WINDOW];      /* FS_FAT_WINDOW sectors (fewer at the FAT's end) */
 };
 
 struct fs_entry {

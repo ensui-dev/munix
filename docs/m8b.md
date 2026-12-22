@@ -259,7 +259,7 @@ Found and fixed in the part 1 pre-check, before any device run:
 * Core A counted the drain before a rate change as an underrun; it now counts only while a started stream has not
   ended. Core B counts a resync only while decoding.
 
-Image sha256 84b40c3eeddb1ed92cfd074b75c1505a4904374d7a91d5c46ad02e5ec284be98 (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2; the shared player lists DSF / DFF files and takes a fourth codec module, EQ off while core B decodes DSD (no DSD module in this image: such files show NO DECODER)) (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
+Image sha256 23344b852167d3fe9738dacd162f433bfa77e7c155ad766cb9d4b3bd3f8f01cb (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2; the shared player lists DSF / DFF files and takes a fourth codec module, EQ off while core B decodes DSD (no DSD module in this image: such files show NO DECODER); the FAT read 8 sectors at a time (storage.fat_window)) (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m8b/image.toml`).
 
 ## Runs
 None yet.
