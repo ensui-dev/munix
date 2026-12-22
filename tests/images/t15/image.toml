@@ -15,3 +15,6 @@ mkimage_flags = "--storage-in mshc_"
 # data + bss end below the sector buffer (0x03010000-0x03017FFF)
 [image]
 data_limit = 0x03010000
+
+[options]
+"input.lowwake" = 0                           # T15 compares its screen-off steps against fixed sampling while on

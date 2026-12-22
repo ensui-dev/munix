@@ -32,6 +32,7 @@
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
 #include "munix/coreb_module.h"
+#include "ringcopy.h"
 #include "munix/player.h"
 #include "munix/tags.h"
 
@@ -518,9 +519,7 @@ static int feed_step(void)
     if (e) { player_st.read_errs++; mark_bad(fd.t, "READ ERROR"); fd.active = 0; return 1; }
     uint32_t n = ns * 512u - o;
     if (n > want) n = want;
-    uint8_t *ring = (uint8_t *)COREB_IN_RING;
-    for (uint32_t i = 0; i < n; i++)
-        ring[(in_wr + i) & (COREB_IN_SIZE - 1u)] = cfg->stage[o + i];
+    ringcopy_in((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, cfg->stage + o, n);   /* words (ringcopy.h) */
     cpu_dsb();
     in_wr += n;
     CB->in_wr = in_wr;

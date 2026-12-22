@@ -9,3 +9,6 @@ components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
 image = "M5B.IMG"
 # No SD/eMMC access at all.
 mkimage_flags = "--forbid-storage"
+
+[options]
+"input.lowwake" = 0                           # the input characterisation as M5 proved it (fixed sampling)

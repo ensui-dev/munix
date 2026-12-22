@@ -92,7 +92,7 @@ done adds line 6 on both cores; A→B channels 2 and 3 add lines 11 and 12 on co
 10 and 12 on core A and nothing on core B. The stream plays from all three placements, the load toggles (30 MB/s
 in the model), placement and rate changes work. These confirm the image's logic, not the hardware.
 
-Image sha256 20640052666725b0da74fac1407cb781fb7b40c5992b2a20a27f26a00ec9eb8b (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2; the core-B executive tells a module when a stream continues the previous one (module ABI 1.3)) (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
+Image sha256 1912f0268f70960a02749369e33dd50e92daf77314fac8a5937eaf084db123a6 (2026-12-22: the log page shows each task's unused stack, `STACK FREE`, design review D2; the core-B executive tells a module when a stream continues the previous one (module ABI 1.3); input low-wake by default (T12 passed)) (`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml`).
 
 ## Runs
 None yet.
