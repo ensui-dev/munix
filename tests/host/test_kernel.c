@@ -350,6 +350,23 @@ static void test_stack_canary(void)
     CHECK(fake_switch() == u);
 }
 
+static void test_stack_unused(void)
+{
+    reset();
+    struct k_task *s = mk(0, "s", 2);
+    CHECK(k_stack_unused(s) == 64u * 4u);                  /* the fake port leaves the whole stack untouched */
+    stacks[0][63] = 1;                                      /* the top word used */
+    CHECK(k_stack_unused(s) == 63u * 4u);
+    stacks[0][40] = 2;                                      /* deeper: the lowest touched word counts */
+    CHECK(k_stack_unused(s) == 40u * 4u);
+    stacks[0][50] = 0x57AC57ACu;                            /* a used word that happens to hold the fill: no effect */
+    CHECK(k_stack_unused(s) == 40u * 4u);
+    stacks[0][0] = 3;
+    CHECK(k_stack_unused(s) == 0u);
+    reset();
+    CHECK(mk(0, "s", 2) == s && k_stack_unused(s) == 64u * 4u);     /* creation refills */
+}
+
 static int log_calls;
 static char log_text[16];
 static void log_hook(struct k_task *t, const char *text, uint32_t len)
@@ -548,6 +565,7 @@ int main(void)
     test_user_create();
     test_task_end();
     test_stack_canary();
+    test_stack_unused();
     test_syscalls();
     test_wd_timer_kick();
     test_guard_zones();

@@ -4,7 +4,7 @@
 #
 # Fuzz the core-B codec modules on the host with libFuzzer + AddressSanitizer + UBSan (tests/host/fuzz_module.c).
 #
-#   tools/fuzz_modules.sh [SECONDS] [MODULE...]     default: 300 s each for wav flac mp3
+#   tools/fuzz_modules.sh [SECONDS] [MODULE...]     default: 300 s each for wav flac mp3 dsd
 #
 # Needs clang with libFuzzer; ffmpeg, flac and lame for the seed files. Work files in build/fuzz/<module>/: the
 # fuzzer, the seed corpus (seeds/), the growing corpus (corpus/) and any crash (crash-*, with the input that caused
@@ -13,7 +13,7 @@ set -eu
 cd "$(dirname "$0")/.."
 SECS=${1:-300}
 [ $# -gt 0 ] && shift
-MODS=${*:-wav flac mp3}
+MODS=${*:-wav flac mp3 dsd}
 CLANG=${CLANG:-clang}
 OUT=build/fuzz
 
@@ -54,14 +54,30 @@ PY
     touch "$d/.done"
 }
 
+# DSD seeds from our own generator (tests/host/dsdgen.c): DSF in both bit orders, DSDIFF, mono, DSD128
+dsd_seeds() {
+    d=$OUT/seedsrc
+    [ -f "$d/.dsd" ] && return 0
+    mkdir -p "$d"
+    cc -O1 -o "$OUT/dsdgen" tests/host/dsdgen.c -lm
+    "$OUT/dsdgen" "$d/s64.dsf" dsf 1 2 0.004 1000 0.5 1 >/dev/null
+    "$OUT/dsdgen" "$d/m64.dsf" dsf 1 1 0.004 1000 0.5 8 >/dev/null
+    "$OUT/dsdgen" "$d/s128.dsf" dsf 2 2 0.002 1000 0.5 1 >/dev/null
+    "$OUT/dsdgen" "$d/s64.dff" dff 1 2 0.004 1000 0.5 8 >/dev/null
+    "$OUT/dsdgen" "$d/s128.dff" dff 2 1 0.004 1000 0.5 8 >/dev/null
+    rm -f "$d"/*.bits
+    touch "$d/.dsd"
+}
+
 seeds
+dsd_seeds
 for m in $MODS; do
     src=coreb/modules/$m/$m.c
     [ -f "$src" ] || { echo "no module $m" >&2; exit 2; }
     w=$OUT/$m
     mkdir -p "$w/seeds" "$w/corpus"
     case $m in
-        wav) ext=wav ;; flac) ext=flac ;; mp3) ext=mp3 ;; *) ext='*' ;;
+        wav) ext=wav ;; flac) ext=flac ;; mp3) ext=mp3 ;; dsd) ext='d?f' ;; *) ext='*' ;;
     esac
     cp "$OUT"/seedsrc/*."$ext" "$w/seeds/" 2>/dev/null || true
     "$CLANG" -std=c11 -g -O1 -fwrapv -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \

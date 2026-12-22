@@ -194,12 +194,14 @@ static int coreb_start(void)
 }
 
 /* the embedded modules; two slots, loaded on demand (architecture.md § 3.5) */
-#define MAXCAT 3
+#define MAXCAT 4
 struct catalog { const uint8_t *start, *end; uint32_t fmt[2]; struct rk_coreb_mod placed; };
 static struct catalog cat[MAXCAT];
 static int ncat;
 static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
 static uint32_t playing_fmt;                    /* format of the stream core B decodes now (from its SEGMENT) */
+static volatile int eq_dirty;                   /* the EQ settings changed: send them to core B */
+static int eq_off_heavy;                        /* core B decodes DSD: no time left for the EQ (design review A5) */
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -268,7 +270,11 @@ static volatile int ntrk;
 static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
-    return cfg->read(lba, n, dst);
+    k_time_t t0 = port_now();
+    int e = cfg->read(lba, n, dst);
+    uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
+    if (us > player_st.fs_read_us_max) player_st.fs_read_us_max = us;
+    return e;
 }
 
 static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
@@ -288,6 +294,10 @@ static uint32_t format_of(const char *n)
         return FMT_FLAC;
     if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'M' && up(n[k - 2]) == 'P' && n[k - 1] == '3')
         return FMT_MP3;
+    if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'D' && up(n[k - 2]) == 'S' && up(n[k - 1]) == 'F')
+        return FMT_DSF;
+    if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'D' && up(n[k - 2]) == 'F' && up(n[k - 1]) == 'F')
+        return FMT_DFF;
     return 0;
 }
 
@@ -556,8 +566,11 @@ static void play_poll(void)
     if (a >= COREB_PCM_FRAMES * 8u)
         return;
     uint32_t pos = a / 8u;
-    if (now - meas_last > 30u * MS && !player_st.paused)
+    if (now - meas_last > 30u * MS && !player_st.paused) {
         player_st.gaps++;                        /* the ring (43 ms at 192 kHz) may have wrapped unseen */
+        uint32_t us = (uint32_t)((now - meas_last) / K_TICKS_PER_US);
+        if (us > player_st.gap_us_max) player_st.gap_us_max = us;
+    }
     meas_last = now;
     uint32_t played = player_st.played + (pos + COREB_PCM_FRAMES - pos_last) % COREB_PCM_FRAMES;
     player_st.played = played;
@@ -733,8 +746,17 @@ static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
     nseg++;
 }
 
+static int pause_t;                              /* the paused position: resume starts here */
+static uint32_t pause_f;
+
 int player_head(int *t, uint32_t *frame)
 {
+    if (player_st.paused && pause_t >= 0 && pause_t < ntrk) {   /* paused: where resume will start (the output
+                                                                   keeps running, so played would drift) */
+        *t = pause_t;
+        *frame = pause_f;
+        return 1;
+    }
     uint32_t played = player_st.played;
     for (int i = nseg - 1; i >= 0; i--)
         if ((int32_t)(played - seg[i].at) >= 0) {
@@ -777,6 +799,10 @@ static void handle_event(const struct coreb_rec *r)
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
         playing_fmt = trk[t].fmt;
+        {   /* DSD takes most of core B (DSD64 about 80 % at 100 MHz): the EQ stays off while it is decoded */
+            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
+            if (heavy != eq_off_heavy) { eq_off_heavy = heavy; eq_dirty = 1; }
+        }
         trk[t].frames = r->w[3];
         trk[t].rate = COREB_SEG_RATE(r->w[5]);
         trk[t].ch = (uint8_t)COREB_SEG_CH(r->w[5]);
@@ -844,7 +870,6 @@ static void jump(int t, uint32_t frame)
 static struct eq_band eq_cfg[PEQ_BANDS];
 static unsigned eq_n;
 static int16_t eq_pre;
-static volatile int eq_dirty;
 
 void player_eq(const struct eq_band *bands, unsigned n, int16_t preamp_db10)
 {
@@ -864,6 +889,8 @@ void player_eq(const struct eq_band *bands, unsigned n, int16_t preamp_db10)
 #define EQ_CYCLES 48u
 static unsigned eq_max_bands(uint32_t fs)
 {
+    if (eq_off_heavy)
+        return 0;
     uint64_t per_band = (uint64_t)EQ_CYCLES * 2u * fs;
     uint64_t m = per_band ? ((uint64_t)player_st.coreb_hz * EQ_BUDGET_PCT / 100u) / per_band : 0u;
     return m > PEQ_BANDS ? PEQ_BANDS : (unsigned)m;
@@ -928,8 +955,6 @@ void player_cmd(enum player_cmd c, int arg)
 /* Pause keeps the DMA and I2S running (no underrun, so no question of frame alignment, audio.md A16): the DAC mutes,
    core B drops the stream and plays silence. Resume opens the track again and seeks to the exact frame that was at
    the play head. */
-static int pause_t;
-static uint32_t pause_f;
 static void do_pause(void)
 {
     if (!player_st.out_on) return;
@@ -961,9 +986,32 @@ static void do_pause(void)
     }
 }
 
+/* Next / Previous / Seek while paused move the paused position: resume starts there (with the screen off,
+   pause then skip must not lose the skip) */
+static int paused_move(void)
+{
+    if (!player_st.paused || pause_t < 0 || pause_t >= ntrk)
+        return 0;
+    if (cmd_next) { cmd_next = 0; pause_t = next_from(pause_t, 1); pause_f = 0; }
+    if (cmd_prev) { cmd_prev = 0; if (pause_f <= trk[pause_t].rate * 3u) pause_t = next_from(pause_t, -1); pause_f = 0; }
+    if (cmd_seek) {
+        int d = cmd_seek; cmd_seek = 0;
+        uint32_t step = trk[pause_t].rate * 10u;
+        if (d > 0) {
+            if (trk[pause_t].frames && pause_f + step >= trk[pause_t].frames) { pause_t = next_from(pause_t, 1); pause_f = 0; }
+            else pause_f += step;
+        } else pause_f = pause_f > step ? pause_f - step : 0;
+    }
+    struct line l; l_init(&l); l_str(&l, "PAUSED AT "); l_dec(&l, (uint32_t)pause_t + 1u); l_str(&l, " @");
+    l_dec(&l, pause_f); log_line(&l);
+    return 1;
+}
+
 static void commands(void)
 {
     int t; uint32_t f;
+    if (cmd_next || cmd_prev || cmd_seek)
+        (void)paused_move();                     /* while paused: consumes them */
     if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(next_from(t, 1), 0); }
     if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > trk[t].rate * 3u ? t : next_from(t, -1), 0); }
     if (cmd_seek) {

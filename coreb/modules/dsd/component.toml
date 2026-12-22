@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# DSD decoder module for the core-B executive: DSF and DSDIFF (raw DSD, not DST), DSD64 / DSD128, mono or stereo,
+# converted to 88.2 kHz PCM (96 kHz for the 48 kHz family) with our own filters (tools/dsdfilt.py). Written from the
+# published DSF 1.01 and DSDIFF 1.5 format specifications.
+[component]
+name = "mod-dsd"
+layer = "codec-module"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["mod-dsd"]
+sources = ["dsd.c", "../../../soc/rknanod/src/libc.c", "../../../soc/rknanod/src/udivmod.c"]   # runtime helpers GCC may call
+include = ["../../include"]
+ldscript = "../module.ld"
+
+[module]
+name = "dsd"
+formats = ["DSDF", "DSDI"]

@@ -24,3 +24,11 @@ rk_mod_mp3_start:
     .incbin "mp3.mmod"
 rk_mod_mp3_end:
     .balign 4
+
+    .section .rodata.rk_mod_dsd, "a"
+    .balign 4
+    .global rk_mod_dsd_start, rk_mod_dsd_end
+rk_mod_dsd_start:
+    .incbin "dsd.mmod"
+rk_mod_dsd_end:
+    .balign 4

@@ -624,12 +624,14 @@ void usbmsc_setup(void *ctx, const uint8_t r[8])
             if (ep != USBMSC_EP_IN && ep != USBMSC_EP_OUT) { m->io->ep0_stall(); return; }
             if (req == 3u || m->state == MSC_NEED_RESET) {
                 m->io->ep_stall(ep, 1);          /* BOT 6.6.1: halts stay until reset recovery */
+                m->io->ep0_status();
             } else {
                 m->io->ep_stall(ep, 0);
+                m->io->ep0_status();             /* first: EP0 and bulk IN share one TX FIFO on the AP30 [AP30
+                                                    M13a], and the host reads the CSW only after this status stage */
                 if (m->state == MSC_WAIT_CLEAR)
                     send_csw(m);                 /* the data phase ended with a STALL: now the status */
             }
-            m->io->ep0_status();
             return;
         }
         m->io->ep0_stall();

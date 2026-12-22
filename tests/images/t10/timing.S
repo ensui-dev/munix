@@ -99,3 +99,17 @@
     TB t10_bn_un, b.n, 1
     TB t10_bw_al, b.w, 0
     TB t10_bw_un, b.w, 1
+
+    /* page 5 (H, for ap30emu's load / store / barrier model): r3 = value, r0 = address, r1 the pass counter */
+    T8 t10_addw, "add.w r5, r5, #1"         /* H1: a 32-bit ALU instruction */
+    T8 t10_chase, "ldr r0, [r0]"            /* H2: dependent loads (the word holds its own address) */
+    T8 t10_strreg, "str r3, [r0, r3]"       /* H3: register-offset store (r3 = 0: the same word) */
+    T8 t10_strldr, "str r3, [r0]; ldr r5, [r0, #4]"   /* H4: store + load pairs */
+    T8 t10_dsb, "dsb"                       /* H5 */
+    T8 t10_isb, "isb"
+    T8 t10_dmb, "dmb"
+    T8 t10_msrbp, "msr basepri, r3"         /* H6: r3 = 0 (no masking) */
+    T8 t10_mrsbp, "mrs r3, basepri"
+    T8 t10_cpsie, "cpsid i; cpsie i"        /* H6: pairs (interrupts on between them; best of 3) */
+    T8 t10_pushpop, "push {r4-r11}; pop {r4-r11}"     /* H9 */
+    T8 t10_spin, "ldr r5, [r0]; adds r5, #1; str r5, [r0]"   /* H10: T13's FREE loop body */

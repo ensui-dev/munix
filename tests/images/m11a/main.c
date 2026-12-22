@@ -767,6 +767,11 @@ static void music_line(void)
     l_init(&l); l_str(&l, "-"); l_dec(&l, (uint32_t)player_st.vol_db, 1); l_str(&l, " DB  UNDERRUNS ");
     l_dec(&l, player_st.underruns, 1); l_str(&l, "+"); l_dec(&l, player_st.i2s_underruns, 1); l_str(&l, " B ");
     l_dec(&l, player_st.coreb_ok ? rk_coreb_ctrl()->pcm_resyncs : 0u, 1); l_str(&l, " GAPS "); l_dec(&l, player_st.gaps, 1);
+    if (player_st.gaps) {                    /* (the longest late poll / the slowest card read, stream or files) */
+        l_str(&l, " ("); l_dec(&l, player_st.gap_us_max / 1000u, 1); l_str(&l, "/");
+        l_dec(&l, (player_st.read_us_max > player_st.fs_read_us_max ? player_st.read_us_max : player_st.fs_read_us_max) / 1000u, 1);
+        l_str(&l, "MS)");
+    }
     row(&l, player_st.underruns || player_st.i2s_underruns ? RED : GREY, BLACK);
 }
 

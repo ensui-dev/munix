@@ -56,6 +56,8 @@ _Static_assert(sizeof(struct mmod_header) == 64u, "mmod header");
 #define FMT_WAV  FOURCC('W', 'A', 'V', 'E')
 #define FMT_FLAC FOURCC('f', 'L', 'a', 'C')
 #define FMT_MP3  FOURCC('M', 'P', 'G', '3')
+#define FMT_DSF  FOURCC('D', 'S', 'D', 'F')     /* DSD in a DSF file */
+#define FMT_DFF  FOURCC('D', 'S', 'D', 'I')     /* DSD in a DSDIFF file */
 
 /* What open() found. Samples come out of decode() as int32, MSB-aligned (full scale = the int32 range),
  * `channels` per frame, interleaved. */

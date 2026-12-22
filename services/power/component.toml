@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Power manager: screen on / off, the key policy while off (pocket control, R-IN-3), the idle timeout and the
+# power-saving steps around them (panel sleep, clock down, input low-wake) as hooks. Hardware-free (host-tested).
+# MUNIX specs display_input.md § Screen off, wake, standby; design_review.md P1-P3.
+[component]
+name = "service-power"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["power-manager"]
+sources = ["pm.c"]
+include = ["include"]

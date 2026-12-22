@@ -176,6 +176,7 @@ void rk_usbd_start(const struct usbd_ops *o, void *ctx, struct k_task *t, uint32
         st.hwcfg[n - 1u] = USB_REG(USB_GHWCFG(n));
     st.grxfsiz = USB_REG(USB_GRXFSIZ);
     st.gnptxfsiz = USB_REG(USB_GNPTXFSIZ);
+    st.gnptxsts = USB_REG(USB_GNPTXSTS);         /* free words and request-queue places after reset */
     for (unsigned n = 1; n <= 3u; n++)
         st.dieptxf[n - 1u] = USB_REG(USB_DIEPTXF(n));
 

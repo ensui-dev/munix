@@ -240,5 +240,9 @@ struct k_task *k_task_at(unsigned i);
 /* ---- introspection (tests, reports) -------------------------------------- */
 struct k_task *k_current(void);
 extern volatile uint32_t k_switch_count;
+/* Bytes at the bottom of t's stack that still hold the fill written at creation: the stack's headroom so far (its
+ * high-water mark seen from below). A frame that leaves a local array unwritten can make this read high by that
+ * array's size; a user task's lowest 64 bytes are its canary and count as unused. Scans the stack: for reports. */
+uint32_t k_stack_unused(const struct k_task *t);
 
 #endif /* MUNIX_KERNEL_H */

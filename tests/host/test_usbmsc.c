@@ -31,7 +31,7 @@ static void setup(uint8_t type, uint8_t req, uint16_t value, uint16_t index, uin
 
 /* one BOT command: data collected into out[], returns the CSW status (-1: none, -2: the IN pipe stalled before the
    CSW and stays stalled after CLEAR_FEATURE) */
-static uint8_t data[65536 + 512];
+static uint8_t data[(2u * USBMSC_CHUNK * 512u > 65536u ? 2u * USBMSC_CHUNK * 512u : 65536u) + 512u];
 static uint32_t data_len, residue;
 static int stalled_seen;
 static int cmd(unsigned lun, const uint8_t *cdb, unsigned cblen, uint32_t len, int in, const uint8_t *out)
@@ -179,8 +179,8 @@ static void run(unsigned speed, int async)
     CHECK(cmd(0, cdb, 10, 1024, 1, 0) == 2 && data_len == 1024);
     /* a storage error in the middle: the data ends with a STALL, status 1, MEDIUM ERROR */
     F.read_fail_at = F.reads + 2u;
-    read10(cdb, 0, 64);
-    CHECK(cmd(0, cdb, 10, 64 * 512, 1, 0) == 1 && data_len == 32 * 512 && stalled_seen);
+    read10(cdb, 0, 2u * USBMSC_CHUNK);           /* the second chunk's read fails: one chunk arrives */
+    CHECK(cmd(0, cdb, 10, 2u * USBMSC_CHUNK * 512u, 1, 0) == 1 && data_len == USBMSC_CHUNK * 512u && stalled_seen);
     CHECK(sense(0, &k, &a) == 0 && k == 3 && a == 0x11);
     /* writes: refused, data taken and dropped, the whole length as residue */
     static uint8_t wdata[4096];
