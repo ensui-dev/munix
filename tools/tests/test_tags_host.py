@@ -186,6 +186,56 @@ class TagsHost(unittest.TestCase):
         for (name, _, want), g in zip(made, self.read(*with_blobs)):
             self.assertEqual(g[1:4], want, name)
 
+    def pic(self, blob):
+        p = os.path.join(self.tmp, "pic.bin")
+        with open(p, "wb") as f:
+            f.write(blob)
+        r = subprocess.run([self.exe, p], capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        f = r.stdout.decode("utf-8", errors="replace").split("\n")[0].split("|")
+        return tuple(int(x) for x in f[6:10])          # kind, type, offset, length
+
+    def test_pictures(self):
+        jpg = b"\xff\xd8" + bytes(range(256)) * 20 + b"\xff\xd9"
+        # v2.3: a back cover first, then the front cover with a description: the front cover wins
+        back = frame(3, "APIC", b"\0image/png\0\4back\0" + b"\x89PNG" + bytes(300))
+        front = frame(3, "APIC", b"\0image/jpeg\0\3the cover\0" + jpg)
+        tag = id3(3, [frame(3, "TIT2", text(0, "Song")), back, front])
+        k, t, off, ln = self.pic(tag + b"\xff\xfb" + bytes(500))
+        self.assertEqual((k, t, ln), (1, 3, len(jpg)))
+        self.assertEqual((tag + b"\xff\xfb")[off:off + ln], jpg)
+        # only the back cover: taken, PNG
+        tag = id3(3, [back])
+        k, t, off, ln = self.pic(tag + bytes(100))
+        self.assertEqual((k, t, ln), (2, 4, 304))
+        # v2.4 with a UTF-16 description and a data length indicator
+        body = b"\1image/jpeg\0\3" + b"\xff\xfe" + "Ä".encode("utf-16-le") + b"\0\0" + jpg
+        tag = id3(4, [frame(4, "APIC", struct.pack(">I", len(body)) + body, flags=0x0001)])
+        k, t, off, ln = self.pic(tag + bytes(100))
+        self.assertEqual((k, t), (1, 3))
+        self.assertEqual(tag[off:off + ln], jpg)
+        # v2.2 PIC with the three-letter format
+        tag = id3(2, [frame(2, "PIC", b"\0JPG\3\0" + jpg)])
+        k, t, off, ln = self.pic(tag)
+        self.assertEqual((k, t), (1, 3))
+        self.assertEqual(tag[off:off + ln], jpg)
+        # an unsynchronised tag: no raw range, left out
+        tag = id3(3, [front], flags=0x80)
+        self.assertEqual(self.pic(tag + bytes(10))[0], 0)
+        # FLAC: PICTURE after the comments (which are not the last block)
+        mime, desc = b"image/jpeg", b"cover"
+        pb = struct.pack(">II", 3, len(mime)) + mime + struct.pack(">I", len(desc)) + desc + \
+            struct.pack(">IIIII", 500, 500, 24, 0, len(jpg)) + jpg
+        streaminfo = bytes([0x00]) + struct.pack(">I", 34)[1:] + b"\0" * 34
+        f = b"fLaC" + streaminfo + vorbis_block(["TITLE=x"], last=False) + bytes([0x86]) + \
+            struct.pack(">I", len(pb))[1:] + pb + b"\xff\xf8" + bytes(64)
+        k, t, off, ln = self.pic(f)
+        self.assertEqual((k, t), (1, 3))
+        self.assertEqual(f[off:off + ln], jpg)
+        # a picture longer than the file: left out
+        bad = f[:len(f) - 100 - len(jpg) // 2]
+        self.assertEqual(self.pic(bad)[0], 0)
+
     def test_mutated_files(self):
         seeds = [
             id3(3, [frame(3, "TIT2", text(1, "Seed")), frame(3, "TPE1", text(0, "A"))]) + MP3_BODY

@@ -40,7 +40,8 @@ int main(int argc, char **argv)
         struct buf b = { p, (uint32_t)n };
         struct tags t;
         int r = tags_read(rd, &b, (uint32_t)n, &t);
-        printf("%d|%s|%s|%s|%u|%u\n", r, clean(t.title), clean(t.artist), clean(t.album), t.track, t.year);
+        printf("%d|%s|%s|%s|%u|%u|%u|%u|%u|%u\n", r, clean(t.title), clean(t.artist), clean(t.album), t.track, t.year,
+               t.pic_kind, t.pic_type, (unsigned)t.pic_off, (unsigned)t.pic_len);
         free(p);
     }
     return 0;

@@ -10,6 +10,9 @@
  * layout (id3.org), the Vorbis comment specification and RFC 9639 (Xiph.Org, IETF), the RIFF INFO list of the
  * Multimedia Programming Interface and Data Specifications 1.0 (IBM / Microsoft, 1991).
  *
+ * Also where the embedded cover picture is (ID3v2 APIC / PIC, FLAC PICTURE; the front cover when there are
+ * several): its byte range in the file and its kind, for services/image to decode in place. A picture inside
+ * unsynchronised or compressed ID3 data has no usable raw range and is left out.
  * Every length in the file is untrusted: the reader goes through a callback with bounds, reads at most TAGS_BUDGET
  * bytes per file, and skips frames it does not need (embedded pictures) without reading them. Text is kept as UTF-8,
  * truncated at a character boundary. Portable C (host-tested and fuzzed: tools/tests/test_tags_host.py).
@@ -26,7 +29,11 @@ struct tags {
     char title[TAGS_TEXT], artist[TAGS_TEXT], album[TAGS_TEXT];
     uint16_t track, year;
     uint8_t found;                      /* TAGS_* bits of what was read */
+    uint8_t pic_kind;                   /* TAGS_PIC_*: 0 = no picture */
+    uint8_t pic_type;                   /* the APIC / PICTURE type: 3 = front cover */
+    uint32_t pic_off, pic_len;          /* the picture's bytes in the file */
 };
+enum { TAGS_PIC_JPEG = 1, TAGS_PIC_PNG = 2, TAGS_PIC_OTHER = 3 };
 enum { TAGS_ID3V2 = 1, TAGS_ID3V1 = 2, TAGS_VORBIS = 4, TAGS_RIFF = 8 };
 
 /* read n bytes at byte offset off of the file into dst; returns the bytes read (fewer at the end), < 0 on error */
