@@ -460,8 +460,14 @@ static int file_lba(uint32_t off, uint32_t *lba, uint32_t *left)
     return 0;
 }
 
+static int card_lost;                           /* a read failed with the card gone: the main loop handles it */
 static void mark_bad(int t, const char *why)
 {
+    if (cfg->card_present && !cfg->card_present()) {
+        card_lost = 1;                          /* not the file's fault: the card was pulled */
+        fd.active = 0;
+        return;
+    }
     trk[t].bad = 1;
     trk[t].why = why;
     struct line l; l_init(&l); l_str(&l, "SKIP "); l_up(&l, trk[t].name, 24); l_str(&l, ": "); l_str(&l, why); log_line(&l);
@@ -1061,6 +1067,105 @@ static void commands(void)
     }
 }
 
+/* ---- card swaps ----------------------------------------------------------------------------------- */
+#define CARD_OUT_MS 50u                         /* absent this long (or a failed read with it absent): out */
+#define CARD_IN_MS 500u                         /* present this long after an insertion: settled, attach it */
+static uint32_t card_since, resume_hash_c, resume_frame_c;
+static int card_was_playing, card_level = 1;
+
+/* the card went: hold playback where it is (as a pause) and remember the place by the file's name */
+static void card_out(void)
+{
+    struct player_stats *s = &player_st;
+    int t = -1;
+    uint32_t f = 0;
+    card_was_playing = s->out_on && !s->paused;
+    if (card_was_playing) {
+        play_poll();
+        if (player_head(&t, &f)) {
+            (void)cs43198_mute(&dac, 1);
+            k_sleep(30u * MS);
+        }
+    } else if (s->paused) {
+        t = pause_t;
+        f = pause_f;
+    }
+    struct coreb_rec x;
+    if (call(COREB_R_FLUSH, 0, &x) == 0) {
+        in_wr = x.w[0];
+        CB->in_wr = in_wr;
+    }
+    fd.active = 0;
+    opens_ahead = 0;
+    started_id = next_id;
+    evq_t = evq_h;
+    unmute_armed = 0;
+    s->paused = 1;
+    resume_hash_c = t >= 0 && t < ntrk ? player_name_hash(trk[t].name) : 0u;
+    resume_frame_c = f;
+    pause_t = t;
+    pause_f = f;
+    s->card_out = 1;
+    s->card_swaps++;
+    card_lost = 0;
+    struct line l; l_init(&l); l_str(&l, "CARD OUT AT ");
+    if (t >= 0) { l_up(&l, trk[t].name, 20); l_str(&l, " @"); l_dec(&l, f); } else l_str(&l, "-");
+    log_line(&l);
+}
+
+/* a card is in and settled: attach, mount, rescan, and pick up the same file where it was */
+static void card_in(void)
+{
+    struct player_stats *s = &player_st;
+    uint32_t start = 0, sectors = 0;
+    if (!cfg->card_attach || cfg->card_attach(&start, &sectors) || fs_mount(&vol, vol_read, 0, start, sectors)) {
+        log_msg("CARD IN: NO VOLUME");
+        card_since = now_ms();                   /* try again in CARD_IN_MS */
+        return;
+    }
+    k_time_t ts0 = k_now();
+    ntrk = 0;
+    tcache_grp = 0xFFFFFFFFu;
+    scan();
+    player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
+    for (int i = 0; i < ntrk; i++) trk[i].bad = 0;
+    s->card_out = 0;
+    cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;   /* presses while it was out are void */
+    int t = -1;
+    for (int i = 0; resume_hash_c && i < ntrk && t < 0; i++)
+        if (player_name_hash(trk[i].name) == resume_hash_c) t = i;
+    uint32_t f = resume_frame_c;
+    if (t < 0) { t = ntrk ? 0 : -1; f = 0; }
+    else s->card_resumes++;
+    struct line l; l_init(&l); l_str(&l, "CARD IN: "); l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES, ");
+    l_str(&l, t < 0 ? "NOTHING TO PLAY" : f || resume_hash_c ? "RESUME " : "FROM ");
+    if (t >= 0) { l_up(&l, trk[t].name, 18); l_str(&l, " @"); l_dec(&l, f); }
+    log_line(&l);
+    if (t < 0) return;
+    pause_t = t;
+    pause_f = f;
+    if (card_was_playing) {
+        s->paused = 0;
+        nseg = 0;
+        jump(t, f);
+    }
+}
+
+static void card_poll(void)
+{
+    if (!cfg->card_present)
+        return;
+    int p = cfg->card_present() ? 1 : 0;
+    uint32_t now = now_ms();
+    if (p != card_level) { card_level = p; card_since = now; }
+    if (!player_st.card_out) {
+        if (card_lost || (!p && now - card_since >= CARD_OUT_MS))
+            card_out();
+    } else if (p && now - card_since >= CARD_IN_MS) {
+        card_in();
+    }
+}
+
 /* ---- the task ------------------------------------------------------------------------------------- */
 static void idle_forever(void) { for (;;) k_sleep(1000u * MS); }
 
@@ -1160,13 +1265,15 @@ void player_task(void *arg)
             unmute_at_seg = 1;
             phase(0x20);
         }
-        for (int k = 0; k < 4 && feed_step(); k++) { }
+        card_poll();
+        for (int k = 0; !s->card_out && k < 4 && feed_step(); k++) { }
         if (now_ms() - t_int >= 500u && dac_up) {
             uint8_t v;
             if (cs43198_read(&dac, CS43198_INT_STATUS2, &v) == 0) { s->int2_acc |= v; s->soak_int2 |= v; }
             t_int = now_ms();
         }
-        commands();
+        if (!s->card_out)
+            commands();
         if (eq_dirty && s->out_on)
             eq_send(s->out_fs);
         k_sleep(2u * MS);

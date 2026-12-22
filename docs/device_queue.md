@@ -81,7 +81,7 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 * **T14:** page 1 at each clock level; the meter readings (or battery mV before / after).
 * **M12a experiments:** page 1 after a start with Up held (TEN BANDS on the MP3) and at "30 MIN CLEAN"; page 1 after
   the folder looped once with Down held; a note on clicks at rate changes; page 1 with Right held after the two
-  short-block FLACs (VERIFY row, TIME row), and with Left held on a 96 kHz FLAC (DECODE share); **A5 DSD** (copy the two
+  short-block FLACs (VERIFY row, TIME row), and with Left held on a 96 kHz FLAC (DECODE share); **S3 card swap** (pull and reinsert while playing, then while paused); **A5 DSD** (copy the two
   files of the session folder `m12a_dsd/` into `/M8B` after the M8b run): page 1 during each, normal start and Up held.
 * **M13a:** the page right after the computer mounted both disks (the FIFO / HWCFG rows), after the `dd` read and
   after the refused writes; `lsusb` and the dmesg lines of the attach; whether `usbreboot.py` reached loader mode.

@@ -103,6 +103,28 @@ static struct sd_card card;
 static struct k_task t_main, t_player, t_ui;
 #define CB (rk_coreb_ctrl())
 
+/* card swaps (services/player): the detect pin (low = a card is in), and identify + partition after an insertion */
+static int card_present(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
+static int card_attach(uint32_t *start, uint32_t *sectors)
+{
+    static uint32_t s0[128];
+    static struct part_sd0 m;
+    int sd_err = sd_identify(&card, MSHC_SDMMC);
+    if (!sd_err && card.is_sd && sd_set_width4(&card) == 0) {
+        sd_set_clock(&card, 25000000u);
+        if (sd_set_high_speed(&card) == 0)
+            sd_set_clock(&card, 50000000u);
+    }
+    card.dma = 1;
+    if (sd_err)
+        return 1;
+    if (sd_read(&card, 0, 1, s0) || !part_map_sd0(&m, (const uint8_t *)s0, card.sectors))
+        return 2;
+    *start = m.start;
+    *sectors = m.sectors;
+    return 0;
+}
+
 /* the player is the card's only reader here: no lock needed */
 static int card_read(uint32_t lba, uint32_t n, void *dst) { return sd_read(&card, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
@@ -116,6 +138,7 @@ static const struct player_mod mods[4] = {
 static struct player_cfg pcfg = {
     .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 4,
     .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = phase,
+    .card_present = card_present, .card_attach = card_attach,
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 12 };
@@ -142,23 +165,9 @@ static void main_entry(void *arg)
     mshc_use_dma((int)SD_DMA_CH);
     mshc_sleep_while_waiting(1);               /* design_review S2: sleep, do not spin, during DMA reads */
     phase(0x08);
-    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
-    int sd_err = sd_identify(&card, MSHC_SDMMC);
-    if (!sd_err && card.is_sd && sd_set_width4(&card) == 0) {
-        sd_set_clock(&card, 25000000u);
-        if (sd_set_high_speed(&card) == 0)
-            sd_set_clock(&card, 50000000u);
-    }
-    card.dma = 1;
-    if (sd_err) { log_msg("SD IDENTIFY FAILED"); for (;;) k_sleep(1000u * MS); }
-    static uint32_t s0[128];
-    static struct part_sd0 m;
-    if (sd_read(&card, 0, 1, s0) || !part_map_sd0(&m, (const uint8_t *)s0, card.sectors)) {
-        log_msg("SD: NO VOLUME");
-        for (;;) k_sleep(1000u * MS);
-    }
-    pcfg.part_start = m.start;
-    pcfg.part_sectors = m.sectors;
+    if (!card_present()) { log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
+    int e = card_attach(&pcfg.part_start, &pcfg.part_sectors);
+    if (e) { log_msg(e == 1 ? "SD IDENTIFY FAILED" : "SD: NO VOLUME"); for (;;) k_sleep(1000u * MS); }
     pcfg.stage = stage;
     k_task_create(&t_player, &player_def);      /* the engine (services/player) */
     for (;;) k_sleep(1000u * MS);
