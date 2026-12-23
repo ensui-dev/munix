@@ -43,6 +43,7 @@ soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or D
                     only with the option `writes` (M12b, D-017)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
+services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
 soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins; I2S0 receiver on the internal ACODEC (M7)
 soc/rknanod/acodec/ ACODEC input side (M7c): reference, ADC, input mux, mic boost, its I2S transmitter to I2S0

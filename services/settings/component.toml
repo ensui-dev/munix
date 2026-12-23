@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Settings service (alpha gates A-3 / A-6; D-018, D-025): the player's settings as typed fields over the settings
+# store, each checked at load, and when to write them (quiet time, play position on events and once a minute, never
+# during a track transition, flush at power-off). Portable C (host-tested: tools/tests/test_settings_host.py).
+# MUNIX specs storage.md § Settings keys.
+[component]
+name = "settings"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["settings"]
+requires = ["cfgstore"]
+sources = ["settings.c"]
+include = ["include"]

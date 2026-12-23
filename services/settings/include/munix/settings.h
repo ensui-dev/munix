@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * Settings service (alpha gates A-3 / A-6; decisions D-018, D-025). MUNIX specs storage.md § Settings keys.
+ *
+ * The player's settings as typed fields, kept in the settings store (munix/cfgstore.h):
+ *  - load: every field from its key; a missing key, a wrong length or a value out of range gives that field its
+ *    default (counted in `fixed`), never the whole set;
+ *  - when to write, so the flash sees few writes and a power cut loses little:
+ *      a setting the user changed: after `quiet_ms` without further changes (turning the wheel through 20 steps
+ *      is one write), at most one write per `min_gap_ms`;
+ *      the play position: on pause, stop and track change, and every `resume_every_ms` while playing (a power cut
+ *      loses at most that much of the position), never on its own ticking;
+ *      nothing while the caller reports a track transition (`busy`), except settings_flush;
+ *      settings_flush (power-off, low battery): everything pending, at once.
+ * Keys are part of the on-disk format: append-only, a number is never reused (storage.md § Settings keys). Test
+ * images use keys below 0x0100; this service keeps them untouched (the store keeps unknown keys).
+ * Portable C over cfgstore, no kernel calls (host-tested: tools/tests/test_settings_host.py).
+ */
+#ifndef MUNIX_SETTINGS_H
+#define MUNIX_SETTINGS_H
+
+#include <stdint.h>
+#include "munix/cfgstore.h"
+
+#define SET_K_VOLUME      0x0100u                /* u8: attenuation in dB, SET_VOL_MIN..SET_VOL_MAX */
+#define SET_K_THEME       0x0101u                /* u8: 0 dark, 1 light */
+#define SET_K_WHEEL       0x0102u                /* u8: 0 volume only, 1 volume on Now playing + lists scroll */
+#define SET_K_KEYMAP      0x0103u                /* n x {u8 from, u8 to}: key remaps, n <= SET_KEYMAP_MAX */
+#define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
+#define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
+#define SET_K_SCREEN_OFF  0x0130u                /* u16: seconds until the screen goes off, 0 = never */
+#define SET_K_BACKLIGHT   0x0131u                /* u8: percent, SET_BL_MIN..100 */
+
+#define SET_VOL_MIN       20u                    /* dB attenuation (player_cfg.vol_db range) */
+#define SET_VOL_MAX       80u
+#define SET_KEYMAP_MAX    8u
+#define SET_EQ_BANDS      10u
+#define SET_BL_MIN        5u
+#define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
+
+struct set_band {                                /* = struct eq_band's fields (munix/eqcoef.h) */
+    uint8_t type;                                /* 0 peak, 1 low shelf, 2 high shelf */
+    uint32_t f0;                                 /* Hz, 20 .. 24000 */
+    int16_t gain_db10;                           /* -120 .. +120 */
+    uint16_t q100;                               /* 10 .. 2000 */
+};
+
+struct set_values {
+    uint8_t volume, theme, wheel, backlight;
+    uint16_t screen_off_s;
+    uint8_t nkeymap, keymap[SET_KEYMAP_MAX][2];
+    uint8_t eq_on, eq_n;
+    int16_t eq_preamp_db10;                      /* -240 .. 0 */
+    struct set_band eq[SET_EQ_BANDS];
+    uint8_t res_volume, res_flags;               /* resume point: 0 internal, 1 microSD; SET_RESUME_* */
+    uint32_t res_folder, res_name, res_frame;    /* player_name_hash of folder and file; 0 = none */
+};
+
+struct settings {
+    struct cfg_store *store;
+    struct set_values v;
+    uint32_t quiet_ms, min_gap_ms, resume_every_ms;
+    uint32_t changed_at, committed_at, resume_saved_at;
+    uint8_t user_dirty, resume_dirty, resume_due, have_commit;
+    uint32_t fixed;                              /* fields set to their default at load */
+    uint32_t writes, write_errors;
+    int last_rc;
+};
+
+void settings_defaults(struct set_values *v);
+/* fields from the open store (defaults where missing or invalid); policy times to their defaults (3 s, 2 s, 60 s) */
+void settings_load(struct settings *s, struct cfg_store *store);
+/* after changing s->v's user settings (not the resume point): starts the quiet time */
+void settings_changed(struct settings *s, uint32_t now_ms);
+/* the play position. event = 1 for pause, stop, track change (written at the next poll); 0 for the running
+   position while playing (written every resume_every_ms) */
+void settings_resume(struct settings *s, uint32_t now_ms, uint8_t volume, uint32_t folder, uint32_t name,
+                     uint32_t frame, int playing, int event);
+/* call every few hundred ms; busy = a track transition is in progress. 1 = it wrote */
+int settings_poll(struct settings *s, uint32_t now_ms, int busy);
+/* power-off / low battery: write anything pending now. Returns the store's result (CFG_OK when nothing pending) */
+int settings_flush(struct settings *s, uint32_t now_ms);
+
+#endif
