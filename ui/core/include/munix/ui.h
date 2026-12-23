@@ -86,7 +86,12 @@ struct ui_box ui_window(struct ui *u, struct ui_box b);
    rows' place in the whole list, for the scrollbar (total <= n: no scrollbar) */
 void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int row_h, const struct ui_box *box,
              int first, int total);
-/* Now playing's progress and times at row y; returns the row below the times */
+/* rows from..to of the same list only, each band cleared first, then the scrollbar (a partial redraw: the same
+   pixels as ui_list over the screen's background) */
+void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int row_h, const struct ui_box *box,
+                  int first, int total, int from, int to);
+/* Now playing's progress and times at row y (their band cleared first, so it can be redrawn alone); returns the row
+   below the times */
 int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length);
 void ui_info_line(struct ui *u, int y, const char *left, const char *right);
 void ui_eq_sprite(struct ui *u, int x, int y, const uint8_t h[4]);

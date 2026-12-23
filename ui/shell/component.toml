@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The UI shell (alpha gate A-3): owns the screens, navigation from input events, the settings screen through the
+# settings service, partial redraws (only what changed). Generic (D-028): data and playback come from its owner
+# through callbacks. Portable C (host-tested: tools/tests/test_ui_shell_host.py).
+[component]
+name = "ui-shell"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["ui-shell"]
+requires = ["ui-core", "ui-screens", "settings"]
+sources = ["shell.c"]
+include = ["include"]

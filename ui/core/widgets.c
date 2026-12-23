@@ -303,8 +303,23 @@ struct ui_box ui_window(struct ui *u, struct ui_box b)
     return in;
 }
 
+static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
+                      const struct ui_box *box, int first, int total, int from, int to, int fill);
+
 void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
              int first, int total)
+{
+    list_rows(u, it, n, sel, y0, rh, box, first, total, 0, n - 1, 0);
+}
+
+void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
+                  int first, int total, int from, int to)
+{
+    list_rows(u, it, n, sel, y0, rh, box, first, total, from, to, 1);
+}
+
+static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
+                      const struct ui_box *box, int first, int total, int from, int to, int fill)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
@@ -321,9 +336,17 @@ void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int
     int cursor_w = t->retro ? 8 + ui_m.s : 0;
     int tx0 = la + (t->retro ? ui_m.s + cursor_w : ui_m.pad);
     uint16_t base_bg = box && t->retro ? t->window : t->bg;
-    for (int i = 0; i < n; i++) {
+    if (from < 0) from = 0;
+    if (to > n - 1) to = n - 1;
+    for (int i = from; i <= to; i++) {
         int y = y0 + i * rh, on = i == sel;
         uint16_t rowbg = on ? t->select : base_bg;
+        if (fill) {                              /* a partial redraw: the row's band back to the list's background */
+            if (box)
+                ui_fill(c, box->x0, y, box->x1, y + rh - 1, base_bg);
+            else
+                ui_fill(c, 0, y, c->w - 1, y + rh - 1, base_bg);
+        }
         if (on && t->retro) {
             ui_fill(c, la + cursor_w, y + 1, ra - 1, y + rh - 2, t->select);
             ui_icon(u, UI_ICON_CURSOR, la + ui_m.xs - (ui_m.icon - 8) / 2, y + (rh - ui_m.icon) / 2, t->cursor, base_bg);
@@ -356,6 +379,8 @@ void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int
     }
     if (scroll) {
         int x = ra + ui_m.s, ext = n * rh;
+        if (fill)                                /* the bar was cut by the rows' fills: its whole column again */
+            ui_fill(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, base_bg);
         int a = y0 + ext * first / total, b = y0 + ext * (first + n) / total - 1;
         if (t->retro) {
             for (int yy = y0; yy < y0 + ext; yy += 3)
@@ -375,6 +400,9 @@ int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
     int l, r;
     ui_content(u, y - 4, y + 24, &l, &r);
     unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
+    /* its band back to the background first: the progress is redrawn on its own every second */
+    ui_fill(c, l - ui_m.handle, y - ui_m.handle / 2, r + ui_m.handle, y + ui_m.prog_h + ui_m.m +
+            TEXT_H(u->ty->caption) - 1, t->bg);
     if (t->retro) {
         int pitch = ui_m.segment, nseg = (r - l + 2) / pitch;
         r = l + nseg * pitch - 2;

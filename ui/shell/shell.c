@@ -1,0 +1,349 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* The UI shell. See munix/ui_shell.h; specs ui.md § Screen template. */
+#include <stdint.h>
+#include "munix/ui_shell.h"
+#include "munix/ui_theme_gen.h"
+
+/* the settings' theme values (storage.md § Settings keys) and the theme each one names in the product's tables */
+static const char *const theme_names[4] = { "dark", "light", "retro", "retro lcd" };
+static const char *const theme_labels[4] = { "Dark", "Light", "Retro", "Retro LCD" };
+
+static int streq(const char *a, const char *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+static int theme_index(unsigned v)
+{
+    for (int i = 0; i < UI_THEMES; i++)
+        if (v < 4u && streq(ui_themes[i].name, theme_names[v]))
+            return i;
+    return 0;
+}
+
+static struct set_values defaults_v;
+
+static const struct set_values *vals(const struct ui_shell *sh)
+{
+    return sh->set ? &sh->set->v : &defaults_v;
+}
+
+static struct set_values *vals_w(struct ui_shell *sh)
+{
+    return sh->set ? &sh->set->v : &defaults_v;
+}
+
+static void setup(struct ui_shell *sh)
+{
+    const struct set_values *v = vals(sh);
+    ui_init(&sh->u, sh->c, &ui_themes[theme_index(v->theme)], v->font ? 1 : 0, sh->inset, sh->inset_rows);
+}
+
+void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
+                   struct settings *set, const struct ui_shell_ops *ops, struct ui_now *now)
+{
+    *sh = (struct ui_shell){ 0 };
+    sh->c = c;
+    sh->inset = inset;
+    sh->inset_rows = inset_rows;
+    sh->set = set;
+    sh->ops = ops;
+    sh->now = now;
+    if (!set)
+        settings_defaults(&defaults_v);
+    setup(sh);
+    sh->dirty = UI_DIRTY_ALL;
+}
+
+/* ---- settings screen ---- */
+#define NSET 8
+static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
+
+int ui_shell_settings_rows(void) { return NSET; }
+
+static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
+{
+    const struct set_values *v = vals(sh);
+    const char *s = "";
+    char num[8];
+    switch (i) {
+    case 0: s = theme_labels[v->theme < 4 ? v->theme : 0]; break;
+    case 1: s = ui_themes[theme_index(v->theme)].retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
+    case 2: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
+    case 3: s = v->np_layout ? "Cover top" : "Cover left"; break;
+    case 4: s = v->wheel ? "Volume + lists" : "Volume only"; break;
+    case 5:
+        if (!v->screen_off_s) { s = "Never"; break; }
+        if (v->screen_off_s < 60u) {
+            num[0] = (char)('0' + v->screen_off_s / 10u); num[1] = (char)('0' + v->screen_off_s % 10u);
+            num[2] = ' '; num[3] = 's'; num[4] = 0;
+        } else {
+            num[0] = (char)('0' + v->screen_off_s / 60u); num[1] = ' '; num[2] = 'm'; num[3] = 'i'; num[4] = 'n';
+            num[5] = 0;
+        }
+        s = num;
+        break;
+    case 6: {
+        unsigned p = v->backlight, k = 0;
+        if (p >= 100u) num[k++] = '1';
+        if (p >= 10u) num[k++] = (char)('0' + p / 10u % 10u);
+        num[k++] = (char)('0' + p % 10u);
+        num[k++] = ' '; num[k++] = '%'; num[k] = 0;
+        s = num;
+        break;
+    }
+    default: s = "MUNIX"; break;
+    }
+    unsigned k = 0;
+    while (s[k] && k + 1 < n) { b[k] = s[k]; k++; }
+    b[k] = 0;
+}
+
+static const char *const set_labels[NSET] = { "Theme", "Font", "Row size", "Now playing", "Wheel", "Screen off",
+                                               "Backlight", "About" };
+
+/* the next value of setting i (dir +1 / -1); returns 1 when the whole screen must be redrawn */
+static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
+{
+    struct set_values *v = vals_w(sh);
+    int all = 0;
+    switch (i) {
+    case 0:                                      /* the next theme value the product has */
+        for (int k = 1; k <= 4; k++) {
+            unsigned c = (v->theme + 4u + (unsigned)(dir * k)) % 4u;
+            if (streq(ui_themes[theme_index(c)].name, theme_names[c])) { v->theme = (uint8_t)c; break; }
+        }
+        all = 1;
+        break;
+    case 1:
+        if (ui_themes[theme_index(v->theme)].retro) return 0;
+        v->font ^= 1u;
+        all = 1;
+        break;
+    case 2: v->density = (uint8_t)((v->density + 3u + (unsigned)dir) % 3u); all = 1; break;
+    case 3: v->np_layout ^= 1u; break;
+    case 4: v->wheel ^= 1u; break;
+    case 5: {
+        int k = 0;
+        while (k < 5 && screen_off[k] != v->screen_off_s) k++;
+        v->screen_off_s = screen_off[((k < 5 ? k : 1) + 5 + dir) % 5];
+        break;
+    }
+    case 6: {
+        int b = v->backlight + dir * 20;
+        v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)SET_BL_MIN ? 100 : b);
+        break;
+    }
+    default: return 0;
+    }
+    if (sh->set)
+        settings_changed(sh->set, now_ms);       /* the owner's poll writes it after the quiet time */
+    if (sh->ops && sh->ops->apply)
+        sh->ops->apply(sh->ops->ctx, v);
+    if (all)
+        setup(sh);
+    return all;
+}
+
+/* ---- list screens: folders and settings ---- */
+static int list_total(struct ui_shell *sh)
+{
+    if (sh->scr == UI_SCR_SETTINGS)
+        return NSET;
+    return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
+}
+
+static int row_size(const struct ui_shell *sh) { return vals(sh)->density; }
+
+static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], char val[][24], int first, int n)
+{
+    for (int i = 0; i < n; i++) {
+        int k = first + i;
+        if (sh->scr == UI_SCR_SETTINGS) {
+            setting_value(sh, k, val[i], sizeof val[i]);
+            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == 1 && sh->u.t->retro), set_labels[k], val[i] };
+        } else {
+            lab[i][0] = 0;
+            val[i][0] = 0;
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], 0 };
+            sh->ops->folder_item(sh->ops->ctx, k, &it[i], lab[i], sizeof lab[i], val[i], sizeof val[i]);
+            it[i].label = lab[i];
+            it[i].value = val[i][0] ? val[i] : 0;
+        }
+    }
+}
+
+/* move the selection of a list screen; marks the two rows, or the whole list when it scrolled */
+static void list_move(struct ui_shell *sh, int d)
+{
+    int total = list_total(sh), s = sh->scr;
+    if (total <= 0) return;
+    int rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
+    int old = sh->sel[s], nsel = ((old + d) % total + total) % total, f = sh->first[s];
+    sh->sel[s] = nsel;
+    if (nsel < f) f = nsel;
+    if (nsel >= f + rows) f = nsel - rows + 1;
+    if (f != sh->first[s]) {
+        sh->first[s] = f;
+        sh->dirty |= UI_DIRTY_LIST;
+    } else if (!(sh->dirty & UI_DIRTY_ROWS)) {
+        sh->row_a = old - f;
+        sh->row_b = nsel - f;
+        sh->dirty |= UI_DIRTY_ROWS;
+    } else {
+        sh->dirty |= UI_DIRTY_LIST;              /* a second move before a draw: the simple way */
+    }
+}
+
+static void go(struct ui_shell *sh, int scr)
+{
+    if (scr != sh->scr) sh->prev = sh->scr;
+    sh->scr = scr;
+    sh->dirty |= UI_DIRTY_ALL;
+}
+
+void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms)
+{
+    const struct ui_shell_ops *o = sh->ops;
+    int s = sh->scr;
+    switch (ev) {
+    case UI_EV_PLAY:
+        if (o && o->play_pause) o->play_pause(o->ctx);
+        return;
+    case UI_EV_STATE:
+        sh->dirty |= UI_DIRTY_STATUS | (s == UI_SCR_NOW ? 0u : UI_DIRTY_NOWBAR);
+        return;
+    case UI_EV_TICK:
+        sh->dirty |= s == UI_SCR_NOW ? UI_DIRTY_PROGRESS : UI_DIRTY_NOWBAR;
+        return;
+    case UI_EV_TRACK:
+        sh->dirty |= s == UI_SCR_NOW ? UI_DIRTY_ALL : UI_DIRTY_NOWBAR;
+        return;
+    case UI_EV_BATTERY:
+        sh->dirty |= UI_DIRTY_STATUS;
+        return;
+    case UI_EV_WHEEL:
+        if (vals(sh)->wheel && (s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS)) {
+            list_move(sh, -arg);                 /* up = towards the top */
+        } else if (o && o->volume) {
+            o->volume(o->ctx, arg);
+        }
+        return;
+    default:
+        break;
+    }
+    if (s == UI_SCR_MENU) {
+        if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+            sh->sel[s] = (sh->sel[s] + (ev == UI_EV_UP ? 3 : 1)) % 4;
+            sh->dirty |= UI_DIRTY_ALL;
+        } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT) {
+            static const int to[4] = { UI_SCR_NOW, UI_SCR_FOLDERS, -1, UI_SCR_SETTINGS };
+            if (to[sh->sel[s]] >= 0) go(sh, to[sh->sel[s]]);
+        }
+    } else if (s == UI_SCR_NOW) {
+        if (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) {
+            if (o && o->skip) o->skip(o->ctx, ev == UI_EV_RIGHT ? 1 : -1);
+        } else if (ev == UI_EV_OK) {
+            if (o && o->play_pause) o->play_pause(o->ctx);
+        } else if (ev == UI_EV_BACK) {
+            go(sh, sh->prev == UI_SCR_NOW ? UI_SCR_MENU : sh->prev);
+        }
+    } else if (s == UI_SCR_SETTINGS) {
+        if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+            list_move(sh, ev == UI_EV_UP ? -1 : 1);
+        } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
+            if (setting_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
+                sh->first[s] = 0;
+                if (sh->sel[s] >= ui_scr_list_rows_visible(&sh->u, row_size(sh)))
+                    sh->first[s] = sh->sel[s] - ui_scr_list_rows_visible(&sh->u, row_size(sh)) + 1;
+                sh->dirty |= UI_DIRTY_ALL;
+            } else {
+                sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
+                sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
+            }
+        } else if (ev == UI_EV_BACK) {
+            go(sh, UI_SCR_MENU);
+        }
+    } else if (s == UI_SCR_FOLDERS) {
+        if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+            list_move(sh, ev == UI_EV_UP ? -1 : 1);
+        } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT) {
+            int r = o && o->folder_open ? o->folder_open(o->ctx, sh->sel[s]) : 0;
+            if (r == 1) {
+                sh->sel[s] = sh->first[s] = 0;
+                sh->dirty |= UI_DIRTY_ALL;
+            } else if (r == 2) {
+                go(sh, UI_SCR_NOW);
+            }
+        } else if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
+            if (o && o->folder_up && o->folder_up(o->ctx)) {
+                sh->sel[s] = sh->first[s] = 0;
+                sh->dirty |= UI_DIRTY_ALL;
+            } else {
+                go(sh, UI_SCR_MENU);
+            }
+        }
+    }
+}
+
+static const char *title_of(struct ui_shell *sh)
+{
+    switch (sh->scr) {
+    case UI_SCR_FOLDERS: return sh->ops && sh->ops->folder_title ? sh->ops->folder_title(sh->ops->ctx) : "Folders";
+    case UI_SCR_SETTINGS: return "Settings";
+    case UI_SCR_NOW: return "Now playing";
+    default: return "MUNIX";
+    }
+}
+
+int ui_shell_draw(struct ui_shell *sh)
+{
+    uint32_t d = sh->dirty;
+    if (!d) return 0;
+    sh->dirty = 0;
+    struct ui *u = &sh->u;
+    int s = sh->scr, layout = vals(sh)->np_layout;
+    struct ui_item it[16];
+    char lab[16][64], val[16][24];
+    int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
+    int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
+    if (rows > 16) rows = 16;
+    int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
+    if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
+    if (d & UI_DIRTY_ALL) {
+        switch (s) {
+        case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
+        case UI_SCR_NOW: ui_scr_now(u, sh->now, layout); break;
+        default:
+            ui_scr_list(u, title_of(sh), it, n > 0 ? n : 0, sh->sel[s] - sh->first[s], sh->first[s], total,
+                        row_size(sh), sh->now);
+            break;
+        }
+        sh->full++;
+        return 2;
+    }
+    if (n > 0 && (d & (UI_DIRTY_ROWS | UI_DIRTY_LIST))) {
+        int a = d & UI_DIRTY_LIST ? 0 : sh->row_a, b = d & UI_DIRTY_LIST ? n - 1 : sh->row_b;
+        if (a > b) { int t = a; a = b; b = t; }
+        if (d & UI_DIRTY_LIST)
+            ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), 0, n - 1);
+        else {
+            /* a row's divider shows only when the row below it is not selected, so the row above each changed row
+               changes too */
+            ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), a - 1, a);
+            if (b != a)
+                ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh),
+                                 b - 1 > a ? b - 1 : a + 1, b);
+        }
+    }
+    if (d & UI_DIRTY_PROGRESS)
+        ui_scr_now_progress(u, sh->now, layout);
+    if (d & UI_DIRTY_STATUS)
+        ui_status_bar(u, title_of(sh), sh->now->playing, sh->now->battery);
+    if ((d & UI_DIRTY_NOWBAR) && s != UI_SCR_NOW)
+        ui_now_bar(u, sh->now->playing, sh->now->title, sh->now->artist, sh->now->elapsed, sh->now->length);
+    sh->partial++;
+    return 1;
+}
