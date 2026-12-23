@@ -50,6 +50,7 @@ def hexc(s):
 class Theme:
     def __init__(self, name, d):
         self.name, self.style, self.font = name, d["style"], d["font"]
+        self.all_bold = d.get("weight") == "bold"
         self.retro = self.style == "retro"
         self.c = {k: hexc(v) for k, v in d.items() if isinstance(v, str) and v.startswith("#")}
         self.palette = [hexc(v) for v in d.get("palette", [])]
@@ -60,7 +61,9 @@ class Theme:
 
     def f(self, role):
         if role not in self._fonts:
-            spec = TY[role]
+            spec = dict(TY[role])
+            if self.all_bold:
+                spec["bold"] = True
             size = spec[self.font]
             if OWN is not None:
                 self._fonts[role] = OwnFont(size, self.font, spec["bold"])
@@ -92,7 +95,7 @@ class OwnFont:
         self.desc = round(OWN.descent * s)
 
     def getbbox(self, text):
-        return (0, 0, OWN.width(text, self.size), self.base + self.desc)
+        return (0, 0, OWN.width(text, self.size, self.bold, self.style), self.base + self.desc)
 
 
 _text, _textlength = ImageDraw.ImageDraw.text, ImageDraw.ImageDraw.textlength
@@ -107,7 +110,7 @@ def _own_text(self, xy, text, fill=None, font=None, **kw):
 
 def _own_textlength(self, text, font=None, **kw):
     if isinstance(font, OwnFont):
-        return OWN.width(text, font.size)
+        return OWN.width(text, font.size, font.bold, font.style)
     return _textlength(self, text, font=font, **kw)
 
 
