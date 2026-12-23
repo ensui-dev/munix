@@ -4,11 +4,140 @@
 smooth (anti-aliased, 8x8 supersampled, 4-bit coverage) or pixel (1-bit, strokes snapped to the pixel grid).
   strokefont.py preview SRC OUT.png       a review sheet: every glyph and sample UI text at the UI's sizes
   strokefont.py pixsheet SRC OUT.png      every glyph at the small pixel sizes, magnified, for hand fixes
+  strokefont.py cgen --tokens T --board B --out-c C --out-h H
+                                          ui/core's C font tables for the sizes a product's themes use, in its
+                                          board's frame-buffer order (the build runs it: ui/core component.toml)
 Hand fixes: SRC with .pixfix instead of .strokes holds hand-drawn pixel glyphs for single sizes.
-Needs Pillow."""
+The rasteriser is pure Python (deterministic: the generated C is the same everywhere); Pillow only for the
+preview sheets."""
 import math
+import os
 import sys
-from PIL import Image, ImageDraw
+
+
+class Gray:
+    """a small greyscale bitmap (values 0..255); load() returns itself for img[i, j] access like Pillow's"""
+    def __init__(self, w, h):
+        self.width, self.height, self.px = w, h, [0] * (w * h)
+
+    def load(self):
+        return self
+
+    def __getitem__(self, ij):
+        return self.px[ij[1] * self.width + ij[0]]
+
+    def __setitem__(self, ij, v):
+        i, j = ij
+        if 0 <= i < self.width and 0 <= j < self.height:
+            self.px[j * self.width + i] = v
+
+    def getbbox(self):
+        xs = [k % self.width for k, v in enumerate(self.px) if v]
+        ys = [k // self.width for k, v in enumerate(self.px) if v]
+        return (min(xs), min(ys), max(xs) + 1, max(ys) + 1) if xs else None
+
+
+SS = 4                                                  # smooth: 4 x 4 samples per pixel -> 16 levels -> 4 bits
+
+
+def _smooth(paths, s, base, w, h, sw):
+    """coverage of round-capped strokes of width sw px: each sample inside when within sw / 2 of a segment"""
+    hit = bytearray(w * SS * h * SS)
+    W = w * SS
+    r = sw / 2.0
+    for kind, pts in paths:
+        q = [(1 + x * s, base - y * s) for x, y in pts]
+        segs = [(q[0], q[0])] if kind == "dot" or len(q) == 1 else list(zip(q, q[1:]))
+        rr = r * 1.3 if kind == "dot" else r
+        for (x0, y0), (x1, y1) in segs:
+            dx, dy = x1 - x0, y1 - y0
+            ll = dx * dx + dy * dy
+            i0 = max(0, int((min(x0, x1) - rr) * SS)); i1 = min(W - 1, int((max(x0, x1) + rr) * SS) + 1)
+            j0 = max(0, int((min(y0, y1) - rr) * SS)); j1 = min(h * SS - 1, int((max(y0, y1) + rr) * SS) + 1)
+            for j in range(j0, j1 + 1):
+                py = (j + 0.5) / SS
+                for i in range(i0, i1 + 1):
+                    px = (i + 0.5) / SS
+                    t = 0.0 if ll == 0 else max(0.0, min(1.0, ((px - x0) * dx + (py - y0) * dy) / ll))
+                    ex, ey = px - (x0 + t * dx), py - (y0 + t * dy)
+                    if ex * ex + ey * ey <= rr * rr:
+                        hit[j * W + i] = 1
+    out = Gray(w, h)
+    for j in range(h):
+        for i in range(w):
+            n = sum(hit[(j * SS + v) * W + i * SS + u] for v in range(SS) for u in range(SS))
+            out.px[j * w + i] = (n * 15 + 8) // 16 * 17            # 4-bit coverage, as 0..255
+    return out
+
+
+def _line(img, x0, y0, x1, y1):
+    """Bresenham, both ends included"""
+    dx, dy = abs(x1 - x0), -abs(y1 - y0)
+    sx, sy = (1 if x0 < x1 else -1), (1 if y0 < y1 else -1)
+    err = dx + dy
+    while True:
+        img[x0, y0] = 255
+        if x0 == x1 and y0 == y1:
+            return
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x0 += sx
+        if e2 <= dx:
+            err += dx
+            y0 += sy
+
+
+def _ellipse_arc(img, box, a0, a1):
+    """the pixels of the ellipse inscribed in box = (x0, y0, x1, y1) (inclusive, rows down) whose angle lies in
+    [a0, a1] degrees (counter-clockwise, y up); symmetric: computed for one quadrant's columns and rows and mirrored"""
+    x0, y0, x1, y1 = box
+    cx, cy, a, b = (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2
+    pts = set()
+    for x in range(x0, x1 + 1):                          # by column: flat parts
+        u = (x - cx) / a if a else 0.0
+        dy = b * math.sqrt(max(0.0, 1 - u * u))
+        y = math.floor(cy - dy + 0.5)
+        pts.update({(x, y), (x, y0 + y1 - y)})
+    for y in range(y0, y1 + 1):                          # by row: steep parts
+        v = (y - cy) / b if b else 0.0
+        dx = a * math.sqrt(max(0.0, 1 - v * v))
+        x = math.floor(cx - dx + 0.5)
+        pts.update({(x, y), (x0 + x1 - x, y)})
+    full = (a1 - a0) >= 360
+    for x, y in pts:
+        if not full:
+            ang = math.degrees(math.atan2((cy - y) / (b or 1), (x - cx) / (a or 1))) % 360
+            lo = a0 % 360
+            span = a1 - a0
+            if (ang - lo) % 360 > span + 4:              # 4 degrees of slack so arc ends meet their lines
+                continue
+        img[x, y] = 255
+
+
+def _pixel(strokes, s, base, w, h, pw):
+    """strokes snapped to the pixel grid by one rule; a square pen pw px wide"""
+    img = Gray(w, h)
+    X = lambda x: 1 + math.floor(x * s + 1e-6)              # noqa: E731
+    Y = lambda y: base - math.ceil(y * s - 0.5 - 1e-6)      # noqa: E731
+    for dx in range(pw):
+        for dy in range(pw):
+            for kind, v in strokes:
+                if kind == "L":
+                    q = [(X(x) + dx, Y(y) - dy) for x, y in zip(v[0::2], v[1::2])]
+                    if len(q) == 1:
+                        img[q[0]] = 255
+                    for (xa, ya), (xb, yb) in zip(q, q[1:]):
+                        _line(img, xa, ya, xb, yb)
+                elif kind in "AO":
+                    cx, cy, rx, ry = v[:4]
+                    box = (X(cx - rx) + dx, Y(cy + ry) - dy, X(cx + rx) + dx, Y(cy - ry) - dy)
+                    if box[2] <= box[0] or box[3] <= box[1]:
+                        continue
+                    _ellipse_arc(img, box, *((0.0, 360.0) if kind == "O" else (v[4], v[5])))
+                elif kind == "D":
+                    img[X(v[0]) + dx, Y(v[1]) - dy] = 255
+    return img
 
 
 class Font:
@@ -93,71 +222,29 @@ class Font:
         return s, round(self.ascent * s), round(self.em * s)
 
     def glyph(self, ch, size, style="smooth", bold=False):
-        """(advance px, image 'L' of height = round(em * scale), baseline row)"""
+        """(advance px, Gray of height = round(em * scale) with values 0..255, baseline row). Pure Python and
+        deterministic, so the generated C tables are the same on every machine."""
         g = self.glyphs.get(ch) or self.glyphs.get("?")
         s, base, h = self.metrics(size)
         adv = max(1, round((g["adv"] + self.tracking) * s))
         w = self.weight["bold" if bold else "regular"] * s
         if style == "smooth":
-            k = 8
-            img = Image.new("L", (adv * k + 2 * k, h * k), 0)
-            d = ImageDraw.Draw(img)
-            sw = max(1.0, w * k)
-            tf = lambda p: (k + p[0] * s * k, (base - p[1] * s) * k)  # noqa: E731
-            for kind, pts in self.paths(g["strokes"]):
-                q = [tf(p) for p in pts]
-                if kind == "dot":
-                    r = sw * 0.65
-                    d.ellipse([q[0][0] - r, q[0][1] - r, q[0][0] + r, q[0][1] + r], fill=255)
-                    continue
-                if len(q) > 1:
-                    d.line(q, fill=255, width=int(round(sw)), joint="curve")
-                for x, y in (q[0], q[-1]):
-                    d.ellipse([x - sw / 2, y - sw / 2, x + sw / 2, y + sw / 2], fill=255)
-            img = img.resize((adv + 2, h), Image.BOX)
-            img = img.point(lambda v: (v * 15 + 127) // 255 * 17)       # 4-bit coverage
-            return adv, img, base
-        # pixel: every coordinate snapped to a pixel column / row by one rule, so joins meet; ellipses and arcs drawn
-        # on their snapped bounding box (symmetric midpoint curves) instead of from rounded sample points; the
-        # stroke width rounded to whole pixels (bold: one more), as a square pen
-        pw = max(1, round(w)) + (1 if bold and round(w) <= round(self.weight["regular"] * s) else 0)
-        img = Image.new("L", (adv + 2 + pw, h), 0)
-        d = ImageDraw.Draw(img)
-        X = lambda x: 1 + math.floor(x * s + 1e-6)              # noqa: E731
-        Y = lambda y: base - math.ceil(y * s - 0.5 - 1e-6)      # noqa: E731
-        for dx in range(pw):
-            for dy in range(pw):
-                for kind, v in g["strokes"]:
-                    if kind == "L":
-                        q = [(X(x) + dx, Y(y) - dy) for x, y in zip(v[0::2], v[1::2])]
-                        if len(q) == 1:
-                            d.point(q[0], fill=255)
-                        else:
-                            d.line(q, fill=255, width=1)
-                    elif kind in "AO":
-                        cx, cy, rx, ry = v[:4]
-                        box = [X(cx - rx) + dx, Y(cy + ry) - dy, X(cx + rx) + dx, Y(cy - ry) - dy]
-                        if box[2] <= box[0] or box[3] <= box[1]:
-                            continue
-                        if kind == "O":
-                            d.ellipse(box, outline=255, width=1)
-                        else:                           # ours: counter-clockwise, y up; Pillow: clockwise, y down
-                            d.arc(box, start=-v[5], end=-v[4], fill=255, width=1)
-                    elif kind == "D":
-                        d.point((X(v[0]) + dx, Y(v[1]) - dy), fill=255)
-        bb = img.getbbox()                              # at least one empty column after the ink
-        if bb and ch != " ":
-            adv = max(adv, bb[2] - 1 + 1)
-        fix = self.pixfix.get((ch, size, bool(bold)))
-        if fix:                                         # a hand-drawn bitmap for this glyph at this size
-            img = Image.new("L", (max(len(r) for r in fix["rows"]) + 2, h), 0)
-            p = img.load()
-            top = base - fix["top"]
-            for j, row in enumerate(fix["rows"]):
-                for i, c in enumerate(row):
-                    if c == "X" and 0 <= top + j < h:
-                        p[1 + i, top + j] = 255
-            adv = fix["adv"]
+            img = _smooth(self.paths(g["strokes"]), s, base, adv + 2, h, w)
+        else:
+            pw = max(1, round(w)) + (1 if bold and round(w) <= round(self.weight["regular"] * s) else 0)
+            img = _pixel(g["strokes"], s, base, adv + 2 + pw, h, pw)
+            bb = img.getbbox()                          # at least one empty column after the ink
+            if bb and ch != " ":
+                adv = max(adv, bb[2])
+            fix = self.pixfix.get((ch, size, bool(bold)))
+            if fix:                                     # a hand-drawn bitmap for this glyph at this size
+                img = Gray(max(len(r) for r in fix["rows"]) + 2, h)
+                top = base - fix["top"]
+                for j, row in enumerate(fix["rows"]):
+                    for i, c in enumerate(row):
+                        if c == "X" and 0 <= top + j < h:
+                            img.px[(top + j) * img.width + 1 + i] = 255
+                adv = fix["adv"]
         return adv, img, base
 
     def draw(self, img, xy, text, size, col, style="smooth", bold=False):
@@ -186,6 +273,7 @@ class Font:
 
 
 def preview(src, out):
+    from PIL import Image, ImageDraw
     f = Font(src)
     chars = "".join(chr(c) for c in range(0x20, 0x7F))
     missing = [c for c in chars if c not in f.glyphs]
@@ -219,6 +307,7 @@ def preview(src, out):
 
 def pixsheet(src, out):
     """every glyph at the small pixel sizes, regular and bold, magnified 6x with a pixel grid"""
+    from PIL import Image, ImageDraw
     f = Font(src)
     chars = sorted(f.glyphs)
     rows = [(12, False), (14, False), (12, True), (14, True)]
@@ -242,8 +331,154 @@ def pixsheet(src, out):
     print("ok")
 
 
+# ---- C tables for ui/core (deterministic: committed, checked by tools/tests/test_strokefont.py) ----
+EXTRAS = [0x00B7, 0x2026, 0x2212, 0x2013]                # after ASCII 0x20..0x7E, in this order (ui_font.h)
+CHARS = [chr(c) for c in range(0x20, 0x7F)] + [chr(c) for c in EXTRAS]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def fonts_from_tokens(tokens):
+    """every (style, size, bold) the themes' text roles use"""
+    import tomllib
+    t = tomllib.load(open(tokens, "rb"))
+    out = set()
+    for th in t["theme"].values():
+        # a modern theme follows the user's font-style setting (D-027): both styles; a retro theme keeps its own
+        styles = {"smooth", "pixel"} if th["style"] == "modern" else {th["font"]}
+        for st in styles:
+            for role, spec in t["type"].items():
+                out.add((st, int(spec[st]), bool(spec["bold"]) or th.get("weight") == "bold"))
+    return sorted(out)
+
+
+def font_name(style, size, bold):
+    return f"ui_font_{style}_{size}{'b' if bold else ''}"
+
+
+def board_fb_columns(board):
+    """1 when the board's frame buffer stores screen columns contiguously (board.toml display.fb = "columns-rtl")"""
+    import tomllib
+    disp = tomllib.load(open(board, "rb")).get("board", {}).get("display", {})
+    return 1 if disp.get("fb", "rows") == "columns-rtl" else 0
+
+
+def cgen(src, tokens, columns=0):
+    """C tables; columns = 1 stores each glyph's ink column by column (top to bottom within a column), the order of
+    a frame buffer that keeps screen columns contiguous, so drawing writes consecutive memory"""
+    f = Font(src)
+    fonts = fonts_from_tokens(tokens)
+    hdr = ("/* SPDX-License-Identifier: GPL-2.0-only */\n/* Copyright (c) the MUNIX contributors */\n"
+           "/* GENERATED by tools/strokefont.py cgen from ui/fonts/munix-sans.strokes (+ .pixfix), for the sizes the\n"
+           f"   product's themes use, glyph bits {'by column' if columns else 'by row'} (the board's frame-buffer "
+           "order). Do not edit. */\n")
+    h = [hdr, "#ifndef MUNIX_UI_FONTS_GEN_H\n#define MUNIX_UI_FONTS_GEN_H\n\n#include \"munix/ui_font.h\"\n\n"]
+    c = [hdr, "#include <stdint.h>\n#include \"munix/ui_fonts_gen.h\"\n"]
+    for style, size, bold in fonts:
+        name = font_name(style, size, bold)
+        s, base, hgt = f.metrics(size)
+        bpp = 4 if style == "smooth" else 1
+        # The formats are chosen for the draw loop on a Cortex-M3 (D-030), per glyph, along the board's major axis
+        # (columns when the frame buffer keeps screen columns contiguous, else rows):
+        #  - pixel (1 bit): one mask per line of the major axis, bit k = the k-th pixel along it (16 or 32 bits);
+        #    the loop visits only the set bits (RBIT + CLZ);
+        #  - smooth (4 bit): per line one byte for the first inked pixel, one for the inked length, then the
+        #    coverage of that span, two pixels a byte (high nibble first), each line starting on a byte.
+        glyphs, data = [], bytearray()
+        minor_max = 0
+        for ch in CHARS:
+            adv, g, b = f.glyph(ch, size, style, bold)
+            bb = g.getbbox()
+            if bb:
+                minor_max = max(minor_max, (bb[3] - bb[1]) if columns else (bb[2] - bb[0]))
+        if bpp == 1 and minor_max > 32:
+            raise SystemExit(f"{name}: a glyph line of {minor_max} px does not fit a 32-bit mask")
+        mask_bytes = 2 if minor_max <= 16 else 4
+        for ch in CHARS:
+            adv, g, b = f.glyph(ch, size, style, bold)
+            bb = g.getbbox()
+            if bb is None:
+                glyphs.append((adv, 0, 0, 0, 0, 0))
+                continue
+            x0, y0, x1, y1 = bb
+            if bpp == 1:
+                while len(data) % mask_bytes:
+                    data.append(0)
+                off = len(data) // mask_bytes
+            else:
+                off = len(data)
+            majors = range(x0, x1) if columns else range(y0, y1)
+            for m in majors:
+                line = [g[m, j] for j in range(y0, y1)] if columns else [g[i, m] for i in range(x0, x1)]
+                if bpp == 1:
+                    v = 0
+                    for k, px in enumerate(line):
+                        if px >= 128:
+                            v |= 1 << k
+                    data += v.to_bytes(mask_bytes, "little")
+                else:
+                    nib = [px // 17 for px in line]
+                    nz = [k for k, a in enumerate(nib) if a]
+                    first, n = (nz[0], nz[-1] - nz[0] + 1) if nz else (0, 0)
+                    data += bytes((first, n))
+                    span = nib[first:first + n]
+                    for k in range(0, n, 2):
+                        data.append(span[k] << 4 | (span[k + 1] if k + 1 < n else 0))
+            # dx: ink column relative to the pen (glyph images start one column left of it); top: rows above the
+            # baseline row of the first ink row
+            glyphs.append((adv, x0 - 1, base - y0, x1 - x0, y1 - y0, off))
+        if max((gl[5] for gl in glyphs), default=0) > 0xFFFF:
+            raise SystemExit(f"{name}: offsets do not fit 16 bits")
+        packed = data
+        elem = {2: "uint16_t", 4: "uint32_t"}[mask_bytes] if bpp == 1 else "uint8_t"
+        desc = round(f.descent * s)
+        h.append(f"extern const struct ui_font {name};    /* {style} {size} px{' bold' if bold else ''}, "
+                 f"{len(packed)} bytes of glyphs */\n")
+        c.append(f"\n/* {name}: {style}, {size} px{', bold' if bold else ''}; "
+                 f"{'one mask per line' if bpp == 1 else 'per line: first, length, 4-bit coverage'} */\n")
+        if bpp == 1:
+            words = [int.from_bytes(packed[k:k + mask_bytes], "little") for k in range(0, len(packed), mask_bytes)]
+            c.append(f"static const {elem} {name}_bits[{len(words)}] = {{\n")
+            for k in range(0, len(words), 12):
+                c.append("    " + ", ".join(f"0x{v:0{mask_bytes * 2}x}" for v in words[k:k + 12]) + ",\n")
+        else:
+            c.append(f"static const uint8_t {name}_bits[{len(packed)}] = {{\n")
+            for k in range(0, len(packed), 16):
+                c.append("    " + ", ".join(f"0x{v:02x}" for v in packed[k:k + 16]) + ",\n")
+        c.append("};\n")
+        c.append(f"static const struct ui_glyph {name}_glyphs[UI_FONT_CHARS] = {{\n")
+        for ch, (adv, dx, top, w, hh, off) in zip(CHARS, glyphs):
+            lab = f"U+{ord(ch):04X}" if ord(ch) > 0x7E else (repr(ch).replace("*/", "* /"))
+            c.append(f"    {{ {adv}, {dx}, {top}, {w}, {hh}, {off} }},  /* {lab} */\n")
+        c.append("};\n")
+        mb = mask_bytes * 8 if bpp == 1 else 0
+        c.append(f"const struct ui_font {name} = {{ {size}, {bpp}, {base}, {desc}, {hgt}, {columns}, {mb}, "
+                 f"{name}_glyphs, {{ .{'m' + str(mb) if bpp == 1 else 'b'} = {name}_bits }} }};\n")
+    h.append("\n#endif\n")
+    return "".join(h), "".join(c)
+
+
+def cgen_main(argv):
+    """cgen --tokens T --board B --out-c C --out-h H (the build runs it per product: ui/core component.toml)"""
+    import argparse
+    ap = argparse.ArgumentParser(prog="strokefont.py cgen")
+    ap.add_argument("--src", default=os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"))
+    ap.add_argument("--tokens", required=True)
+    ap.add_argument("--board", required=True)
+    ap.add_argument("--out-c", required=True)
+    ap.add_argument("--out-h", required=True)
+    a = ap.parse_args(argv)
+    h, c = cgen(a.src, a.tokens, board_fb_columns(a.board))
+    for path, text in ((a.out_h, h), (a.out_c, c)):
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        if not os.path.exists(path) or open(path).read() != text:
+            open(path, "w").write(text)
+    return 0
+
+
 if __name__ == "__main__":
-    if len(sys.argv) == 4 and sys.argv[1] == "preview":
+    if len(sys.argv) >= 2 and sys.argv[1] == "cgen":
+        sys.exit(cgen_main(sys.argv[2:]))
+    elif len(sys.argv) == 4 and sys.argv[1] == "preview":
         preview(sys.argv[2], sys.argv[3])
     elif len(sys.argv) == 4 and sys.argv[1] == "pixsheet":
         pixsheet(sys.argv[2], sys.argv[3])

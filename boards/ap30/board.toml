@@ -14,7 +14,10 @@ package = "LFBGA121"
 # corner_radius: the panel mask's rounded corners, measured (display_input.md DI-14: 60 px +-1, all four corners);
 # corner_margin: kept clear beyond it. The build turns them into the hidden span of every row near the top and bottom
 # edges (BOARD_DISPLAY_INSET_*), and the UI lays content out inside the visible spans.
-display = { w = 296, h = 240, format = "rgb565", corner_radius = 60, corner_margin = 2 }
+# fb: the frame buffer's memory order. "columns-rtl": screen columns contiguous, right to left, which is the panel's
+# native order (portrait 240 x 320 shown as landscape: display_input.md, munix services/display): pixel (x, y) at
+# (w - 1 - x) * h + y. The UI draws in place and its font tables are generated in the same order.
+display = { w = 296, h = 240, format = "rgb565", corner_radius = 60, corner_margin = 2, fb = "columns-rtl" }
 
 # Bonded GPIOs on LFBGA121 (RKNanoD datasheet V1.8, LFBGA121 pin table):
 # GPIO0_A0..D1, GPIO1_A0..B3, GPIO2_A0..C1.

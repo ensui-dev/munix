@@ -87,6 +87,17 @@ changes go into `third_party/<name>/patches/`, never into the vendored files. Af
 code copied from other kernels. Compiler helpers (`memset`, `memcpy`, `__aeabi_uldivmod`, ...)
 are our own. Codec modules and apps may use third-party code under their own licences.
 
+## Optimize for the hardware
+Everything in MUNIX carries hardware-level cost, not only the hot loops: code, data layouts, generated tables (fonts,
+themes), tool output and protocols (decision D-030). On the RKNanoD:
+* the image runs from the 1 MiB of SRAM that everything shares, so every byte counts;
+* the cores are Cortex-M3s with no FPU and no cache, so cycles per item matter;
+* memory order should follow the frame buffer and the DMA (the AP30's frame buffer keeps screen columns contiguous).
+
+Measure the alternatives and take the one that is cheapest on the device. Generate data per board and per product
+when that makes it fit the hardware better (e.g. MUNIX Sans: only the sizes a product's themes use, in its board's
+frame-buffer order). Say what a change costs in bytes and cycles.
+
 ## Safety rules for device code
 * Never write to the flash outside an explicit, reviewed updater path; never touch the
   IDB area (physical sectors 0x0000-0x1FFF).

@@ -63,6 +63,14 @@ __attribute__((optimize("O2"))) void disp_fill(int x0, int y0, int x1, int y1, u
     mark(x0, x1);
 }
 
+void disp_touch(int x0, int x1)
+{
+    if (x0 < 0) x0 = 0;
+    if (x1 >= DISP_W) x1 = DISP_W - 1;
+    if (x0 <= x1)
+        mark(x0, x1);
+}
+
 void disp_pixel(int x, int y, uint16_t c)
 {
     if (x < 0 || y < 0 || x >= DISP_W || y >= DISP_H)

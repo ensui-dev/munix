@@ -59,7 +59,7 @@ $(BUILD)/obj/%.S.o: %.S
 
 # Third-party sources compile from build/<p>/vendor/<name>/ (patches applied);
 # the stamp rules come from sources.mk.
-$(OBJS): | $(GEN_VENDOR_STAMPS)
+$(OBJS): | $(GEN_VENDOR_STAMPS) $(GEN_GENERATED)
 
 # Core B (optional): components with core = "b" link into their own ELF; its
 # binary is embedded in the core-A image by an .incbin (coreb_exec.bin, found
