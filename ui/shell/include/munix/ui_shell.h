@@ -64,13 +64,16 @@ struct ui_shell {
     uint32_t dirty;
     int row_a, row_b;
     uint32_t full, partial;                      /* draws, for the report */
+    struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
+    int ndrawn;
 };
 
 /* set may be NULL (defaults, nothing kept) */
 void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
                    struct settings *set, const struct ui_shell_ops *ops, struct ui_now *now);
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
-/* draws what the events left to draw; 0 nothing, 1 partial, 2 the whole screen */
+/* draws what the events left to draw; 0 nothing, 1 partial, 2 the whole screen. The boxes drawn are left in
+   sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display (disp_touch_rect). */
 int ui_shell_draw(struct ui_shell *sh);
 /* the settings screen's rows (exposed for tests) */
 int ui_shell_settings_rows(void);

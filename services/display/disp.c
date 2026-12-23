@@ -25,22 +25,57 @@ static uint16_t *fb;
 static unsigned dma_ch;
 static struct k_task t_disp;
 static uint32_t s_disp[256] __attribute__((aligned(8)));
-static struct rk_dma_lli lli[12];
-static volatile int dmin = DISP_W, dmax = -1;   /* drawn since the last disp_flush(): screen columns */
-static volatile int pmin = DISP_W, pmax = -1;   /* handed to the task, not yet sent */
+#define NLLI 40                                 /* a full flush needs 9 blocks; a rectangle one per native row */
+static struct rk_dma_lli lli[NLLI];
+/* dirty areas as up to four screen rectangles: drawn since the last disp_flush(), and handed to the task */
+#define NRECT 4
+struct rect { int x0, y0, x1, y1; };
+static struct rect drawn[NRECT], pend[NRECT];
+static volatile int ndrawn, npend;
 static volatile uint32_t req_seq, done_seq;
 static struct disp_stats st;
 static uint8_t colfont[95][5];                  /* the 5x7 font by columns: native rows run along screen columns */
 
 static inline uint16_t *at(int x, int y) { return fb + (DISP_W - 1 - x) * NATIVE_COLS + y; }
 
-static void mark(int x0, int x1)
+/* add r to a list of up to NRECT rectangles: merged into one it touches, else appended, else into the one it grows
+   least */
+static void add_rect(struct rect *list, volatile int *n, struct rect r)
+{
+    int best = -1;
+    long bestgrow = 0;
+    for (int i = 0; i < *n; i++) {
+        struct rect *q = &list[i];
+        int touch = r.x0 <= q->x1 + 1 && q->x0 <= r.x1 + 1 && r.y0 <= q->y1 + 1 && q->y0 <= r.y1 + 1;
+        struct rect u = { r.x0 < q->x0 ? r.x0 : q->x0, r.y0 < q->y0 ? r.y0 : q->y0,
+                          r.x1 > q->x1 ? r.x1 : q->x1, r.y1 > q->y1 ? r.y1 : q->y1 };
+        long grow = (long)(u.x1 - u.x0 + 1) * (u.y1 - u.y0 + 1) - (long)(q->x1 - q->x0 + 1) * (q->y1 - q->y0 + 1);
+        if (touch) {
+            *q = u;
+            return;
+        }
+        if (best < 0 || grow < bestgrow) {
+            best = i;
+            bestgrow = grow;
+        }
+    }
+    if (*n < NRECT) {
+        list[(*n)++] = r;
+        return;
+    }
+    struct rect *q = &list[best];
+    *q = (struct rect){ r.x0 < q->x0 ? r.x0 : q->x0, r.y0 < q->y0 ? r.y0 : q->y0,
+                        r.x1 > q->x1 ? r.x1 : q->x1, r.y1 > q->y1 ? r.y1 : q->y1 };
+}
+
+static void mark_rect(int x0, int y0, int x1, int y1)
 {
     uint32_t c = port_crit_enter();
-    if (x0 < dmin) dmin = x0;
-    if (x1 > dmax) dmax = x1;
+    add_rect(drawn, &ndrawn, (struct rect){ x0, y0, x1, y1 });
     port_crit_exit(c);
 }
+
+static void mark(int x0, int x1) { mark_rect(x0, 0, x1, DISP_H - 1); }
 
 static int clip(int *x0, int *y0, int *x1, int *y1)
 {
@@ -60,15 +95,18 @@ __attribute__((optimize("O2"))) void disp_fill(int x0, int y0, int x1, int y1, u
         for (int y = y0; y <= y1; y++)
             *p++ = c;
     }
-    mark(x0, x1);
+    mark_rect(x0, y0, x1, y1);
 }
 
 void disp_touch(int x0, int x1)
 {
-    if (x0 < 0) x0 = 0;
-    if (x1 >= DISP_W) x1 = DISP_W - 1;
-    if (x0 <= x1)
-        mark(x0, x1);
+    disp_touch_rect(x0, 0, x1, DISP_H - 1);
+}
+
+void disp_touch_rect(int x0, int y0, int x1, int y1)
+{
+    if (clip(&x0, &y0, &x1, &y1))
+        mark_rect(x0, y0, x1, y1);
 }
 
 void disp_pixel(int x, int y, uint16_t c)
@@ -76,7 +114,7 @@ void disp_pixel(int x, int y, uint16_t c)
     if (x < 0 || y < 0 || x >= DISP_W || y >= DISP_H)
         return;
     *at(x, y) = c;
-    mark(x, x);
+    mark_rect(x, y, x, y);
 }
 
 __attribute__((optimize("O2"))) int disp_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int sc)
@@ -116,7 +154,7 @@ __attribute__((optimize("O2"))) int disp_text(int x, int y, const char *s, uint1
         if (cx + w - 1 > hi) hi = cx + w - 1;
     }
     if (hi >= lo)
-        mark(lo, hi);
+        mark_rect(lo, y < 0 ? 0 : y, hi, y + h - 1 >= DISP_H ? DISP_H - 1 : y + h - 1);
     return x + n * w;
 }
 
@@ -133,8 +171,9 @@ void disp_blit(int x, int y, int w, int h, const uint16_t *px)
         }
     }
     int x0 = x < 0 ? 0 : x, x1 = x + w - 1 >= DISP_W ? DISP_W - 1 : x + w - 1;
-    if (x1 >= x0 && w > 0 && h > 0)
-        mark(x0, x1);
+    int y0 = y < 0 ? 0 : y, y1 = y + h - 1 >= DISP_H ? DISP_H - 1 : y + h - 1;
+    if (x1 >= x0 && y1 >= y0 && w > 0 && h > 0)
+        mark_rect(x0, y0, x1, y1);
 }
 
 uint16_t *disp_fb(void) { return fb; }
@@ -142,12 +181,9 @@ uint16_t *disp_fb(void) { return fb; }
 void disp_flush(void)
 {
     uint32_t c = port_crit_enter();
-    if (dmax >= dmin) {
-        if (dmin < pmin) pmin = dmin;
-        if (dmax > pmax) pmax = dmax;
-        dmin = DISP_W;
-        dmax = -1;
-    }
+    for (int i = 0; i < ndrawn; i++)
+        add_rect(pend, &npend, drawn[i]);
+    ndrawn = 0;
     uint32_t seq = ++req_seq;
     port_crit_exit(c);
     (void)seq;
@@ -162,6 +198,54 @@ void disp_wait(void)
 
 void disp_get_stats(struct disp_stats *s) { *s = st; }
 
+/* the DMA started for words 32-bit items: sleep through most of a long transfer, spin through a short one */
+static void dma_finish(uint32_t words)
+{
+    /* about 33 ns per byte at 200 MHz with 1/1/1 (M4D) */
+    uint32_t est_us = words * 4u * 33u / 1000u;
+    if (est_us > 400u)
+        k_sleep((est_us - 200u) * K_TICKS_PER_US);
+    k_time_t end = port_now() + 50u * 1000u * K_TICKS_PER_US;
+    while (rk_dma_busy(dma_ch)) {
+        if (port_now() > end) {
+            rk_dma_abort(dma_ch);
+            st.dma_timeouts++;
+            break;
+        }
+        if (est_us > 400u)
+            k_sleep(200u * K_TICKS_PER_US);
+    }
+}
+
+/* a screen rectangle: native rows (screen columns) x1..x0 and native columns (screen rows) y0..y1, widened to an even
+   pair for the 32-bit transfer. One panel window and one mode change for the whole rectangle; the rows go as gather
+   DMAs of NLLI rows each, back to back (the panel's write pointer simply continues), and one drain at the end
+   (D-030: only the area's bytes over the bus, and no per-batch window or mode changes, each of which drains the VOP
+   FIFO for at least ~10 us) */
+static void send_rect(int x0, int y0, int x1, int y1)
+{
+    struct rk_dma_m2p p = {
+        .dst = RK_VOP_BASE + VOP_MCU_DATA, .request = 14u, .width = RK_DMA_W32, .msize = 3u,
+    };
+    int c0 = y0 & ~1, c1 = y1 | 1;
+    if (c1 >= NATIVE_COLS) c1 = NATIVE_COLS - 1;
+    uint32_t words = (uint32_t)(c1 - c0 + 1) / 2u;
+    int r0 = DISP_W - 1 - x1, r1 = DISP_W - 1 - x0;
+    panel_window_raw(c0, r0, c1, r1);
+    rk_vop_mode(RK_VOP_PIX32_HWS);
+    for (int r = r0; r <= r1; r += NLLI) {
+        int k = r1 - r + 1 < NLLI ? r1 - r + 1 : NLLI;
+        if (rk_dma_m2p_rows(dma_ch, &p, fb + r * NATIVE_COLS + c0, words, NATIVE_COLS * 2u, (uint32_t)k, lli, NLLI) !=
+            RK_DMA_OK) {
+            st.dma_errors++;
+            break;
+        }
+        dma_finish(words * (uint32_t)k);
+    }
+    rk_vop_drain(24000u);
+    rk_vop_mode(RK_VOP_PIX16);
+}
+
 /* native rows r0..r1 (all 240 columns) to the panel */
 static void send_rows(int r0, int r1)
 {
@@ -171,23 +255,10 @@ static void send_rows(int r0, int r1)
     uint32_t words = (uint32_t)(r1 - r0 + 1) * NATIVE_COLS / 2u;
     panel_window_raw(0, r0, NATIVE_COLS - 1, r1);
     rk_vop_mode(RK_VOP_PIX32_HWS);
-    if (rk_dma_m2p_start(dma_ch, &p, fb + r0 * NATIVE_COLS, words, lli, sizeof lli / sizeof lli[0]) != RK_DMA_OK) {
+    if (rk_dma_m2p_start(dma_ch, &p, fb + r0 * NATIVE_COLS, words, lli, NLLI) != RK_DMA_OK)
         st.dma_errors++;
-    } else {
-        /* about 33 ns per byte at 200 MHz with 1/1/1 (M4D): sleep most of it, then poll in 200 us steps */
-        uint32_t est_us = words * 4u * 33u / 1000u;
-        if (est_us > 400u)
-            k_sleep((est_us - 200u) * K_TICKS_PER_US);
-        k_time_t end = port_now() + 50u * 1000u * K_TICKS_PER_US;
-        while (rk_dma_busy(dma_ch)) {
-            if (port_now() > end) {
-                rk_dma_abort(dma_ch);
-                st.dma_timeouts++;
-                break;
-            }
-            k_sleep(200u * K_TICKS_PER_US);
-        }
-    }
+    else
+        dma_finish(words);
     rk_vop_drain(24000u);
     rk_vop_mode(RK_VOP_PIX16);
 }
@@ -203,17 +274,25 @@ static void disp_entry(void *arg)
         if (last && now - last < PERIOD)               /* one flush per panel period, in step with the last */
             k_sleep((uint32_t)(PERIOD - (now - last)));
         uint32_t c = port_crit_enter();
-        int lo = pmin, hi = pmax;
+        struct rect r[NRECT];
+        int n = npend;
+        for (int i = 0; i < n; i++) r[i] = pend[i];
+        npend = 0;
         uint32_t seq = req_seq;
-        pmin = DISP_W;
-        pmax = -1;
         port_crit_exit(c);
-        if (hi >= lo) {
+        if (n) {
             last = port_now();
-            send_rows(DISP_W - 1 - hi, DISP_W - 1 - lo);
+            for (int i = 0; i < n; i++) {
+                /* a short band: only its bytes; a tall one: whole native rows, one plain block chain */
+                if ((r[i].y1 - r[i].y0 + 1) * 5 <= DISP_H * 4)
+                    send_rect(r[i].x0, r[i].y0, r[i].x1, r[i].y1);
+                else
+                    send_rows(DISP_W - 1 - r[i].x1, DISP_W - 1 - r[i].x0);
+                st.rows += (uint32_t)(r[i].x1 - r[i].x0 + 1);
+                st.pixels += (uint32_t)(r[i].x1 - r[i].x0 + 1) * (uint32_t)(r[i].y1 - r[i].y0 + 1);
+            }
             uint32_t us = (uint32_t)((port_now() - last) / K_TICKS_PER_US);
             st.flushes++;
-            st.rows += (uint32_t)(hi - lo + 1);
             st.last_us = us;
             if (us > st.max_us) st.max_us = us;
         }
@@ -238,8 +317,8 @@ void disp_init(uint16_t *buf, unsigned ch, uint8_t prio)
     rk_vop_mode(RK_VOP_PIX16);
     for (uint32_t i = 0; i < DISP_W * NATIVE_COLS; i++)
         fb[i] = 0;
-    dmin = 0;
-    dmax = DISP_W - 1;
+    ndrawn = 0;
+    mark(0, DISP_W - 1);                        /* the first flush sends the whole (cleared) screen */
     static const struct k_task_def def = { "disp", disp_entry, 0, s_disp, 256, 0 };
     struct k_task_def d = def;
     d.prio = prio;

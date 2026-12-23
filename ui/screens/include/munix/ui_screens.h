@@ -31,11 +31,12 @@ void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, i
                  int row_size, const struct ui_now *now);
 /* partial redraws (the same pixels as the full screen; specs ui.md § Implementation): rows from..to of the list
    screen drawn by ui_scr_list with the same arguments, and the visible rows a list screen has at a row size */
-void ui_scr_list_rows(struct ui *u, const struct ui_item *items, int n, int sel, int first, int total, int row_size,
-                      int from, int to);
+struct ui_box ui_scr_list_rows(struct ui *u, const struct ui_item *items, int n, int sel, int first, int total,
+                               int row_size, int from, int to, int bar);
 int ui_scr_list_rows_visible(struct ui *u, int row_size);
-/* Now playing's progress and times only (each second), never the cover */
-void ui_scr_now_progress(struct ui *u, const struct ui_now *now, int layout);
+/* Now playing's progress and times only (each second), never the cover. The partial calls return the box they
+   drew (for the display's dirty rectangles). */
+struct ui_box ui_scr_now_progress(struct ui *u, const struct ui_now *now, int layout);
 /* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover from now->cover, else a placeholder */
 void ui_scr_now(struct ui *u, const struct ui_now *now, int layout);
 

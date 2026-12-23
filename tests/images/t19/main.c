@@ -6,7 +6,8 @@
  * Settings live in a RAM-only store (nothing is written to the flash). Keys (D-025):
  *   D-pad = up / down / left / right, A = OK, B = back, Play = play / pause, the wheel = volume (or list scrolling
  *   when the Wheel setting says so).
- * The folder title shows how long the last redraw took and whether it was partial (P) or whole (F), in us.
+ * The folder screen's title shows the last redraw's time in us with P (partial) or F (whole), then the display's last
+ * flush time in us (only the drawn rectangles go to the panel).
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -66,15 +67,18 @@ static void put(char *d, unsigned n, const char *a, const char *b)
 static const char *ftitle(void *c)
 {
     (void)c;
-    char t[16], *p = t;
-    const char *q = con_dec(t, last_us, 0);
+    char t[32], d[12], *p = t;
+    struct disp_stats ds;
+    disp_get_stats(&ds);
+    const char *q = con_dec(d, last_us, 0);
     while (*q) *p++ = *q++;
-    *p++ = ' '; *p++ = 'u'; *p++ = 's'; *p++ = ' '; *p++ = last_kind == 2 ? 'F' : 'P'; *p = 0;
-    put(title_buf, sizeof title_buf, depth ? folders[cur_folder] : "MUSIC  ", 0);
-    unsigned k = 0;
-    while (title_buf[k]) k++;
-    title_buf[k++] = ' ';
-    put(title_buf + k, sizeof title_buf - k, t, 0);
+    *p++ = last_kind == 2 ? 'F' : 'P';
+    *p++ = ' ';
+    q = con_dec(d, ds.last_us, 0);               /* the display's last flush, us */
+    while (*q) *p++ = *q++;
+    *p = 0;
+    /* the times only (the title's room is narrow in retro): draw us + P / F, then the last flush us */
+    put(title_buf, sizeof title_buf, t, 0);
     return title_buf;
 }
 static int fcount(void *c) { (void)c; return depth ? 30 : 3; }
@@ -153,11 +157,21 @@ static void draw(void)
         return;
     last_us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     last_kind = k;
+    struct ui_box keep[6];
+    int nkeep = sh.ndrawn;
+    for (int i = 0; i < nkeep; i++) keep[i] = sh.drawn[i];
     if (sh.scr == UI_SCR_FOLDERS) {              /* show the time: the title again (not measured) */
         ui_shell_event(&sh, UI_EV_BATTERY, 0, 0);
         ui_shell_draw(&sh);
+        for (int i = 0; i < sh.ndrawn; i++)
+            disp_touch_rect(sh.drawn[i].x0, sh.drawn[i].y0, sh.drawn[i].x1, sh.drawn[i].y1);
     }
-    disp_touch(0, DISP_W - 1);
+    for (int i = 0; i < nkeep; i++)
+        disp_touch_rect(keep[i].x0, keep[i].y0, keep[i].x1, keep[i].y1);
+    disp_flush();
+    return;
+    for (int i = 0; i < sh.ndrawn; i++)         /* only what the shell drew goes to the panel */
+        disp_touch_rect(sh.drawn[i].x0, sh.drawn[i].y0, sh.drawn[i].x1, sh.drawn[i].y1);
     disp_flush();
 }
 

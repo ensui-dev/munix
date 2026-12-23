@@ -298,9 +298,18 @@ static const char *title_of(struct ui_shell *sh)
     }
 }
 
+static void drawn(struct ui_shell *sh, struct ui_box b)
+{
+    if (sh->ndrawn < 6)
+        sh->drawn[sh->ndrawn++] = b;
+    else                                         /* no room: the whole screen */
+        sh->drawn[5] = (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 };
+}
+
 int ui_shell_draw(struct ui_shell *sh)
 {
     uint32_t d = sh->dirty;
+    sh->ndrawn = 0;
     if (!d) return 0;
     sh->dirty = 0;
     struct ui *u = &sh->u;
@@ -322,28 +331,35 @@ int ui_shell_draw(struct ui_shell *sh)
             break;
         }
         sh->full++;
+        drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
         return 2;
     }
     if (n > 0 && (d & (UI_DIRTY_ROWS | UI_DIRTY_LIST))) {
         int a = d & UI_DIRTY_LIST ? 0 : sh->row_a, b = d & UI_DIRTY_LIST ? n - 1 : sh->row_b;
         if (a > b) { int t = a; a = b; b = t; }
         if (d & UI_DIRTY_LIST)
-            ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), 0, n - 1);
+            drawn(sh, ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), 0,
+                                       n - 1, 1));
         else {
             /* a row's divider shows only when the row below it is not selected, so the row above each changed row
                changes too */
-            ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), a - 1, a);
+            drawn(sh, ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), a - 1,
+                                       a, 0));
             if (b != a)
-                ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh),
-                                 b - 1 > a ? b - 1 : a + 1, b);
+                drawn(sh, ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh),
+                                           b - 1 > a ? b - 1 : a + 1, b, 0));
         }
     }
     if (d & UI_DIRTY_PROGRESS)
-        ui_scr_now_progress(u, sh->now, layout);
-    if (d & UI_DIRTY_STATUS)
+        drawn(sh, ui_scr_now_progress(u, sh->now, layout));
+    if (d & UI_DIRTY_STATUS) {
         ui_status_bar(u, title_of(sh), sh->now->playing, sh->now->battery);
-    if ((d & UI_DIRTY_NOWBAR) && s != UI_SCR_NOW)
+        drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, ui_m.status_h - 1 });
+    }
+    if ((d & UI_DIRTY_NOWBAR) && s != UI_SCR_NOW) {
         ui_now_bar(u, sh->now->playing, sh->now->title, sh->now->artist, sh->now->elapsed, sh->now->length);
+        drawn(sh, (struct ui_box){ 0, sh->c->h - ui_m.now_h, sh->c->w - 1, sh->c->h - 1 });
+    }
     sh->partial++;
     return 1;
 }
