@@ -1,0 +1,356 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The player's screens as scene node lists. See munix/ui_scenes.h. Every node paints exactly what the matching
+ * part of ui/screens paints there, in the same order; its arguments hold what it shows in pixels (the progress
+ * bar's end x, not the seconds), so a node changes only when its pixels do.
+ */
+#include <stddef.h>
+#include <stdint.h>
+#include "munix/ui_scenes.h"
+
+#define TEXT_H(f) ((f)->ascent + (f)->descent)
+
+enum {
+    K_BG = 1, K_STATUS, K_WIN, K_WORD, K_NB_SURF, K_NB_TIME, K_NB_ICON, K_NB_TITLE, K_NB_LINE, K_COVER,
+    K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_ROW0 = 64,
+};
+
+static struct ui_box bx(int x0, int y0, int x1, int y1)
+{
+    struct ui_box b = { x0, y0, x1, y1 };
+    return b;
+}
+static int mini(int a, int b) { return a < b ? a : b; }
+static int maxi(int a, int b) { return a > b ? a : b; }
+
+/* ---- fills and bars ---- */
+struct a_fill { struct ui_box b; uint16_t col; };
+static void p_fill(struct ui *u, const void *a)
+{
+    const struct a_fill *f = a;
+    ui_fill(u->c, f->b.x0, f->b.y0, f->b.x1, f->b.y1, f->col);
+}
+static void n_fill(struct ui_scene *s, uint16_t key, struct ui_box b, uint16_t col)
+{
+    struct a_fill *f = ui_scene_add(s, key, b, UI_NODE_OPAQUE, p_fill, 0, sizeof *f, 0, 0);
+    f->b = b;
+    f->col = col;
+}
+
+struct a_status { int playing; unsigned pct; };
+static void p_status(struct ui *u, const void *a)
+{
+    const struct a_status *t = a;
+    ui_status_bar(u, ui_scene_str(a, sizeof *t, 0), t->playing, t->pct);
+}
+static void n_status(struct ui_scene *s, struct ui *u, const char *title, const struct ui_now *now)
+{
+    struct a_status *t = ui_scene_add(s, K_STATUS, bx(0, 0, u->c->w - 1, ui_m.status_h - 1), UI_NODE_OPAQUE,
+                                      p_status, 0, sizeof *t, &title, 1);
+    t->playing = now->playing;
+    t->pct = now->battery;
+}
+
+struct a_icon { int x, y; uint16_t col, bg; uint8_t id; };
+static void p_icon(struct ui *u, const void *a)
+{
+    const struct a_icon *i = a;
+    ui_icon(u, (enum ui_icon)i->id, i->x, i->y, i->col, i->bg);
+}
+
+static void p_nbsurf(struct ui *u, const void *a) { (void)a; ui_now_bar_surface(u); }
+
+struct a_nbline { struct ui_nbgeom g; int pos; };
+static void p_nbline(struct ui *u, const void *a)
+{
+    const struct a_nbline *l = a;
+    ui_now_bar_line(u, &l->g, l->pos);
+}
+static int same(const void *a, const void *b, size_t n)
+{
+    const uint8_t *p = a, *q = b;
+    for (size_t i = 0; i < n; i++) if (p[i] != q[i]) return 0;
+    return 1;
+}
+/* only the segments (retro) or the stretch of line (modern) between the old and the new end */
+static int d_nbline(struct ui *u, const void *oa, const void *na, struct ui_box out[2])
+{
+    const struct a_nbline *o = oa, *n = na;
+    if (!same(&o->g, &n->g, sizeof o->g)) return -1;
+    int lo = mini(o->pos, n->pos), hi = maxi(o->pos, n->pos);
+    if (lo == hi) return 0;
+    if (u->t->retro) {
+        int pitch = ui_m.progress_h + 2;
+        out[0] = bx(n->g.pl + lo * pitch, n->g.py, n->g.pl + (hi - 1) * pitch + ui_m.progress_h - 1, u->c->h - 1);
+    } else {
+        out[0] = bx(lo, n->g.py + 1, hi, n->g.py + 2);
+    }
+    return 1;
+}
+
+static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    struct ui_nbgeom g;
+    ui_now_bar_geom(u, &g);
+    ui_scene_add(s, K_NB_SURF, bx(0, g.y, c->w - 1, c->h - 1), UI_NODE_OPAQUE, p_nbsurf, 0, 0, 0, 0);
+    const struct ui_font *cap = u->ty->caption, *body = u->ty->body;
+    char tm[32], line[128], fitted[96];
+    ui_now_bar_time(u, now->elapsed, now->length, tm);
+    int tw = ui_text_width(cap, tm);
+    ui_scene_text(s, K_NB_TIME, g.r - tw, g.y + (g.band - TEXT_H(cap)) / 2, tm, cap, t->retro ? t->text : t->text_dim,
+                  t->surface);
+    enum ui_icon st = now->playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
+    int iy = g.y + (g.band - ui_m.icon) / 2;
+    struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0, p_icon, 0,
+                                     sizeof *ic, 0, 0);
+    *ic = (struct a_icon){ g.l, iy, t->retro ? t->icon_col[st] : t->accent, t->surface, (uint8_t)st };
+    int x = g.l + ui_m.icon + ui_m.m;
+    ui_now_bar_title(u, now->title, now->artist, line);
+    ui_text_fit(body, line, g.r - tw - ui_m.l - x, fitted, sizeof fitted);
+    ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body, t->text, t->surface);
+    struct a_nbline *l = ui_scene_add(s, K_NB_LINE, bx(g.pl, g.py, g.pr, c->h - 1), 0, p_nbline, d_nbline, sizeof *l,
+                                      0, 0);
+    l->g = g;
+    l->pos = ui_now_bar_pos(u, &g, now->elapsed, now->length);
+}
+
+/* ---- lists ---- */
+struct a_row { struct ui_box box; struct ui_lgeom g; int i, n, sel, y0, rh; uint8_t icon, enabled, boxed, has_value; };
+static void p_row(struct ui *u, const void *a)
+{
+    const struct a_row *r = a;
+    struct ui_item it = { r->icon, r->enabled, ui_scene_str(a, sizeof *r, 0),
+                          r->has_value ? ui_scene_str(a, sizeof *r, 1) : 0 };
+    ui_list_row(u, &it, r->i, r->n, r->sel, r->y0, r->rh, r->boxed ? &r->box : 0, &r->g);
+}
+
+struct a_sbar { struct ui_box box; struct ui_lgeom g; int n, y0, rh, first, total; uint8_t boxed; };
+static void p_sbar(struct ui *u, const void *a)
+{
+    const struct a_sbar *b = a;
+    ui_list_scrollbar(u, b->n, b->y0, b->rh, b->boxed ? &b->box : 0, b->first, b->total, &b->g);
+}
+
+static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
+                   const struct ui_box *box, int first, int total)
+{
+    struct ui_lgeom g;
+    ui_list_geom(u, n, y0, rh, box, total, &g);   /* once per list */
+    for (int i = 0; i < n; i++) {
+        /* a row shows only whether it is selected and whether the row below is (its divider): the selection
+           elsewhere changes nothing in it, so it is not in its arguments */
+        int on = i == sel, rsel = on ? i : i + 1 == sel ? i + 1 : -1;
+        const char *str[2] = { it[i].label, it[i].value };
+        struct a_row *r = ui_scene_add(s, (uint16_t)(K_ROW0 + i), ui_list_row_box(u, i, y0, rh, box),
+                                       UI_NODE_OPAQUE, p_row, 0, sizeof *r, str, it[i].value ? 2 : 1);
+        if (box) r->box = *box;
+        r->g = g; r->i = i; r->n = n; r->sel = rsel; r->y0 = y0; r->rh = rh;
+        r->icon = it[i].icon; r->enabled = it[i].enabled; r->boxed = box != 0; r->has_value = it[i].value != 0;
+    }
+    struct ui_box b;
+    if (ui_list_scrollbar_box(&g, n, y0, rh, &b)) {
+        struct a_sbar *sb = ui_scene_add(s, K_SBAR, b, UI_NODE_OPAQUE, p_sbar, 0, sizeof *sb, 0, 0);
+        if (box) sb->box = *box;
+        sb->g = g; sb->n = n; sb->y0 = y0; sb->rh = rh; sb->first = first; sb->total = total; sb->boxed = box != 0;
+    }
+}
+
+struct a_win { struct ui_box b; };
+static void p_win(struct ui *u, const void *a) { (void)ui_window(u, ((const struct a_win *)a)->b); }
+
+struct a_word { int y; };
+static void p_word(struct ui *u, const void *a)
+{
+    ui_word_mark(u, ((const struct a_word *)a)->y, ui_scene_str(a, sizeof(struct a_word), 0));
+}
+
+static void n_bg(struct ui_scene *s, struct ui *u, int to_bottom)
+{
+    n_fill(s, K_BG, bx(0, ui_m.status_h, u->c->w - 1, u->c->h - 1 - (to_bottom ? 0 : ui_m.now_h)), u->t->bg);
+}
+
+void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *now)
+{
+    static const struct ui_item items[4] = {
+        { UI_ICON_PLAY, 1, "Now playing", 0 }, { UI_ICON_FOLDER, 1, "Folders", 0 },
+        { UI_ICON_LIBRARY, 0, "Library", "soon" }, { UI_ICON_SETTINGS, 1, "Settings", 0 },
+    };
+    int top, bot, big = ui_m.row_h[2];
+    ui_content_area(u, &top, &bot);
+    n_bg(s, u, 0);
+    if (u->t->retro) {
+        int wh = 4 * big + 8 + 2 * ui_m.s, wy = bot - wh - ui_m.s;
+        struct ui_box b = { 48, wy, u->c->w - 49, wy + wh - 1 };
+        const char *word = "MUNIX";
+        int y = top + ui_m.s;
+        struct a_word *w = ui_scene_add(s, K_WORD, bx(0, y, u->c->w - 1, y + TEXT_H(u->ty->hero) + 2), 0, p_word, 0,
+                                        sizeof *w, &word, 1);
+        w->y = y;
+        struct a_win *wn = ui_scene_add(s, K_WIN, b, UI_NODE_OPAQUE, p_win, 0, sizeof *wn, 0, 0);
+        wn->b = b;
+        struct ui_box in = { b.x0 + 4, b.y0 + 4, b.x1 - 4, b.y1 - 4 };
+        n_list(s, u, items, 4, sel, in.y0 + ui_m.s, big, &in, 0, 4);
+    } else {
+        n_list(s, u, items, 4, sel, top + (bot - top - 4 * big) / 2, big, 0, 0, 4);
+    }
+    n_status(s, u, "MUNIX", now);
+    n_nowbar(s, u, now);
+}
+
+void ui_sc_list(struct ui_scene *s, struct ui *u, const char *title, const struct ui_item *items, int n, int sel,
+                int first, int total, int row_size, const struct ui_now *now)
+{
+    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], y0, rows, boxed;
+    struct ui_box outer, inner;
+    ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
+    n_bg(s, u, 0);
+    if (boxed) {
+        struct a_win *wn = ui_scene_add(s, K_WIN, outer, UI_NODE_OPAQUE, p_win, 0, sizeof *wn, 0, 0);
+        wn->b = outer;
+        n_list(s, u, items, rows, sel, y0, rh, &inner, first, total);
+    } else {
+        n_list(s, u, items, rows, sel, y0, rh, 0, first, total);
+    }
+    n_status(s, u, title, now);
+    n_nowbar(s, u, now);
+}
+
+/* ---- Now playing ---- */
+struct a_cover { int x, y, s; int (*cover)(void *, struct ui *, int, int, int); void *ctx; uint32_t id; };
+static void p_cover(struct ui *u, const void *a)
+{
+    const struct a_cover *c = a;
+    ui_cover_frame(u, c->x, c->y, c->s);
+    if (!c->cover || c->cover(c->ctx, u, c->x, c->y, c->s) != 0)
+        ui_cover_placeholder(u, c->x, c->y, c->s);
+}
+static uint32_t fnv(uint32_t h, const char *p)
+{
+    for (; p && *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+    return (h ^ 0xFFu) * 16777619u;
+}
+static void n_cover(struct ui_scene *s, const struct ui_now *now, int x, int y, int sz)
+{
+    struct a_cover *c = ui_scene_add(s, K_COVER, bx(x - 3, y - 3, x + sz + 2, y + sz + 2),
+                                     now->cover ? UI_NODE_EXPENSIVE : 0, p_cover, 0, sizeof *c, 0, 0);
+    c->x = x; c->y = y; c->s = sz;
+    c->cover = now->cover;
+    c->ctx = now->cover_ctx;
+    c->id = fnv(fnv(fnv(2166136261u, now->title), now->artist), now->album);   /* a new track: a new picture */
+}
+
+/* one text line as ui/screens' line() draws it; returns its height */
+static int n_line(struct ui_scene *s, struct ui *u, uint16_t key, int x, int y, int r, const char *str,
+                  const struct ui_font *f, uint16_t col, int centred)
+{
+    char buf[96];
+    int xx = ui_scr_fit_line(u, x, r, str, f, centred, buf);
+    ui_scene_text(s, key, xx, y, buf, f, col, u->t->bg);
+    return TEXT_H(f);
+}
+
+struct a_eq { int x, y; uint8_t h[4]; };
+static void p_eq(struct ui *u, const void *a)
+{
+    const struct a_eq *e = a;
+    ui_eq_sprite(u, e->x, e->y, e->h);
+}
+
+struct a_pbar { struct ui_pgeom g; int pos; };
+static void p_pbar(struct ui *u, const void *a)
+{
+    const struct a_pbar *p = a;
+    ui_progress_bar(u, &p->g, p->pos);
+}
+static struct ui_box pbar_box(const struct ui_pgeom *g, int retro)
+{
+    if (retro)
+        return bx(g->l, g->y, g->r, g->y + ui_m.prog_h + 1);
+    int d = ui_m.handle, cy = g->y + ui_m.prog_h / 2;
+    return bx(g->l - d / 2, mini(g->y, cy - d / 2), g->r - d / 2 + d - 1, maxi(g->y + ui_m.prog_h - 1, cy - d / 2 + d - 1));
+}
+/* only the segments (retro) or the stretch of bar and the handle (modern) between the old and the new end */
+static int d_pbar(struct ui *u, const void *oa, const void *na, struct ui_box out[2])
+{
+    const struct a_pbar *o = oa, *n = na;
+    if (!same(&o->g, &n->g, sizeof o->g)) return -1;
+    int lo = mini(o->pos, n->pos), hi = maxi(o->pos, n->pos);
+    if (lo == hi) return 0;
+    struct ui_box b = pbar_box(&n->g, u->t->retro);
+    if (u->t->retro) {
+        int pitch = ui_m.segment;
+        out[0] = bx(n->g.l + lo * pitch, b.y0, n->g.l + (hi - 1) * pitch + pitch - 3, b.y1);
+    } else {
+        int e = ui_m.handle + ui_m.r_track;      /* the handle and the bar's rounded end at both places */
+        out[0] = bx(maxi(b.x0, lo - e), b.y0, mini(b.x1, hi + e), b.y1);
+    }
+    return 1;
+}
+
+struct a_info { int y; uint8_t has_l, has_r; };
+static void p_info(struct ui *u, const void *a)
+{
+    const struct a_info *i = a;
+    const char *l = ui_scene_str(a, sizeof *i, 0), *r = ui_scene_str(a, sizeof *i, 1);
+    ui_info_line(u, i->y, i->has_l ? l : 0, i->has_r ? r : 0);
+}
+
+void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int layout)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    n_bg(s, u, 1);
+    int top = ui_m.status_h + ui_m.l, y, l, r;
+    char yt[32];
+    ui_scr_now_yt(now, yt);
+    if (layout == 0) {
+        int sz = ui_m.cover_a;
+        ui_content(u, top, top + sz, &l, &r);
+        n_cover(s, now, l + (t->retro ? ui_m.xs : 0), top, sz);
+        int x = l + sz + ui_m.xl;
+        y = top - 2;
+        y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
+        y += n_line(s, u, K_LINE1, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
+        y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
+        n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+        int ey = top + sz - 10;
+        struct a_eq *e = ui_scene_add(s, K_EQ, bx(x, ey, x + 10, ey + 9), 0, p_eq, 0, sizeof *e, 0, 0);
+        e->x = x; e->y = ey;
+        for (int i = 0; i < 4; i++) e->h[i] = now->eq[i];
+    } else {
+        int sz = ui_m.cover_b;
+        n_cover(s, now, (c->w - sz) / 2, top - ui_m.s, sz);
+        y = top - ui_m.s + sz + ui_m.l;
+        ui_content(u, y, y + 16, &l, &r);
+        y += n_line(s, u, K_LINE0, l, y, r, now->title, u->ty->heading, t->text, 1) + ui_m.s;
+        char aa[128];
+        ui_scr_now_aa(now, aa);
+        ui_content(u, y, y + 16, &l, &r);
+        n_line(s, u, K_LINE1, l, y, r, aa, u->ty->body, t->text_dim, 1);
+    }
+    struct ui_pgeom g;
+    ui_progress_geom(u, ui_scr_now_progress_y(u, layout), &g);
+    /* ui_progress clears its band first, over whatever the rows above drew into it */
+    n_fill(s, K_PBAND, bx(g.l - ui_m.handle, g.y - ui_m.handle / 2, g.r0 + ui_m.handle, g.ty + TEXT_H(u->ty->caption) - 1),
+           t->bg);
+    struct a_pbar *pb = ui_scene_add(s, K_PBAR, pbar_box(&g, t->retro), 0, p_pbar, d_pbar, sizeof *pb, 0, 0);
+    pb->g = g;
+    pb->pos = ui_progress_pos(u, &g, now->elapsed, now->length);
+    char a[16], b[20];
+    ui_progress_times(u, now->elapsed, now->length, a, b);
+    const struct ui_font *cap = u->ty->caption;
+    uint16_t col = t->retro ? t->text : t->text_dim;
+    ui_scene_text(s, K_PEL, g.l, g.ty, a, cap, col, t->bg);
+    ui_scene_text(s, K_PREM, g.r - ui_text_width(cap, b), g.ty, b, cap, col, t->bg);
+    y = g.ty + TEXT_H(cap) + ui_m.m;
+    ui_content(u, y, y + TEXT_H(cap), &l, &r);
+    const char *str[2] = { now->format, now->levels };
+    struct a_info *in = ui_scene_add(s, K_INFO, bx(l, y, r, y + TEXT_H(cap) - 1), 0, p_info, 0, sizeof *in, str, 2);
+    in->y = y;
+    in->has_l = now->format != 0;
+    in->has_r = now->levels != 0;
+    n_status(s, u, "Now playing", now);
+}

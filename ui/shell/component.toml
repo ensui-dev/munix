@@ -10,6 +10,6 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["ui-shell"]
-requires = ["ui-core", "ui-screens", "settings"]
+requires = ["ui-core", "ui-screens", "ui-scene", "ui-scenes", "settings"]
 sources = ["shell.c"]
 include = ["include"]

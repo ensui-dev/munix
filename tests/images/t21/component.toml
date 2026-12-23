@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T21: the UI scene against the hand-written partial redraws (specs ui.md § Declarative updates): one scripted run
+# per path and theme, draw and flush time per kind of step, shown on the panel. No keys, no storage.
+[component]
+name = "t21"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "dmac", "disp",
+            "clk", "ui-core", "ui-screens", "ui-scene", "ui-scenes", "ui-shell", "settings", "cfgstore"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# the frame buffer where the memory plan puts it (architecture.md § 4.1), as T13
+[[buffer]]
+name = "t21_fb"
+region = "SYSRAM0"
+base = 0x0302D500
+size = 0x22B00

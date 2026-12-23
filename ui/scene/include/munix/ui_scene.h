@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The UI scene (specs ui.md § Declarative updates): a screen is rebuilt from the state as a list of nodes (a box, a
+ * key, what it draws), compared with the previous list, and only the pixels that differ are painted and sent.
+ *
+ *   build    ui_scene_begin, then ui_scene_add / ui_scene_text per node in painting order (back to front)
+ *   diff     nodes matched by key; a changed node damages its old and new boxes, a text node only the glyphs that
+ *            differ (their ink boxes), a node with a diff hook what the hook reports (e.g. the progress bar's few
+ *            changed pixels); new and dropped nodes damage their boxes
+ *   merge    the damage merged into at most UI_SCENE_RECTS rectangles by a cost model of the board (a fixed cost
+ *            per rectangle sent, a cost per pixel, and a penalty for repainting an expensive node such as a cover)
+ *   paint    per rectangle, clipped to it: every node whose box meets it, back to front, minus the parts that a
+ *            later opaque node covers (no pixel is painted that a later node paints over: no overdraw)
+ *
+ * The rectangles are left in s->rect for the display (disp_touch_rect / APP_GFX_FLUSH). Fixed memory: two node
+ * lists and two argument arenas (the previous and the next), no heap. A node's hash covers its argument bytes,
+ * so arguments hold values and inline strings, never pointers into per-build memory. Generic (D-028), MIT (D-034).
+ */
+#ifndef MUNIX_UI_SCENE_H
+#define MUNIX_UI_SCENE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include "munix/ui.h"
+
+#ifndef UI_SCENE_NODES
+#define UI_SCENE_NODES 48
+#endif
+#ifndef UI_SCENE_ARENA
+#define UI_SCENE_ARENA 1536
+#endif
+#define UI_SCENE_RECTS 4
+#define UI_SCENE_DAMAGE 32
+
+#define UI_NODE_OPAQUE    1u    /* paints every pixel of its box: nodes under it need no repaint there */
+#define UI_NODE_EXPENSIVE 2u    /* costly to repaint (a cover's decode): damage is not merged across it */
+
+struct ui_node;
+typedef void (*ui_paint_fn)(struct ui *u, const void *arg);
+/* old and new arguments of the same node (same key and paint): the changed boxes into out (at most 2), their
+   count, or -1 for "both whole boxes" */
+typedef int (*ui_diff_fn)(struct ui *u, const void *old_arg, const void *new_arg, struct ui_box out[2]);
+
+struct ui_node {
+    struct ui_box box;
+    uint32_t hash;
+    ui_paint_fn paint;
+    ui_diff_fn diff;
+    uint16_t key, arg, argn;    /* arg: offset of its arguments in the arena, argn: their size */
+    uint8_t flags, text;        /* text: a ui_scene_text node (glyph-exact diff) */
+};
+
+struct ui_scene_list {
+    struct ui_node node[UI_SCENE_NODES];
+    uint8_t arena[UI_SCENE_ARENA] __attribute__((aligned(8)));
+    int n, used;
+    uint32_t epoch;
+};
+
+/* the board's cost of sending a rectangle (ns): fixed + per pixel; and of repainting an expensive node */
+struct ui_scene_cost { uint32_t rect_ns, px_ns, expensive_ns; };
+
+struct ui_scene {
+    struct ui_scene_list l[2];
+    int cur, have_prev, overflow, full;
+    struct ui_scene_cost cost;
+    struct ui_box dmg[UI_SCENE_DAMAGE];
+    int ndmg;
+    struct ui_box rect[UI_SCENE_RECTS];
+    int nrect;
+    /* the last commit, for reports */
+    uint32_t st_nodes, st_changed, st_painted, st_px;
+};
+
+/* the AP30 panel's figures (ap30emu, T21: ~125 us per rectangle sent (window, mode change, drain), ~66 ns per pixel;
+   a cover ~55 ms) */
+#define UI_SCENE_COST_AP30 { 125000u, 66u, 55000000u }
+
+void ui_scene_init(struct ui_scene *s, const struct ui_scene_cost *cost);
+/* a new build; epoch: everything the whole look depends on (theme, font, density, screen): a new epoch repaints all */
+void ui_scene_begin(struct ui_scene *s, uint32_t epoch);
+/* a node: argsize bytes of arguments (zeroed; fill them in), then nstr strings stored after them. Returns the
+   argument memory, or NULL when the lists are full (the commit then repaints everything). */
+void *ui_scene_add(struct ui_scene *s, uint16_t key, struct ui_box box, unsigned flags, ui_paint_fn paint,
+                   ui_diff_fn diff, size_t argsize, const char *const *strs, int nstr);
+/* string k of a node's arguments (argsize as given to ui_scene_add) */
+const char *ui_scene_str(const void *arg, size_t argsize, int k);
+/* a text node: s drawn with ui_text_bg at (x, y) (top of its line); its box is the ink of its glyphs */
+void ui_scene_text(struct ui_scene *s, uint16_t key, int x, int y, const char *str, const struct ui_font *f,
+                   uint16_t col, uint16_t bg);
+/* diff, merge, paint; returns the rectangles painted (s->rect[0..nrect-1]) */
+int ui_scene_commit(struct ui_scene *s, struct ui *u);
+
+#endif

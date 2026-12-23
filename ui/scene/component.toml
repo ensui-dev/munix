@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# The UI scene (specs ui.md § Declarative updates): screens rebuilt from the state as node lists, diffed by key
+# (text to the glyph), the damage merged by the board's flush cost, painted clipped and back to front from the last
+# opaque cover. Fixed memory, no heap. Generic (D-028); MIT, part of the app SDK (D-034). Host-tested:
+# tools/tests/test_ui_scene_host.py.
+[component]
+name = "ui-scene"
+layer = "sdk"
+origin = "own"
+licence = "MIT"
+provides = ["ui-scene"]
+requires = ["ui-core"]
+sources = ["scene.c"]
+include = ["include"]

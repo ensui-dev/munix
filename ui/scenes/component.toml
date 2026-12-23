@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# The player's screens (ui/screens) built as ui/scene node lists: the same pixels, drawn and sent only where they
+# change. Optional: an image without it draws with ui/screens alone. MIT, part of the app SDK (D-034).
+[component]
+name = "ui-scenes"
+layer = "sdk"
+origin = "own"
+licence = "MIT"
+provides = ["ui-scenes"]
+requires = ["ui-core", "ui-screens", "ui-scene"]
+sources = ["scenes.c"]
+include = ["include"]

@@ -1,0 +1,219 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * ui/scene against the hand-written partial redraws (tools/tests/test_ui_scene_host.py). One shell, one script of
+ * events (navigation, playback seconds, play / pause, battery, settings, every theme and both layouts); after every
+ * step the same state is drawn three ways on three canvases:
+ *   A  ui_shell_draw (hand-written dirty flags and partial redraws, today's path)
+ *   B  ui_shell_draw_scene (rebuild, diff, paint the damage)
+ *   R  a full redraw
+ * A and B must both equal R, and B must not change a pixel outside the rectangles it reports. Per kind of step it
+ * counts the pixels each path sends to the panel, the rectangles, and the pixels that really changed (the lower
+ * bound), and prints the estimated flush time of each with the AP30 cost model (20 us + 65 ns per pixel).
+ */
+#define _POSIX_C_SOURCE 199309L
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "munix/ui_shell.h"
+#include "munix/ui_scene.h"
+#include "munix/ui_theme_gen.h"
+
+#define W 296
+#define H 240
+static uint16_t fa[W * H], fb[W * H], fr[W * H], before[W * H];
+static uint8_t inset[62];
+static int fails, checks;
+#define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+/* a fake library, as test_ui_shell.c */
+static int depth, played = -1, plays, skips, vol;
+static const char *ftitle(void *c) { (void)c; return depth ? "Ambient" : "MUSIC"; }
+static int fcount(void *c) { (void)c; return depth ? 20 : 3; }
+static void fitem(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)c;
+    if (!depth) {
+        it->icon = UI_ICON_FOLDER;
+        snprintf(l, ls, "Folder %d", i + 1);
+    } else {
+        it->icon = UI_ICON_NOTE;
+        snprintf(l, ls, "%02d Track number %d", i + 1, i + 1);
+        snprintf(v, vs, "%d:%02d", 3 + i % 4, (i * 7) % 60);
+    }
+}
+static int fopen_(void *c, int i) { (void)c; if (!depth) { depth = 1; return 1; } played = i; return 2; }
+static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1; } return 0; }
+static struct ui_now now;
+static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
+static void skip(void *c, int d) { (void)c; skips += d; }
+static void volume(void *c, int d) { (void)c; vol += d; }
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, 0 };
+
+static uint8_t disk[64 * 512];
+static int rd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }
+static int wr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; memcpy(disk + lba * 512u, b, n * 512u); return 0; }
+static const struct cfg_io io = { 0, rd, wr };
+static struct cfg_store st;
+static struct settings set;
+
+static struct ui_canvas ca, cb, cr;
+static struct ui_shell sh;
+static struct ui_scene scene;
+static const struct ui_scene_cost ap30 = UI_SCENE_COST_AP30;
+
+enum { NAV, TICK, STATE, SCREEN, KINDS };
+static const char *kind_name[KINDS] = { "navigation", "playback second", "play/pause, battery", "screen change" };
+static struct { uint64_t steps, a_px, a_rects, b_px, b_rects, real_px, b_painted; double a_us, b_us, a_t, b_t; } m[KINDS];
+
+static uint64_t box_px(const struct ui_box *b) { return (uint64_t)(b->x1 - b->x0 + 1) * (uint64_t)(b->y1 - b->y0 + 1); }
+static double flush_us(const struct ui_box *b, int n)
+{
+    double us = 0;
+    for (int i = 0; i < n; i++) us += ap30.rect_ns / 1000.0 + ap30.px_ns * (double)box_px(&b[i]) / 1000.0;
+    return us;
+}
+static double now_s(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
+}
+
+static void step(int kind)
+{
+    struct ui_shell sb = sh, ref = sh;
+    sb.c = &cb; sb.u.c = &cb;
+    ref.c = &cr; ref.u.c = &cr;
+    ref.dirty = UI_DIRTY_ALL;
+    double t0 = now_s();
+    ui_shell_draw(&sh);
+    double t1 = now_s();
+    memcpy(before, fb, sizeof fb);
+    ui_shell_draw_scene(&sb, &scene);
+    double t2 = now_s();
+    ui_shell_draw(&ref);
+    m[kind].steps++;
+    m[kind].a_t += t1 - t0;
+    m[kind].b_t += t2 - t1;
+    for (int k = 0; k < sh.ndrawn; k++) m[kind].a_px += box_px(&sh.drawn[k]);
+    m[kind].a_rects += (uint64_t)sh.ndrawn;
+    m[kind].a_us += flush_us(sh.drawn, sh.ndrawn);
+    for (int k = 0; k < sb.ndrawn; k++) m[kind].b_px += box_px(&sb.drawn[k]);
+    m[kind].b_rects += (uint64_t)sb.ndrawn;
+    m[kind].b_us += flush_us(sb.drawn, sb.ndrawn);
+    m[kind].b_painted += scene.st_painted;
+    int outside = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int k = y * W + x;
+            if (fb[k] != before[k]) {
+                m[kind].real_px++;
+                int in = 0;
+                for (int r = 0; r < sb.ndrawn && !in; r++)
+                    in = x >= sb.drawn[r].x0 && x <= sb.drawn[r].x1 && y >= sb.drawn[r].y0 && y <= sb.drawn[r].y1;
+                outside += !in;
+            }
+        }
+    CHECK(outside == 0);
+    CHECK(memcmp(fa, fr, sizeof fa) == 0);
+    int same = memcmp(fb, fr, sizeof fb) == 0;
+    CHECK(same);
+    if (!same) {
+        for (int k = 0; k < W * H; k++)
+            if (fb[k] != fr[k]) {
+                fprintf(stderr, "  scene differs first at x %d y %d (screen %d, theme %u, kind %d) %04x vs %04x\n",
+                        k % W, k / W, sh.scr, set.v.theme, kind, fb[k], fr[k]);
+                break;
+            }
+    }
+    sh.dirty = 0;
+}
+
+static void ev(enum ui_ev e, int arg) { ui_shell_event(&sh, e, arg, 1000); }
+static void ticks(int n) { for (int i = 0; i < n; i++) { now.elapsed++; ev(UI_EV_TICK, 0); step(TICK); } }
+
+static void script(void)
+{
+    ui_shell_init(&sh, &ca, inset, 62, &set, &ops, &now);
+    depth = 0;
+    step(SCREEN);                                 /* the menu */
+    ev(UI_EV_DOWN, 0); step(NAV);
+    ev(UI_EV_UP, 0); step(NAV);
+    ev(UI_EV_DOWN, 0); step(NAV);
+    ticks(5);                                     /* the now-playing bar under the menu */
+    ev(UI_EV_OK, 0); step(SCREEN);                /* Folders */
+    ev(UI_EV_DOWN, 0); step(NAV);
+    ev(UI_EV_OK, 0); step(SCREEN);                /* into a folder of 20 */
+    for (int i = 0; i < 14; i++) { ev(UI_EV_DOWN, 0); step(NAV); }   /* moves, then scrolls */
+    for (int i = 0; i < 4; i++) { ev(UI_EV_UP, 0); step(NAV); }
+    ticks(10);
+    now.battery = now.battery > 10 ? now.battery - 1 : 90;
+    ev(UI_EV_BATTERY, 0); step(STATE);
+    ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
+    ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
+    ev(UI_EV_OK, 0); step(SCREEN);                /* Now playing */
+    ticks(60);
+    unsigned keep = now.elapsed;
+    now.elapsed = 598; now.length = 900;          /* across 9:59 -> 10:00 (the text gets wider) */
+    ev(UI_EV_TICK, 0); step(TICK);
+    ticks(3);
+    now.elapsed = keep; now.length = 245;
+    ev(UI_EV_TICK, 0); step(TICK);
+    ev(UI_EV_OK, 0); ev(UI_EV_STATE, 0); step(STATE);
+    ev(UI_EV_OK, 0); ev(UI_EV_STATE, 0); step(STATE);
+    now.title = "Paper Boats"; now.track = 2;
+    ev(UI_EV_TRACK, 0); step(STATE);              /* a new track: its texts and cover */
+    ev(UI_EV_BACK, 0); step(SCREEN);
+    ev(UI_EV_BACK, 0); step(SCREEN);
+    ev(UI_EV_BACK, 0); step(SCREEN);              /* the menu */
+    ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); step(NAV);
+    ev(UI_EV_OK, 0); step(SCREEN);                /* Settings */
+    for (int i = 0; i < 7; i++) { ev(UI_EV_DOWN, 0); step(NAV); }
+    for (int i = 0; i < 7; i++) { ev(UI_EV_UP, 0); step(NAV); }
+    ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); step(NAV);
+    ev(UI_EV_OK, 0); step(STATE);                 /* Now playing layout: a value only */
+    ev(UI_EV_BACK, 0); step(SCREEN);
+    ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); step(NAV);
+    ev(UI_EV_OK, 0); step(SCREEN);                /* Now playing in the other layout */
+    ticks(30);
+}
+
+int main(void)
+{
+    for (int y = 0; y < 62; y++) {
+        int x = 0;
+        while ((62 - x) * (62 - x) + (62 - y) * (62 - y) > 62 * 62) x++;
+        inset[y] = (uint8_t)x;
+    }
+    ui_canvas_rows(&ca, fa, W, H, W);
+    ui_canvas_rows(&cb, fb, W, H, W);
+    ui_canvas_rows(&cr, fr, W, H, W);
+    now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
+                           0, 0 };
+    CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
+    settings_load(&set, &st);
+    ui_scene_init(&scene, &ap30);
+    static const unsigned themes[4] = { 2, 3, 0, 1 };     /* retro (the AP30 default), retro lcd, dark, light */
+    for (int p = 0; p < 4; p++) {
+        set.v.theme = (uint8_t)themes[p];
+        set.v.font = p == 2;                              /* dark in the pixel font, light smooth */
+        set.v.np_layout = 0;
+        set.v.density = (uint8_t)(p % 3);
+        script();
+    }
+    printf("%-20s %6s %10s %8s %10s %8s %10s %9s %9s\n", "kind", "steps", "hand px", "hand us", "scene px",
+           "scene us", "changed px", "hand ms*", "scene ms*");
+    for (int k = 0; k < KINDS; k++) {
+        double n = m[k].steps ? (double)m[k].steps : 1.0;
+        printf("%-20s %6llu %10.0f %8.0f %10.0f %8.0f %10.0f %9.3f %9.3f\n", kind_name[k],
+               (unsigned long long)m[k].steps, (double)m[k].a_px / n, m[k].a_us / n, (double)m[k].b_px / n,
+               m[k].b_us / n, (double)m[k].real_px / n, m[k].a_t / n * 1e3, m[k].b_t / n * 1e3);
+    }
+    printf("(per step; px sent and flush us by the AP30 model; * host CPU time, for the ratio only)\n");
+    printf("scene memory: %zu bytes\n", sizeof scene);
+    fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
+    return fails ? 1 : 0;
+}

@@ -9,7 +9,7 @@ layer = "test"
 origin = "own"
 licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "dmac", "disp",
-            "clk", "ui-core", "ui-screens", "ui-shell", "settings", "cfgstore"]
+            "clk", "ui-core", "ui-screens", "ui-scene", "ui-scenes", "ui-shell", "settings", "cfgstore"]
 sources = ["main.c"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power"]

@@ -90,6 +90,32 @@ void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int
    the scrollbar (after a scroll). A partial redraw: the same pixels as ui_list over the screen's background. */
 void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int row_h, const struct ui_box *box,
                   int first, int total, int from, int to, int bar);
+/* the parts of the bars and lists, for a renderer that paints them one by one (ui/scene): each draws exactly what
+   the whole component draws in that place */
+struct ui_nbgeom { int y, band, l, r, py, pl, pr; };   /* the now-playing bar: text band, progress line */
+void ui_now_bar_geom(const struct ui *u, struct ui_nbgeom *g);
+void ui_now_bar_surface(struct ui *u);
+void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char tm[32]);
+void ui_now_bar_title(const struct ui *u, const char *title, const char *artist, char out[128]);
+/* the progress line's state in pixels (retro: lit segments; modern: the end x): it changes far less often than the
+   seconds do */
+int ui_now_bar_pos(const struct ui *u, const struct ui_nbgeom *g, unsigned elapsed, unsigned length);
+void ui_now_bar_line(struct ui *u, const struct ui_nbgeom *g, int pos);
+/* one row of a list, its whole band cleared (the scrollbar's column too), without the scrollbar; the scrollbar with
+   its column cleared, painted after the rows */
+struct ui_lgeom { int la, ra, scroll; };           /* a list's text span, and whether it has a scrollbar */
+void ui_list_geom(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int total, struct ui_lgeom *g);
+void ui_list_row(struct ui *u, const struct ui_item *item, int i, int n, int sel, int y0, int rh,
+                 const struct ui_box *box, const struct ui_lgeom *g);
+void ui_list_scrollbar(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int first, int total,
+                       const struct ui_lgeom *g);
+struct ui_box ui_list_row_box(const struct ui *u, int i, int y0, int rh, const struct ui_box *box);
+int ui_list_scrollbar_box(const struct ui_lgeom *g, int n, int y0, int rh, struct ui_box *b);
+struct ui_pgeom { int y, l, r0, r, nseg, ty; };    /* Now playing's progress: bar row, ends, segments, times row */
+void ui_progress_geom(const struct ui *u, int y, struct ui_pgeom *g);
+int ui_progress_pos(const struct ui *u, const struct ui_pgeom *g, unsigned elapsed, unsigned length);
+void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos);
+void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, char a[16], char b[20]);
 /* Now playing's progress and times at row y (their band cleared first, so it can be redrawn alone); returns the row
    below the times */
 int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length);

@@ -62,6 +62,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 19 | **T18** | the UI screens on the real panel: the shape around the corners, every theme and both font styles, the draw time per screen | 10 min | nothing | [t18.md](t18.md) |
 | 20 | **T19** | the UI shell: navigation, settings and partial redraws with the real keys and wheel, over a fake library | 10 min | nothing | [t19.md](t19.md): **R1 pass 2026-12-23** (works well; polish points in [ui_backlog.md](ui_backlog.md)) |
 | 21 | **T20** | the Bluetooth module, listen only: what it sends after power-up at four rates (for ap30emu's module model; D-022) | 2 min | nothing | [t20.md](t20.md) |
+| 22 | **T21** | the UI scene against hand-written partial redraws: draw and flush times per kind of step on the device's CPU and panel (calibrates the flush cost model) | 2 min | nothing | [t21.md](t21.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.

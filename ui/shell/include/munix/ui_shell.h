@@ -75,6 +75,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
 /* draws what the events left to draw; 0 nothing, 1 partial, 2 the whole screen. The boxes drawn are left in
    sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display (disp_touch_rect). */
 int ui_shell_draw(struct ui_shell *sh);
+/* the same, through a scene (ui/scene, ui/scenes): any change rebuilds the screen's nodes, and only the pixels that
+   differ from the last build are painted; the rectangles go to sh->drawn as above (at most UI_SCENE_RECTS) */
+struct ui_scene;
+int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc);
 /* the settings screen's rows (exposed for tests) */
 int ui_shell_settings_rows(void);
 
