@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T20: the Bluetooth module, listen only (peripherals.md § 3; for ap30emu's module model): the JieLi module powered
+# as stock does it, every byte it sends recorded with its time at four baud rates; nothing is ever sent to it.
+[component]
+name = "t20"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "console_tx", "bt_uart_rx"]

@@ -4,6 +4,14 @@
 #ifndef MUNIX_RKNANOD_UART_H
 #define MUNIX_RKNANOD_UART_H
 
+#define UART_RBR            0x00u     /* receive buffer (LCR.DLAB = 0) */
+#define UART_DLL            0x00u     /* divisor low (LCR.DLAB = 1) */
+#define UART_DLH            0x04u     /* divisor high (LCR.DLAB = 1) */
+#define UART_IER            0x04u
+#define UART_FCR            0x08u     /* write: FIFO control */
+#define UART_LCR            0x0Cu     /* bit 7 DLAB; bits 1:0 = 3 for 8 data bits */
+#define UART_LSR_DR         (1u << 0) /* a received byte waits */
+#define UART_LSR_ERRS       0x1Eu     /* overrun, parity, framing, break */
 #define UART_THR            0x00u
 #define UART_LSR            0x14u
 #define UART_USR            0x7Cu

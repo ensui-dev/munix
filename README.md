@@ -117,6 +117,7 @@ tests/images/m12b/  M12b: the settings store, MUNIX's first flash writes (its ow
 tests/images/t17/   T17: MUNIX Sans on the device: every generated font in the frame buffer, with its draw time
 tests/images/t18/   T18: the UI screens on the device: every screen, theme and font style, with the draw times
 tests/images/t19/   T19: the UI shell on the device: navigation, settings, partial redraws, over a fake library
+tests/images/t20/   T20: the Bluetooth module, listen only: every byte it sends after power-up, at four rates
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)
