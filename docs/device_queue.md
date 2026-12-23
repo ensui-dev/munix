@@ -59,6 +59,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 16 | **T16** | cover art: the JPEG decoder and embedded covers (MP3 APIC, FLAC PICTURE) on the device: right pictures at the right size, refusals with reasons, the decode time per cover (user pain p-coverart-unreliable) | 10 min | the card with `/COVERS` (session folder `t16_covers`) | [t16.md](t16.md): **R1 pass 2026-12-22** |
 | 17 | **M12b** | the settings store and MUNIX's first flash writes (D-017 stage 1): writes only inside MUNIX's area (the last 1 MiB of part 1) through the write guard; settings kept across power cuts, also during writes; the commit time on the device | 15 min | nothing (writes the internal flash in MUNIX's area: run it only once you decide to) | [m12b.md](m12b.md) |
 | 18 | **T17** | MUNIX Sans on the device: every font readable in three colour sets, and the time per string (D-027, D-030) | 5 min | nothing | [t17.md](t17.md) |
+| 19 | **T18** | the UI screens on the real panel: the shape around the corners, every theme and both font styles, the draw time per screen | 10 min | nothing | [t18.md](t18.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.

@@ -210,6 +210,22 @@ int ui_text_bg(struct ui_canvas *c, int x, int y, const char *s, const struct ui
     return text(c, x, y, s, f, color, lut);
 }
 
+void ui_glyph_bg(struct ui_canvas *c, int x, int y, const struct ui_font *f, unsigned index, uint16_t color,
+                 uint16_t bg)
+{
+    const struct ui_glyph *gl = &f->glyph[index];
+    if (!gl->w)
+        return;
+    uint16_t lut[16];
+    uint32_t fs = spread(color);
+    lut[0] = bg;
+    for (unsigned a = 1; a < 15u; a++)
+        lut[a] = blend_w(bg, fs, weight5[a]);
+    lut[15] = color;
+    glyph_fn *fn = f->columns && c->ystep == 1 ? glyph_cols1 : !f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+    fn(c, x, y + f->ascent, f, gl, color, f->mask_bits ? 0 : lut);
+}
+
 int ui_text_fit(const struct ui_font *f, const char *s, int max_w, char *out, unsigned outsz)
 {
     if (!outsz)

@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The player's screens (specs ui.md § Screen template; D-025, D-026), built only from ui/core's components: the
+ * main menu, a list screen (folders, settings) and Now playing in both layouts. Each draws the whole screen.
+ * Generic: names no board or product (D-028).
+ */
+#ifndef MUNIX_UI_SCREENS_H
+#define MUNIX_UI_SCREENS_H
+
+#include "munix/ui.h"
+
+struct ui_now {                                  /* what the bars and Now playing show */
+    const char *title, *artist, *album;
+    unsigned year, track, tracks;                /* 0 = unknown */
+    unsigned elapsed, length;                    /* seconds */
+    int playing;
+    unsigned battery;                            /* percent */
+    const char *format, *levels;                 /* the info line's two sides, e.g. "FLAC · 44.1 kHz · 16 bit" */
+    uint8_t eq[4];                               /* the equalizer sprite's bar heights */
+};
+
+/* main menu: Now playing, Folders, Library (disabled until the beta), Settings; sel = the selected row */
+void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now);
+/* a list screen: title in the status bar, the rows (row size 0..2), the selected row, the scroll place */
+void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, int n, int sel, int first, int total,
+                 int row_size, const struct ui_now *now);
+/* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover is a framed placeholder for now */
+void ui_scr_now(struct ui *u, const struct ui_now *now, int layout);
+
+#endif

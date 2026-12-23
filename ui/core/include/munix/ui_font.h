@@ -63,6 +63,9 @@ int ui_text(struct ui_canvas *c, int x, int y, const char *s, const struct ui_fo
    ui_text over a canvas filled with bg. */
 int ui_text_bg(struct ui_canvas *c, int x, int y, const char *s, const struct ui_font *f, uint16_t color,
                uint16_t bg);
+/* one glyph by its index (icon fonts: enum ui_icon), the top of its box at y, on the solid colour bg */
+void ui_glyph_bg(struct ui_canvas *c, int x, int y, const struct ui_font *f, unsigned index, uint16_t color,
+                 uint16_t bg);
 /* s cut to fit max_w px, with an ellipsis when cut, into out (outsz bytes, always terminated); returns its width */
 int ui_text_fit(const struct ui_font *f, const char *s, int max_w, char *out, unsigned outsz);
 /* RGB565 blend of fg over bg with a 4-bit coverage a (0..15): the coverage becomes a 5-bit weight
