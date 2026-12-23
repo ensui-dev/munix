@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
  * UI core: fonts and text (specs ui.md § Font, § Components). MUNIX Sans (D-027) as generated tables

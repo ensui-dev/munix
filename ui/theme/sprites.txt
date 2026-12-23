@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) the MUNIX contributors
 #
 # MUNIX's 8 x 8 sprites for the retro themes (D-029; specs ui.md § Components: icons): our own pixel art.

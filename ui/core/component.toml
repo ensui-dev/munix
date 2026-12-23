@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) the MUNIX contributors
 #
 # UI core (architecture.md § 6.5, specs ui.md): text in MUNIX Sans and the design system's components (bars, lists,
@@ -8,9 +8,9 @@
 # tools/tests/test_ui_text_host.py).
 [component]
 name = "ui-core"
-layer = "service"
+layer = "sdk"
 origin = "own"
-licence = "GPL-2.0-only"
+licence = "MIT"
 provides = ["ui-core"]
 sources = ["text.c", "widgets.c"]
 include = ["include"]

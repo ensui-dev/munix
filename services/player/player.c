@@ -379,24 +379,14 @@ static void read_tags(struct player_track *t)
     }
 }
 
-static void scan(void)
+/* the tracks of one folder (dir: its entry, cluster 0 = the root), sorted by name; label = its name for the log */
+static void scan_dir(const struct fs_entry *d, const char *label)
 {
-    struct fs_entry root = { .cluster = 0 }, sub;
-    int have_sub = 0;
-    const char *want = cfg->folder ? cfg->folder : "";
-    if (want[0] && fs_opendir(&vol, &dir, &root) == 0)
-        while (fs_readdir(&dir, &ent) > 0)
-            if ((ent.attr & FS_ATTR_DIR) && name_cmp(ent.name, want) == 0) { sub = ent; have_sub = 1; break; }
     int i = 0;
-    if (have_sub) {
-        player_st.folder[i++] = '/';
-        for (int k = 0; want[k] && i < 15; k++) player_st.folder[i++] = (char)up(want[k]);
-    } else {
-        const char *f = "/ (ROOT)";
-        for (; f[i] && i < 15; i++) player_st.folder[i] = f[i];
-    }
+    player_st.folder[i++] = '/';
+    for (int k = 0; label && label[k] && i < 15; k++) player_st.folder[i++] = (char)up(label[k]);
     player_st.folder[i] = 0;
-    if (fs_opendir(&vol, &dir, have_sub ? &sub : &root))
+    if (fs_opendir(&vol, &dir, d))
         return;
     int n = 0;
     while (n < PLAYER_MAXTRK && fs_readdir(&dir, &ent) > 0) {
@@ -422,6 +412,17 @@ static void scan(void)
     tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
     for (int i = 0; i < n; i++)
         read_tags(&trk[i]);
+}
+
+static void scan(void)
+{
+    struct fs_entry root = { .cluster = 0 }, sub;
+    int have_sub = 0;
+    const char *want = cfg->folder ? cfg->folder : "";
+    if (want[0] && fs_opendir(&vol, &dir, &root) == 0)
+        while (fs_readdir(&dir, &ent) > 0)
+            if ((ent.attr & FS_ATTR_DIR) && name_cmp(ent.name, want) == 0) { sub = ent; have_sub = 1; break; }
+    scan_dir(have_sub ? &sub : &root, have_sub ? want : " (ROOT)");
 }
 
 uint32_t player_name_hash(const char *name)
@@ -958,6 +959,24 @@ static void eq_send(uint32_t fs)
 
 /* ---- commands ----------------------------------------------------------------------------------- */
 static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_vol;
+static volatile int cmd_open;
+static struct fs_entry open_dir;
+static volatile uint32_t open_hash;
+
+void player_open(const struct fs_entry *d, uint32_t name_hash)
+{
+    uint32_t k = port_crit_enter();
+    open_dir.cluster = d->cluster;
+    open_dir.size = d->size;
+    open_dir.contiguous = d->contiguous;
+    open_dir.attr = FS_ATTR_DIR;
+    int i = 0;
+    for (; d->name[i] && i < 15; i++) open_dir.name[i] = d->name[i];
+    open_dir.name[i] = 0;
+    open_hash = name_hash;
+    cmd_open = 1;
+    port_crit_exit(k);
+}
 
 void player_cmd(enum player_cmd c, int arg)
 {
@@ -1029,9 +1048,63 @@ static int paused_move(void)
     return 1;
 }
 
+/* the playback stopped where it is: muted, core B's streams flushed, the feed dropped (as for a card swap) */
+static void stop_streams(void)
+{
+    struct player_stats *s = &player_st;
+    if (s->out_on && !s->paused) {
+        play_poll();
+        (void)cs43198_mute(&dac, 1);
+        k_sleep(30u * MS);
+    }
+    struct coreb_rec x;
+    if (call(COREB_R_FLUSH, 0, &x) == 0) {
+        in_wr = x.w[0];
+        CB->in_wr = in_wr;
+    }
+    fd.active = 0;
+    opens_ahead = 0;
+    started_id = next_id;
+    evq_t = evq_h;
+    unmute_armed = 0;
+}
+
+/* player_open: another folder, from the track with that name hash (else its first) */
+static void open_folder(void)
+{
+    struct player_stats *s = &player_st;
+    uint32_t k = port_crit_enter();
+    struct fs_entry d = open_dir;
+    uint32_t h = open_hash;
+    cmd_open = 0;
+    port_crit_exit(k);
+    stop_streams();
+    ntrk = 0;
+    tcache_grp = 0xFFFFFFFFu;
+    k_time_t ts0 = k_now();
+    scan_dir(&d, d.name);
+    s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
+    int t = ntrk ? 0 : -1;
+    for (int i = 0; h && i < ntrk; i++)
+        if (player_name_hash(trk[i].name) == h) { t = i; break; }
+    cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;
+    struct line l; l_init(&l); l_str(&l, "OPEN "); l_str(&l, s->folder); l_str(&l, ": ");
+    l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES");
+    if (t >= 0) { l_str(&l, ", FROM "); l_up(&l, trk[t].name, 16); }
+    log_line(&l);
+    if (t < 0) return;
+    s->paused = 0;
+    pause_t = t;
+    pause_f = 0;
+    nseg = 0;
+    jump(t, 0);
+}
+
 static void commands(void)
 {
     int t; uint32_t f;
+    if (cmd_open)
+        open_folder();
     if (cmd_next || cmd_prev || cmd_seek)
         (void)paused_move();                     /* while paused: consumes them */
     if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(next_from(t, 1), 0); }
@@ -1215,7 +1288,11 @@ void player_task(void *arg)
     int first = 0, resume = 0;
     for (int i = 0; cfg->resume_hash && i < ntrk && !resume; i++)
         if (player_name_hash(trk[i].name) == cfg->resume_hash) { first = i; resume = 1; }
-    if (ntrk && open_feed(first) == 0 && resume && cfg->resume_frame) {
+    if (cfg->start_idle && !resume) {
+        player_st.paused = 1;                    /* nothing plays until player_open (or Play) */
+        pause_t = 0;
+        pause_f = 0;
+    } else if (ntrk && open_feed(first) == 0 && resume && cfg->resume_frame) {
         /* the resume point: the SEGMENT of the stream just opened seeks to the frame (as after a skip) */
         pending_seek_id = next_id;
         pending_seek_frame = cfg->resume_frame;

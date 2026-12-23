@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Folder browser (alpha gate A-2): a volume's folders, listed sub-folders first then playable files, each sorted
+# without case as the player sorts; kept in RAM for drawing; the player's track hash per file. Portable C
+# (host-tested: tools/tests/test_browser_host.py).
+[component]
+name = "browser"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["browser"]
+requires = ["fs"]
+sources = ["browser.c"]
+include = ["include"]

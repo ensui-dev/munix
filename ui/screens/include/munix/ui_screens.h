@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
  * The player's screens (specs ui.md § Screen template; D-025, D-026), built only from ui/core's components: the

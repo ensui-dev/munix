@@ -56,6 +56,9 @@ struct player_cfg {
        resumes at the same frame (playing or paused as before), else the folder starts from its first file. */
     int (*card_present)(void);
     int (*card_attach)(uint32_t *part_start, uint32_t *part_sectors);
+    /* 1: at start-up, scan the folder but play nothing (unless a resume point is set), and wait for player_open or
+       Play (the UI shell's case); 0: play the folder from its first file (the test images) */
+    int start_idle;
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME };
@@ -72,6 +75,11 @@ const struct player_track *player_tracks(int *n);
    it off (bit-perfect). Taken within a few ms while playing; recomputed for every new output rate (a band at or above
    half the new rate is left out, player_st.eq_skipped) */
 void player_eq(const struct eq_band *bands, unsigned n, int16_t preamp_db10);
+/* play another folder (its fs_entry: cluster, size, contiguous; name for the log) from the track whose name has
+   this hash (player_name_hash), else from its first track. Taken by the player task within its next poll: the
+   playing streams are stopped, the folder scanned, the track opened. */
+struct fs_entry;
+void player_open(const struct fs_entry *dir, uint32_t name_hash);
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 

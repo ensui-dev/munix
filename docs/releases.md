@@ -20,7 +20,7 @@ the library index and favourites come with the beta.
 | # | Gate | State |
 |---|---|---|
 | A-1 | Device runs passed: [M8a](m8a.md), [M8b](m8b.md), [M12a](m12a.md), [M13a](m13a.md) R3, [T14](t14.md), [T15](t15.md), [M3b](m3b.md) R2 ([device queue](device_queue.md)) | **built**; about 4 hours on the device |
-| A-2 | One integrated image: player service, power manager, USB mass storage (read-only), EQ, cover art, battery monitor | **open**; every part exists, each in its own test image |
+| A-2 | The "AP30 player" preset (D-031 to D-033, architecture § 6.6): the base image (kernel, drivers, core services behind versioned service interfaces: player with its DSP chain and status page, settings, browser data, power, USB) plus the bundled default UI app, the codec modules and the EQ as a DSP module | **open**: first the service interfaces, then the EQ as a DSP module, then the UI as an app |
 | A-3 | A minimal player UI (D-025, D-026): main menu (Now playing, Folders, Library greyed, Settings) with a now-playing bar; folder and file browser; Now playing in two layouts; Play key = play / pause; wheel = volume, with a setting for other wheel behaviour; dark and light themes; row size and accent as settings | **built and run**: components, screens, covers ([T18](t18.md)) and the shell (navigation, settings, partial redraws; [T19](t19.md) **R1 pass 2026-12-23**); polish points in [ui_backlog.md](ui_backlog.md) |
 | A-4 | A 2-hour mixed-use soak without a reboot or an underrun | **open** (after A-2) |
 | A-5 | The vendor reboot reaches loader mode, so an alpha can always be left without the button combination | **built** (M13a R3) |
@@ -48,6 +48,7 @@ After v1, anything built for 1.x keeps working.
 | K-3 | Robustness: multi-day soaks, power cuts during writes, a real battery rundown (the thresholds use stock's figures now), fuzzing of every card-data parser (FAT32 / exFAT, tags, JPEG; the codec modules are fuzzed already) | **open** |
 | K-4 | More than one AP30 unit (flash, panel and DAC may differ between batches) | **waits** for N11 |
 | K-5 | Every [design review](design_review.md) experiment answered on the device; no release-blocking bug | **open** |
+| K-7 | The service interfaces versioned and frozen with the ABIs (D-031): player (commands, DSP chain, status page), settings, browser data, power, USB; a UI app built only against them | **open** |
 | K-6 | Reproducible release images with published hashes (GitHub releases, D-024); recovery documentation for users | **open**; builds are already reproducible (`SOURCE_DATE_EPOCH`) |
 
 ## Player v1
@@ -59,6 +60,8 @@ Kernel v1, plus:
 | P-2 | Our own AAC decoder, AAC-LC first (D-021); until then AAC files are skipped with a reason | **open** |
 | P-3 | Bluetooth: MUNIX powers and switches the JieLi chip (D-022) | **open**; control lines partly mapped (peripherals.md § 3) |
 | P-4 | USB DAC mode: the audio path handed to the Realtek chip, as stock does (D-022) | **open**; switch GPIOs known from stock, roles not yet |
+| P-6 | Presets on the base image (D-033): "AP30 player" and a minimal one; the EQ and later DSP stages as core-B modules (D-032) | **open** |
+| P-7 | The configurator (D-033): choose by needs, live size and fit against the board | **later**; after player v1 unless it proves easy |
 | P-5 | Non-ASCII text in tags and folder names: font files on the user volume or the microSD, the image keeps ASCII only (D-023) | **open** |
 
 ## Decisions needed from the developer
@@ -81,3 +84,4 @@ Grouped by the release they block. Each one is answered here when it is taken, a
 | N12 | Kernel v1 | Versioning and release channel: version numbers for kernel and player, where images are published | GitHub releases of ensui-dev/munix with hashes is the obvious default | **decided** D-024: SemVer, kernel and player versioned separately, GitHub releases with hashes |
 | N13 | — | Writing the USB FIFO-size registers (design review U1) | undocumented fields; the M13a screen shows the reset values | **waits** for M13a R3 |
 | N14 | — | D-016: our own WebAssembly interpreter for the interpreted tier | built as a proof of concept in M11b, passed on the device | **decided**: D-016 approved |
+| N15 | Alpha | How the UI is built (asked 2026-12-23) | the UI was a privileged component linked into test images | **decided** D-031 (the UI is an app on service interfaces), D-032 (EQ and other DSP as core-B modules), D-033 (base image, presets, later a configurator), D-034 (the UI toolkit is MIT, in the SDK) |

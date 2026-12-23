@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /* The player's screens. See munix/ui_screens.h; layout: specs ui.md § Screen template. */
 #include <stdint.h>

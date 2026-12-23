@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /* UI core components. See munix/ui.h; the layout rules are specs ui.md § Components and § Rules. */
 #include <stdint.h>
