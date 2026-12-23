@@ -416,9 +416,7 @@ void ui_info_line(struct ui *u, int y, const char *left, const char *right)
     int l, r;
     ui_content(u, y, y + TEXT_H(u->ty->caption), &l, &r);
     uint16_t col = t->retro ? t->text : t->text_dim;
-    char a[64], b[64];
-    left = cased(u, left, a, sizeof a);
-    right = cased(u, right, b, sizeof b);
+    /* the info line keeps its case in every theme: units ("kHz", "dB") are written as they are */
     int rw = right ? ui_text_width(u->ty->caption, right) : 0;
     if (left) {
         char f[96];
@@ -450,4 +448,81 @@ int ui_word_mark(struct ui *u, int y, const char *word)
         x += ui_text(u->c, x, y, ch, f, t->nword ? t->word[k % t->nword] : t->text);
     }
     return TEXT_H(f);
+}
+
+/* ---- covers ---- */
+void ui_cover_frame(struct ui *u, int x, int y, int s)
+{
+    const struct ui_theme *t = u->t;
+    if (t->retro) {
+        frame(u->c, x - 3, y - 3, x + s + 2, y + s + 2, 2, t->border_out);
+        frame(u->c, x - 1, y - 1, x + s, y + s, 1, t->border_in);
+        ui_fill(u->c, x, y, x + s - 1, y + s - 1, t->select);
+    } else {
+        ui_round_rect(u->c, x + 2, y + 3, x + s + 1, y + s + 2, ui_m.r_cover, t->shadow);
+        ui_round_rect(u->c, x, y, x + s - 1, y + s - 1, ui_m.r_cover, t->select);
+    }
+}
+
+void ui_cover_placeholder(struct ui *u, int x, int y, int s)
+{
+    const struct ui_theme *t = u->t;
+    ui_icon(u, UI_ICON_NOTE, x + (s - ui_m.icon) / 2, y + (s - ui_m.icon) / 2,
+            t->retro ? t->icon_col[UI_ICON_NOTE] : t->accent, t->select);
+}
+
+void ui_cover_start(struct ui *u, struct ui_cover *cv, int x, int y, int s, int w, int h)
+{
+    cv->u = u;
+    cv->x = x;
+    cv->y = y;
+    cv->s = s;
+    cv->w = w > s ? s : w;
+    cv->h = h > s ? s : h;
+    cv->ox = x + (s - cv->w) / 2;
+    cv->oy = y + (s - cv->h) / 2;
+}
+
+/* 4 x 4 Bayer thresholds, centred: -24 .. +21 (in 0..255 units) */
+static const int8_t bayer[4][4] = { { -24, 0, -18, 6 }, { 12, -12, 18, -6 }, { -15, 9, -21, 3 }, { 21, -3, 15, -9 } };
+
+__attribute__((optimize("O2"))) int ui_cover_row(void *cover, uint32_t row, const uint16_t *px, uint32_t w)
+{
+    struct ui_cover *cv = cover;
+    struct ui *u = cv->u;
+    struct ui_canvas *c = u->c;
+    const struct ui_theme *t = u->t;
+    int y = cv->oy + (int)row;
+    if ((int)row >= cv->h || y < c->cy0 || y > c->cy1)
+        return 0;
+    int n = (int)w < cv->w ? (int)w : cv->w;
+    /* modern: the rounded corners of the box stay as the frame drew them */
+    int r = t->retro ? 0 : ui_m.r_cover, cut = 0, d = y - cv->y < cv->y + cv->s - 1 - y ? y - cv->y : cv->y + cv->s - 1 - y;
+    if (r && d < r)
+        cut = corner_cut(r, d);
+    for (int i = 0; i < n; i++) {
+        int x = cv->ox + i;
+        if (x < c->cx0 || x > c->cx1 || x < cv->x + cut || x > cv->x + cv->s - 1 - cut)
+            continue;
+        uint16_t v = px[i];
+        if (t->dither) {
+            /* 8-bit channels by bit replication, brightness by shifts: no division per pixel (D-030) */
+            int r5 = v >> 11, g6 = (v >> 5) & 63, b5 = v & 31;
+            int r8 = r5 << 3 | r5 >> 2, g8 = g6 << 2 | g6 >> 4, b8 = b5 << 3 | b5 >> 2;
+            int o = bayer[y & 3][x & 3];
+            if (t->dither == 2) {
+                int l = ((r8 * 77 + g8 * 150 + b8 * 29) >> 8) + o * 2;
+                l = l < 0 ? 0 : l > 255 ? 255 : l;
+                v = t->p4[l >> 6];
+            } else {
+                r8 += o; g8 += o; b8 += o;
+                r8 = r8 < 0 ? 0 : r8 > 255 ? 255 : r8;
+                g8 = g8 < 0 ? 0 : g8 > 255 ? 255 : g8;
+                b8 = b8 < 0 ? 0 : b8 > 255 ? 255 : b8;
+                v = t->lut[(r8 >> 5) << 6 | (g8 >> 5) << 3 | (b8 >> 5)];
+            }
+        }
+        c->origin[x * c->xstep + y * c->ystep] = v;
+    }
+    return 0;
 }

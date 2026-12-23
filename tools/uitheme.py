@@ -97,6 +97,10 @@ def gen(tokens, board):
     h.append(f"\n#define UI_THEMES {len(names)}\n")
     for i, n in enumerate(names):
         h.append(f"#define UI_THEME_{n.upper()} {i}\n")
+    luts = []
+    body = []
+    c_head = c
+    c = body
     c.append(f"\nconst struct ui_theme ui_themes[UI_THEMES] = {{\n")
     for n in names:
         th = t["theme"][n]
@@ -123,11 +127,35 @@ def gen(tokens, board):
         c.append(f"      .seg = {{ {', '.join(f'0x{v:04x}' for v in (seg * 3)[:3])} }}, .nseg = {min(3, len(seg))}, "
                  f".word = {{ {', '.join(f'0x{v:04x}' for v in (word * 5)[:5])} }}, .nword = {min(5, len(word))}, "
                  f".eq = {{ {', '.join(f'0x{v:04x}' for v in (eq * 4)[:4])} }},\n")
+        # covers (ui.md § Components: cover): modern none; a 4-tone palette by brightness; a larger palette through a
+        # 512-entry table (3 bits per channel after the dither offset -> the nearest palette colour), 1 KB (D-030)
+        pal = [rgb565(v) for v in th.get("palette", [])]
+        dither, p4, lut = 0, [0, 0, 0, 0], None
+        if retro and 0 < len(pal) <= 4:
+            dither, p4 = 2, (pal * 4)[:4]
+        elif retro and pal:
+            dither = 1
+            prgb = [tuple(int(v.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4)) for v in th["palette"]]
+            lut = []
+            for k in range(512):
+                r, g, b = ((k >> 6) & 7) * 255 // 7, ((k >> 3) & 7) * 255 // 7, (k & 7) * 255 // 7
+                best = min(range(len(prgb)), key=lambda i: (prgb[i][0] - r) ** 2 * 3 + (prgb[i][1] - g) ** 2 * 4 +
+                                                          (prgb[i][2] - b) ** 2 * 2)
+                lut.append(pal[best])
+            luts.append((n, lut))
+        c.append(f"      .dither = {dither}, .p4 = {{ {', '.join(f'0x{v:04x}' for v in p4)} }}, "
+                 f".lut = {('ui_dither_' + n) if lut else '0'},\n")
         c.append(f"      .type = {{ {fonts(styles[0])}, {fonts(styles[1])} }},\n")
         c.append(f"      .icons = &{'ui_icons_retro' if retro else 'ui_icons_modern'} }},\n")
     c.append("};\n")
+    for n, lut in luts:
+        c_head.append(f"\n/* {n}: cover dither table, index r3 << 6 | g3 << 3 | b3 -> the nearest palette colour */\n")
+        c_head.append(f"static const uint16_t ui_dither_{n}[512] = {{\n")
+        for k in range(0, 512, 12):
+            c_head.append("    " + ", ".join(f"0x{v:04x}" for v in lut[k:k + 12]) + ",\n")
+        c_head.append("};\n")
     h.append("\n#endif\n")
-    return "".join(h), "".join(c)
+    return "".join(h), "".join(c_head) + "".join(body)
 
 
 def main(argv):
