@@ -54,9 +54,25 @@ static struct ui_canvas ca, cb;
 static struct ui_shell sh;
 
 /* draw what the events left; then the same state drawn whole on the second canvas must give the same pixels */
+static uint16_t before[W * H];
+
 static int step(void)
 {
+    memcpy(before, fa, sizeof fa);
     int kind = ui_shell_draw(&sh);
+    /* nothing outside the boxes the shell reports may have changed (the display sends only those) */
+    int outside = 0;
+    for (int y = 0; y < H; y++)
+        for (int x = 0; x < W; x++) {
+            int in = 0;
+            for (int k = 0; k < sh.ndrawn && !in; k++)
+                in = x >= sh.drawn[k].x0 && x <= sh.drawn[k].x1 && y >= sh.drawn[k].y0 && y <= sh.drawn[k].y1;
+            if (!in && fa[y * W + x] != before[y * W + x])
+                outside++;
+        }
+    CHECK(outside == 0);
+    if (outside)
+        fprintf(stderr, "  %d pixels changed outside the reported boxes (screen %d, draw %d)\n", outside, sh.scr, kind);
     struct ui_shell ref = sh;
     ref.c = &cb;
     ref.u.c = &cb;

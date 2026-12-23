@@ -62,6 +62,10 @@ void rk_dmac1_init(void);
 int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max);
 
+/* Memory-to-peripheral gather: rows blocks of row_items items, each starting stride_bytes after the last (a rectangle
+   of a frame buffer to the VOP), one LLI per row (rows <= lli_max, row_items <= RK_DMA_BLOCK_MAX). */
+int rk_dma_m2p_rows(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t row_items,
+                    uint32_t stride_bytes, uint32_t rows, struct rk_dma_lli *lli, unsigned lli_max);
 /* Peripheral-to-memory, same rules as rk_dma_m2p_start (destination increments). */
 int rk_dma_p2m_start(unsigned ch, const struct rk_dma_p2m *p, void *dst, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max);

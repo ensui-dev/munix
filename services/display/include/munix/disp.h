@@ -24,7 +24,7 @@
 #define DISP_FB_BYTES (DISP_W * DISP_H * 2)
 
 struct disp_stats {
-    uint32_t flushes, rows, dma_errors, dma_timeouts;
+    uint32_t flushes, rows, pixels, dma_errors, dma_timeouts;   /* rows: screen columns sent; pixels: area sent */
     uint32_t last_us, max_us;                    /* duration of the last / longest flush (window + DMA) */
 };
 
@@ -41,6 +41,9 @@ void disp_blit(int x, int y, int w, int h, const uint16_t *px);
 void disp_pixel(int x, int y, uint16_t c);
 /* after drawing into disp_fb() directly (e.g. a ui/core canvas over it): screen columns x0..x1 need a flush */
 void disp_touch(int x0, int x1);
+/* the same for a rectangle: only it is sent at the next flush (a short band goes by a gather DMA of just its pixels;
+   up to four dirty rectangles are kept, merged when they touch) */
+void disp_touch_rect(int x0, int y0, int x1, int y1);
 
 /* send what was drawn since the last flush (asynchronous); disp_wait() returns when it is on the panel */
 void disp_flush(void);

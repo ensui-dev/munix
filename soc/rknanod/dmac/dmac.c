@@ -138,6 +138,42 @@ int rk_dma_m2m_start(unsigned ch, void *dst, const void *src, uint32_t items, un
     return RK_DMA_OK;
 }
 
+int rk_dma_m2p_rows(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t row_items,
+                    uint32_t stride_bytes, uint32_t rows, struct rk_dma_lli *lli, unsigned lli_max)
+{
+    if (ch >= RK_DMA_CHANNELS || !row_items || row_items > RK_DMA_BLOCK_MAX || !rows || rows > lli_max || !lli ||
+        p->request > 15u || p->width > 2u || p->msize > 7u)
+        return RK_DMA_EINVAL;
+    if (rk_dma_busy(ch))
+        return RK_DMA_EBUSY;
+    uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(p->width) | DMAC_CTL_SRC_WIDTH(p->width) |
+                   DMAC_CTL_DST_MSIZE(p->msize) | DMAC_CTL_SRC_MSIZE(p->msize) | DMAC_CTL_DINC_FIXED |
+                   DMAC_CTL_TT_M2P | DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER);
+    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | DMAC_CFG_HS_SEL_SRC;
+    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
+                          DMAC_CFG_HI_DEST_PER(p->request);
+    uintptr_t mem = (uintptr_t)src;
+    for (uint32_t i = 0; i < rows; i++, mem += stride_bytes) {
+        int last = i + 1u == rows;
+        lli[i].sar = (uint32_t)mem;
+        lli[i].dar = (uint32_t)p->dst;
+        lli[i].llp = last ? 0u : ((uint32_t)(uintptr_t)&lli[i + 1u] | LLI_MASTER);
+        lli[i].ctl_lo = ctl | (last ? 0u : DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN);
+        lli[i].ctl_hi = DMAC_CTL_HI_BLOCK_TS(row_items);
+    }
+    cpu_dsb();                                  /* LLIs in RAM before the DMAC fetches them */
+    CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)&lli[0] | LLI_MASTER;
+    CH(ch, DMAC_CTL_LO) = ctl | DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN;
+    CH(ch, DMAC_CTL_HI) = 0;
+    cpu_dsb();
+    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
+    cpu_dsb();
+    return RK_DMA_OK;
+}
+
 int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
                      struct rk_dma_lli *lli, unsigned lli_max)
 {

@@ -304,22 +304,22 @@ struct ui_box ui_window(struct ui *u, struct ui_box b)
 }
 
 static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
-                      const struct ui_box *box, int first, int total, int from, int to, int fill);
+                      const struct ui_box *box, int first, int total, int from, int to, int fill, int bar);
 
 void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
              int first, int total)
 {
-    list_rows(u, it, n, sel, y0, rh, box, first, total, 0, n - 1, 0);
+    list_rows(u, it, n, sel, y0, rh, box, first, total, 0, n - 1, 0, 1);
 }
 
 void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
-                  int first, int total, int from, int to)
+                  int first, int total, int from, int to, int bar)
 {
-    list_rows(u, it, n, sel, y0, rh, box, first, total, from, to, 1);
+    list_rows(u, it, n, sel, y0, rh, box, first, total, from, to, 1, bar);
 }
 
 static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
-                      const struct ui_box *box, int first, int total, int from, int to, int fill)
+                      const struct ui_box *box, int first, int total, int from, int to, int fill, int bar)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
@@ -341,11 +341,15 @@ static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, in
     for (int i = from; i <= to; i++) {
         int y = y0 + i * rh, on = i == sel;
         uint16_t rowbg = on ? t->select : base_bg;
-        if (fill) {                              /* a partial redraw: the row's band back to the list's background */
-            if (box)
-                ui_fill(c, box->x0, y, box->x1, y + rh - 1, base_bg);
-            else
-                ui_fill(c, 0, y, c->w - 1, y + rh - 1, base_bg);
+        if (fill) {                              /* a partial redraw: the row's band back to the list's background, */
+            int bx0 = box ? box->x0 : 0, bx1 = box ? box->x1 : c->w - 1;   /* around the scrollbar's column */
+            if (scroll) {
+                int sx = ra + ui_m.s;
+                ui_fill(c, bx0, y, sx - 1, y + rh - 1, base_bg);
+                ui_fill(c, sx + ui_m.scrollbar_w, y, bx1, y + rh - 1, base_bg);
+            } else {
+                ui_fill(c, bx0, y, bx1, y + rh - 1, base_bg);
+            }
         }
         if (on && t->retro) {
             ui_fill(c, la + cursor_w, y + 1, ra - 1, y + rh - 2, t->select);
@@ -377,9 +381,17 @@ static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, in
         if (!t->retro && i < n - 1 && !on && i + 1 != sel)
             ui_fill(c, tx, y + rh - 1, ra - ui_m.pad, y + rh - 1, t->divider);
     }
+    /* a partial redraw without the bar still draws the bar's part inside the redrawn rows (the modern selection runs
+       under it): clipped to those rows, so nothing outside them changes */
+    int cy0 = c->cy0, cy1 = c->cy1;
+    if (scroll && fill && !bar) {
+        int a0 = y0 + from * rh, a1 = y0 + (to + 1) * rh - 1;
+        if (a0 > c->cy0) c->cy0 = a0;
+        if (a1 < c->cy1) c->cy1 = a1;
+    }
     if (scroll) {
         int x = ra + ui_m.s, ext = n * rh;
-        if (fill)                                /* the bar was cut by the rows' fills: its whole column again */
+        if (fill)                                /* its column again (all of it after a scroll, else clipped) */
             ui_fill(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, base_bg);
         int a = y0 + ext * first / total, b = y0 + ext * (first + n) / total - 1;
         if (t->retro) {
@@ -391,6 +403,8 @@ static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, in
             ui_round_rect(c, x, a, x + ui_m.scrollbar_w - 1, b, 1, t->text_dim);
         }
     }
+    c->cy0 = cy0;
+    c->cy1 = cy1;
 }
 
 int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
