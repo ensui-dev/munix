@@ -9,6 +9,8 @@
  *   UP / DOWN     the selected row
  *   A             the theme (dark, light, retro, retro LCD)
  *   B             the font style (smooth / pixel; retro themes are always pixel)
+ * Now playing shows a real cover: a JPEG of our own (cover_jpg.h, mkcover.py) decoded by services/image straight into
+ * the cover box through ui_cover_row (masked or dithered per theme). The draw-time screen includes its time.
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -33,6 +35,8 @@
 #include "munix/ui.h"
 #include "munix/ui_screens.h"
 #include "munix/ui_theme_gen.h"
+#include "munix/jpeg.h"
+#include "cover_jpg.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -41,9 +45,38 @@ static uint16_t *const fbuf = (uint16_t *)CFG_BUF_T18_FB_BASE;
 _Static_assert(CFG_BUF_T18_FB_SIZE >= DISP_FB_BYTES, "frame buffer");
 
 static const uint8_t inset[BOARD_DISPLAY_INSET_ROWS] = BOARD_DISPLAY_INSET_INIT;
+/* the cover: the embedded JPEG through the decoder into the box, no picture buffer */
+struct mem { const uint8_t *p; uint32_t n, pos; };
+static uint32_t mem_read(void *ctx, uint8_t *dst, uint32_t n)
+{
+    struct mem *m = ctx;
+    uint32_t k = m->n - m->pos < n ? m->n - m->pos : n;
+    for (uint32_t i = 0; i < k; i++) dst[i] = m->p[m->pos + i];
+    m->pos += k;
+    return k;
+}
+static struct jpeg_dec jd;
+static uint8_t jwork[16384] __attribute__((aligned(4)));
+static uint32_t cover_us;
+static int cover_cb(void *ctx, struct ui *u, int x, int y, int s)
+{
+    (void)ctx;
+    k_time_t t0 = port_now();
+    struct mem m = { cover_jpg, sizeof cover_jpg, 0 };
+    struct jpeg_info in;
+    if (jpeg_info(&jd, mem_read, &m, (uint16_t)s, (uint16_t)s, &in) != JPEG_OK || jpeg_work_size(&jd, &in) > sizeof jwork)
+        return -1;
+    struct ui_cover cv;
+    ui_cover_start(u, &cv, x, y, s, in.out_w, in.out_h);
+    m.pos = 0;
+    int r = jpeg_decode(&jd, mem_read, &m, (uint16_t)s, (uint16_t)s, jwork, sizeof jwork, ui_cover_row, &cv, &in);
+    cover_us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
+    return r == JPEG_OK ? 0 : -1;
+}
+
 static const struct ui_now now = {
     "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
+    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 }, cover_cb, 0,
 };
 static const struct ui_item folder[] = {
     { UI_ICON_FOLDER, 1, "Field Recordings", 0 }, { UI_ICON_FOLDER, 1, "Live 2019", 0 },
@@ -62,8 +95,8 @@ static const char *const theme_label[UI_THEMES] = { "Dark", "Light", "Retro", "R
 #define NSCR 6
 static int scr, sel[NSCR] = { 0, 2, 0, 0, 0, 0 }, theme = UI_THEME_RETRO, font = -1;
 static uint32_t draw_us[5];
-static char times[5][16];
-static struct ui_item stats[5];
+static char times[6][16];
+static struct ui_item stats[6];
 
 static void draw(struct ui *u, int s)
 {
@@ -73,7 +106,7 @@ static void draw(struct ui *u, int s)
     case 2: ui_scr_now(u, &now, 0); break;
     case 3: ui_scr_now(u, &now, 1); break;
     case 4: ui_scr_list(u, "Settings", settings, 8, sel[4], 0, 8, 1, &now); break;
-    default: ui_scr_list(u, "Draw times", stats, 5, sel[5], 0, 5, 1, &now); break;
+    default: ui_scr_list(u, "Draw times", stats, 6, sel[5], 0, 6, 1, &now); break;
     }
 }
 
@@ -98,6 +131,14 @@ static void page(void)
         p[n++] = ' '; p[n++] = 'u'; p[n++] = 's'; p[n] = 0;
         stats[s] = (struct ui_item){ UI_ICON_NONE, 1, names[s], times[s] };
     }
+    {
+        char *p = times[5];
+        const char *q = con_dec(p, cover_us, 0);
+        int n = 0;
+        while (q[n]) { p[n] = q[n]; n++; }
+        p[n++] = ' '; p[n++] = 'u'; p[n++] = 's'; p[n] = 0;
+        stats[5] = (struct ui_item){ UI_ICON_NONE, 1, "Cover decode", times[5] };
+    }
     draw(&u, scr);
     disp_touch(0, DISP_W - 1);
     disp_flush();
@@ -115,7 +156,7 @@ static void ui_entry(void *arg)
     rk_dmac1_init();
     disp_init(fbuf, 0, 11);
     page();
-    static const int rows[NSCR] = { 4, 7, 1, 1, 8, 5 };
+    static const int rows[NSCR] = { 4, 7, 1, 1, 8, 6 };
     for (;;) {
         uint32_t got;
         (void)k_wait(BIT_INPUT, 1000u * MS, &got);

@@ -18,6 +18,10 @@ struct ui_now {                                  /* what the bars and Now playin
     unsigned battery;                            /* percent */
     const char *format, *levels;                 /* the info line's two sides, e.g. "FLAC · 44.1 kHz · 16 bit" */
     uint8_t eq[4];                               /* the equalizer sprite's bar heights */
+    /* draws the cover into the box (ui_cover_start + ui_cover_row, e.g. from the JPEG decoder); 0 = drawn, else the
+       placeholder is shown; NULL = no cover */
+    int (*cover)(void *ctx, struct ui *u, int x, int y, int s);
+    void *cover_ctx;
 };
 
 /* main menu: Now playing, Folders, Library (disabled until the beta), Settings; sel = the selected row */
@@ -25,7 +29,7 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now);
 /* a list screen: title in the status bar, the rows (row size 0..2), the selected row, the scroll place */
 void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, int n, int sel, int first, int total,
                  int row_size, const struct ui_now *now);
-/* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover is a framed placeholder for now */
+/* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover from now->cover, else a placeholder */
 void ui_scr_now(struct ui *u, const struct ui_now *now, int layout);
 
 #endif

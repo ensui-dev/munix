@@ -21,8 +21,30 @@ static int fails, checks;
 
 static const struct ui_now now = {
     "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
+    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 }, 0, 0,
 };
+/* a synthetic cover: a gradient with a ring, through ui_cover_row as the JPEG decoder would feed it */
+static int fake_cover(void *ctx, struct ui *u, int x, int y, int s)
+{
+    (void)ctx;
+    struct ui_cover cv;
+    int w = s - 8;                               /* narrower than the box: letterboxed */
+    ui_cover_start(u, &cv, x, y, s, w, s);
+    uint16_t row[200];
+    for (int j = 0; j < s; j++) {
+        for (int i = 0; i < w; i++) {
+            int r = 5 + 26 * i / w, g = 18 + 40 * j / s, b = 31 - 20 * (i + j) / (2 * s);
+            int dx = i - w / 2, dy = j - s / 2, d2 = dx * dx + dy * dy, rr = s / 4;
+            if (d2 > (rr - 2) * (rr - 2) && d2 < rr * rr) { r = 31; g = 58; b = 25; }
+            row[i] = (uint16_t)(r << 11 | g << 5 | b);
+        }
+        ui_cover_row(&cv, (uint32_t)j, row, (uint32_t)w);
+    }
+    return 0;
+}
+
+static struct ui_now now_c;
+
 static const struct ui_item folder[] = {
     { UI_ICON_FOLDER, 1, "Field Recordings", 0 }, { UI_ICON_FOLDER, 1, "Live 2019", 0 },
     { UI_ICON_NOTE, 1, "01 Morning Light", "4:05" }, { UI_ICON_NOTE, 1, "02 Harbour at Dusk", "6:12" },
@@ -42,8 +64,8 @@ static void draw(struct ui *u, int scr)
     switch (scr) {
     case 0: ui_scr_menu(u, 0, &now); break;
     case 1: ui_scr_list(u, "Ambient", folder, 9, 2, 0, 14, 1, &now); break;
-    case 2: ui_scr_now(u, &now, 0); break;
-    case 3: ui_scr_now(u, &now, 1); break;
+    case 2: ui_scr_now(u, &now_c, 0); break;
+    case 3: ui_scr_now(u, &now_c, 1); break;
     default: ui_scr_list(u, "Settings", settings, 8, 0, 0, 8, 1, &now); break;
     }
 }
@@ -74,6 +96,8 @@ int main(int argc, char **argv)
         while ((62 - x) * (62 - x) + (62 - y) * (62 - y) > 62 * 62) x++;
         inset[y] = (uint8_t)x;
     }
+    now_c = now;
+    now_c.cover = fake_cover;
     for (int th = 0; th < UI_THEMES; th++)
         for (int font = 0; font < 2; font++) {
             if (ui_themes[th].retro && font)
@@ -98,6 +122,27 @@ int main(int argc, char **argv)
                 int untouched = 0;
                 for (int k = 0; k < W * H; k++) untouched += a[k] == 0x5555;
                 CHECK(untouched == 0);
+                /* a dithered cover holds only palette colours: the coloured retro theme's Now playing (cover left) */
+                const struct ui_theme *tt = &ui_themes[th];
+                if (scr == 2 && tt->dither == 1) {
+                    int l, r, bad = 0;
+                    ui_content(&ua, ui_m.status_h + ui_m.l, ui_m.status_h + ui_m.l + ui_m.cover_a, &l, &r);
+                    int x0 = l + ui_m.xs + 4, y0 = ui_m.status_h + ui_m.l;  /* inside the letterbox */
+                    for (int y = y0; y < y0 + ui_m.cover_a; y++)
+                        for (int x = x0; x < x0 + ui_m.cover_a - 8; x++) {
+                            uint16_t v = a[y * W + x];
+                            int ok = 0;
+                            for (int k = 0; k < 512; k++) if (tt->lut[k] == v) { ok = 1; break; }
+                            bad += !ok;
+                        }
+                    CHECK(bad == 0);
+                }
+                /* a modern cover leaves its rounded corners to the frame: the corner pixel is the box's background */
+                if (scr == 2 && !tt->retro) {
+                    int l, r;
+                    ui_content(&ua, ui_m.status_h + ui_m.l, ui_m.status_h + ui_m.l + ui_m.cover_a, &l, &r);
+                    CHECK(a[(ui_m.status_h + ui_m.l) * W + l] == tt->bg);
+                }
                 if (argc > 1)
                     ppm(argv[1], ui_themes[th].name, scr, font, a);
             }

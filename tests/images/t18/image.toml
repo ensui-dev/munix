@@ -5,7 +5,7 @@ name = "t18"
 board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
               "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac", "boards/ap30/panel", "ui/console",
-              "services/input", "services/display", "ui/core", "ui/screens", "tests/images/t18"]
+              "services/input", "services/display", "ui/core", "ui/screens", "services/image", "tests/images/t18"]
 image = "T18.IMG"
 mkimage_flags = "--forbid-storage"
 ui_tokens = "ui/theme/tokens.toml"

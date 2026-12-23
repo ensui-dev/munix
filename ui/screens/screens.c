@@ -69,21 +69,11 @@ void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, i
     bars(u, title, now, 1);
 }
 
-static void cover(struct ui *u, int x, int y, int s)
+static void cover(struct ui *u, const struct ui_now *now, int x, int y, int s)
 {
-    const struct ui_theme *t = u->t;
-    if (t->retro) {
-        ui_fill(u->c, x, y, x + s - 1, y + s - 1, t->select);
-        ui_fill(u->c, x - 3, y - 3, x + s + 2, y - 2, t->border_out);
-        ui_fill(u->c, x - 3, y + s + 1, x + s + 2, y + s + 2, t->border_out);
-        ui_fill(u->c, x - 3, y - 3, x - 2, y + s + 2, t->border_out);
-        ui_fill(u->c, x + s + 1, y - 3, x + s + 2, y + s + 2, t->border_out);
-        ui_icon(u, UI_ICON_NOTE, x + (s - ui_m.icon) / 2, y + (s - ui_m.icon) / 2, t->icon_col[UI_ICON_NOTE], t->select);
-    } else {
-        ui_round_rect(u->c, x + 2, y + 3, x + s + 1, y + s + 2, ui_m.r_cover, t->shadow);
-        ui_round_rect(u->c, x, y, x + s - 1, y + s - 1, ui_m.r_cover, t->select);
-        ui_icon(u, UI_ICON_NOTE, x + (s - ui_m.icon) / 2, y + (s - ui_m.icon) / 2, t->accent, t->select);
-    }
+    ui_cover_frame(u, x, y, s);
+    if (!now->cover || now->cover(now->cover_ctx, u, x, y, s) != 0)
+        ui_cover_placeholder(u, x, y, s);
 }
 
 static int line(struct ui *u, int x, int y, int r, const char *s, const struct ui_font *f, uint16_t col, int centred)
@@ -126,7 +116,7 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
     if (layout == 0) {
         int s = ui_m.cover_a;
         ui_content(u, top, top + s, &l, &r);
-        cover(u, l + (t->retro ? ui_m.xs : 0), top, s);
+        cover(u, now, l + (t->retro ? ui_m.xs : 0), top, s);
         int x = l + s + ui_m.xl;
         y = top - 2;
         y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
@@ -137,7 +127,7 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         y = top + s + ui_m.xl;
     } else {
         int s = ui_m.cover_b;
-        cover(u, (c->w - s) / 2, top - ui_m.s, s);
+        cover(u, now, (c->w - s) / 2, top - ui_m.s, s);
         y = top - ui_m.s + s + ui_m.l;
         ui_content(u, y, y + 16, &l, &r);
         y += line(u, l, y, r, now->title, u->ty->heading, t->text, 1) + ui_m.s;

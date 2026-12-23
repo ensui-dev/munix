@@ -37,6 +37,9 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
     uint16_t icon_col[UI_ICONS];                 /* retro: a colour per sprite */
     uint16_t seg[3], word[5], eq[4];
     uint8_t nseg, nword;
+    uint8_t dither;                              /* covers: 0 as decoded, 1 palette table (lut), 2 four tones (p4) */
+    uint16_t p4[4];                              /* dither 2: the tones, darkest first */
+    const uint16_t *lut;                         /* dither 1: 512 entries, r3 << 6 | g3 << 3 | b3 -> palette colour */
     struct ui_type type[2];                      /* [0] smooth, [1] pixel (a retro theme: pixel in both) */
     const struct ui_font *icons;                 /* indexed by enum ui_icon */
 };
@@ -89,6 +92,19 @@ void ui_info_line(struct ui *u, int y, const char *left, const char *right);
 void ui_eq_sprite(struct ui *u, int x, int y, const uint8_t h[4]);
 /* the retro word mark (role hero, a colour per letter, shadow) centred at row y; returns its height */
 int ui_word_mark(struct ui *u, int y, const char *word);
+/* a cover in the box (x, y, s x s), ui.md § Components: cover. ui_cover_frame draws the frame / shadow and the empty
+   box; ui_cover_start centres a picture of w x h (<= s) in it; ui_cover_row is a jpeg_row_fn (munix/jpeg.h): each
+   decoded RGB565 row goes straight to the canvas, the corners masked (modern) or ordered-dithered to the theme's
+   palette (retro), with no picture buffer. ui_cover_placeholder: the empty box's note icon. */
+struct ui_cover {
+    struct ui *u;
+    int x, y, s, ox, oy, w, h;
+};
+void ui_cover_frame(struct ui *u, int x, int y, int s);
+void ui_cover_placeholder(struct ui *u, int x, int y, int s);
+void ui_cover_start(struct ui *u, struct ui_cover *cv, int x, int y, int s, int w, int h);
+int ui_cover_row(void *cover, uint32_t y, const uint16_t *px, uint32_t w);
+
 /* the screen template's content area: rows between the bars */
 void ui_content_area(const struct ui *u, int *y0, int *y1);
 
