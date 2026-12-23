@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# UI polish backlog
+
+The UI runs on the device (T19 R1, 2026-12-23: "works well, many things need polishing"). This page collects
+everything still to polish, so a polish round can take it in one go. The design rules are in specs ui.md; decisions
+D-025 to D-030.
+
+**State marks:**
+* **open:** not started.
+* **idea:** to decide with the user first.
+
+## From the user's T19 run
+| # | Point | State |
+|---|---|---|
+| U-1 | The user's own list from the run (to be added when shared) | open |
+
+## Look and layout
+| # | Point | State |
+|---|---|---|
+| L-1 | Retro list values are in capitals, so units read "30 S" and "60 %" (the info line already keeps its case) | open |
+| L-2 | The retro status title is narrow between the corners: long folder names are cut early | open |
+| L-3 | Now playing (cover left): the title takes one line; the drafts had up to two | open |
+| L-4 | The modern main menu looks empty: four rows in the middle of the screen | idea |
+| L-5 | The status bar shows the pause icon when nothing is loaded; a "stopped" state would be clearer | open |
+| L-6 | The now-playing bar shows its empty progress line when nothing is playing | open |
+| L-7 | Library shows "soon" until the beta's index exists | open (beta) |
+
+## Font (MUNIX Sans)
+| # | Point | State |
+|---|---|---|
+| F-1 | Pixel 12 / 14 px regular: some curves still uneven (beyond the hand-fixed g j & @) | open |
+| F-2 | Letter-pair spacing and descender lengths, judged on the real screen | open |
+| F-3 | Symbols & @ % $ at the smooth sizes | open |
+
+## Behaviour
+| # | Point | State |
+|---|---|---|
+| B-1 | Settings: EQ (presets, bands) and key remap are not on the screen yet | open |
+| B-2 | A long press on a list could jump a page; the wheel in list mode could accelerate | idea |
+| B-3 | Retro fun: a blinking cursor, an animated equalizer sprite, a spinning disc on Now playing (D-029 asked for "fun") | idea |
+| B-4 | The screen-off timeout and the backlight settings change the values, but nothing applies them yet (the power manager joins in the integrated image) | open (A-2) |
+
+## Cost (D-030)
+| # | Point | State |
+|---|---|---|
+| C-1 | A list scroll redraws and sends the whole list; moving the rows in the frame buffer and drawing only the new one would cut it | open |
+| C-2 | A cover takes ~55 ms (the JPEG decoder); decode once per track (in place), or make the decoder faster | open |
+| C-3 | Smooth text is ~8 µs a character in ap30emu; device figures come from T17 | open |
