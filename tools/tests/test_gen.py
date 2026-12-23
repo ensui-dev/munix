@@ -72,6 +72,25 @@ class GenChecks(unittest.TestCase):
         self.assertEqual(cfg.roles_used["backlight"], "a")
         self.assertEqual(cfg.buffers[0].base, 0x03090000)
 
+    # ---- display shape
+    def test_display_insets_ap30(self):
+        ins = gen.display_insets({"w": 296, "h": 240, "corner_radius": 60, "corner_margin": 2})
+        self.assertEqual(len(ins), 62)
+        self.assertEqual(ins[0], 62)             # row 0: (62 - x)^2 + 62^2 <= 62^2 only at x = 62
+        self.assertEqual(ins[-1], 1)             # row 61 still loses its edge pixel; row 62 is full
+        self.assertTrue(all(a >= b for a, b in zip(ins, ins[1:])))
+        # every pixel left of the inset is outside the circle, the first one kept is inside
+        for y, x in enumerate(ins):
+            self.assertLessEqual((62 - x) ** 2 + (62 - y) ** 2, 62 * 62)
+            if x:
+                self.assertGreater((62 - (x - 1)) ** 2 + (62 - y) ** 2, 62 * 62)
+        self.assertEqual(gen.display_insets({"w": 10, "h": 10}), [])
+
+    def test_display_corner_too_large(self):
+        b = copy.deepcopy(BOARD)
+        b["board"]["display"] = {"w": 100, "h": 80, "corner_radius": 39, "corner_margin": 2}
+        self.assertGenError([], "larger than half the panel", board=b)
+
     # ---- pins
     def test_pin_conflict_between_components(self):
         self.assertGenError([comp("a", pin=[{"pin": "GPIO2_8", "role": "x"}]),

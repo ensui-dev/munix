@@ -1,0 +1,132 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# MUNIX UI tokens (draft 3): the design system's values in the format a product's UI configuration takes (D-028,
+# specs ui.md). Drafts: tools/uidraft.py ui/theme/tokens.toml boards/<board>/board.toml OUTDIR.
+# Every screen and component is built from these values only; a theme maps colour roles and picks a style.
+
+[grid]
+unit = 4                       # every size and position below is a multiple of it, except type sizes and hairlines
+
+[space]                        # gaps and paddings
+xs = 2
+s = 4
+m = 8
+l = 12
+xl = 16
+
+[type]                         # text roles: size in px per font style (smooth / pixel), weight
+caption = { smooth = 11, pixel = 12, bold = false }    # times, values, format line
+body    = { smooth = 13, pixel = 14, bold = false }    # list labels, secondary lines
+label   = { smooth = 13, pixel = 14, bold = true }     # the selected row's label
+title   = { smooth = 13, pixel = 14, bold = true }     # bar titles
+heading = { smooth = 17, pixel = 16, bold = true }     # track title on Now playing
+hero    = { smooth = 24, pixel = 32, bold = true }     # the main menu's word mark (retro)
+
+[bars]
+status_h = 20                  # status bar
+status_percent = false         # battery percent beside the icon (the icon always shows)
+now_artist = false             # now-playing bar: title only, or title · artist
+now_h = 24                     # now-playing bar, its progress line included
+progress_h = 4                 # the now-playing bar's progress line (continuous) or segment (segmented)
+
+[list]
+row_h = [20, 24, 28]           # by row size: compact / normal / large (D-026)
+icon = 12                      # icon box (modern); retro sprites are 8 x 8 centred in it
+icon_gap = 8                   # icon to label
+pad = 12                       # list text column to the content edge
+value_gap = 8                  # label to value
+scrollbar_w = 3
+
+[content]
+margin = 12                    # minimum distance of content from the panel edge (the panel's corner spans add to it)
+
+[cover]
+a = 112                        # Now playing, cover left
+b = 96                         # Now playing, cover top
+
+[progress]
+h = 4                          # Now playing progress: track height (continuous) / segment height - 2 (segmented)
+segment = 8                    # segmented: pitch (6 px block + 2 px gap)
+handle = 10                    # continuous: handle diameter
+
+[radius]                       # modern only (retro: 0 everywhere)
+row = 6
+cover = 6
+track = 2
+
+# ---- themes: colour roles + style ----
+# roles: bg, surface (bars, windows), select (selected row), text, text_dim, accent, on_accent, divider,
+#        border_out / border_in (retro windows), shadow; retro adds sprite colours and segment colours
+[theme.dark]
+style = "modern"
+font = "smooth"
+bg = "#0d0e12"
+surface = "#16171d"
+select = "#243e40"
+text = "#ecedf0"
+text_dim = "#8c909c"
+accent = "#48ccbe"
+on_accent = "#0d0e12"
+divider = "#2b2d36"
+shadow = "#000000"
+
+[theme.light]
+style = "modern"
+font = "smooth"
+bg = "#f7f6f2"
+surface = "#ebe9e3"
+select = "#cee8e2"
+text = "#18181e"
+text_dim = "#70707a"
+accent = "#008074"
+on_accent = "#ffffff"
+divider = "#d6d4cd"
+shadow = "#c4c2bc"
+
+[theme.retro]                  # coloured: MUNIX's own 16-colour palette (D-029), the retro default
+style = "retro"
+font = "pixel"
+palette = ["#141228", "#343068", "#58549c", "#eee8d5", "#ffffff", "#ec5c60", "#ffaa48", "#ffde60",
+           "#78d270", "#349c74", "#60baec", "#3462b8", "#c87cde", "#965c40", "#76768c", "#c0c0d0"]
+bg = "#1e1c3e"
+surface = "#141228"
+window = "#343068"
+select = "#58549c"
+text = "#eee8d5"
+text_dim = "#c0c0d0"
+accent = "#ffde60"
+on_accent = "#ffffff"
+divider = "#58549c"
+border_out = "#ffffff"
+border_in = "#60baec"
+shadow = "#141228"
+cursor = "#ffde60"
+sprite = { folder = "#ffde60", note = "#c87cde", play = "#78d270", gear = "#c0c0d0", lib = "#ffaa48" }
+segments = ["#78d270", "#ffde60", "#ffaa48"]           # progress: first half, to 80 %, the rest
+word = ["#ec5c60", "#ffaa48", "#ffde60", "#78d270", "#60baec"]
+eq = ["#ec5c60", "#ffde60", "#78d270", "#60baec"]
+dither = "palette"             # covers: ordered dither to the palette
+
+[theme.retro_lcd]              # MUNIX's own 4-tone LCD palette (D-029)
+style = "retro"
+font = "pixel"
+palette = ["#222a1a", "#4e6236", "#92a65a", "#ccd492"]
+bg = "#ccd492"
+surface = "#92a65a"
+window = "#ccd492"
+select = "#92a65a"
+text = "#222a1a"
+text_dim = "#4e6236"
+accent = "#222a1a"
+on_accent = "#222a1a"
+divider = "#4e6236"
+border_out = "#222a1a"
+border_in = "#4e6236"
+shadow = "#92a65a"
+cursor = "#222a1a"
+sprite = {}
+segments = ["#222a1a"]
+word = ["#222a1a"]
+eq = ["#222a1a"]
+dither = "palette"
