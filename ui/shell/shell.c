@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "munix/ui_shell.h"
 #include "munix/ui_theme_gen.h"
+#include "munix/ui_scenes.h"
 
 /* the settings' theme values (storage.md § Settings keys) and the theme each one names in the product's tables */
 static const char *const theme_names[4] = { "dark", "light", "retro", "retro lcd" };
@@ -362,4 +363,45 @@ int ui_shell_draw(struct ui_shell *sh)
     }
     sh->partial++;
     return 1;
+}
+
+/* the same screens as ui_shell_draw, through a scene (ui/scene): the whole screen is rebuilt from the state on any
+   change, and only what differs from the last build is painted and reported (specs ui.md § Declarative updates) */
+int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
+{
+    sh->ndrawn = 0;
+    if (!sh->dirty) return 0;
+    sh->dirty = 0;
+    struct ui *u = &sh->u;
+    const struct set_values *v = vals(sh);
+    int s = sh->scr, layout = v->np_layout;
+    struct ui_item it[16];
+    char lab[16][64], val[16][24];
+    int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
+    int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
+    if (rows > 16) rows = 16;
+    int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
+    if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
+    /* what changes the whole look: the theme, the font, the row size (lists), the layout (Now playing), the screen */
+    uint32_t epoch = (uint32_t)theme_index(v->theme) | (uint32_t)v->font << 4 | (uint32_t)s << 8 |
+                     (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12);
+    ui_scene_begin(sc, epoch);
+    switch (s) {
+    case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;
+    case UI_SCR_NOW: ui_sc_now(sc, u, sh->now, layout); break;
+    default:
+        ui_sc_list(sc, u, title_of(sh), it, n > 0 ? n : 0, sh->sel[s] - sh->first[s], sh->first[s], total,
+                   row_size(sh), sh->now);
+        break;
+    }
+    int nr = ui_scene_commit(sc, u);
+    for (int r = 0; r < nr; r++)
+        drawn(sh, sc->rect[r]);
+    if (nr == 1 && sc->rect[0].x0 == 0 && sc->rect[0].y0 == 0 && sc->rect[0].x1 == sh->c->w - 1 &&
+        sc->rect[0].y1 == sh->c->h - 1) {
+        sh->full++;
+        return 2;
+    }
+    if (nr) sh->partial++;
+    return nr ? 1 : 0;
 }

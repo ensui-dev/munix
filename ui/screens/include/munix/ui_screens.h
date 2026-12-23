@@ -40,4 +40,13 @@ struct ui_box ui_scr_now_progress(struct ui *u, const struct ui_now *now, int la
 /* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover from now->cover, else a placeholder */
 void ui_scr_now(struct ui *u, const struct ui_now *now, int layout);
 
+/* the layout the screens use, for a renderer that builds them node by node (ui/scenes) */
+void ui_scr_list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
+                      int *boxed);
+int ui_scr_now_progress_y(struct ui *u, int layout);
+void ui_scr_now_yt(const struct ui_now *now, char yt[32]);     /* "2021 · 1 / 12" */
+void ui_scr_now_aa(const struct ui_now *now, char aa[128]);    /* "artist · album" */
+/* s cased for the theme and fitted between x and r into out; returns the x it is drawn at */
+int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_font *f, int centred, char out[96]);
+
 #endif

@@ -47,7 +47,7 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
 }
 
 /* a list screen's geometry: the first row's top, the visible rows, the window (retro) or NULL */
-static void list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
+void ui_scr_list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
                       int *boxed)
 {
     int top, bot;
@@ -74,7 +74,7 @@ int ui_scr_list_rows_visible(struct ui *u, int row_size)
 {
     int y0, rows, boxed;
     struct ui_box o, in;
-    list_geom(u, 1000, ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], &y0, &rows, &o, &in, &boxed);
+    ui_scr_list_geom(u, 1000, ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], &y0, &rows, &o, &in, &boxed);
     return rows;
 }
 
@@ -83,7 +83,7 @@ void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, i
 {
     int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], y0, rows, boxed;
     struct ui_box outer, inner;
-    list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
+    ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
     if (boxed) {
         bg_around(u, outer);
         ui_window(u, outer);
@@ -100,7 +100,7 @@ struct ui_box ui_scr_list_rows(struct ui *u, const struct ui_item *items, int n,
 {
     int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], y0, rows, boxed;
     struct ui_box outer, inner;
-    list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
+    ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
     if (from < 0) from = 0;
     if (to > rows - 1) to = rows - 1;
     ui_list_rows(u, items, rows, sel, y0, rh, boxed ? &inner : 0, first, total, from, to, bar);
@@ -119,9 +119,9 @@ static void cover(struct ui *u, const struct ui_now *now, int x, int y, int s)
         ui_cover_placeholder(u, x, y, s);
 }
 
-static int line(struct ui *u, int x, int y, int r, const char *s, const struct ui_font *f, uint16_t col, int centred)
+int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_font *f, int centred, char out[96])
 {
-    char buf[96], up[96];
+    char up[96];
     if (u->t->retro && s) {
         unsigned i = 0;
         for (; s[i] && i + 1 < sizeof up; i++)
@@ -129,13 +129,20 @@ static int line(struct ui *u, int x, int y, int r, const char *s, const struct u
         up[i] = 0;
         s = up;
     }
-    int w = ui_text_fit(f, s ? s : "", r - x, buf, sizeof buf);
-    ui_text_bg(u->c, centred ? x + (r - x - w) / 2 : x, y, buf, f, col, u->t->bg);
+    int w = ui_text_fit(f, s ? s : "", r - x, out, 96);
+    return centred ? x + (r - x - w) / 2 : x;
+}
+
+static int line(struct ui *u, int x, int y, int r, const char *s, const struct ui_font *f, uint16_t col, int centred)
+{
+    char buf[96];
+    int xx = ui_scr_fit_line(u, x, r, s, f, centred, buf);
+    ui_text_bg(u->c, xx, y, buf, f, col, u->t->bg);
     return TEXT_H(f);
 }
 
 /* the progress row of Now playing, as ui_scr_now places it */
-static int progress_y(struct ui *u, int layout)
+int ui_scr_now_progress_y(struct ui *u, int layout)
 {
     int top = ui_m.status_h + ui_m.l;
     if (layout == 0)
@@ -143,13 +150,8 @@ static int progress_y(struct ui *u, int layout)
     return top - ui_m.s + ui_m.cover_b + ui_m.l + TEXT_H(u->ty->heading) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s;
 }
 
-void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
+void ui_scr_now_yt(const struct ui_now *now, char yt[32])
 {
-    const struct ui_theme *t = u->t;
-    struct ui_canvas *c = u->c;
-    ui_fill(c, 0, ui_m.status_h, c->w - 1, c->h - 1, t->bg);
-    int top = ui_m.status_h + ui_m.l, y, l, r;
-    char yt[32];
     unsigned n = 0;
     if (now->year) {
         for (unsigned d = 1000u; d; d /= 10u) yt[n++] = (char)('0' + now->year / d % 10u);
@@ -165,6 +167,27 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         }
     }
     yt[n] = 0;
+}
+
+void ui_scr_now_aa(const struct ui_now *now, char aa[128])
+{
+    unsigned k = 0;
+    for (const char *q = now->artist ? now->artist : ""; *q && k < 60u; q++) aa[k++] = *q;
+    if (now->album && *now->album) {
+        aa[k++] = ' '; aa[k++] = (char)0xC2; aa[k++] = (char)0xB7; aa[k++] = ' ';
+        for (const char *q = now->album; *q && k < 120u; q++) aa[k++] = *q;
+    }
+    aa[k] = 0;
+}
+
+void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    ui_fill(c, 0, ui_m.status_h, c->w - 1, c->h - 1, t->bg);
+    int top = ui_m.status_h + ui_m.l, y, l, r;
+    char yt[32];
+    ui_scr_now_yt(now, yt);
     if (layout == 0) {
         int s = ui_m.cover_a;
         ui_content(u, top, top + s, &l, &r);
@@ -184,25 +207,19 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         ui_content(u, y, y + 16, &l, &r);
         y += line(u, l, y, r, now->title, u->ty->heading, t->text, 1) + ui_m.s;
         char aa[128];
-        unsigned k = 0;
-        for (const char *q = now->artist ? now->artist : ""; *q && k < 60u; q++) aa[k++] = *q;
-        if (now->album && *now->album) {
-            aa[k++] = ' '; aa[k++] = (char)0xC2; aa[k++] = (char)0xB7; aa[k++] = ' ';
-            for (const char *q = now->album; *q && k < 120u; q++) aa[k++] = *q;
-        }
-        aa[k] = 0;
+        ui_scr_now_aa(now, aa);
         ui_content(u, y, y + 16, &l, &r);
         y += line(u, l, y, r, aa, u->ty->body, t->text_dim, 1) + ui_m.s;
     }
     (void)y;                                     /* the rows above end where progress_y says (one source) */
-    y = ui_progress(u, progress_y(u, layout), now->elapsed, now->length) + ui_m.m;
+    y = ui_progress(u, ui_scr_now_progress_y(u, layout), now->elapsed, now->length) + ui_m.m;
     ui_info_line(u, y, now->format, now->levels);
     ui_status_bar(u, "Now playing", now->playing, now->battery);
 }
 
 struct ui_box ui_scr_now_progress(struct ui *u, const struct ui_now *now, int layout)
 {
-    int y = progress_y(u, layout);
+    int y = ui_scr_now_progress_y(u, layout);
     int bottom = ui_progress(u, y, now->elapsed, now->length);
     struct ui_box b = { 0, y - ui_m.handle / 2, u->c->w - 1, bottom - 1 };
     return b;

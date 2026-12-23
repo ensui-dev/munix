@@ -237,18 +237,21 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
     vtext(u, (c->w - ui_text_width(u->ty->title, fitted)) / 2, 0, h, fitted, u->ty->title, t->text, t->surface);
 }
 
-void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length)
+void ui_now_bar_geom(const struct ui *u, struct ui_nbgeom *g)
 {
-    const struct ui_theme *t = u->t;
-    struct ui_canvas *c = u->c;
-    int h = ui_m.now_h, ph = ui_m.progress_h, y = c->h - h, band = h - ph, l, r;
-    ui_fill(c, 0, y, c->w - 1, c->h - 1, t->surface);
-    if (t->retro)
-        ui_fill(c, 0, y, c->w - 1, y, t->border_in);
-    ui_content(u, y, y + band - 1, &l, &r);
-    char tm[32], b2[12];
+    int h = ui_m.now_h, ph = ui_m.progress_h;
+    g->y = u->c->h - h;
+    g->band = h - ph;
+    ui_content(u, g->y, g->y + g->band - 1, &g->l, &g->r);
+    g->py = u->c->h - ph;
+    ui_span(u, g->py, u->c->h - 1, &g->pl, &g->pr);
+}
+
+void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char tm[32])
+{
+    char b2[12];
     ui_fmt_time(tm, elapsed);
-    if (!t->now_elapsed) {
+    if (!u->t->now_elapsed) {
         unsigned n = 0;
         while (tm[n]) n++;
         tm[n++] = ' '; tm[n++] = '/'; tm[n++] = ' ';
@@ -256,12 +259,11 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
         while (*q) tm[n++] = *q++;
         tm[n] = 0;
     }
-    int tw = ui_text_width(u->ty->caption, tm);
-    vtext(u, r - tw, y, band, tm, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
-    enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
-    ui_icon(u, st, l, y + (band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
-    int x = l + ui_m.icon + ui_m.m;
-    char line[128], cl[128];
+}
+
+void ui_now_bar_title(const struct ui *u, const char *title, const char *artist, char out[128])
+{
+    char line[128];
     unsigned n = 0;
     for (const char *q = title ? title : ""; *q && n < 60u; q++) line[n++] = *q;
     if (ui_m.now_artist && artist && *artist) {
@@ -269,26 +271,70 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
         for (const char *q = artist; *q && n < 120u; q++) line[n++] = *q;
     }
     line[n] = 0;
-    fit_text(u, x, y, band, cased(u, line, cl, sizeof cl), u->ty->body, r - tw - ui_m.l - x, t->text, t->surface);
-    /* the progress line: the bar's last rows */
-    int py = c->h - ph, pl, pr;
-    ui_span(u, py, c->h - 1, &pl, &pr);
+    const char *c = cased(u, line, out, 128);
+    if (c != out)
+        for (unsigned i = 0; i <= n; i++) out[i] = line[i];
+}
+
+int ui_now_bar_pos(const struct ui *u, const struct ui_nbgeom *g, unsigned elapsed, unsigned length)
+{
     unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
+    if (u->t->retro) {                           /* the lit segments: i * 1000 < nseg * frac1000 */
+        int nseg = (g->pr - g->pl + 1) / (ui_m.progress_h + 2), k = 0;
+        while (k < nseg && (unsigned)k * 1000u < (unsigned)nseg * frac1000) k++;
+        return k;
+    }
+    return g->pl + (int)((unsigned)(g->pr - g->pl) * frac1000 / 1000u);
+}
+
+void ui_now_bar_line(struct ui *u, const struct ui_nbgeom *g, int pos)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    int ph = ui_m.progress_h;
     if (t->retro) {
-        int pitch = ph + 2, nseg = (pr - pl + 1) / pitch;
+        int pitch = ph + 2, nseg = (g->pr - g->pl + 1) / pitch;
         for (int i = 0; i < nseg; i++) {
-            int xx = pl + i * pitch;
+            int xx = g->pl + i * pitch;
             uint16_t col = t->divider;
-            if ((unsigned)i * 1000u < (unsigned)nseg * frac1000) {
+            if (i < pos) {
                 int k = i * 10 < nseg * 5 ? 0 : i * 10 < nseg * 8 ? 1 : 2;
                 col = t->seg[k < t->nseg ? k : t->nseg - 1];
             }
-            ui_fill(c, xx, py, xx + ph - 1, c->h - 1, col);
+            ui_fill(c, xx, g->py, xx + ph - 1, c->h - 1, col);
         }
     } else {
-        ui_fill(c, pl, py + 1, pr, py + 2, t->divider);
-        ui_fill(c, pl, py + 1, pl + (int)((unsigned)(pr - pl) * frac1000 / 1000u), py + 2, t->accent);
+        ui_fill(c, g->pl, g->py + 1, g->pr, g->py + 2, t->divider);
+        ui_fill(c, g->pl, g->py + 1, pos, g->py + 2, t->accent);
     }
+}
+
+void ui_now_bar_surface(struct ui *u)
+{
+    struct ui_canvas *c = u->c;
+    int y = c->h - ui_m.now_h;
+    ui_fill(c, 0, y, c->w - 1, c->h - 1, u->t->surface);
+    if (u->t->retro)
+        ui_fill(c, 0, y, c->w - 1, y, u->t->border_in);
+}
+
+void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_nbgeom g;
+    ui_now_bar_geom(u, &g);
+    ui_now_bar_surface(u);
+    char tm[32], line[128];
+    ui_now_bar_time(u, elapsed, length, tm);
+    int tw = ui_text_width(u->ty->caption, tm);
+    vtext(u, g.r - tw, g.y, g.band, tm, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
+    enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
+    ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+    int x = g.l + ui_m.icon + ui_m.m;
+    ui_now_bar_title(u, title, artist, line);
+    fit_text(u, x, g.y, g.band, line, u->ty->body, g.r - tw - ui_m.l - x, t->text, t->surface);
+    /* the progress line: the bar's last rows */
+    ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));
 }
 
 struct ui_box ui_window(struct ui *u, struct ui_box b)
@@ -318,138 +364,223 @@ void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0
     list_rows(u, it, n, sel, y0, rh, box, first, total, from, to, 1, bar);
 }
 
-static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
-                      const struct ui_box *box, int first, int total, int from, int to, int fill, int bar)
+/* a list's text span (la, ra; ra already left of the scrollbar's column when it scrolls) */
+static int list_lr(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int total, int *la, int *ra)
 {
-    const struct ui_theme *t = u->t;
-    struct ui_canvas *c = u->c;
-    int y1 = y0 + n * rh - 1, la, ra;
     if (box) {
-        la = box->x0;
-        ra = box->x1;
+        *la = box->x0;
+        *ra = box->x1;
     } else {
-        ui_content(u, y0, y1, &la, &ra);
+        ui_content(u, y0, y0 + n * rh - 1, la, ra);
     }
     int scroll = total > n;
     if (scroll)
-        ra -= ui_m.scrollbar_w + ui_m.s;
+        *ra -= ui_m.scrollbar_w + ui_m.s;
+    return scroll;
+}
+
+void ui_list_geom(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int total, struct ui_lgeom *g)
+{
+    g->scroll = list_lr(u, n, y0, rh, box, total, &g->la, &g->ra);
+}
+
+static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int sel, int y0, int rh,
+                     const struct ui_box *box, int fill, const struct ui_lgeom *g)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    int la = g->la, ra = g->ra, scroll = g->scroll;
     int cursor_w = t->retro ? 8 + ui_m.s : 0;
     int tx0 = la + (t->retro ? ui_m.s + cursor_w : ui_m.pad);
     uint16_t base_bg = box && t->retro ? t->window : t->bg;
+    int y = y0 + i * rh, on = i == sel;
+    uint16_t rowbg = on ? t->select : base_bg;
+    if (fill) {                                  /* a partial redraw: the row's band back to the list's background, */
+        int bx0 = box ? box->x0 : 0, bx1 = box ? box->x1 : c->w - 1;   /* around the scrollbar's column (fill 2: */
+        if (scroll && fill == 1) {               /* the whole band; the scrollbar is painted over it after) */
+            int sx = ra + ui_m.s;
+            ui_fill(c, bx0, y, sx - 1, y + rh - 1, base_bg);
+            ui_fill(c, sx + ui_m.scrollbar_w, y, bx1, y + rh - 1, base_bg);
+        } else {
+            ui_fill(c, bx0, y, bx1, y + rh - 1, base_bg);
+        }
+    }
+    if (on && t->retro) {
+        ui_fill(c, la + cursor_w, y + 1, ra - 1, y + rh - 2, t->select);
+        ui_icon(u, UI_ICON_CURSOR, la + ui_m.xs - (ui_m.icon - 8) / 2, y + (rh - ui_m.icon) / 2, t->cursor, base_bg);
+    } else if (on) {
+        int sl, sr;
+        ui_span(u, y, y + rh - 1, &sl, &sr);
+        int x0 = sl + ui_m.s > la - ui_m.s ? sl + ui_m.s : la - ui_m.s;
+        int x1 = ra + (scroll ? ui_m.scrollbar_w + ui_m.s : 0) - ui_m.xs;
+        ui_round_rect(c, x0, y + 1, x1, y + rh - 2, ui_m.r_row, t->select);
+        ui_round_rect(c, x0 + ui_m.xs, y + ui_m.s + 1, x0 + ui_m.xs + 2, y + rh - ui_m.s - 2, 1, t->accent);
+    }
+    uint16_t col = item->enabled ? t->text : t->text_dim;
+    int tx = tx0;
+    if (item->icon != UI_ICON_NONE) {
+        uint16_t ic = t->retro ? (item->enabled ? t->icon_col[item->icon] : t->text_dim)
+                               : (on ? t->accent : t->text_dim);
+        ui_icon(u, (enum ui_icon)item->icon, tx, y + (rh - ui_m.icon) / 2, ic, rowbg);
+        tx += ui_m.icon + ui_m.icon_gap;
+    }
+    char vb[32], lb[96];
+    const char *v = cased(u, item->value, vb, sizeof vb);
+    int vw = v ? ui_text_width(u->ty->caption, v) : 0;
+    const struct ui_font *lf = on && !t->retro ? u->ty->label : u->ty->body;
+    fit_text(u, tx, y, rh, cased(u, item->label, lb, sizeof lb), lf, ra - ui_m.pad - vw - ui_m.value_gap - tx, col,
+             rowbg);
+    if (v)
+        vtext(u, ra - ui_m.pad - vw, y, rh, v, u->ty->caption, on || t->retro ? t->text : t->text_dim, rowbg);
+    if (!t->retro && i < n - 1 && !on && i + 1 != sel)
+        ui_fill(c, tx, y + rh - 1, ra - ui_m.pad, y + rh - 1, t->divider);
+}
+
+static void list_bar(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int first, int total, int fill,
+                     const struct ui_lgeom *g)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    if (!g->scroll)
+        return;
+    int ra = g->ra;
+    uint16_t base_bg = box && t->retro ? t->window : t->bg;
+    int x = ra + ui_m.s, ext = n * rh;
+    if (fill)                                    /* its column again (all of it after a scroll, else clipped) */
+        ui_fill(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, base_bg);
+    int a = y0 + ext * first / total, b = y0 + ext * (first + n) / total - 1;
+    if (t->retro) {
+        for (int yy = y0; yy < y0 + ext; yy += 3)
+            ui_fill(c, x + 1, yy, x + 1, yy, t->divider);
+        ui_fill(c, x, a, x + ui_m.scrollbar_w - 1, b, t->text);
+    } else {
+        ui_round_rect(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, 1, t->divider);
+        ui_round_rect(c, x, a, x + ui_m.scrollbar_w - 1, b, 1, t->text_dim);
+    }
+}
+
+static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
+                      const struct ui_box *box, int first, int total, int from, int to, int fill, int bar)
+{
+    struct ui_canvas *c = u->c;
+    struct ui_lgeom g;
+    ui_list_geom(u, n, y0, rh, box, total, &g);  /* once per list: the span loops over the list's rows */
     if (from < 0) from = 0;
     if (to > n - 1) to = n - 1;
-    for (int i = from; i <= to; i++) {
-        int y = y0 + i * rh, on = i == sel;
-        uint16_t rowbg = on ? t->select : base_bg;
-        if (fill) {                              /* a partial redraw: the row's band back to the list's background, */
-            int bx0 = box ? box->x0 : 0, bx1 = box ? box->x1 : c->w - 1;   /* around the scrollbar's column */
-            if (scroll) {
-                int sx = ra + ui_m.s;
-                ui_fill(c, bx0, y, sx - 1, y + rh - 1, base_bg);
-                ui_fill(c, sx + ui_m.scrollbar_w, y, bx1, y + rh - 1, base_bg);
-            } else {
-                ui_fill(c, bx0, y, bx1, y + rh - 1, base_bg);
-            }
-        }
-        if (on && t->retro) {
-            ui_fill(c, la + cursor_w, y + 1, ra - 1, y + rh - 2, t->select);
-            ui_icon(u, UI_ICON_CURSOR, la + ui_m.xs - (ui_m.icon - 8) / 2, y + (rh - ui_m.icon) / 2, t->cursor, base_bg);
-        } else if (on) {
-            int sl, sr;
-            ui_span(u, y, y + rh - 1, &sl, &sr);
-            int x0 = sl + ui_m.s > la - ui_m.s ? sl + ui_m.s : la - ui_m.s;
-            int x1 = ra + (scroll ? ui_m.scrollbar_w + ui_m.s : 0) - ui_m.xs;
-            ui_round_rect(c, x0, y + 1, x1, y + rh - 2, ui_m.r_row, t->select);
-            ui_round_rect(c, x0 + ui_m.xs, y + ui_m.s + 1, x0 + ui_m.xs + 2, y + rh - ui_m.s - 2, 1, t->accent);
-        }
-        uint16_t col = it[i].enabled ? t->text : t->text_dim;
-        int tx = tx0;
-        if (it[i].icon != UI_ICON_NONE) {
-            uint16_t ic = t->retro ? (it[i].enabled ? t->icon_col[it[i].icon] : t->text_dim)
-                                   : (on ? t->accent : t->text_dim);
-            ui_icon(u, (enum ui_icon)it[i].icon, tx, y + (rh - ui_m.icon) / 2, ic, rowbg);
-            tx += ui_m.icon + ui_m.icon_gap;
-        }
-        char vb[32], lb[96];
-        const char *v = cased(u, it[i].value, vb, sizeof vb);
-        int vw = v ? ui_text_width(u->ty->caption, v) : 0;
-        const struct ui_font *lf = on && !t->retro ? u->ty->label : u->ty->body;
-        fit_text(u, tx, y, rh, cased(u, it[i].label, lb, sizeof lb), lf, ra - ui_m.pad - vw - ui_m.value_gap - tx, col,
-                 rowbg);
-        if (v)
-            vtext(u, ra - ui_m.pad - vw, y, rh, v, u->ty->caption, on || t->retro ? t->text : t->text_dim, rowbg);
-        if (!t->retro && i < n - 1 && !on && i + 1 != sel)
-            ui_fill(c, tx, y + rh - 1, ra - ui_m.pad, y + rh - 1, t->divider);
-    }
+    for (int i = from; i <= to; i++)
+        list_row(u, &it[i], i, n, sel, y0, rh, box, fill, &g);
     /* a partial redraw without the bar still draws the bar's part inside the redrawn rows (the modern selection runs
        under it): clipped to those rows, so nothing outside them changes */
     int cy0 = c->cy0, cy1 = c->cy1;
-    if (scroll && fill && !bar) {
+    if (total > n && fill && !bar) {
         int a0 = y0 + from * rh, a1 = y0 + (to + 1) * rh - 1;
         if (a0 > c->cy0) c->cy0 = a0;
         if (a1 < c->cy1) c->cy1 = a1;
     }
-    if (scroll) {
-        int x = ra + ui_m.s, ext = n * rh;
-        if (fill)                                /* its column again (all of it after a scroll, else clipped) */
-            ui_fill(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, base_bg);
-        int a = y0 + ext * first / total, b = y0 + ext * (first + n) / total - 1;
-        if (t->retro) {
-            for (int yy = y0; yy < y0 + ext; yy += 3)
-                ui_fill(c, x + 1, yy, x + 1, yy, t->divider);
-            ui_fill(c, x, a, x + ui_m.scrollbar_w - 1, b, t->text);
-        } else {
-            ui_round_rect(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, 1, t->divider);
-            ui_round_rect(c, x, a, x + ui_m.scrollbar_w - 1, b, 1, t->text_dim);
-        }
-    }
+    list_bar(u, n, y0, rh, box, first, total, fill, &g);
     c->cy0 = cy0;
     c->cy1 = cy1;
 }
 
-int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
+void ui_list_row(struct ui *u, const struct ui_item *item, int i, int n, int sel, int y0, int rh,
+                 const struct ui_box *box, const struct ui_lgeom *g)
+{
+    list_row(u, item, i, n, sel, y0, rh, box, 2, g);
+}
+
+void ui_list_scrollbar(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int first, int total,
+                       const struct ui_lgeom *g)
+{
+    list_bar(u, n, y0, rh, box, first, total, 1, g);
+}
+
+struct ui_box ui_list_row_box(const struct ui *u, int i, int y0, int rh, const struct ui_box *box)
+{
+    struct ui_box b = { box ? box->x0 : 0, y0 + i * rh, box ? box->x1 : u->c->w - 1, y0 + (i + 1) * rh - 1 };
+    return b;
+}
+
+int ui_list_scrollbar_box(const struct ui_lgeom *g, int n, int y0, int rh, struct ui_box *b)
+{
+    if (!g->scroll)
+        return 0;
+    int x = g->ra + ui_m.s;
+    *b = (struct ui_box){ x, y0, x + ui_m.scrollbar_w - 1, y0 + n * rh - 1 };
+    return 1;
+}
+
+void ui_progress_geom(const struct ui *u, int y, struct ui_pgeom *g)
+{
+    ui_content(u, y - 4, y + 24, &g->l, &g->r0);
+    g->y = y;
+    g->r = g->r0;
+    g->nseg = 0;
+    if (u->t->retro) {
+        g->nseg = (g->r0 - g->l + 2) / ui_m.segment;
+        g->r = g->l + g->nseg * ui_m.segment - 2;
+    }
+    g->ty = y + ui_m.prog_h + ui_m.m;
+}
+
+int ui_progress_pos(const struct ui *u, const struct ui_pgeom *g, unsigned elapsed, unsigned length)
+{
+    unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
+    if (u->t->retro)
+        return (int)(((unsigned)g->nseg * frac1000 + 500u) / 1000u);
+    return g->l + (int)((unsigned)(g->r - g->l) * frac1000 / 1000u);
+}
+
+void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
-    int l, r;
-    ui_content(u, y - 4, y + 24, &l, &r);
-    unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
-    /* its band back to the background first: the progress is redrawn on its own every second */
-    ui_fill(c, l - ui_m.handle, y - ui_m.handle / 2, r + ui_m.handle, y + ui_m.prog_h + ui_m.m +
-            TEXT_H(u->ty->caption) - 1, t->bg);
+    int y = g->y;
     if (t->retro) {
-        int pitch = ui_m.segment, nseg = (r - l + 2) / pitch;
-        r = l + nseg * pitch - 2;
-        int played = (int)(((unsigned)nseg * frac1000 + 500u) / 1000u);
-        for (int i = 0; i < nseg; i++) {
-            int xx = l + i * pitch;
-            if (i < played) {
-                int k = i * 10 < nseg * 5 ? 0 : i * 10 < nseg * 8 ? 1 : 2;
+        int pitch = ui_m.segment;
+        for (int i = 0; i < g->nseg; i++) {
+            int xx = g->l + i * pitch;
+            if (i < pos) {
+                int k = i * 10 < g->nseg * 5 ? 0 : i * 10 < g->nseg * 8 ? 1 : 2;
                 ui_fill(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, t->seg[k < t->nseg ? k : t->nseg - 1]);
             } else {
                 frame(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, 1, t->divider);
             }
         }
     } else {
-        int x = l + (int)((unsigned)(r - l) * frac1000 / 1000u);
-        ui_round_rect(c, l, y, r, y + ui_m.prog_h - 1, ui_m.r_track, t->divider);
-        ui_round_rect(c, l, y, x, y + ui_m.prog_h - 1, ui_m.r_track, t->accent);
-        disc(c, x, y + ui_m.prog_h / 2, ui_m.handle, t->text);
+        ui_round_rect(c, g->l, y, g->r, y + ui_m.prog_h - 1, ui_m.r_track, t->divider);
+        ui_round_rect(c, g->l, y, pos, y + ui_m.prog_h - 1, ui_m.r_track, t->accent);
+        disc(c, pos, y + ui_m.prog_h / 2, ui_m.handle, t->text);
     }
-    int ty = y + ui_m.prog_h + ui_m.m;
-    char a[16], b[20];
-    uint16_t col = t->retro ? t->text : t->text_dim;
-    ui_text_bg(c, l, ty, ui_fmt_time(a, elapsed), u->ty->caption, col, t->bg);
+}
+
+void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, char a[16], char b[20])
+{
+    ui_fmt_time(a, elapsed);
     /* the remaining time with a minus sign (U+2212; retro: '-') */
     unsigned n = 0;
-    if (t->retro) {
+    if (u->t->retro) {
         b[n++] = '-';
     } else {
         b[n++] = (char)0xE2; b[n++] = (char)0x88; b[n++] = (char)0x92;
     }
     ui_fmt_time(b + n, length > elapsed ? length - elapsed : 0u);
-    ui_text_bg(c, r - ui_text_width(u->ty->caption, b), ty, b, u->ty->caption, col, t->bg);
-    return ty + TEXT_H(u->ty->caption);
+}
+
+int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    struct ui_pgeom g;
+    ui_progress_geom(u, y, &g);
+    /* its band back to the background first: the progress is redrawn on its own every second */
+    ui_fill(c, g.l - ui_m.handle, y - ui_m.handle / 2, g.r0 + ui_m.handle, g.ty + TEXT_H(u->ty->caption) - 1, t->bg);
+    ui_progress_bar(u, &g, ui_progress_pos(u, &g, elapsed, length));
+    char a[16], b[20];
+    ui_progress_times(u, elapsed, length, a, b);
+    uint16_t col = t->retro ? t->text : t->text_dim;
+    ui_text_bg(c, g.l, g.ty, a, u->ty->caption, col, t->bg);
+    ui_text_bg(c, g.r - ui_text_width(u->ty->caption, b), g.ty, b, u->ty->caption, col, t->bg);
+    return g.ty + TEXT_H(u->ty->caption);
 }
 
 void ui_info_line(struct ui *u, int y, const char *left, const char *right)
