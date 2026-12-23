@@ -38,8 +38,9 @@ int part_map_int0(struct part_int0 *m, const uint8_t idb0[512], const uint8_t id
 /* may physical sectors lba .. lba + n - 1 of int0 be written? update = the caller holds the update capability */
 int part_write_allowed(const struct part_int0 *m, uint32_t lba, uint32_t n, int update);
 
-/* MUNIX's own area: the last 1 MiB of part 1 (storage.md § Settings store). Stock writes nothing there in the
-   factory backup [AP30, 2026-12-23]; ap30emu checks for stock V1.8.3 and Aerogel pending. */
+/* MUNIX's own area: the last 1 MiB of part 1 (storage.md § Writes and the settings store). Empty in the factory
+   backup; in ap30emu stock V1.8.3 / V1.7.8 write part 1 only up to 0x5441F with a 5,000-track library, and Aerogel D
+   writes no internal sector [AP30, 2026-12-23]. */
 #define PART_MUNIX_SECTORS   2048u
 #define PART_CFG_SLOTS       32u                 /* settings ring at the area's start: 32 slots of 2 sectors */
 #define PART_CFG_SLOT_SECT   2u
