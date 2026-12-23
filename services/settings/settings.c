@@ -22,6 +22,7 @@ void settings_defaults(struct set_values *v)
     v->wheel = 0;                                /* volume only (D-025) */
     v->backlight = 60;
     v->screen_off_s = 30;
+    v->density = 1;                              /* 22 px rows (D-026) */
 }
 
 static int band_ok(const struct set_band *b)
@@ -55,9 +56,13 @@ void settings_load(struct settings *s, struct cfg_store *store)
     settings_defaults(v);
     int bad = 0;
     bad += load_u8(store, SET_K_VOLUME, &v->volume, SET_VOL_MIN, SET_VOL_MAX) < 0;
-    bad += load_u8(store, SET_K_THEME, &v->theme, 0, 1) < 0;
+    bad += load_u8(store, SET_K_THEME, &v->theme, 0, 3) < 0;
     bad += load_u8(store, SET_K_WHEEL, &v->wheel, 0, 1) < 0;
     bad += load_u8(store, SET_K_BACKLIGHT, &v->backlight, SET_BL_MIN, 100) < 0;
+    bad += load_u8(store, SET_K_NP_LAYOUT, &v->np_layout, 0, 1) < 0;
+    bad += load_u8(store, SET_K_DENSITY, &v->density, 0, 2) < 0;
+    bad += load_u8(store, SET_K_ACCENT, &v->accent, 0, SET_ACCENTS - 1u) < 0;
+    bad += load_u8(store, SET_K_FONT, &v->font, 0, 1) < 0;
 
     uint8_t b[EQ_MAX_BYTES];
     int n = cfg_get(store, SET_K_SCREEN_OFF, b, 2);
@@ -127,6 +132,10 @@ static int put_all(struct settings *s)
     r |= cfg_set(st, SET_K_THEME, &v->theme, 1);
     r |= cfg_set(st, SET_K_WHEEL, &v->wheel, 1);
     r |= cfg_set(st, SET_K_BACKLIGHT, &v->backlight, 1);
+    r |= cfg_set(st, SET_K_NP_LAYOUT, &v->np_layout, 1);
+    r |= cfg_set(st, SET_K_DENSITY, &v->density, 1);
+    r |= cfg_set(st, SET_K_ACCENT, &v->accent, 1);
+    r |= cfg_set(st, SET_K_FONT, &v->font, 1);
     wr16(b, v->screen_off_s);
     r |= cfg_set(st, SET_K_SCREEN_OFF, b, 2);
     if (v->nkeymap)

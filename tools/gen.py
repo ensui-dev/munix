@@ -644,6 +644,22 @@ def notice_missing(notice_text, components):
 # --------------------------------------------------------------------------
 # resolution and checks (pure: works on already-parsed dicts, for unit tests)
 
+def display_insets(disp: dict) -> list:
+    """Hidden pixels at each end of the rows nearest the top and bottom edges of a panel with rounded corners
+    (board.toml display.corner_radius, measured, plus corner_margin). Row i (0 = the edge row) hides inset[i] pixels at
+    its left and at its right end; the same holds counting from the bottom. A pixel (x, y) of the top-left corner is
+    hidden when (R - x)^2 + (R - y)^2 > R^2 with R = radius + margin (display_input.md DI-14); the other corners
+    mirror it. Empty for a square panel."""
+    r = int(disp.get("corner_radius", 0)) + int(disp.get("corner_margin", 0))
+    out = []
+    for y in range(r):
+        x = 0
+        while (r - x) ** 2 + (r - y) ** 2 > r * r:
+            x += 1
+        out.append(x)
+    return out
+
+
 def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
     errors: list[str] = []
     s = soc.get("soc", {})
@@ -705,6 +721,14 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"{who}: {name} is never-touch ({never[p]})")
             return None
         return p
+
+    disp = board.get("board", {}).get("display")
+    if disp:
+        r = int(disp.get("corner_radius", 0)) + int(disp.get("corner_margin", 0))
+        if disp.get("corner_radius", 0) < 0 or disp.get("corner_margin", 0) < 0:
+            errors.append("board: display corner_radius / corner_margin must not be negative")
+        elif 2 * r > min(int(disp["w"]), int(disp["h"])):
+            errors.append(f"board: display corner radius {r} larger than half the panel")
 
     pins: dict = {}
     roles: dict = {}
@@ -920,7 +944,15 @@ def emit_config_h(cfg: Config) -> str:
     out.append(f'#define MUNIX_SOC "{cfg.soc["soc"]["name"]}"\n\n')
     disp = b.get("display")
     if disp:
-        out.append(f"#define BOARD_DISPLAY_W {disp['w']}\n#define BOARD_DISPLAY_H {disp['h']}\n\n")
+        out.append(f"#define BOARD_DISPLAY_W {disp['w']}\n#define BOARD_DISPLAY_H {disp['h']}\n")
+        ins = display_insets(disp)
+        out.append("/* rounded corners: row i from the top or bottom edge hides BOARD_DISPLAY_INSET[i] pixels at each end\n"
+                   "   (radius + margin from board.toml; 0 rows = a square panel) */\n")
+        out.append(f"#define BOARD_DISPLAY_CORNER_R {int(disp.get('corner_radius', 0))}\n")
+        out.append(f"#define BOARD_DISPLAY_INSET_ROWS {len(ins)}\n")
+        if ins:
+            out.append("#define BOARD_DISPLAY_INSET_INIT { " + ", ".join(str(v) for v in ins) + " }\n")
+        out.append("\n")
     out.append("/* Board pin roles: GPIO_PIN(bank, n) = bank << 5 | n */\n")
     for entry in cfg.board.get("pin", []):
         bank, num = parse_pin(entry["pin"])

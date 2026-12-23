@@ -34,11 +34,13 @@ int main(void)
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&s, &st);
     CHECK(s.v.volume == 40 && s.v.theme == 0 && s.v.wheel == 0 && s.v.screen_off_s == 30 && s.fixed == 0);
+    CHECK(s.v.np_layout == 0 && s.v.density == 1 && s.v.accent == 0);
     CHECK(settings_poll(&s, 100000, 0) == 0 && nwrites == 0);
     CHECK(settings_flush(&s, 100000) == CFG_OK && nwrites == 0);
 
     /* every field round trip */
     s.v.volume = 55; s.v.theme = 1; s.v.wheel = 1; s.v.backlight = 80; s.v.screen_off_s = 0;
+    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1;
     s.v.nkeymap = 1; s.v.keymap[0][0] = 8; s.v.keymap[0][1] = 6;
     s.v.eq_on = 1; s.v.eq_n = 2; s.v.eq_preamp_db10 = -35;
     s.v.eq[0] = (struct set_band){ 1, 80, 40, 71 };
@@ -49,6 +51,7 @@ int main(void)
     reopen();
     CHECK(s.v.volume == 55 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
+    CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1);
     CHECK(s.v.eq_on == 1 && s.v.eq_n == 2 && s.v.eq_preamp_db10 == -35 && s.v.eq[0].f0 == 80 && s.v.eq[1].gain_db10 == -25 &&
           s.v.eq[1].q100 == 140 && s.v.eq[0].type == 1);
     CHECK(s.v.res_volume == 1 && s.v.res_folder == 0x1111 && s.v.res_name == 0x2222 && s.v.res_frame == 44100 &&
@@ -60,12 +63,15 @@ int main(void)
     CHECK(cfg_set(&st, SET_K_THEME, "xy", 2) == CFG_OK);             /* wrong length */
     uint8_t eqbad[13] = { 1, 1, 0, 0, 0, 10, 0, 0, 0, 0, 0, 100, 0 }; /* f0 = 10 Hz: out of range */
     CHECK(cfg_set(&st, SET_K_EQ, eqbad, sizeof eqbad) == CFG_OK);
+    uint8_t acc = SET_ACCENTS;                                       /* one past the last accent */
+    CHECK(cfg_set(&st, SET_K_ACCENT, &acc, 1) == CFG_OK);
     uint8_t km[2] = { 3, 3 };                                        /* a key mapped to itself */
     CHECK(cfg_set(&st, SET_K_KEYMAP, km, 2) == CFG_OK);
     CHECK(cfg_set_u32(&st, 0x0003, 1234) == CFG_OK);                 /* an M12b test key */
     CHECK(cfg_commit(&st) == CFG_OK);
     reopen();
-    CHECK(s.fixed == 4 && s.v.volume == 40 && s.v.theme == 0 && s.v.eq_on == 0 && s.v.eq_n == 0 && s.v.nkeymap == 0);
+    CHECK(s.fixed == 5 && s.v.volume == 40 && s.v.theme == 0 && s.v.eq_on == 0 && s.v.eq_n == 0 && s.v.nkeymap == 0);
+    CHECK(s.v.accent == 0 && s.v.density == 2);
     CHECK(s.v.wheel == 1 && s.v.backlight == 80 && s.v.res_name == 0x2222);  /* the valid ones kept */
     settings_changed(&s, 0);
     CHECK(settings_flush(&s, 0) == CFG_OK);

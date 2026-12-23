@@ -24,9 +24,13 @@
 #include "munix/cfgstore.h"
 
 #define SET_K_VOLUME      0x0100u                /* u8: attenuation in dB, SET_VOL_MIN..SET_VOL_MAX */
-#define SET_K_THEME       0x0101u                /* u8: 0 dark, 1 light */
+#define SET_K_THEME       0x0101u                /* u8: 0 dark, 1 light, 2 retro, 3 retro LCD (D-029) */
 #define SET_K_WHEEL       0x0102u                /* u8: 0 volume only, 1 volume on Now playing + lists scroll */
 #define SET_K_KEYMAP      0x0103u                /* n x {u8 from, u8 to}: key remaps, n <= SET_KEYMAP_MAX */
+#define SET_K_NP_LAYOUT   0x0104u                /* u8: Now playing 0 cover left, 1 cover top (D-026) */
+#define SET_K_DENSITY     0x0105u                /* u8: list rows 0 compact (18 px), 1 normal (22 px), 2 large (26 px) */
+#define SET_K_ACCENT      0x0106u                /* u8: accent colour 0..SET_ACCENTS-1 (0 teal) */
+#define SET_K_FONT        0x0107u                /* u8: font style 0 smooth, 1 pixel (D-027) */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_SCREEN_OFF  0x0130u                /* u16: seconds until the screen goes off, 0 = never */
@@ -37,6 +41,7 @@
 #define SET_KEYMAP_MAX    8u
 #define SET_EQ_BANDS      10u
 #define SET_BL_MIN        5u
+#define SET_ACCENTS       6u
 #define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
 
 struct set_band {                                /* = struct eq_band's fields (munix/eqcoef.h) */
@@ -48,6 +53,7 @@ struct set_band {                                /* = struct eq_band's fields (m
 
 struct set_values {
     uint8_t volume, theme, wheel, backlight;
+    uint8_t np_layout, density, accent, font;
     uint16_t screen_off_s;
     uint8_t nkeymap, keymap[SET_KEYMAP_MAX][2];
     uint8_t eq_on, eq_n;
