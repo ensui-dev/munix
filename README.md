@@ -11,8 +11,9 @@ M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock), M
 charge screen), M6 (storage, read-only: internal SD NAND and microSD, FAT32 / exFAT), M7 (audio out: I2S1, DMA
 ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback on core A) and **M8b** (the audio engine
 on both cores: codec modules on core B, WAV and our own FLAC and MP3 decoders) wait for their device runs, with M3b
-and T10; [docs/device_queue.md](docs/device_queue.md) lists them in order. Every milestone up to M7 has passed on a device (records in [tests/results/](tests/results/)).
+and T10; [docs/device_queue.md](docs/device_queue.md) lists them in order. Every milestone up to M7 has passed on a device, and so have M10 (apps from the microSD) and M11 (protection without an MPU); records are in [tests/results/](tests/results/).
 MUNIX is a developer project: there is no music player for end users yet.
+How far the alpha, beta and v1 releases are, and what each still waits for: [docs/releases.md](docs/releases.md).
 
 ## Documentation
 **https://munix.ensui.dev** ([ensui-dev/munix-docs](https://github.com/ensui-dev/munix-docs)): architecture,
