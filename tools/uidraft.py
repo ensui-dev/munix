@@ -51,6 +51,7 @@ class Theme:
     def __init__(self, name, d):
         self.name, self.style, self.font = name, d["style"], d["font"]
         self.all_bold = d.get("weight") == "bold"
+        self.now_time = d.get("now_time", "both")
         self.retro = self.style == "retro"
         self.c = {k: hexc(v) for k, v in d.items() if isinstance(v, str) and v.startswith("#")}
         self.palette = [hexc(v) for v in d.get("palette", [])]
@@ -238,7 +239,7 @@ def now_bar(img, d, t, frac=83 / 245):
         d.line([0, y, W, y], fill=t.c["border_in"])
     band = h - ph
     l, r = content(y, y + band - 1)
-    tm = "1:23 / 4:05"
+    tm = "1:23" if t.now_time == "elapsed" else "1:23 / 4:05"
     tw = d.textlength(tm, font=t.f("caption"))
     vtext(d, t, r - tw, y, band, tm, "caption", t.c["text"] if t.retro else t.c["text_dim"])
     icon(img, d, t, "play", l, y + (band - LST["icon"]) // 2,
