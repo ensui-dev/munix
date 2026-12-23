@@ -5,6 +5,9 @@
 # specs ui.md). Drafts: tools/uidraft.py ui/theme/tokens.toml boards/<board>/board.toml OUTDIR.
 # Every screen and component is built from these values only; a theme maps colour roles and picks a style.
 
+[font]
+source = "ui/fonts/munix-sans.strokes"   # MUNIX Sans (D-027); both styles are rendered from it
+
 [grid]
 unit = 4                       # every size and position below is a multiple of it, except type sizes and hairlines
 

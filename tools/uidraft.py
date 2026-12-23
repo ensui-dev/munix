@@ -62,6 +62,9 @@ class Theme:
         if role not in self._fonts:
             spec = TY[role]
             size = spec[self.font]
+            if OWN is not None:
+                self._fonts[role] = OwnFont(size, self.font, spec["bold"])
+                return self._fonts[role]
             if self.font == "smooth":
                 path = "/usr/share/fonts/TTF/DejaVuSans%s.ttf" % ("-Bold" if spec["bold"] else "")
             else:
@@ -72,6 +75,43 @@ class Theme:
     def up(self, s):
         return s.upper() if self.retro else s
 
+
+# MUNIX's own stroke font (D-027) when the tokens name it; the host fonts above are the fallback stand-ins
+OWN = None
+if TOK.get("font", {}).get("source"):
+    import strokefont  # noqa: E402
+    OWN = strokefont.Font(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                       TOK["font"]["source"]))
+
+
+class OwnFont:
+    """a size and style of the stroke font, usable where the drafts take a Pillow font"""
+    def __init__(self, size, style, bold):
+        self.size, self.style, self.bold = size, style, bold
+        s, self.base, self.h = OWN.metrics(size)
+        self.desc = round(OWN.descent * s)
+
+    def getbbox(self, text):
+        return (0, 0, OWN.width(text, self.size), self.base + self.desc)
+
+
+_text, _textlength = ImageDraw.ImageDraw.text, ImageDraw.ImageDraw.textlength
+
+
+def _own_text(self, xy, text, fill=None, font=None, **kw):
+    if isinstance(font, OwnFont):
+        OWN.draw(self._image, (int(round(xy[0])), int(round(xy[1]))), text, font.size, fill, font.style, font.bold)
+        return None
+    return _text(self, xy, text, fill=fill, font=font, **kw)
+
+
+def _own_textlength(self, text, font=None, **kw):
+    if isinstance(font, OwnFont):
+        return OWN.width(text, font.size)
+    return _textlength(self, text, font=font, **kw)
+
+
+ImageDraw.ImageDraw.text, ImageDraw.ImageDraw.textlength = _own_text, _own_textlength
 
 THEMES = [Theme(k, v) for k, v in TOK["theme"].items()]
 

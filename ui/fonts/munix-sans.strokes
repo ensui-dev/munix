@@ -1,0 +1,320 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# MUNIX Sans: MUNIX's own UI font (D-027), designed once as strokes; tools/strokefont.py renders it at every size,
+# anti-aliased (smooth) or snapped to the pixel grid (pixel). A monoline sans on a grid of units.
+#
+# Format (one item per line, '#' at the start of a line is a comment):
+#   metrics em E ascent A descent D cap C x X tracking T   units; the font size in px covers the em (ascent +
+#                                                   descent); tracking is added to every advance
+#   weight regular R bold B                         stroke width in units
+#   glyph CH ADV                                    CH = the character, or U+XXXX; ADV = advance in units
+#     L x,y x,y ...                                 polyline
+#     A cx,cy rx,ry a0 a1                           elliptical arc, degrees, counter-clockwise from a0 to a1 (a1 > a0)
+#     O cx,cy rx,ry                                 full ellipse
+#     D x,y                                         dot (a round point of 1.3 x the stroke width)
+# y is up from the baseline; strokes have round ends and joins.
+
+metrics em 14 ascent 10.5 descent 3.5 cap 10 x 7 tracking 0.7
+weight regular 1.15 bold 1.7
+
+glyph U+0020 4
+
+# ---- lowercase (x-height 7, ascender 10.5, descender -3) ----
+glyph a 8
+  O 4,3.5 3,3.5
+  L 7,7 7,0
+glyph b 8
+  L 1,10.5 1,0
+  O 4,3.5 3,3.5
+glyph c 7.5
+  A 4,3.5 3,3.5 40 320
+glyph d 8
+  O 4,3.5 3,3.5
+  L 7,10.5 7,0
+glyph e 8
+  L 1.1,3.6 7,3.6
+  A 4,3.5 3,3.5 2 318
+glyph f 5.5
+  L 2.3,0 2.3,8.3
+  A 4.3,8.3 2,2.2 90 180
+  L 4.3,10.5 5.3,10.5
+  L 0.6,7 4.8,7
+glyph g 8
+  O 4,3.5 3,3.5
+  L 7,7 7,-0.6
+  A 4,-0.6 3,2.4 180 360
+glyph h 8
+  L 1,10.5 1,0
+  A 4,4 3,3 0 180
+  L 7,4 7,0
+glyph i 3
+  L 1.5,0 1.5,7
+  D 1.5,9.4
+glyph j 4
+  L 2.5,7 2.5,-1.2
+  A 0.5,-1.2 2,1.8 270 360
+  D 2.5,9.4
+glyph k 7.5
+  L 1,10.5 1,0
+  L 6.3,7 1,2.6
+  L 3.1,4.3 6.8,0
+glyph l 3.5
+  L 1.5,10.5 1.5,1.5
+  A 3,1.5 1.5,1.5 180 270
+glyph m 11.5
+  L 1,7 1,0
+  A 3.4,4.6 2.4,2.4 0 180
+  L 5.8,4.6 5.8,0
+  A 8.2,4.6 2.4,2.4 0 180
+  L 10.6,4.6 10.6,0
+glyph n 8
+  L 1,7 1,0
+  A 4,4 3,3 0 180
+  L 7,4 7,0
+glyph o 8
+  O 4,3.5 3,3.5
+glyph p 8
+  L 1,7 1,-3
+  O 4,3.5 3,3.5
+glyph q 8
+  O 4,3.5 3,3.5
+  L 7,7 7,-3
+glyph r 5.5
+  L 1,7 1,0
+  A 4.2,3.8 3.2,3.2 90 180
+glyph s 7
+  A 3.5,5.25 2.6,1.75 30 270
+  A 3.5,1.75 2.6,1.75 210 450
+glyph t 5.5
+  L 2.3,9.3 2.3,1.6
+  A 4.1,1.6 1.8,1.6 180 270
+  L 0.6,7 4.8,7
+glyph u 8
+  L 1,7 1,3
+  A 4,3 3,3 180 360
+  L 7,7 7,0
+glyph v 7.5
+  L 0.6,7 3.75,0 6.9,7
+glyph w 10.5
+  L 0.6,7 2.9,0 5.25,6 7.6,0 9.9,7
+glyph x 7.5
+  L 1,7 6.5,0
+  L 6.5,7 1,0
+glyph y 7.5
+  L 0.6,7 3.75,0
+  L 6.9,7 2.6,-3
+glyph z 7.5
+  L 1,7 6.5,7 1,0 6.5,0
+
+# ---- uppercase (cap height 10) ----
+glyph A 9
+  L 0.6,0 4.5,10 8.4,0
+  L 2.1,3.6 6.9,3.6
+glyph B 8.5
+  L 4.4,10 1,10 1,0 4.7,0
+  A 4.4,7.6 2.4,2.4 -90 90
+  L 1,5.2 4.7,5.2
+  A 4.7,2.6 2.6,2.6 -90 90
+glyph C 9
+  A 5,5 4,5 42 318
+glyph D 9.5
+  L 3.5,10 1,10 1,0 3.5,0
+  A 3.5,5 4.5,5 -90 90
+glyph E 8
+  L 7,10 1,10 1,0 7,0
+  L 1,5.1 6,5.1
+glyph F 7.5
+  L 7,10 1,10 1,0
+  L 1,5.1 6,5.1
+glyph G 10
+  A 5,5 4,5 42 360
+  L 9,5 5.6,5
+glyph H 9
+  L 1,0 1,10
+  L 8,0 8,10
+  L 1,5.1 8,5.1
+glyph I 3
+  L 1.5,0 1.5,10
+glyph J 7
+  L 5.8,10 5.8,3
+  A 3.4,3 2.4,3 180 360
+glyph K 8.5
+  L 1,0 1,10
+  L 7.6,10 1,3.4
+  L 3.4,5.8 8,0
+glyph L 7
+  L 1,10 1,0 6.6,0
+glyph M 11
+  L 1,0 1,10 5.5,2.2 10,10 10,0
+glyph N 9.5
+  L 1,0 1,10 8.5,0 8.5,10
+glyph O 10.5
+  O 5.25,5 4.25,5
+glyph P 8.5
+  L 1,0 1,10 4.6,10
+  A 4.6,7.3 2.7,2.7 -90 90
+  L 4.6,4.6 1,4.6
+glyph Q 10.5
+  O 5.25,5 4.25,5
+  L 6.3,2.4 9.4,-0.6
+glyph R 8.5
+  L 1,0 1,10 4.6,10
+  A 4.6,7.3 2.7,2.7 -90 90
+  L 4.6,4.6 1,4.6
+  L 4.2,4.6 7.6,0
+glyph S 8.5
+  A 4.2,7.45 3,2.55 25 270
+  A 4.2,2.45 3.25,2.45 205 450
+glyph T 8.5
+  L 0.6,10 7.9,10
+  L 4.25,10 4.25,0
+glyph U 9
+  L 1,10 1,3.6
+  A 4.5,3.6 3.5,3.6 180 360
+  L 8,3.6 8,10
+glyph V 9
+  L 0.6,10 4.5,0 8.4,10
+glyph W 12.5
+  L 0.6,10 3.2,0 6.25,8.4 9.3,0 11.9,10
+glyph X 9
+  L 1,10 8,0
+  L 8,10 1,0
+glyph Y 9
+  L 0.6,10 4.5,5 8.4,10
+  L 4.5,5 4.5,0
+glyph Z 8.5
+  L 1,10 7.5,10 1,0 7.5,0
+
+# ---- digits (cap height, one width: 8, so times line up) ----
+glyph 0 8
+  O 4,5 3,5
+glyph 1 8
+  L 2,8.2 4.6,10 4.6,0
+glyph 2 8
+  A 4,7 2.9,3 -38 165
+  L 6.3,5.15 1,0 7,0
+glyph 3 8
+  A 4,7.5 2.7,2.5 -90 150
+  A 4,2.5 3,2.5 210 450
+glyph 4 8
+  L 5.6,0 5.6,10 0.8,3 7.4,3
+glyph 5 8
+  L 6.6,10 1.6,10 1.3,5.4
+  A 4,3.2 3,3.2 210 500
+glyph 6 8
+  O 4,3.2 3,3.2
+  A 5,4 4,6 60 180
+  L 1,4 1,3.2
+glyph 7 8
+  L 1,10 7,10 3,0
+glyph 8 8
+  O 4,7.6 2.6,2.4
+  O 4,2.6 3,2.6
+glyph 9 8
+  O 4,6.8 3,3.2
+  A 3,6 4,6 240 360
+  L 7,6 7,6.8
+
+# ---- punctuation and symbols ----
+glyph ! 3
+  L 1.5,10 1.5,3
+  D 1.5,0.3
+glyph " 5
+  L 1.5,10 1.5,7.6
+  L 3.5,10 3.5,7.6
+glyph U+0023 9
+  L 2.6,0 3.6,10
+  L 5.6,0 6.6,10
+  L 1,6.6 8,6.6
+  L 0.6,3.2 7.6,3.2
+glyph $ 8
+  A 4,6.9 2.6,1.9 25 270
+  A 4,3.1 2.8,1.9 205 450
+  L 4,10.4 4,-0.4
+glyph % 9.5
+  O 2.5,7.6 1.5,1.9
+  O 7,2.4 1.5,1.9
+  L 8,10 1.5,0
+glyph & 9
+  A 3.6,8.2 1.8,1.8 -40 240
+  L 5,7 1.2,2.6
+  A 3.6,2.4 2.6,2.4 150 320
+  L 5.4,0.6 8.2,4
+  L 5,7 8.4,0
+glyph ' 3
+  L 1.5,10 1.5,7.6
+glyph ( 5
+  A 5,4 3.4,7 105 255
+glyph ) 5
+  A 0,4 3.4,7 -75 75
+glyph * 7
+  L 3.5,10 3.5,5.4
+  L 1.4,8.9 5.6,6.5
+  L 1.4,6.5 5.6,8.9
+glyph + 8
+  L 4,1.6 4,7.4
+  L 1.1,4.5 6.9,4.5
+glyph , 3
+  L 1.8,0.6 1,-2
+glyph - 6.5
+  L 1,4 5.5,4
+glyph . 3
+  D 1.5,0.3
+glyph / 6
+  L 0.6,-1 5.4,10.5
+glyph : 3
+  D 1.5,0.3
+  D 1.5,6
+glyph ; 3
+  L 1.8,0.6 1,-2
+  D 1.8,6
+glyph < 8
+  L 7,8 1,4.5 7,1
+glyph = 8
+  L 1,6 7,6
+  L 1,3 7,3
+glyph > 8
+  L 1,8 7,4.5 1,1
+glyph ? 7.5
+  A 3.8,7.6 2.7,2.4 -60 165
+  L 5.15,5.52 3.8,4.3 3.8,3
+  D 3.8,0.3
+glyph @ 11.5
+  O 5.6,4.4 2,2.2
+  L 7.6,6.6 7.6,3.2
+  A 9,3.2 1.4,1.2 180 330
+  A 5.6,4.4 4.6,5.2 -25 330
+glyph [ 5
+  L 4,10.5 1.5,10.5 1.5,-1.5 4,-1.5
+glyph \ 6
+  L 0.6,10.5 5.4,-1
+glyph ] 5
+  L 1,10.5 3.5,10.5 3.5,-1.5 1,-1.5
+glyph ^ 8
+  L 1,6.6 4,10 7,6.6
+glyph _ 7
+  L 0,-2 7,-2
+glyph ` 5
+  L 1.5,10 3,8.6
+glyph { 5.5
+  L 4.6,10.5 3.6,10.5 2.6,9.6 2.6,5.4 1,4.5 2.6,3.6 2.6,-0.6 3.6,-1.5 4.6,-1.5
+glyph | 3
+  L 1.5,10.5 1.5,-2.5
+glyph } 5.5
+  L 0.9,10.5 1.9,10.5 2.9,9.6 2.9,5.4 4.5,4.5 2.9,3.6 2.9,-0.6 1.9,-1.5 0.9,-1.5
+glyph ~ 8.5
+  A 2.5,4.4 1.5,1.2 0 180
+  A 5.5,4.4 1.5,1.2 180 360
+
+# ---- the UI's own punctuation beyond ASCII (D-023: the image's font is ASCII plus these) ----
+glyph U+00B7 3
+  D 1.5,4.2
+glyph U+2026 9
+  D 1.5,0.3
+  D 4.5,0.3
+  D 7.5,0.3
+glyph U+2212 8
+  L 1.1,4.5 6.9,4.5
+glyph U+2013 7
+  L 0.6,4 6.4,4

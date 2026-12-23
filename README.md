@@ -56,6 +56,7 @@ services/input/     input service (M5): ladder / Power key / wheel -> event queu
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
 ui/theme/           UI design-system tokens (draft): spacing, type roles, bars, lists, colour roles per theme (specs ui.md)
+ui/fonts/           MUNIX Sans, our own UI font as strokes (D-027); tools/strokefont.py renders it smooth or pixel at any size
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
                     control block, SPSC rings, audio engine); codec modules in coreb/modules/ (module ABI:
                     munix/coreb_module.h; wav/, flac/ and mp3/: our own FLAC and MP3 decoders)
