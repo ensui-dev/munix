@@ -59,6 +59,7 @@ cover = 6
 track = 2
 
 # ---- themes: colour roles + style ----
+# weight: "bold" sets every text role bold (default: each role's own weight)
 # roles: bg, surface (bars, windows), select (selected row), text, text_dim, accent, on_accent, divider,
 #        border_out / border_in (retro windows), shadow; retro adds sprite colours and segment colours
 [theme.dark]
@@ -90,6 +91,7 @@ shadow = "#c4c2bc"
 [theme.retro]                  # coloured: MUNIX's own 16-colour palette (D-029), the retro default
 style = "retro"
 font = "pixel"
+weight = "bold"                # every text role in the bold weight: chunkier pixels, the retro look
 palette = ["#141228", "#343068", "#58549c", "#eee8d5", "#ffffff", "#ec5c60", "#ffaa48", "#ffde60",
            "#78d270", "#349c74", "#60baec", "#3462b8", "#c87cde", "#965c40", "#76768c", "#c0c0d0"]
 bg = "#1e1c3e"
@@ -114,6 +116,7 @@ dither = "palette"             # covers: ordered dither to the palette
 [theme.retro_lcd]              # MUNIX's own 4-tone LCD palette (D-029)
 style = "retro"
 font = "pixel"
+weight = "bold"                # every text role in the bold weight: chunkier pixels, the retro look
 palette = ["#222a1a", "#4e6236", "#92a65a", "#ccd492"]
 bg = "#ccd492"
 surface = "#92a65a"

@@ -1,0 +1,185 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# MUNIX Sans: hand-drawn pixel glyphs for sizes where the strokes snapped to the grid don't read well (D-027).
+#   fix CH SIZE regular|bold ADV TOP     ADV = advance in px; TOP = the first row's height above the baseline row
+#   rows of '.' and 'X', ended by a blank line
+# Row grid at 12 px: caps rows 9..0 above the baseline row, x-height 6, descenders to -3.
+# Row grid at 14 px: caps 10, x-height 7, descenders to -3.
+
+# ---- 12 px regular ----
+fix g 12 regular 7 6
+.XXX.X
+X...XX
+X....X
+X....X
+X....X
+X...XX
+.XXX.X
+.....X
+X...X.
+.XXX..
+
+fix j 12 regular 4 8
+..X
+...
+..X
+..X
+..X
+..X
+..X
+..X
+..X
+..X
+..X
+XX.
+
+fix & 12 regular 8 9
+.XX....
+X..X...
+X..X...
+.XX....
+XX...X.
+X.X..X.
+X..X.X.
+X...X..
+X...XX.
+.XXX..X
+
+fix @ 12 regular 10 8
+..XXXX..
+.X....X.
+X..XX..X
+X.X.X..X
+X.X.X..X
+X.X.X..X
+X..XXXX.
+.X......
+..XXXX..
+
+# ---- 12 px bold ----
+fix e 12 bold 7 6
+.XXXX.
+XX..XX
+XX..XX
+XXXXXX
+XX....
+XX..XX
+.XXXX.
+
+fix U+0023 12 bold 9 7
+..XX.XX.
+..XX.XX.
+XXXXXXXX
+.XX.XX..
+.XX.XX..
+XXXXXXXX
+.XX.XX..
+.XX.XX..
+
+fix $ 12 bold 7 8
+..XX..
+.XXXX.
+XX..XX
+XX....
+.XXXX.
+....XX
+XX..XX
+.XXXX.
+..XX..
+
+fix * 12 bold 7 8
+..XX..
+XXXXXX
+.XXXX.
+XX..XX
+
+fix = 12 bold 7 6
+XXXXXX
+XXXXXX
+......
+......
+XXXXXX
+XXXXXX
+
+fix @ 12 bold 11 7
+..XXXXX..
+.XX...XX.
+XX..XX.XX
+XX.XXX.XX
+XX.XXX.XX
+XX..XXXX.
+.XX......
+..XXXXX..
+
+fix & 12 bold 9 8
+.XXX....
+XX.XX...
+XX.XX...
+.XXX....
+XXXX..XX
+XX.XX.XX
+XX..XXX.
+XX...XX.
+.XXXX.XX
+
+fix % 12 bold 9 6
+XX....XX
+XX...XX.
+....XX..
+...XX...
+..XX....
+.XX...XX
+XX....XX
+
+# ---- 14 px bold ----
+fix U+0023 14 bold 10 7
+..XX..XX.
+..XX..XX.
+XXXXXXXXX
+.XX..XX..
+.XX..XX..
+XXXXXXXXX
+.XX..XX..
+.XX..XX..
+
+fix $ 14 bold 9 8
+...XX...
+.XXXXXX.
+XX.XX...
+XX.XX...
+.XXXXX..
+...XX.XX
+...XX.XX
+XXXXXXX.
+...XX...
+
+fix * 14 bold 9 9
+...XX...
+XX.XX.XX
+.XXXXXX.
+..XXXX..
+.XX..XX.
+
+fix @ 14 bold 12 8
+..XXXXXX..
+.XX....XX.
+XX..XXX.XX
+XX.XX.X.XX
+XX.XX.X.XX
+XX.XX.X.XX
+XX..XXXXX.
+.XX.......
+..XXXXXX..
+
+fix & 14 bold 10 9
+.XXXX....
+XX..XX...
+XX..XX...
+.XXXX....
+.XXX...XX
+XX.XX..XX
+XX..XX.X.
+XX...XXX.
+XX....XX.
+.XXXXX.XX
