@@ -53,6 +53,16 @@ int part_write_allowed(const struct part_int0 *m, uint32_t lba, uint32_t n, int 
     return PART_ALLOW;
 }
 
+int part_write_allowed_munix(const struct part_int0 *m, uint32_t lba, uint32_t n)
+{
+    if (part_write_allowed(m, lba, n, 0) != PART_ALLOW)
+        return PART_DENY;
+    uint32_t base = part_munix_base(m);
+    if (lba < base || lba + n > m->cfg_end)
+        return PART_DENY;
+    return PART_ALLOW;
+}
+
 int part_map_sd0(struct part_sd0 *m, const uint8_t s0[512], uint32_t card_sectors)
 {
     *m = (struct part_sd0){ 0 };

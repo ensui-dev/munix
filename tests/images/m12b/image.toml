@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "m12b"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "services/storage", "services/cfgstore", "boards/ap30/panel", "ui/console", "services/input",
+              "tests/images/m12b"]
+image = "M12B.IMG"
+# SD/eMMC addresses only inside mshc_* (the driver); writes compiled in, every one through the write guard.
+mkimage_flags = "--storage-in mshc_"
+
+[image]
+data_limit = 0x03010000
+
+[options]
+"soc-rknanod-mshc.writes" = true

@@ -114,6 +114,16 @@ static int part_selftest(void)
     CHECK(part_write_allowed(&m, 0x20000, 16, 0) == PART_ALLOW);
     CHECK(part_write_allowed(&m, 0x84000, 8, 0) == PART_ALLOW);
     CHECK(part_write_allowed(&m, 983040u - 1u, 1, 0) == PART_ALLOW);
+    /* write stage 1: only the last 1 MiB of part 1 (physical 0x83800 .. 0x83FFF) */
+    CHECK(part_munix_base(&m) == 0x83800u && m.cfg_end == 0x84000u);
+    CHECK(part_write_allowed_munix(&m, 0x83800u, PART_CFG_SLOTS * PART_CFG_SLOT_SECT) == PART_ALLOW);
+    CHECK(part_write_allowed_munix(&m, 0x83FFFu, 1) == PART_ALLOW);
+    CHECK(part_write_allowed_munix(&m, 0x837FFu, 2) == PART_DENY);   /* starts before the area */
+    CHECK(part_write_allowed_munix(&m, 0x83FFFu, 2) == PART_DENY);   /* runs into part 2 */
+    CHECK(part_write_allowed_munix(&m, 0x84000u, 1) == PART_DENY);   /* user volume: a later stage */
+    CHECK(part_write_allowed_munix(&m, 0x20000u, 1) == PART_DENY);   /* stock's settings block */
+    CHECK(part_write_allowed_munix(&m, 0x2000u, 1) == PART_DENY && part_write_allowed_munix(&m, 0, 1) == PART_DENY);
+    CHECK(part_write_allowed_munix(&m, 0xFFFFFFFFu, 2) == PART_DENY);
     CHECK(part_write_allowed(&m, 983040u - 1u, 2, 0) == PART_DENY);       /* beyond the card */
     CHECK(part_write_allowed(&m, 0xFFFFFFF0u, 0x20, 1) == PART_DENY);     /* wrap */
     CHECK(part_write_allowed(&m, 0x84000, 0, 0) == PART_DENY);

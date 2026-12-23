@@ -1,20 +1,34 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * SD/MMC host controllers (DesignWare-style MSHC): SDMMC (microSD) and EMMC (internal flash), READ-ONLY;
- * data by PIO or through DMAC1.
- * MUNIX specs storage.md § [SoC] hardware, test_images.md § T4 safety; TRM ch10, ch11.
+ * SD/MMC host controllers (DesignWare-style MSHC): SDMMC (microSD) and EMMC (internal flash); data reads by PIO or
+ * through DMAC1, block writes by PIO only when the image enables them.
+ * MUNIX specs storage.md § [SoC] hardware, § Writes; test_images.md § T4 safety; TRM ch10, ch11.
  *
- * Safety: there is no write path. Every command goes through one encoder that
- *  - accepts only the allow-listed commands (test_images.md § T4): CMD0, 1, 2, 3, 6 (SD only), 7, 8, 9, 10, 12, 13,
- *    16, 17, 18, 55 and ACMD6, 13, 41, 51; everything else is refused with MSHC_EREFUSED,
- *  - clears the CMD register's write-direction bit (bit 10) on every store.
+ * Safety:
+ *  - mshc_cmd accepts only the allow-listed commands (test_images.md § T4): CMD0, 1, 2, 3, 6 (SD only), 7, 8, 9, 10,
+ *    12, 13, 16, 17, 18, 55 and ACMD6, 13, 41, 51; everything else (writes included) is refused with MSHC_EREFUSED,
+ *    and its CMD store clears the write-direction bit (bit 10).
+ *  - Block writes exist only with the component option `writes` (decision D-017; default off: an image without it
+ *    has no write code at all). They go through mshc_write alone (CMD24 / CMD25), which refuses everything unless a
+ *    write guard is set for that controller and allows every sector of the request (the internal flash's guard is
+ *    the partition map's part_write_allowed: never the boot area, firmware slots only for the updater).
  * The controller base addresses appear only in mshc_* functions (mkimage --storage-in mshc_).
  */
 #ifndef MUNIX_RK_MSHC_H
 #define MUNIX_RK_MSHC_H
 
 #include <stdint.h>
+#if defined(__has_include)
+#if __has_include("config.h")
+#include "config.h"
+#endif
+#endif
+#if defined(CFG_SOC_RKNANOD_MSHC_WRITES) && CFG_SOC_RKNANOD_MSHC_WRITES
+#define MSHC_WRITES 1
+#else
+#define MSHC_WRITES 0
+#endif
 
 #define MSHC_SDMMC 0u                            /* controller 0: the microSD slot */
 #define MSHC_EMMC  1u                            /* controller 1: the internal flash */
@@ -63,5 +77,15 @@ void mshc_use_dma(int channel);
 void mshc_sleep_while_waiting(int on);
 /* DMA burst for reads: 1 / 2 / 3 = 4 / 8 / 16 words (default 3, the stock value; design_review C6) */
 void mshc_set_burst(unsigned code);
+
+#if MSHC_WRITES
+#define MSHC_WRITE_MAX 8u                        /* sectors per mshc_write */
+/* allow(ctx, lba, n): nonzero = sectors lba .. lba + n - 1 may be written. NULL removes the guard (no writes). */
+void mshc_set_write_guard(unsigned id, int (*allow)(void *ctx, uint32_t lba, uint32_t n), void *ctx);
+/* n (1..MSHC_WRITE_MAX) sectors from buf (4-byte aligned) to card sector lba: CMD24 or CMD25 + CMD12, then the
+   busy phase. byte_addr = 1 for byte-addressed cards (SDSC / MMC <= 2 GB). r1 = the write command's card status. */
+int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void *buf, uint32_t *r1);
+uint32_t mshc_writes_done(void);                 /* sectors written since boot (for the report) */
+#endif
 
 #endif

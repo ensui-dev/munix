@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * SD / MMC card layer, read-only. See munix/sdcard.h.
+ * SD / MMC card layer: identification, bus setup, block reads; block writes with the mshc option `writes`.
+ * See munix/sdcard.h.
  * Order follows MUNIX specs storage.md § SD and MMC init (own words), with the MMC path reduced to identification
  * and EXT_CSD read: no SWITCH on MMC (it writes EXT_CSD; test_images.md § T4 safety).
  */
@@ -246,3 +247,45 @@ void sd_go_idle(struct sd_card *c)
     c->width = 1;
     c->hs = 0;
 }
+
+#if MSHC_WRITES
+/* card status (R1) error bits: OUT_OF_RANGE, ADDRESS_ERROR, BLOCK_LEN_ERROR, ERASE_SEQ_ERROR, ERASE_PARAM,
+   WP_VIOLATION, LOCK_UNLOCK_FAILED, COM_CRC_ERROR, ILLEGAL_COMMAND, CARD_ECC_FAILED, CC_ERROR, ERROR, CSD_OVERWRITE,
+   WP_ERASE_SKIP (SD Physical Layer Simplified Specification § 4.10.1) */
+#define R1_ERRORS 0xFDF98008u
+#define R1_STATE(r) (((r) >> 9) & 0xFu)
+#define ST_TRAN 4u
+#define ST_PRG  7u
+
+int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *buf)
+{
+    if (!c->present || !n || n > MSHC_WRITE_MAX || lba >= c->sectors || n > c->sectors - lba)
+        return MSHC_EPARAM;
+    uint32_t r1 = 0;
+    int e = mshc_write(c->host, lba, !c->ccs, n, buf, &r1);
+    if (!e && (r1 & R1_ERRORS))
+        e = MSHC_EDATA;
+    /* the card's own verdict after the busy phase: back in transfer state, no error bit (CMD13 polled while it
+       still programs) */
+    k_time_t end = port_now() + 500u * MS;
+    uint32_t st = 0;
+    for (;;) {
+        int e2 = cmd(c, 13, c->rca << 16, MSHC_R_SHORT, &st);
+        if (e2) {
+            if (!e)
+                e = e2;
+            break;
+        }
+        if (R1_STATE(st) != ST_PRG || port_now() > end)
+            break;
+    }
+    if (!e && ((st & R1_ERRORS) || R1_STATE(st) != ST_TRAN))
+        e = MSHC_EDATA;
+    if (e) {
+        c->err = e;
+        c->err_cmd = (uint8_t)(n == 1u ? 24 : 25);
+        c->err_rint = st;
+    }
+    return e;
+}
+#endif

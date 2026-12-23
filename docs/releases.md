@@ -24,7 +24,7 @@ the library index and favourites come with the beta.
 | A-3 | A minimal player UI (D-025): main menu (Now playing, Folders, Settings) with a now-playing bar; folder and file browser; now-playing screen; Play key = play / pause; wheel = volume, with a setting for other wheel behaviour; dark and light themes | **open**; screen layouts still to settle (N1) |
 | A-4 | A 2-hour mixed-use soak without a reboot or an underrun | **open** (after A-2) |
 | A-5 | The vendor reboot reaches loader mode, so an alpha can always be left without the button combination | **built** (M13a R3) |
-| A-6 | The journaled settings store (volume, EQ, last position, theme, wheel behaviour) on the user volume, surviving power cuts (D-017 stage 1, D-018) | **open** |
+| A-6 | The settings store (volume, EQ, last position, theme, wheel behaviour), surviving power cuts (D-017 stage 1, D-018): a ring of checksummed slots in MUNIX's own area, the last 1 MiB of part 1 | **built**: [M12b](m12b.md), host-tested, and in ap30emu through power cuts at chosen bytes (torn and unreadable sectors); device run to come |
 | A-7 | A tagged release with published hashes and an install / recovery guide for the few testers (D-019) | **open** |
 
 ## Beta: daily-driver complete (M12 and M13 done)

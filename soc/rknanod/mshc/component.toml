@@ -2,7 +2,7 @@
 # Copyright (c) the MUNIX contributors
 #
 # SD/MMC hosts (SDMMC = microSD, EMMC = internal flash) and the SD/MMC card
-# layer: READ-ONLY, polled PIO, command allow-list, no write path.
+# layer: polled PIO or DMA reads, command allow-list; block writes only with the option below (D-017).
 # MUNIX specs storage.md, test_images.md § T4; TRM ch10, ch11.
 [component]
 name = "soc-rknanod-mshc"
@@ -13,3 +13,8 @@ provides = ["mshc", "sdcard"]
 requires = ["port-soc", "clk", "kernel", "dmac"]
 sources = ["mshc.c", "sdcard.c"]
 include = ["include", "../include"]
+
+[options.writes]
+type = "bool"
+default = false
+doc = "Compile in the block-write path (mshc_write / sd_write: CMD24 / CMD25, PIO). Every write also needs the controller's write guard (mshc_set_write_guard) to allow its sectors. Off: the image has no write code (decision D-017)."
