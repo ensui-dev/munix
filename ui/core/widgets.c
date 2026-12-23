@@ -1,0 +1,453 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* UI core components. See munix/ui.h; the layout rules are specs ui.md § Components and § Rules. */
+#include <stdint.h>
+#include "munix/ui.h"
+
+#define TEXT_H(f) ((f)->ascent + (f)->descent)
+
+void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int font_style, const uint8_t *inset,
+             int inset_rows)
+{
+    u->c = c;
+    u->t = t;
+    u->ty = &t->type[font_style < 0 ? t->font_style : font_style ? 1 : 0];
+    u->inset = inset;
+    u->inset_rows = inset ? inset_rows : 0;
+}
+
+static int inset_of(const struct ui *u, int y)
+{
+    int d = y < u->c->h - 1 - y ? y : u->c->h - 1 - y;
+    return d >= 0 && d < u->inset_rows ? u->inset[d] : 0;
+}
+
+void ui_span(const struct ui *u, int y0, int y1, int *l, int *r)
+{
+    int m = 0;
+    if (y0 < 0) y0 = 0;
+    if (y1 > u->c->h - 1) y1 = u->c->h - 1;
+    for (int y = y0; y <= y1; y++) {
+        int v = inset_of(u, y);
+        if (v > m) m = v;
+    }
+    *l = m;
+    *r = u->c->w - 1 - m;
+}
+
+void ui_content(const struct ui *u, int y0, int y1, int *l, int *r)
+{
+    ui_span(u, y0, y1, l, r);
+    if (*l < ui_m.margin) *l = ui_m.margin;
+    if (*r > u->c->w - 1 - ui_m.margin) *r = u->c->w - 1 - ui_m.margin;
+}
+
+void ui_content_area(const struct ui *u, int *y0, int *y1)
+{
+    *y0 = ui_m.status_h + ui_m.s;
+    *y1 = u->c->h - ui_m.now_h - ui_m.s;
+}
+
+/* ---- primitives: loops along the canvas's contiguous axis ---- */
+/* n pixels of col from p: two pixels per 32-bit store once p is word-aligned, eight words per loop (the compiler
+   turns them into multi-register stores) (D-030) */
+__attribute__((optimize("O2"))) static void run16(uint16_t *p, int n, uint16_t col)
+{
+    if (n <= 0)
+        return;
+    if ((uintptr_t)p & 2u) {
+        *p++ = col;
+        n--;
+    }
+    uint32_t v = (uint32_t)col | (uint32_t)col << 16, *q = (uint32_t *)(void *)p;
+    for (; n >= 16; n -= 16, q += 8) {
+        q[0] = v; q[1] = v; q[2] = v; q[3] = v; q[4] = v; q[5] = v; q[6] = v; q[7] = v;
+    }
+    for (; n >= 2; n -= 2)
+        *q++ = v;
+    if (n)
+        *(uint16_t *)q = col;
+}
+
+__attribute__((optimize("O2"))) void ui_fill(struct ui_canvas *c, int x0, int y0, int x1, int y1, uint16_t col)
+{
+    if (x0 < c->cx0) x0 = c->cx0;
+    if (y0 < c->cy0) y0 = c->cy0;
+    if (x1 > c->cx1) x1 = c->cx1;
+    if (y1 > c->cy1) y1 = c->cy1;
+    if (x0 > x1 || y0 > y1)
+        return;
+    if (c->ystep == 1) {                         /* columns contiguous */
+        if (c->xstep == -(y1 - y0 + 1) && c->xstep == -c->h) {   /* whole columns: one run */
+            run16(c->origin + x1 * c->xstep, (x1 - x0 + 1) * c->h, col);
+            return;
+        }
+        for (int x = x0; x <= x1; x++)
+            run16(c->origin + x * c->xstep + y0, y1 - y0 + 1, col);
+    } else if (c->xstep == 1) {                  /* rows contiguous */
+        for (int y = y0; y <= y1; y++)
+            run16(c->origin + y * c->ystep + x0, x1 - x0 + 1, col);
+    } else {
+        for (int y = y0; y <= y1; y++) {
+            uint16_t *p = c->origin + y * c->ystep + x0 * c->xstep;
+            for (int n = x1 - x0 + 1; n; n--, p += c->xstep)
+                *p = col;
+        }
+    }
+}
+
+/* the rows a corner of radius r cuts from column d (0 = the outermost) of a rounded box */
+static int corner_cut(int r, int d)
+{
+    int o = 0;
+    while (o < r && (2 * r - 2 * d - 1) * (2 * r - 2 * d - 1) + (2 * r - 2 * o - 1) * (2 * r - 2 * o - 1) > 4 * r * r)
+        o++;
+    return o;
+}
+
+void ui_round_rect(struct ui_canvas *c, int x0, int y0, int x1, int y1, int r, uint16_t col)
+{
+    if (2 * r > x1 - x0 + 1) r = (x1 - x0 + 1) / 2;
+    if (2 * r > y1 - y0 + 1) r = (y1 - y0 + 1) / 2;
+    if (r <= 0) {
+        ui_fill(c, x0, y0, x1, y1, col);
+        return;
+    }
+    for (int d = 0; d < r; d++) {
+        int o = corner_cut(r, d);
+        ui_fill(c, x0 + d, y0 + o, x0 + d, y1 - o, col);
+        ui_fill(c, x1 - d, y0 + o, x1 - d, y1 - o, col);
+    }
+    ui_fill(c, x0 + r, y0, x1 - r, y1, col);
+}
+
+static void disc(struct ui_canvas *c, int cx, int cy, int d, uint16_t col)
+{
+    ui_round_rect(c, cx - d / 2, cy - d / 2, cx - d / 2 + d - 1, cy - d / 2 + d - 1, d / 2, col);
+}
+
+static void frame(struct ui_canvas *c, int x0, int y0, int x1, int y1, int w, uint16_t col)
+{
+    ui_fill(c, x0, y0, x1, y0 + w - 1, col);
+    ui_fill(c, x0, y1 - w + 1, x1, y1, col);
+    ui_fill(c, x0, y0, x0 + w - 1, y1, col);
+    ui_fill(c, x1 - w + 1, y0, x1, y1, col);
+}
+
+void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t bg)
+{
+    const struct ui_font *f = u->t->icons;
+    int off = (ui_m.icon - f->line_h) / 2;       /* 8 px sprites centred in the icon box */
+    ui_glyph_bg(u->c, x + off, y + off, f, id, col, bg);
+}
+
+char *ui_fmt_time(char *b, unsigned s)
+{
+    unsigned h = s / 3600u, m = s / 60u % 60u, sec = s % 60u;
+    char *p = b;
+    if (h) {
+        if (h >= 10u) *p++ = (char)('0' + h / 10u % 10u);
+        *p++ = (char)('0' + h % 10u);
+        *p++ = ':';
+        *p++ = (char)('0' + m / 10u);
+    } else if (m >= 10u) {
+        *p++ = (char)('0' + m / 10u);
+    }
+    *p++ = (char)('0' + m % 10u);
+    *p++ = ':';
+    *p++ = (char)('0' + sec / 10u);
+    *p++ = (char)('0' + sec % 10u);
+    *p = 0;
+    return b;
+}
+
+/* text of a font centred vertically in a band of height h at y, on the solid colour bg */
+static int vtext(struct ui *u, int x, int y, int h, const char *s, const struct ui_font *f, uint16_t col, uint16_t bg)
+{
+    return ui_text_bg(u->c, x, y + (h - TEXT_H(f)) / 2, s, f, col, bg);
+}
+
+/* s fitted into w px (ellipsis), then drawn */
+static int fit_text(struct ui *u, int x, int y, int h, const char *s, const struct ui_font *f, int w, uint16_t col,
+                    uint16_t bg)
+{
+    char buf[96];
+    ui_text_fit(f, s, w, buf, sizeof buf);
+    return vtext(u, x, y, h, buf, f, col, bg);
+}
+
+static void upper(char *d, const char *s, unsigned n)
+{
+    unsigned i = 0;
+    for (; s[i] && i + 1 < n; i++)
+        d[i] = s[i] >= 'a' && s[i] <= 'z' ? (char)(s[i] - 32) : s[i];
+    d[i] = 0;
+}
+
+/* retro themes show text in capitals (ui.md § Rules) */
+static const char *cased(const struct ui *u, const char *s, char *buf, unsigned n)
+{
+    if (!u->t->retro || !s)
+        return s;
+    upper(buf, s, n);
+    return buf;
+}
+
+/* ---- components ---- */
+void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    int h = ui_m.status_h, l, r, sl, sr;
+    ui_fill(c, 0, 0, c->w - 1, h - 1, t->surface);
+    if (t->retro)
+        ui_fill(c, 0, h - 1, c->w - 1, h - 1, t->border_in);
+    ui_content(u, ui_m.s, h - ui_m.s, &l, &r);
+    ui_span(u, ui_m.s, h - ui_m.s, &sl, &sr);
+    if (l < sl + ui_m.s) l = sl + ui_m.s;
+    if (r > sr - ui_m.s) r = sr - ui_m.s;
+    /* the battery: 18 x 10 outline, 2 px tip; filled by level (retro: 3 segments) */
+    int bx = r - 20, by = (h - 10) / 2;
+    frame(c, bx, by, bx + 17, by + 9, 1, t->text);
+    ui_fill(c, bx + 18, by + 3, bx + 19, by + 6, t->text);
+    if (pct > 100u) pct = 100u;
+    if (t->retro) {
+        for (unsigned i = 0; i < (pct + 33u) / 34u && i < 3u; i++)
+            ui_fill(c, bx + 2 + (int)i * 5, by + 2, bx + 5 + (int)i * 5, by + 7, t->text);
+    } else if (pct) {
+        ui_fill(c, bx + 2, by + 2, bx + 2 + (int)((pct * 13u + 50u) / 100u) - 1, by + 7, t->text);
+    }
+    int px = bx;
+    if (ui_m.status_percent) {
+        char b[8];
+        unsigned n = 0;
+        if (pct >= 100u) b[n++] = '1';
+        if (pct >= 10u) b[n++] = (char)('0' + pct / 10u % 10u);
+        b[n++] = (char)('0' + pct % 10u);
+        b[n++] = '%';
+        b[n] = 0;
+        px = bx - ui_m.s - ui_text_width(u->ty->caption, b);
+        vtext(u, px, 0, h, b, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
+    }
+    enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
+    ui_icon(u, st, l, (h - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+    int half = c->w / 2, a = half - (l + ui_m.icon + ui_m.l), b2 = (px - ui_m.l) - half;
+    char buf[64], fitted[96];
+    ui_text_fit(u->ty->title, cased(u, title, buf, sizeof buf), 2 * (a < b2 ? a : b2), fitted, sizeof fitted);
+    vtext(u, (c->w - ui_text_width(u->ty->title, fitted)) / 2, 0, h, fitted, u->ty->title, t->text, t->surface);
+}
+
+void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    int h = ui_m.now_h, ph = ui_m.progress_h, y = c->h - h, band = h - ph, l, r;
+    ui_fill(c, 0, y, c->w - 1, c->h - 1, t->surface);
+    if (t->retro)
+        ui_fill(c, 0, y, c->w - 1, y, t->border_in);
+    ui_content(u, y, y + band - 1, &l, &r);
+    char tm[32], b2[12];
+    ui_fmt_time(tm, elapsed);
+    if (!t->now_elapsed) {
+        unsigned n = 0;
+        while (tm[n]) n++;
+        tm[n++] = ' '; tm[n++] = '/'; tm[n++] = ' ';
+        const char *q = ui_fmt_time(b2, length);
+        while (*q) tm[n++] = *q++;
+        tm[n] = 0;
+    }
+    int tw = ui_text_width(u->ty->caption, tm);
+    vtext(u, r - tw, y, band, tm, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
+    enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
+    ui_icon(u, st, l, y + (band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+    int x = l + ui_m.icon + ui_m.m;
+    char line[128], cl[128];
+    unsigned n = 0;
+    for (const char *q = title ? title : ""; *q && n < 60u; q++) line[n++] = *q;
+    if (ui_m.now_artist && artist && *artist) {
+        line[n++] = ' '; line[n++] = (char)0xC2; line[n++] = (char)0xB7; line[n++] = ' ';
+        for (const char *q = artist; *q && n < 120u; q++) line[n++] = *q;
+    }
+    line[n] = 0;
+    fit_text(u, x, y, band, cased(u, line, cl, sizeof cl), u->ty->body, r - tw - ui_m.l - x, t->text, t->surface);
+    /* the progress line: the bar's last rows */
+    int py = c->h - ph, pl, pr;
+    ui_span(u, py, c->h - 1, &pl, &pr);
+    unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
+    if (t->retro) {
+        int pitch = ph + 2, nseg = (pr - pl + 1) / pitch;
+        for (int i = 0; i < nseg; i++) {
+            int xx = pl + i * pitch;
+            uint16_t col = t->divider;
+            if ((unsigned)i * 1000u < (unsigned)nseg * frac1000) {
+                int k = i * 10 < nseg * 5 ? 0 : i * 10 < nseg * 8 ? 1 : 2;
+                col = t->seg[k < t->nseg ? k : t->nseg - 1];
+            }
+            ui_fill(c, xx, py, xx + ph - 1, c->h - 1, col);
+        }
+    } else {
+        ui_fill(c, pl, py + 1, pr, py + 2, t->divider);
+        ui_fill(c, pl, py + 1, pl + (int)((unsigned)(pr - pl) * frac1000 / 1000u), py + 2, t->accent);
+    }
+}
+
+struct ui_box ui_window(struct ui *u, struct ui_box b)
+{
+    const struct ui_theme *t = u->t;
+    if (!t->retro)
+        return b;
+    ui_fill(u->c, b.x0, b.y0, b.x1, b.y1, t->window);
+    frame(u->c, b.x0, b.y0, b.x1, b.y1, 2, t->border_out);
+    frame(u->c, b.x0 + 3, b.y0 + 3, b.x1 - 3, b.y1 - 3, 1, t->border_in);
+    struct ui_box in = { b.x0 + 4, b.y0 + 4, b.x1 - 4, b.y1 - 4 };
+    return in;
+}
+
+void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
+             int first, int total)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    int y1 = y0 + n * rh - 1, la, ra;
+    if (box) {
+        la = box->x0;
+        ra = box->x1;
+    } else {
+        ui_content(u, y0, y1, &la, &ra);
+    }
+    int scroll = total > n;
+    if (scroll)
+        ra -= ui_m.scrollbar_w + ui_m.s;
+    int cursor_w = t->retro ? 8 + ui_m.s : 0;
+    int tx0 = la + (t->retro ? ui_m.s + cursor_w : ui_m.pad);
+    uint16_t base_bg = box && t->retro ? t->window : t->bg;
+    for (int i = 0; i < n; i++) {
+        int y = y0 + i * rh, on = i == sel;
+        uint16_t rowbg = on ? t->select : base_bg;
+        if (on && t->retro) {
+            ui_fill(c, la + cursor_w, y + 1, ra - 1, y + rh - 2, t->select);
+            ui_icon(u, UI_ICON_CURSOR, la + ui_m.xs - (ui_m.icon - 8) / 2, y + (rh - ui_m.icon) / 2, t->cursor, base_bg);
+        } else if (on) {
+            int sl, sr;
+            ui_span(u, y, y + rh - 1, &sl, &sr);
+            int x0 = sl + ui_m.s > la - ui_m.s ? sl + ui_m.s : la - ui_m.s;
+            int x1 = ra + (scroll ? ui_m.scrollbar_w + ui_m.s : 0) - ui_m.xs;
+            ui_round_rect(c, x0, y + 1, x1, y + rh - 2, ui_m.r_row, t->select);
+            ui_round_rect(c, x0 + ui_m.xs, y + ui_m.s + 1, x0 + ui_m.xs + 2, y + rh - ui_m.s - 2, 1, t->accent);
+        }
+        uint16_t col = it[i].enabled ? t->text : t->text_dim;
+        int tx = tx0;
+        if (it[i].icon != UI_ICON_NONE) {
+            uint16_t ic = t->retro ? (it[i].enabled ? t->icon_col[it[i].icon] : t->text_dim)
+                                   : (on ? t->accent : t->text_dim);
+            ui_icon(u, (enum ui_icon)it[i].icon, tx, y + (rh - ui_m.icon) / 2, ic, rowbg);
+            tx += ui_m.icon + ui_m.icon_gap;
+        }
+        char vb[32], lb[96];
+        const char *v = cased(u, it[i].value, vb, sizeof vb);
+        int vw = v ? ui_text_width(u->ty->caption, v) : 0;
+        const struct ui_font *lf = on && !t->retro ? u->ty->label : u->ty->body;
+        fit_text(u, tx, y, rh, cased(u, it[i].label, lb, sizeof lb), lf, ra - ui_m.pad - vw - ui_m.value_gap - tx, col,
+                 rowbg);
+        if (v)
+            vtext(u, ra - ui_m.pad - vw, y, rh, v, u->ty->caption, on || t->retro ? t->text : t->text_dim, rowbg);
+        if (!t->retro && i < n - 1 && !on && i + 1 != sel)
+            ui_fill(c, tx, y + rh - 1, ra - ui_m.pad, y + rh - 1, t->divider);
+    }
+    if (scroll) {
+        int x = ra + ui_m.s, ext = n * rh;
+        int a = y0 + ext * first / total, b = y0 + ext * (first + n) / total - 1;
+        if (t->retro) {
+            for (int yy = y0; yy < y0 + ext; yy += 3)
+                ui_fill(c, x + 1, yy, x + 1, yy, t->divider);
+            ui_fill(c, x, a, x + ui_m.scrollbar_w - 1, b, t->text);
+        } else {
+            ui_round_rect(c, x, y0, x + ui_m.scrollbar_w - 1, y0 + ext - 1, 1, t->divider);
+            ui_round_rect(c, x, a, x + ui_m.scrollbar_w - 1, b, 1, t->text_dim);
+        }
+    }
+}
+
+int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    int l, r;
+    ui_content(u, y - 4, y + 24, &l, &r);
+    unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
+    if (t->retro) {
+        int pitch = ui_m.segment, nseg = (r - l + 2) / pitch;
+        r = l + nseg * pitch - 2;
+        int played = (int)(((unsigned)nseg * frac1000 + 500u) / 1000u);
+        for (int i = 0; i < nseg; i++) {
+            int xx = l + i * pitch;
+            if (i < played) {
+                int k = i * 10 < nseg * 5 ? 0 : i * 10 < nseg * 8 ? 1 : 2;
+                ui_fill(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, t->seg[k < t->nseg ? k : t->nseg - 1]);
+            } else {
+                frame(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, 1, t->divider);
+            }
+        }
+    } else {
+        int x = l + (int)((unsigned)(r - l) * frac1000 / 1000u);
+        ui_round_rect(c, l, y, r, y + ui_m.prog_h - 1, ui_m.r_track, t->divider);
+        ui_round_rect(c, l, y, x, y + ui_m.prog_h - 1, ui_m.r_track, t->accent);
+        disc(c, x, y + ui_m.prog_h / 2, ui_m.handle, t->text);
+    }
+    int ty = y + ui_m.prog_h + ui_m.m;
+    char a[16], b[20];
+    uint16_t col = t->retro ? t->text : t->text_dim;
+    ui_text_bg(c, l, ty, ui_fmt_time(a, elapsed), u->ty->caption, col, t->bg);
+    /* the remaining time with a minus sign (U+2212; retro: '-') */
+    unsigned n = 0;
+    if (t->retro) {
+        b[n++] = '-';
+    } else {
+        b[n++] = (char)0xE2; b[n++] = (char)0x88; b[n++] = (char)0x92;
+    }
+    ui_fmt_time(b + n, length > elapsed ? length - elapsed : 0u);
+    ui_text_bg(c, r - ui_text_width(u->ty->caption, b), ty, b, u->ty->caption, col, t->bg);
+    return ty + TEXT_H(u->ty->caption);
+}
+
+void ui_info_line(struct ui *u, int y, const char *left, const char *right)
+{
+    const struct ui_theme *t = u->t;
+    int l, r;
+    ui_content(u, y, y + TEXT_H(u->ty->caption), &l, &r);
+    uint16_t col = t->retro ? t->text : t->text_dim;
+    char a[64], b[64];
+    left = cased(u, left, a, sizeof a);
+    right = cased(u, right, b, sizeof b);
+    int rw = right ? ui_text_width(u->ty->caption, right) : 0;
+    if (left) {
+        char f[96];
+        ui_text_fit(u->ty->caption, left, r - l - rw - ui_m.m, f, sizeof f);
+        ui_text_bg(u->c, l, y, f, u->ty->caption, col, t->bg);
+    }
+    if (right)
+        ui_text_bg(u->c, r - rw, y, right, u->ty->caption, col, t->bg);
+}
+
+void ui_eq_sprite(struct ui *u, int x, int y, const uint8_t h[4])
+{
+    const struct ui_theme *t = u->t;
+    for (int i = 0; i < 4; i++) {
+        int hh = h[i] > 10 ? 10 : h[i];
+        ui_fill(u->c, x + i * 3, y + 10 - hh, x + i * 3 + 1, y + 9, t->retro ? t->eq[i] : t->accent);
+    }
+}
+
+int ui_word_mark(struct ui *u, int y, const char *word)
+{
+    const struct ui_theme *t = u->t;
+    const struct ui_font *f = u->ty->hero;
+    int x = (u->c->w - ui_text_width(f, word)) / 2;
+    char ch[2] = { 0, 0 };
+    for (int k = 0; word[k]; k++) {
+        ch[0] = word[k];
+        ui_text_bg(u->c, x + 2, y + 2, ch, f, t->shadow, t->bg);
+        x += ui_text(u->c, x, y, ch, f, t->nword ? t->word[k % t->nword] : t->text);
+    }
+    return TEXT_H(f);
+}

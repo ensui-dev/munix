@@ -1,0 +1,95 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * UI core components (specs ui.md § Components, § Screen template; architecture.md § 6.5; D-028, D-030).
+ *
+ * Everything is drawn from the product's generated tables (tools/uitheme.py: ui_m, ui_themes; tools/strokefont.py:
+ * the fonts) onto a ui_canvas in the board's memory order, inside the panel's visible row spans (the board's corner
+ * insets, BOARD_DISPLAY_INSET_*, passed in by the product). Names no board or product. Text on the components' own
+ * solid fills is drawn with ui_text_bg (a lookup and a store per pixel).
+ */
+#ifndef MUNIX_UI_H
+#define MUNIX_UI_H
+
+#include <stdint.h>
+#include "munix/ui_font.h"
+
+enum ui_icon { UI_ICON_FOLDER, UI_ICON_NOTE, UI_ICON_PLAY, UI_ICON_PAUSE, UI_ICON_SETTINGS, UI_ICON_LIBRARY,
+               UI_ICON_CURSOR, UI_ICONS, UI_ICON_NONE = 0xFF };
+
+struct ui_metrics {                              /* ui.md § Tokens (generated) */
+    uint8_t xs, s, m, l, xl;
+    uint8_t status_h, now_h, progress_h, status_percent, now_artist;
+    uint8_t icon, icon_gap, pad, value_gap, scrollbar_w, margin;
+    uint8_t cover_a, cover_b, prog_h, segment, handle, r_row, r_cover, r_track;
+    uint8_t row_h[3];                            /* compact / normal / large */
+};
+
+struct ui_type {                                 /* the text roles (ui.md § Tokens: type) */
+    const struct ui_font *caption, *body, *label, *title, *heading, *hero;
+};
+
+struct ui_theme {                                /* colour roles in RGB565 (ui.md § Colour roles; generated) */
+    const char *name;
+    uint8_t retro, now_elapsed, font_style;      /* font_style: the theme's default, 0 smooth / 1 pixel */
+    uint16_t bg, surface, window, select, text, text_dim, accent, on_accent, divider, border_out, border_in, shadow,
+             cursor;
+    uint16_t icon_col[UI_ICONS];                 /* retro: a colour per sprite */
+    uint16_t seg[3], word[5], eq[4];
+    uint8_t nseg, nword;
+    struct ui_type type[2];                      /* [0] smooth, [1] pixel (a retro theme: pixel in both) */
+    const struct ui_font *icons;                 /* indexed by enum ui_icon */
+};
+
+extern const struct ui_metrics ui_m;
+extern const struct ui_theme ui_themes[];
+
+struct ui {
+    struct ui_canvas *c;
+    const struct ui_theme *t;
+    const struct ui_type *ty;                    /* the theme's roles in the chosen font style */
+    const uint8_t *inset;                        /* the panel's corner insets per row from the edge (may be NULL) */
+    int inset_rows;
+};
+
+struct ui_box { int x0, y0, x1, y1; };           /* inclusive */
+
+struct ui_item {
+    uint8_t icon;                                /* enum ui_icon or UI_ICON_NONE */
+    uint8_t enabled;
+    const char *label, *value;                   /* value may be NULL */
+};
+
+/* font_style: 0 smooth, 1 pixel, -1 the theme's own (a retro theme always draws pixel) */
+void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int font_style, const uint8_t *inset,
+             int inset_rows);
+/* the columns visible on every row y0..y1 (the panel's shape); then with the content margin */
+void ui_span(const struct ui *u, int y0, int y1, int *l, int *r);
+void ui_content(const struct ui *u, int y0, int y1, int *l, int *r);
+
+void ui_fill(struct ui_canvas *c, int x0, int y0, int x1, int y1, uint16_t col);
+void ui_round_rect(struct ui_canvas *c, int x0, int y0, int x1, int y1, int r, uint16_t col);
+/* an icon in a list.icon box at (x, y) on the solid colour bg */
+void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t bg);
+/* "m:ss" or "h:mm:ss" into b (>= 12 bytes); returns b */
+char *ui_fmt_time(char *b, unsigned secs);
+
+/* the components (ui.md § Components) */
+void ui_status_bar(struct ui *u, const char *title, int playing, unsigned battery_pct);
+void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length);
+/* a retro window: frame, returns the inner box (a modern theme: the box unchanged, nothing drawn) */
+struct ui_box ui_window(struct ui *u, struct ui_box b);
+/* a list of rows of height row_h from y0, inside box (NULL: the panel's content spans); first / total: the visible
+   rows' place in the whole list, for the scrollbar (total <= n: no scrollbar) */
+void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int row_h, const struct ui_box *box,
+             int first, int total);
+/* Now playing's progress and times at row y; returns the row below the times */
+int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length);
+void ui_info_line(struct ui *u, int y, const char *left, const char *right);
+void ui_eq_sprite(struct ui *u, int x, int y, const uint8_t h[4]);
+/* the retro word mark (role hero, a colour per letter, shadow) centred at row y; returns its height */
+int ui_word_mark(struct ui *u, int y, const char *word);
+/* the screen template's content area: rows between the bars */
+void ui_content_area(const struct ui *u, int *y0, int *y1);
+
+#endif

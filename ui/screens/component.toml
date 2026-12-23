@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's screens (specs ui.md § Screen template): main menu, list screens, Now playing in both layouts, built
+# from ui/core's components only. Generic (D-028): a product chooses this component, or its own screens.
+[component]
+name = "ui-screens"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["ui-screens"]
+requires = ["ui-core"]
+sources = ["screens.c"]
+include = ["include"]
