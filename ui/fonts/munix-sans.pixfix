@@ -123,14 +123,16 @@ XX..XXX.
 XX...XX.
 .XXXX.XX
 
-fix % 12 bold 9 6
-XX....XX
-XX...XX.
-....XX..
-...XX...
-..XX....
-.XX...XX
-XX....XX
+fix % 12 bold 10 8
+.XX....XX
+X..X..XX.
+X..X.XX..
+.XX.XX...
+...XX....
+..XX.XX..
+.XX.X..X.
+XX..X..X.
+X....XX..
 
 # ---- 14 px bold ----
 fix U+0023 14 bold 10 7

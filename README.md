@@ -58,6 +58,7 @@ ui/console/         text console with an original 5x7 font (M4; font source tool
 ui/core/            UI core: MUNIX Sans text and the design system's components (bars, lists, windows, progress, icons) on a canvas
                     in the board's memory order, inside the panel's shape; fonts and themes generated per product and board
 ui/screens/         the player's screens (main menu, lists, Now playing) from ui/core's components
+ui/shell/           the UI shell: navigation from input events, settings through the settings service, partial redraws
 ui/theme/           UI design-system tokens (draft): spacing, type roles, bars, lists, colour roles per theme (specs ui.md)
 ui/fonts/           MUNIX Sans, our own UI font as strokes (D-027); tools/strokefont.py renders it smooth or pixel at any size
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
@@ -115,6 +116,7 @@ tests/images/m13a/  M13 part 1: USB mass storage, read-only (internal user volum
 tests/images/m12b/  M12b: the settings store, MUNIX's first flash writes (its own area only, through the write guard)
 tests/images/t17/   T17: MUNIX Sans on the device: every generated font in the frame buffer, with its draw time
 tests/images/t18/   T18: the UI screens on the device: every screen, theme and font style, with the draw times
+tests/images/t19/   T19: the UI shell on the device: navigation, settings, partial redraws, over a fake library
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

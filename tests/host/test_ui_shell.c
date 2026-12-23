@@ -1,0 +1,185 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * ui/shell on the host (tools/tests/test_ui_shell_host.py): navigation through scripted events over a fake folder
+ * tree, the settings screen through the settings service, and after every partial redraw the screen compared with a
+ * full redraw of the same state (a clone of the shell drawing on a second canvas): they must be identical.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "munix/ui_shell.h"
+#include "munix/ui_theme_gen.h"
+
+#define W 296
+#define H 240
+static uint16_t fa[W * H], fb[W * H];
+static uint8_t inset[62];
+static int fails, checks;
+#define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+/* a fake library: the root has 3 folders, each folder 20 tracks */
+static int depth, folder, played = -1, plays, skips, vol;
+static const char *ftitle(void *c) { (void)c; return depth ? "Ambient" : "MUSIC"; }
+static int fcount(void *c) { (void)c; return depth ? 20 : 3; }
+static void fitem(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)c;
+    if (!depth) {
+        it->icon = UI_ICON_FOLDER;
+        snprintf(l, ls, "Folder %d", i + 1);
+    } else {
+        it->icon = UI_ICON_NOTE;
+        snprintf(l, ls, "%02d Track number %d", i + 1, i + 1);
+        snprintf(v, vs, "%d:%02d", 3 + i % 4, (i * 7) % 60);
+    }
+}
+static int fopen_(void *c, int i) { (void)c; if (!depth) { depth = 1; folder = i; return 1; } played = i; return 2; }
+static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1; } return 0; }
+static struct ui_now now;
+static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
+static void skip(void *c, int d) { (void)c; skips += d; }
+static void volume(void *c, int d) { (void)c; vol += d; }
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, 0 };
+
+/* settings: a RAM store */
+static uint8_t disk[64 * 512];
+static int rd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }
+static int wr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; memcpy(disk + lba * 512u, b, n * 512u); return 0; }
+static const struct cfg_io io = { 0, rd, wr };
+static struct cfg_store st;
+static struct settings set;
+
+static struct ui_canvas ca, cb;
+static struct ui_shell sh;
+
+/* draw what the events left; then the same state drawn whole on the second canvas must give the same pixels */
+static int step(void)
+{
+    int kind = ui_shell_draw(&sh);
+    struct ui_shell ref = sh;
+    ref.c = &cb;
+    ref.u.c = &cb;
+    ref.dirty = UI_DIRTY_ALL;
+    ui_shell_draw(&ref);
+    CHECK(memcmp(fa, fb, sizeof fa) == 0);
+    if (memcmp(fa, fb, sizeof fa)) {
+        for (int k = 0; k < W * H; k++)
+            if (fa[k] != fb[k]) { fprintf(stderr, "  first difference at x %d y %d (screen %d, draw %d, theme %d, sel %d first %d, partial %u) %04x vs %04x\n", k % W, k / W, sh.scr, kind, set.v.theme, sh.sel[sh.scr], sh.first[sh.scr], sh.partial, fa[k], fb[k]); break; }
+    }
+    return kind;
+}
+
+static void ev(enum ui_ev e, int arg) { ui_shell_event(&sh, e, arg, 1000); }
+
+int main(void)
+{
+    for (int y = 0; y < 62; y++) {
+        int x = 0;
+        while ((62 - x) * (62 - x) + (62 - y) * (62 - y) > 62 * 62) x++;
+        inset[y] = (uint8_t)x;
+    }
+    ui_canvas_rows(&ca, fa, W, H, W);
+    ui_canvas_rows(&cb, fb, W, H, W);
+    now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
+                           0, 0 };
+    CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
+    settings_load(&set, &st);
+    set.v.theme = 2;                             /* the AP30 product's default: retro */
+    for (int pass = 0; pass < 2; pass++) {
+        ui_shell_init(&sh, &ca, inset, 62, &set, &ops, &now);
+        depth = 0;
+        plays = skips = vol = 0;
+        played = -1;
+        CHECK(step() == 2 && sh.scr == UI_SCR_MENU);
+        ev(UI_EV_DOWN, 0);                       /* Folders */
+        step();
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS);
+        ev(UI_EV_DOWN, 0);
+        CHECK(step() == 1 && sh.sel[UI_SCR_FOLDERS] == 1);       /* two rows */
+        ev(UI_EV_OK, 0);                         /* into folder 2 */
+        CHECK(step() == 2 && depth == 1 && folder == 1 && sh.sel[UI_SCR_FOLDERS] == 0);
+        for (int i = 0; i < 9; i++) {            /* down past the visible rows: the list scrolls */
+            ev(UI_EV_DOWN, 0);
+            CHECK(step() == 1);
+        }
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 9 && sh.first[UI_SCR_FOLDERS] > 0);
+        ev(UI_EV_UP, 0);
+        step();
+        ev(UI_EV_UP, 0);                         /* wraps at the top, the list jumps to the end */
+        ev(UI_EV_DOWN, 0);
+        step();
+        ev(UI_EV_TICK, 0);                       /* a second of playback: the now-playing bar */
+        now.elapsed++;
+        CHECK(step() == 1);
+        ev(UI_EV_BATTERY, 0);
+        now.battery = 40;
+        CHECK(step() == 1);
+        ev(UI_EV_PLAY, 0);                       /* Play anywhere: the owner toggles, then STATE */
+        ev(UI_EV_STATE, 0);
+        CHECK(plays == 1 && step() == 1);
+        ev(UI_EV_OK, 0);                         /* play a track: Now playing */
+        CHECK(step() == 2 && sh.scr == UI_SCR_NOW && played == 8);
+        for (int i = 0; i < 3; i++) {
+            now.elapsed++;
+            ev(UI_EV_TICK, 0);
+            CHECK(step() == 1);                  /* the progress band only */
+        }
+        ev(UI_EV_OK, 0);                         /* OK on Now playing: play / pause; the owner reports it */
+        ev(UI_EV_STATE, 0);
+        CHECK(plays == 2 && step() == 1);
+        ev(UI_EV_RIGHT, 0);
+        CHECK(skips == 1);
+        ev(UI_EV_WHEEL, 3);
+        CHECK(vol == 3);
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() == 2);
+        ev(UI_EV_BACK, 0);
+        CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS);
+        ev(UI_EV_BACK, 0);                       /* up a level */
+        step();
+        ev(UI_EV_BACK, 0);                       /* at the top: the menu */
+        CHECK(step() == 2 && sh.scr == UI_SCR_MENU);
+        /* settings: the menu kept its selection (Folders), two down */
+        CHECK(sh.sel[UI_SCR_MENU] == 1);
+        ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0);
+        step();
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2 && sh.scr == UI_SCR_SETTINGS);
+        unsigned th0 = set.v.theme;
+        ev(UI_EV_OK, 0);                         /* the theme: the whole screen in the next theme */
+        CHECK(step() == 2 && set.v.theme == (th0 + 1u) % 4u && set.user_dirty);
+        ev(UI_EV_DOWN, 0);
+        CHECK(step() == 1);
+        ev(UI_EV_OK, 0);                         /* font (enabled in a modern theme) */
+        step();
+        for (int i = 0; i < 4; i++) { ev(UI_EV_DOWN, 0); step(); }
+        unsigned so = set.v.screen_off_s;
+        ev(UI_EV_OK, 0);                         /* screen off: one row */
+        CHECK(step() == 1 && set.v.screen_off_s != so);
+        ev(UI_EV_UP, 0); step();
+        ev(UI_EV_OK, 0);                         /* the wheel: lists scroll with it now */
+        step();
+        CHECK(set.v.wheel == 1);
+        ev(UI_EV_WHEEL, -2);                     /* in a list: two rows down */
+        step();
+        CHECK(sh.sel[UI_SCR_SETTINGS] == 6);     /* the wheel moved two rows (wheel -2 = down) */
+        ev(UI_EV_UP, 0); ev(UI_EV_UP, 0);
+        step();
+        ev(UI_EV_UP, 0); step();
+        ev(UI_EV_UP, 0); step();
+        CHECK(sh.sel[UI_SCR_SETTINGS] == 2);
+        ev(UI_EV_OK, 0);                         /* row size: large */
+        CHECK(step() == 2 && set.v.density == 2);
+        for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
+        set.v.wheel = 0;
+        set.v.density = 1;
+        set.v.theme = 0;                         /* the second pass in dark, smooth */
+        set.v.font = 0;
+    }
+    CHECK(sh.full > 0 && sh.partial > 0);
+    fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
+    return fails ? 1 : 0;
+}
