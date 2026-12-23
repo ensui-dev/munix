@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * SD/MMC host controllers, read-only, polled PIO. See munix/rk_mshc.h.
+ * SD/MMC host controllers, polled PIO reads (or DMAC1), guarded PIO block writes when the image enables them.
+ * See munix/rk_mshc.h.
  * Register layout and command word: MUNIX specs storage.md § Registers that matter (TRM ch10.4); clock change
  * procedure: storage.md § Clocks and resets (TRM ch10.5.1).
  *
@@ -44,7 +45,7 @@
 #define C_LONG       (1u << 7)
 #define C_CRC        (1u << 8)
 #define C_DATA       (1u << 9)
-#define C_WRITE      (1u << 10)                  /* never set: cleared on every store */
+#define C_WRITE      (1u << 10)                  /* only in mshc_write_store (option writes) */
 #define C_WAITPRV    (1u << 13)
 #define C_STOP       (1u << 14)
 #define C_INIT       (1u << 15)
@@ -68,6 +69,12 @@
 #define I_ACD   (1u << 14)
 #define I_EBE   (1u << 15)
 #define I_DERR  (I_DCRC | I_DRTO | I_HTO | I_FRUN | I_SBE | I_EBE)
+/* writes: the host running dry (HTO) only pauses the card clock until the FIFO is filled again (TRM ch10, block
+   write step 7), so it is not an error there */
+#define I_TXDR  (1u << 4)
+#define I_WERR  (I_DCRC | I_DRTO | I_FRUN | I_SBE | I_EBE)
+#define S_FULL  (1u << 3)                        /* STATUS fifo_full */
+#define S_BUSY  (1u << 9)                        /* STATUS data_busy: the card holds D0 low */
 
 #define XTAL_HZ 24000000u
 
@@ -440,3 +447,110 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
         (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);
     return MSHC_OK;
 }
+
+#if MSHC_WRITES
+static int (*wguard[2])(void *ctx, uint32_t lba, uint32_t n);
+static void *wguard_ctx[2];
+static uint32_t written;
+
+void mshc_set_write_guard(unsigned id, int (*allow)(void *ctx, uint32_t lba, uint32_t n), void *ctx)
+{
+    wguard[id & 1u] = allow;
+    wguard_ctx[id & 1u] = ctx;
+}
+
+uint32_t mshc_writes_done(void) { return written; }
+
+/* the only store to the CMD register that keeps the write-direction bit */
+static void mshc_write_store(unsigned id, uint32_t w)
+{
+    RG(id, R_CMD) = w;
+}
+
+/* push words into the TX FIFO while it has room; returns the words left */
+static uint32_t mshc_fill(unsigned id, const uint32_t **p, uint32_t left)
+{
+    volatile uint32_t *fifo = (volatile uint32_t *)(mshc_base(id) + R_FIFO);
+    while (left && !(RG(id, R_STATUS) & S_FULL)) {
+        *fifo = *(*p)++;
+        left--;
+    }
+    return left;
+}
+
+/* storage.md § Writes; TRM ch10 "Single-Block or Multiple-Block Write" */
+int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void *buf, uint32_t *r1)
+{
+    if (id > MSHC_EMMC || !n || n > MSHC_WRITE_MAX || !buf || ((uintptr_t)buf & 3u) ||
+        (byte_addr && lba > 0xFFFFFFFFu / 512u - n))
+        return MSHC_EPARAM;
+    if (!wguard[id] || !wguard[id](wguard_ctx[id], lba, n)) {
+        refused++;
+        return MSHC_EREFUSED;
+    }
+    int multi = n > 1u;
+    const uint32_t *p = (const uint32_t *)buf;
+    uint32_t left = n * 128u;
+
+    RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;         /* FIFO reset */
+    if (mshc_wait_clear(id, R_CTRL, 2u, 10))
+        return MSHC_ETIMEOUT;
+    if (mshc_wait_clear(id, R_STATUS, S_BUSY, 500))   /* a previous write still programming */
+        return MSHC_ETIMEOUT;
+    RG(id, R_BLKSIZ) = 512u;
+    RG(id, R_BYTCNT) = n * 512u;
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+    RG(id, R_CMDARG) = byte_addr ? lba * 512u : lba;
+    left = mshc_fill(id, &p, left);               /* step 4: the FIFO filled before the command */
+    mshc_write_store(id, C_START | C_HOLD | C_RESP | C_CRC | C_DATA | C_WRITE | C_WAITPRV | (multi ? 25u : 24u));
+
+    if (mshc_wait_clear(id, R_CMD, C_START, 50)) {
+        mshc_abort(id, 0);
+        return MSHC_ETIMEOUT;
+    }
+    k_time_t end = port_now() + 200u * MS;
+    uint32_t st;
+    while (!((st = RG(id, R_RINTSTS)) & (I_CD | I_RTO)))
+        if (port_now() > end) {
+            mshc_abort(id, 0);
+            return MSHC_ETIMEOUT;
+        }
+    if ((st & (I_RTO | I_RCRC | I_RE))) {
+        mshc_abort(id, 0);
+        return (st & I_RTO) ? MSHC_ETIMEOUT : MSHC_ECRC;
+    }
+    if (r1)
+        *r1 = RG(id, R_RESP0);
+
+    /* twice the bus time plus 250 ms (SD write busy may be long; the busy phase is waited for below) */
+    uint32_t bus_ms = (uint32_t)((uint64_t)n * 512u * 8u * 1000u /
+                                 ((uint64_t)cur_hz[id & 1u] * cur_width[id & 1u])) + 1u;
+    uint32_t lim = 250u + 2u * bus_ms;
+    if (lim > 600u)
+        lim = 600u;
+    end = port_now() + lim * MS;
+    for (;;) {
+        st = RG(id, R_RINTSTS);
+        if (st & I_WERR) {
+            mshc_abort(id, multi);
+            return MSHC_EDATA;
+        }
+        left = mshc_fill(id, &p, left);
+        if (st & (I_TXDR | I_HTO))
+            RG(id, R_RINTSTS) = st & (I_TXDR | I_HTO);
+        if ((st & I_DTO) && !left)
+            break;
+        if (port_now() > end) {
+            mshc_abort(id, multi);
+            return MSHC_ETIMEOUT;
+        }
+    }
+    if (multi)
+        mshc_stop(id);                           /* CMD12 (R1b), then the busy phase */
+    if (mshc_wait_clear(id, R_STATUS, S_BUSY, 600))
+        return MSHC_ETIMEOUT;
+    RG(id, R_RINTSTS) = 0xFFFFFFFFu;
+    written += n;
+    return MSHC_OK;
+}
+#endif

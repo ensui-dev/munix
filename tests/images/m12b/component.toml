@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# M12b: the settings store on the device, MUNIX's first flash writes (decision D-017 stage 1): only the last 1 MiB
+# of part 1, through the write guard.
+[component]
+name = "m12b"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "mshc", "sdcard", "part", "cfgstore"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]

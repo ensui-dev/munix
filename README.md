@@ -39,8 +39,10 @@ soc/rknanod/pwm/    PWM driver (M4): backlight
 soc/rknanod/dmac/   DMAC1 driver (M4, M6): memory-to-peripheral and peripheral-to-memory, linked-list chaining
 soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM response cycles
 soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
-soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): READ-ONLY, command allow-list, PIO or DMAC1
+soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or DMAC1 reads; guarded PIO block writes
+                    only with the option `writes` (M12b, D-017)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
+services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
 soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins; I2S0 receiver on the internal ACODEC (M7)
 soc/rknanod/acodec/ ACODEC input side (M7c): reference, ADC, input mux, mic boost, its I2S transmitter to I2S0
@@ -98,6 +100,7 @@ tests/images/m11a/  M11 first half: corruption detected and recovered (guard zon
 tests/images/m11b/  M11 second half: the interpreted tier (the WebAssembly VM as a system app, hostile modules trapped)
 tests/images/m12a/  M12 part 1: the parametric EQ on core B (fixed-point coefficients on core A, presets, time budget); tags
 tests/images/m13a/  M13 part 1: USB mass storage, read-only (internal user volume + microSD), loader-reboot vendor command
+tests/images/m12b/  M12b: the settings store, MUNIX's first flash writes (its own area only, through the write guard)
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

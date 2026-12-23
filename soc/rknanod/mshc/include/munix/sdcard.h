@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * SD / MMC card layer over the MSHC host, READ-ONLY (identification, bus setup, block reads).
+ * SD / MMC card layer over the MSHC host: identification, bus setup, block reads; block writes only with the mshc
+ * option `writes` (decision D-017), through the controller's write guard.
  * MUNIX specs storage.md § SD and MMC init, § Internal storage; SD Physical Layer Simplified Specification
  * (public) for the command set and register layouts.
  */
@@ -9,6 +10,7 @@
 #define MUNIX_SDCARD_H
 
 #include <stdint.h>
+#include "munix/rk_mshc.h"
 
 struct sd_card {
     unsigned host;                               /* MSHC_SDMMC / MSHC_EMMC */
@@ -37,6 +39,11 @@ int sd_set_high_speed(struct sd_card *c);
 uint32_t sd_set_clock(struct sd_card *c, uint32_t hz);
 /* read n sectors from physical sector lba (CMD17 / CMD18 with auto CMD12) into buf (4-byte aligned) */
 int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf);
+#if MSHC_WRITES
+/* write n (1..MSHC_WRITE_MAX) sectors at physical sector lba from buf (4-byte aligned); the controller's write
+   guard decides first. OK only when the card reports no error and is back in the transfer state (CMD13). */
+int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *buf);
+#endif
 /* back to the idle state (CMD0: 1-bit, default speed) before leaving */
 void sd_go_idle(struct sd_card *c);
 

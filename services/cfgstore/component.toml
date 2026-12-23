@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Settings store (alpha gate A-6, decisions D-017 stage 1, D-018): a ring of checksummed slots on raw sectors,
+# whole-image commits, unknown keys kept. Portable C, no kernel calls (host-tested: tools/tests/test_cfgstore_host.py).
+# MUNIX specs storage.md § Writes and the settings store.
+[component]
+name = "cfgstore"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["cfgstore"]
+sources = ["cfgstore.c"]
+include = ["include"]
