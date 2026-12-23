@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) the MUNIX contributors
 #
 # MUNIX Sans: MUNIX's own UI font (D-027), designed once as strokes; tools/strokefont.py renders it at every size,

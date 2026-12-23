@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
  * UI core components (specs ui.md § Components, § Screen template; architecture.md § 6.5; D-028, D-030).

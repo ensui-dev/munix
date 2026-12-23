@@ -41,6 +41,13 @@ D-025 to D-030.
 | B-3 | Retro fun: a blinking cursor, an animated equalizer sprite, a spinning disc on Now playing (D-029 asked for "fun") | idea |
 | B-4 | The screen-off timeout and the backlight settings change the values, but nothing applies them yet (the power manager joins in the integrated image) | open (A-2) |
 
+## Architecture (D-031)
+| # | Point | State |
+|---|---|---|
+| A-1 | The UI becomes the default UI app on the app ABI: services through their interfaces only | open (first: the service interfaces) |
+| A-2 | The player keeps 64 tracks per folder (about 160 bytes each), the browser lists 256: a track past the 64th can't be played from the browser yet | open |
+| A-3 | Resume at boot: the last folder is found again only one level below the root for now | open |
+
 ## Cost (D-030)
 | # | Point | State |
 |---|---|---|

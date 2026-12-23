@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
+/* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /* UI core: text on a canvas. See munix/ui_font.h. */
 #include <stdint.h>
