@@ -55,6 +55,7 @@ drivers/cs43198/    CS43198 DAC: control port, identification, headphone detect,
 services/input/     input service (M5): ladder / Power key / wheel -> event queue, lossless wheel detents
 boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows, fills
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
+ui/core/            UI core: text in MUNIX Sans on a canvas in the board's memory order; font tables generated per product and board
 ui/theme/           UI design-system tokens (draft): spacing, type roles, bars, lists, colour roles per theme (specs ui.md)
 ui/fonts/           MUNIX Sans, our own UI font as strokes (D-027); tools/strokefont.py renders it smooth or pixel at any size
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
@@ -108,6 +109,7 @@ tests/images/m11b/  M11 second half: the interpreted tier (the WebAssembly VM as
 tests/images/m12a/  M12 part 1: the parametric EQ on core B (fixed-point coefficients on core A, presets, time budget); tags
 tests/images/m13a/  M13 part 1: USB mass storage, read-only (internal user volume + microSD), loader-reboot vendor command
 tests/images/m12b/  M12b: the settings store, MUNIX's first flash writes (its own area only, through the write guard)
+tests/images/t17/   T17: MUNIX Sans on the device: every generated font in the frame buffer, with its draw time
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

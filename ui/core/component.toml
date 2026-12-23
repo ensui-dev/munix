@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# UI core (architecture.md § 6.5, specs ui.md): text in MUNIX Sans on an RGB565 canvas in the board's memory order.
+# The font tables are generated per product (tools/strokefont.py cgen): only the sizes its themes use (ui_tokens),
+# glyph bits in its board's frame-buffer order. Generic: names no board or product (D-028). Portable C (host-tested:
+# tools/tests/test_ui_text_host.py).
+[component]
+name = "ui-core"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["ui-core"]
+sources = ["text.c"]
+include = ["include"]
+
+[[generated]]
+files = ["fonts_gen.c", "include/munix/ui_fonts_gen.h"]
+command = "tools/strokefont.py cgen --tokens {tokens} --board {board} --out-c {out}/fonts_gen.c --out-h {out}/include/munix/ui_fonts_gen.h"
+deps = ["tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix"]
+compile = ["fonts_gen.c"]
+include = ["include"]

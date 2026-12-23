@@ -39,6 +39,8 @@ int disp_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale);
 /* w x h pixels in screen order (row by row) */
 void disp_blit(int x, int y, int w, int h, const uint16_t *px);
 void disp_pixel(int x, int y, uint16_t c);
+/* after drawing into disp_fb() directly (e.g. a ui/core canvas over it): screen columns x0..x1 need a flush */
+void disp_touch(int x0, int x1);
 
 /* send what was drawn since the last flush (asynchronous); disp_wait() returns when it is on the panel */
 void disp_flush(void);
