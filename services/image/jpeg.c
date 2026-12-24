@@ -316,8 +316,7 @@ uint32_t jpeg_work_size(const struct jpeg_dec *d, const struct jpeg_info *in)
     uint64_t sz = 0;
     for (unsigned i = 0; i < d->ncomp; i++)
         sz += ((uint64_t)mcux * d->c[i].h * n * d->c[i].v * n + 3u) & ~(uint64_t)3;
-    uint32_t ws = (d->w + in->scale - 1u) / in->scale;
-    sz += 2u * (uint64_t)ws + 2u * (uint64_t)in->out_w + 8u;
+    sz += 2u * (uint64_t)in->out_w + 8u;        /* the output row (only picked pixels are converted) */
     return sz > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)sz;
 }
 
@@ -638,8 +637,7 @@ int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w,
         pw[i] = mcux * d->c[i].h * n;
         p += (pw[i] * d->c[i].v * n + 3u) & ~3u;
     }
-    uint16_t *line = (uint16_t *)(void *)p;
-    uint16_t *oline = line + ((ws + 1u) & ~1u);
+    uint16_t *oline = (uint16_t *)(void *)p;
     uint32_t oy = 0;
     uint32_t todo = d->restart;
     int32_t blk[64];
@@ -678,18 +676,39 @@ int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w,
             if (((2u * oy + 1u) * hs) / (2u * fh) != y)
                 continue;
             const uint8_t *py = plane[0] + (ly * d->c[0].v / d->vmax) * pw[0];
+            /* only the pixels the output picks are converted: column sx = ((2x + 1) ws) / (2 fw), stepped without a
+               division (ws < 2 fw: at most two steps a pixel); each plane's column is sx * h / hmax, a shift when
+               hmax / h is a power of two (the usual 1 and 2) */
+            uint32_t sx = ws / (2u * fw), rem = ws % (2u * fw);
+            const uint32_t step = 2u * ws, den = 2u * fw;
             if (d->ncomp == 3) {
                 const uint8_t *pb = plane[1] + (ly * d->c[1].v / d->vmax) * pw[1];
                 const uint8_t *pr = plane[2] + (ly * d->c[2].v / d->vmax) * pw[2];
-                for (uint32_t x = 0; x < ws; x++)
-                    line[x] = rgb565(py[x * d->c[0].h / d->hmax], pb[x * d->c[1].h / d->hmax],
-                                     pr[x * d->c[2].h / d->hmax], d->adobe_rgb);
+                int sh[3] = { -1, -1, -1 };
+                for (unsigned i = 0; i < 3; i++)
+                    for (int k = 0; k < 4; k++)
+                        if ((uint32_t)d->c[i].h << k == d->hmax) { sh[i] = k; break; }
+                if (sh[0] >= 0 && sh[1] >= 0 && sh[2] >= 0) {
+                    for (uint32_t x = 0; x < fw; x++) {
+                        oline[x] = rgb565(py[sx >> sh[0]], pb[sx >> sh[1]], pr[sx >> sh[2]], d->adobe_rgb);
+                        rem += step;
+                        while (rem >= den) { rem -= den; sx++; }
+                    }
+                } else {
+                    for (uint32_t x = 0; x < fw; x++) {
+                        oline[x] = rgb565(py[sx * d->c[0].h / d->hmax], pb[sx * d->c[1].h / d->hmax],
+                                          pr[sx * d->c[2].h / d->hmax], d->adobe_rgb);
+                        rem += step;
+                        while (rem >= den) { rem -= den; sx++; }
+                    }
+                }
             } else {
-                for (uint32_t x = 0; x < ws; x++)
-                    line[x] = rgb565(py[x], 128, 128, 0);
+                for (uint32_t x = 0; x < fw; x++) {
+                    oline[x] = rgb565(py[sx], 128, 128, 0);
+                    rem += step;
+                    while (rem >= den) { rem -= den; sx++; }
+                }
             }
-            for (uint32_t x = 0; x < fw; x++)
-                oline[x] = line[((2u * x + 1u) * ws) / (2u * fw)];
             if (row(wctx, oy, oline, fw))
                 return JPEG_ESTOP;
             oy++;                               /* fh <= hs: a line feeds at most one output row */
