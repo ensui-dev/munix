@@ -156,4 +156,4 @@ reads "Remapped") and playback went on.
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 1dcaddee046b04e7c36317ae34a59849c1144ce69042cddb5ac01a59eb3966e1.
+Image sha256 af09162a37a3e4e90c725c4a407085c9138f0d0b6dda297f353e5e9b21622388.
