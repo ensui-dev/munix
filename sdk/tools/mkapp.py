@@ -32,7 +32,7 @@ MAPP_TYPE_WASM = 2
 DATA_LINK = 0x40000000
 REL_IN_DATA, REL_TO_DATA = 0x80000000, 0x40000000
 F_FULLSCREEN = 0x1
-PERMS = {"display": 0x1, "input": 0x2}
+PERMS = {"display": 0x1, "input": 0x2, "player": 0x4, "music": 0x8, "settings": 0x10, "system": 0x20}   # munix/mapp.h MAPP_P_*
 STACK_MIN = 1024
 ID_LEN, NAME_LEN = 32, 16
 IMAGE_MAX = 0x40000                          # per image, as sdk/app.ld
@@ -124,10 +124,12 @@ def build(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(),
         raise AppError(f".data must be linked at {DATA_LINK:#x}")
     data_size = data["size"] if data else 0
     bss_size = bss["size"] if bss else 0
-    if bss and bss_size and bss["addr"] != DATA_LINK + data_size:
+    gap = bss["addr"] - (DATA_LINK + data_size) if bss and bss_size else 0
+    if not 0 <= gap < 8:                        # .bss may start up to 7 bytes on, at its own alignment
         raise AppError(".bss must follow .data")
     code = bytearray(text["data"])
-    dimg = bytearray(data["data"] if data else b"")
+    dimg = bytearray(data["data"] if data else b"") + bytes(gap)   # the gap travels as zero data
+    data_size += gap
     if len(code) > IMAGE_MAX or data_size + bss_size > IMAGE_MAX:
         raise AppError(f"too big: code {len(code)}, data + bss {data_size + bss_size} (at most {IMAGE_MAX} each)")
 

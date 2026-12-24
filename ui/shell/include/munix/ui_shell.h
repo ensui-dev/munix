@@ -2,12 +2,14 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * The UI shell (alpha gate A-3; D-025, D-026, D-028, D-030): owns the screens (ui/screens), turns input events into
- * navigation, takes the folder browser's data and playback from its owner through callbacks, keeps the user's
- * settings through the settings service, and redraws only what changed:
+ * navigation, takes the folder browser's data and playback from its owner through callbacks, keeps the user's UI
+ * preferences and hands every change to its owner (which stores them: the settings service in the base, SET_PUT in an
+ * app; munix/ui_shell_settings.h maps them), and redraws only what changed:
  *   a selection move = two list rows; a second of playback = Now playing's progress band, or the now-playing bar;
  *   the battery = the status bar; a theme, font or row-size change, a new screen or folder = the whole screen.
  * Partial redraws give exactly the pixels a full redraw would (host-tested). Generic: names no board or product;
  * the events come from the product's key map (D-025: Play = play / pause, the wheel = volume or list scrolling).
+ * Uses nothing but ui/core, ui/screens, ui/scene and ui/scenes, so it builds into the base or into the UI app.
  */
 #ifndef MUNIX_UI_SHELL_H
 #define MUNIX_UI_SHELL_H
@@ -15,7 +17,6 @@
 #include <stdint.h>
 #include "munix/ui.h"
 #include "munix/ui_screens.h"
-#include "munix/settings.h"
 
 enum ui_ev {
     UI_EV_UP = 1, UI_EV_DOWN, UI_EV_LEFT, UI_EV_RIGHT, UI_EV_OK, UI_EV_BACK, UI_EV_PLAY,
@@ -27,6 +28,21 @@ enum ui_ev {
 };
 
 enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS, UI_SCRS };
+
+/* the user's UI preferences (the settings keys of storage.md § Settings keys: theme 0x0101, wheel 0x0102, font
+   0x0107, density 0x0105, Now playing layout 0x0104, screen off 0x0130, backlight 0x0131) */
+struct ui_prefs {
+    uint8_t theme;                               /* 0 dark, 1 light, 2 retro, 3 retro lcd (the product's themes) */
+    uint8_t font;                                /* 0 smooth, 1 pixel */
+    uint8_t density;                             /* rows: 0 compact, 1 normal, 2 large */
+    uint8_t np_layout;                           /* Now playing: 0 cover left, 1 cover top */
+    uint8_t wheel;                               /* 0 volume only, 1 volume + lists */
+    uint8_t backlight;                           /* percent, UI_BL_MIN..100 */
+    uint16_t screen_off_s;                       /* 0 = never */
+};
+#define UI_BL_MIN 5u
+/* the defaults of a fresh store (D-025, D-026): dark, smooth, normal rows, cover left, volume only, 60 %, 30 s */
+void ui_prefs_defaults(struct ui_prefs *p);
 
 struct ui_shell_ops {
     void *ctx;
@@ -40,8 +56,9 @@ struct ui_shell_ops {
     void (*play_pause)(void *ctx);
     void (*skip)(void *ctx, int dir);            /* +1 next, -1 previous */
     void (*volume)(void *ctx, int detents);
-    /* a setting changed: apply what is outside the UI (screen-off time, backlight, ...) */
-    void (*apply)(void *ctx, const struct set_values *v);
+    /* a preference changed (the shell has already redrawn for it): keep it, and apply what is outside the UI
+       (screen-off time, backlight, ...); may be NULL */
+    void (*apply)(void *ctx, const struct ui_prefs *p);
 };
 
 #define UI_DIRTY_ALL      1u
@@ -56,7 +73,7 @@ struct ui_shell {
     struct ui_canvas *c;
     const uint8_t *inset;
     int inset_rows;
-    struct settings *set;
+    struct ui_prefs p;
     const struct ui_shell_ops *ops;
     struct ui_now *now;
     int scr, prev;
@@ -68,9 +85,11 @@ struct ui_shell {
     int ndrawn;
 };
 
-/* set may be NULL (defaults, nothing kept) */
+/* p: the stored preferences (copied), NULL = the defaults */
 void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
-                   struct settings *set, const struct ui_shell_ops *ops, struct ui_now *now);
+                   const struct ui_prefs *p, const struct ui_shell_ops *ops, struct ui_now *now);
+/* new preferences from outside (another app, a reset): the whole screen redraws in them */
+void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
 /* draws what the events left to draw; 0 nothing, 1 partial, 2 the whole screen. The boxes drawn are left in
    sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display (disp_touch_rect). */

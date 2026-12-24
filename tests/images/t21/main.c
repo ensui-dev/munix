@@ -28,6 +28,7 @@
 #include "munix/ui.h"
 #include "munix/ui_scene.h"
 #include "munix/ui_shell.h"
+#include "munix/ui_shell_settings.h"
 #include "munix/settings.h"
 #include "munix/cfgstore.h"
 
@@ -69,7 +70,8 @@ static int fopen_(void *c, int i) { (void)c; (void)i; if (!depth) { depth = 1; r
 static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1; } return 0; }
 static void pp(void *c) { (void)c; now.playing ^= 1; }
 static void nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, 0 };
+static void prefs_keep(void *c, const struct ui_prefs *p);
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, prefs_keep };
 
 static uint8_t ram_disk[16 * 512] __attribute__((aligned(4)));
 static int rrd(void *c, uint32_t lba, uint32_t n, void *b)
@@ -87,6 +89,7 @@ static int rwr(void *c, uint32_t lba, uint32_t n, const void *b)
 static const struct cfg_io io = { 0, rrd, rwr };
 static struct cfg_store store;
 static struct settings set;
+static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, (uint32_t)(port_now() / MS)); }
 
 /* ---- the benchmark ---- */
 enum { NAV, TICK, STATE, SCREEN, KINDS };
@@ -126,7 +129,8 @@ static void ticks(int n) { for (int i = 0; i < n; i++) { now.elapsed++; ev(UI_EV
 
 static void script(void)
 {
-    ui_shell_init(&sh, &cv, inset, BOARD_DISPLAY_INSET_ROWS, &set, &ops, &now);
+    struct ui_prefs pr = ui_prefs_from(&set.v);
+    ui_shell_init(&sh, &cv, inset, BOARD_DISPLAY_INSET_ROWS, &pr, &ops, &now);
     static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
     ui_scene_init(&scene, &cost);
     depth = 0;

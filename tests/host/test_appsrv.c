@@ -73,7 +73,7 @@ void disp_touch_rect(int x0, int y0, int x1, int y1) { touches++; last_touch[0] 
 void disp_flush(void) { flushes++; if (mir_req) (*mir_req)++; }
 void disp_wait(void) { waits++; if (mir_done && mir_req) *mir_done = *mir_req; }
 uint16_t *disp_fb(void) { return fb; }
-void disp_mirror(volatile uint32_t *req, volatile uint32_t *done) { mir_req = req; mir_done = done; }
+void disp_mirror(volatile uint32_t *req, volatile uint32_t *done, volatile uint32_t *last_us) { mir_req = req; mir_done = done; (void)last_us; }
 
 /* ---- fake player ---- */
 struct player_stats player_st;

@@ -49,8 +49,8 @@ void disp_touch_rect(int x0, int y0, int x1, int y1);
 void disp_flush(void);
 void disp_wait(void);
 /* keep two more words equal to the flushes asked for and the flushes finished (an app's display page: equal = no
-   flush running); NULL stops it */
-void disp_mirror(volatile uint32_t *req, volatile uint32_t *done);
+   flush running), and a third equal to the last flush's time (last_us); NULL stops it */
+void disp_mirror(volatile uint32_t *req, volatile uint32_t *done, volatile uint32_t *last_us);
 void disp_get_stats(struct disp_stats *s);
 
 #endif

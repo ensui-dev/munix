@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "munix/ui_shell.h"
+#include "munix/ui_shell_settings.h"
 #include "munix/ui_theme_gen.h"
 
 #define W 296
@@ -40,7 +41,8 @@ static struct ui_now now;
 static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, 0 };
+static void prefs_keep(void *c, const struct ui_prefs *p);
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -49,6 +51,7 @@ static int wr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; memcp
 static const struct cfg_io io = { 0, rd, wr };
 static struct cfg_store st;
 static struct settings set;
+static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, 0); }
 
 static struct ui_canvas ca, cb;
 static struct ui_shell sh;
@@ -104,7 +107,8 @@ int main(void)
     settings_load(&set, &st);
     set.v.theme = 2;                             /* the AP30 product's default: retro */
     for (int pass = 0; pass < 2; pass++) {
-        ui_shell_init(&sh, &ca, inset, 62, &set, &ops, &now);
+        struct ui_prefs pr = ui_prefs_from(&set.v);
+        ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
         depth = 0;
         plays = skips = vol = 0;
         played = -1;

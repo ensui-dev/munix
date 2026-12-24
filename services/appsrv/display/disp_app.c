@@ -21,7 +21,7 @@ void dispapp_init(struct dispapp *d, struct appsrv *srv, uint32_t format, uint32
     d->page.tables = tables;
     d->win_w = DISP_W;
     d->win_h = DISP_H;
-    disp_mirror(&d->page.flush_queued, &d->page.flush_done);
+    disp_mirror(&d->page.flush_queued, &d->page.flush_done, &d->page.flush_us);
     appsrv_add(srv, APP_CAP_DISPLAY, serve, d);
 }
 

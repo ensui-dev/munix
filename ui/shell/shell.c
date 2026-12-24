@@ -3,7 +3,6 @@
 /* The UI shell. See munix/ui_shell.h; specs ui.md § Screen template. */
 #include <stdint.h>
 #include "munix/ui_shell.h"
-#include "munix/ui_theme_gen.h"
 #include "munix/ui_scenes.h"
 
 /* the settings' theme values (storage.md § Settings keys) and the theme each one names in the product's tables */
@@ -18,42 +17,46 @@ static int streq(const char *a, const char *b)
 
 static int theme_index(unsigned v)
 {
-    for (int i = 0; i < UI_THEMES; i++)
+    for (int i = 0; i < ui_tab->nthemes; i++)
         if (v < 4u && streq(ui_themes[i].name, theme_names[v]))
             return i;
     return 0;
 }
 
-static struct set_values defaults_v;
-
-static const struct set_values *vals(const struct ui_shell *sh)
+void ui_prefs_defaults(struct ui_prefs *p)
 {
-    return sh->set ? &sh->set->v : &defaults_v;
+    *p = (struct ui_prefs){ .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 0, .backlight = 60,
+                            .screen_off_s = 30 };
 }
 
-static struct set_values *vals_w(struct ui_shell *sh)
-{
-    return sh->set ? &sh->set->v : &defaults_v;
-}
+static const struct ui_prefs *vals(const struct ui_shell *sh) { return &sh->p; }
 
 static void setup(struct ui_shell *sh)
 {
-    const struct set_values *v = vals(sh);
+    const struct ui_prefs *v = vals(sh);
     ui_init(&sh->u, sh->c, &ui_themes[theme_index(v->theme)], v->font ? 1 : 0, sh->inset, sh->inset_rows);
 }
 
 void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
-                   struct settings *set, const struct ui_shell_ops *ops, struct ui_now *now)
+                   const struct ui_prefs *p, const struct ui_shell_ops *ops, struct ui_now *now)
 {
     *sh = (struct ui_shell){ 0 };
     sh->c = c;
     sh->inset = inset;
     sh->inset_rows = inset_rows;
-    sh->set = set;
+    if (p)
+        sh->p = *p;
+    else
+        ui_prefs_defaults(&sh->p);
     sh->ops = ops;
     sh->now = now;
-    if (!set)
-        settings_defaults(&defaults_v);
+    setup(sh);
+    sh->dirty = UI_DIRTY_ALL;
+}
+
+void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p)
+{
+    sh->p = *p;
     setup(sh);
     sh->dirty = UI_DIRTY_ALL;
 }
@@ -66,7 +69,7 @@ int ui_shell_settings_rows(void) { return NSET; }
 
 static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
 {
-    const struct set_values *v = vals(sh);
+    const struct ui_prefs *v = vals(sh);
     const char *s = "";
     char num[8];
     switch (i) {
@@ -108,7 +111,8 @@ static const char *const set_labels[NSET] = { "Theme", "Font", "Row size", "Now 
 /* the next value of setting i (dir +1 / -1); returns 1 when the whole screen must be redrawn */
 static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 {
-    struct set_values *v = vals_w(sh);
+    (void)now_ms;
+    struct ui_prefs *v = &sh->p;
     int all = 0;
     switch (i) {
     case 0:                                      /* the next theme value the product has */
@@ -134,14 +138,12 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
     }
     case 6: {
         int b = v->backlight + dir * 20;
-        v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)SET_BL_MIN ? 100 : b);
+        v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)UI_BL_MIN ? 100 : b);
         break;
     }
     default: return 0;
     }
-    if (sh->set)
-        settings_changed(sh->set, now_ms);       /* the owner's poll writes it after the quiet time */
-    if (sh->ops && sh->ops->apply)
+    if (sh->ops && sh->ops->apply)               /* the owner keeps it (the settings service writes after a quiet time) */
         sh->ops->apply(sh->ops->ctx, v);
     if (all)
         setup(sh);
@@ -373,7 +375,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     if (!sh->dirty) return 0;
     sh->dirty = 0;
     struct ui *u = &sh->u;
-    const struct set_values *v = vals(sh);
+    const struct ui_prefs *v = vals(sh);
     int s = sh->scr, layout = v->np_layout;
     struct ui_item it[16];
     char lab[16][64], val[16][24];

@@ -46,6 +46,31 @@ class UiSceneHost(unittest.TestCase):
             self.assertTrue(r.stderr.startswith("ok "), r.stderr)
             if os.environ.get("UI_SCENE_REPORT"):
                 print("\n" + r.stdout)
+            frames = [ln for ln in r.stdout.splitlines() if ln.startswith("frames ")]
+            # the same UI built as an app (services.md § 3): ui/core, the screens, the scene and the shell with
+            # MUNIX_APP, the generated tables compiled apart (the base's copy) and reached only through ui_shared
+            gen_objs = []
+            for c in ("fonts_gen.c", "theme_gen.c"):
+                o = os.path.join(tmp, c + ".o")
+                r = subprocess.run([CC, "-std=c11", "-O1", "-c", "-Iui/core/include", "-I" + os.path.join(gen, "include"),
+                                    os.path.join(gen, c), "-o", o], cwd=ROOT, capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                gen_objs.append(o)
+            app = [x for x in base if not x.endswith("_gen.c")]
+            app[app.index("-o")] = "-DMUNIX_APP"
+            app[app.index(exe)] = "-o"
+            app += [exe + "_app"]
+            app = app[:-2] + gen_objs + app[-2:]
+            r = subprocess.run(app[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + app[7:],
+                               cwd=ROOT, capture_output=True, text=True)
+            if r.returncode != 0:
+                r = subprocess.run(app, cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run([exe + "_app"], capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertTrue(r.stderr.startswith("ok "), r.stderr)
+            self.assertEqual([ln for ln in r.stdout.splitlines() if ln.startswith("frames ")], frames)
+            self.assertEqual(len(frames), 1)
 
 
 if __name__ == "__main__":

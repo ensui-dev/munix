@@ -33,6 +33,7 @@
 #include "munix/ui_screens.h"
 #include "munix/ui_theme_gen.h"
 #include "munix/ui_shell.h"
+#include "munix/ui_shell_settings.h"
 #include "munix/settings.h"
 #include "munix/cfgstore.h"
 
@@ -129,7 +130,8 @@ static void skip(void *c, int d)
     ui_shell_event(&sh, UI_EV_TRACK, 0, 0);
 }
 static void vol(void *c, int d) { (void)c; volume += d; if (volume < 0) volume = 0; if (volume > 100) volume = 100; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, vol, 0 };
+static void prefs_keep(void *c, const struct ui_prefs *p);
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, vol, prefs_keep };
 
 /* settings in RAM only */
 static uint8_t ram_disk[64 * 512] __attribute__((aligned(4)));
@@ -148,6 +150,7 @@ static int rwr(void *c, uint32_t lba, uint32_t n, const void *b)
 static const struct cfg_io io = { 0, rrd, rwr };
 static struct cfg_store store;
 static struct settings set;
+static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, (uint32_t)(port_now() / MS)); }
 
 static void draw(void)
 {
@@ -191,7 +194,8 @@ static void ui_entry(void *arg)
     set.v.theme = 2;                             /* the AP30 product's default: retro (D-029) */
     static struct ui_canvas c;
     ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
-    ui_shell_init(&sh, &c, inset, BOARD_DISPLAY_INSET_ROWS, &set, &ops, &now);
+    struct ui_prefs pr = ui_prefs_from(&set.v);
+    ui_shell_init(&sh, &c, inset, BOARD_DISPLAY_INSET_ROWS, &pr, &ops, &now);
     draw();
     k_time_t next_sec = port_now() + 1000u * MS;
     for (;;) {

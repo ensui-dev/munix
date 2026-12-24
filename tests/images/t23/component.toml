@@ -1,0 +1,114 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T23: the UI as an app (services.md § 9, § 12 step 5): the base runs the app servers (services/appsrv) and the
+# bundled UI app (apps/ui) as a user task drawing through the frame-buffer lease; music from the microSD's folders.
+[component]
+name = "t23"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "panel",
+            "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
+            "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "disp", "browser", "settings", "cfgstore",
+            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
+            "appsrv-settings", "appsrv-system"]
+sources = ["main.c", "modules.S", "bundle.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# WDT pre-warning
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "t23_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# rarely touched state kept out of SYSRAM0: the browser's folder list, the RAM-only settings store and its disk
+[[buffer]]
+name = "t23_brapp"
+region = "PMUSRAM"
+base = 0x03090100
+size = 0x5800
+
+[[buffer]]
+name = "t23_cfgstore"
+region = "PMUSRAM"
+base = 0x03095900
+size = 0x1200
+
+[[buffer]]
+name = "t23_ramdisk"
+region = "PMUSRAM"
+base = 0x03096B00
+size = 0x2000
+
+# sector staging buffer for the player's stream feed (64 sectors)
+[[buffer]]
+name = "t23_sectors"
+region = "SYSRAM0"
+base = 0x03014000
+size = 0x8000
+
+# the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
+[[buffer]]
+name = "t23_fb"
+region = "SYSRAM0"
+base = 0x0301C000
+size = 0x22B00
+
+# the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
+[[buffer]]
+name = "t23_arena"
+region = "SYSRAM0"
+base = 0x0303EB00
+size = 0x11500
+
+# core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
+[[buffer]]
+name = "t23_code_a"
+region = "HIGHRAM0"
+base = 0x01005000
+size = 0xE000
+
+[[buffer]]
+name = "t23_data_a"
+region = "HIGHRAM1"
+base = 0x01023000
+size = 0xC000
+
+[[buffer]]
+name = "t23_code_b"
+region = "HIGHRAM0"
+base = 0x01013000
+size = 0xD000
+
+[[buffer]]
+name = "t23_data_b"
+region = "HIGHRAM1"
+base = 0x0102F000
+size = 0xC000
+
+[[buffer]]
+name = "t23_in_ring"
+region = "HIGHRAM1"
+base = 0x0103B000
+size = 0x10000
+
+[[buffer]]
+name = "t23_pcm_ring"
+region = "HIGHRAM1"
+base = 0x0104B000
+size = 0x10000
+
+[[buffer]]
+name = "t23_scratch"
+region = "HIGHRAM1"
+base = 0x0105B000
+size = 0x1000
+
+# the app arena (the app's region): the file is read here and laid out in place (services/apps); 160 KiB, below
+# the loader-owned area at 0x0304A000

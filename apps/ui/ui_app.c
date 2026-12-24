@@ -1,0 +1,478 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The UI app (specs services.md § 9; D-031): the UI shell (ui/shell) with the scene (ui/scene, ui/scenes) as a
+ * fullscreen native app on app ABI 1.3. It draws straight into the frame buffer it leases (APP_GFX_LEASE) with the
+ * base's one copy of the board's fonts and themes (the display page's shared tables), and sends only the scene's
+ * rectangles (APP_GFX_FLUSH). Everything else comes through its capabilities:
+ *   the folder browser (BRS_*) for the folder screens, the player (PL_*) for playback and its status page for the
+ *   bars and Now playing, the settings (SET_*) for the UI preferences, the system (SYSI_*) for the battery, the
+ *   screen policy and the state kept across a restart (the screen and the selections).
+ * Launched with the argument "bench" it first replays T21's script (the same events over the same fake library, in
+ * retro and in dark) through the lease, logs the mean draw and flush time per kind of step, shows them, and goes on
+ * as the normal UI after A (T23 part 1).
+ */
+#include <stdint.h>
+#include "munix/app.h"
+#include "munix/svc_player.h"
+#include "munix/svc_browser.h"
+#include "munix/svc_settings.h"
+#include "munix/svc_system.h"
+#include "munix/ui.h"
+#include "munix/ui_scene.h"
+#include "munix/ui_shell.h"
+
+static struct app_lease lease;
+static struct ui_canvas cv;
+static struct ui_shell sh;
+static struct ui_scene scene;
+static struct ui_now now;
+static const uint8_t *inset;
+static int inset_rows;
+static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
+
+/* ---- small text helpers (no libc) ---------------------------------------------------------------------------- */
+static unsigned slen(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
+static void scpy(char *d, unsigned n, const char *s)
+{
+    unsigned k = 0;
+    while (s[k] && k + 1 < n) { d[k] = s[k]; k++; }
+    d[k] = 0;
+}
+struct buf { char s[96]; unsigned n; };
+static void b_str(struct buf *b, const char *s) { while (*s && b->n + 1 < sizeof b->s) b->s[b->n++] = *s++; b->s[b->n] = 0; }
+static void b_dec(struct buf *b, uint32_t v)
+{
+    char t[12];
+    int k = 0;
+    do { t[k++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+    while (k) { char c[2] = { t[--k], 0 }; b_str(b, c); }
+}
+static void logb(const struct buf *b) { (void)sys_log(b->s, b->n); }
+static void logs(const char *s) { (void)sys_log(s, slen(s)); }
+
+/* ---- the lease and the draw ---------------------------------------------------------------------------------- */
+static int lease_take(void)
+{
+    if (app_gfx_lease(&lease) != APP_OK) { logs("UI: NO LEASE"); return -1; }
+    const struct app_display_page *pg = lease.page;
+    int rtl = lease.format == APP_FB_COLUMNS_RTL;
+    if (!pg || pg->size < sizeof *pg ||
+        ui_tables_use(pg->tables, pg->tables_id, rtl, lease.w, lease.h)) { logs("UI: NO SHARED TABLES"); return -2; }
+    if (rtl) ui_canvas_columns_rtl(&cv, lease.fb, lease.w, lease.h);
+    else ui_canvas_rows(&cv, lease.fb, lease.w, lease.h, lease.w);
+    inset = ui_tab->inset;
+    inset_rows = ui_tab->inset_rows;
+    ui_scene_init(&scene, &cost);               /* the panel's content is not what the scene last built: all again */
+    return 0;
+}
+
+static uint32_t flush_rects(void)
+{
+    if (!sh.ndrawn) return 0;
+    struct app_rect rc[APP_FLUSH_RECTS];
+    int n = sh.ndrawn < (int)APP_FLUSH_RECTS ? sh.ndrawn : (int)APP_FLUSH_RECTS;   /* the scene: <= 4 */
+    uint32_t px = 0;
+    for (int i = 0; i < n; i++) {
+        const struct ui_box *b = &sh.drawn[i];
+        rc[i] = (struct app_rect){ (int16_t)b->x0, (int16_t)b->y0, (int16_t)b->x1, (int16_t)b->y1 };
+        px += (uint32_t)(b->x1 - b->x0 + 1) * (uint32_t)(b->y1 - b->y0 + 1);
+    }
+    (void)app_gfx_flush(rc, (unsigned)n);
+    return px;
+}
+
+/* ---- T23 part 1: T21's script through the lease ------------------------------------------------------------- */
+static int depth_b;
+static void put(char *d, unsigned n, const char *a) { scpy(d, n, a); }
+static const char *b_title(void *c) { (void)c; return depth_b ? "Ambient" : "MUSIC"; }
+static int b_count(void *c) { (void)c; return depth_b ? 20 : 3; }
+static void b_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)c;
+    static const char *const fold[3] = { "Ambient", "Jazz Standards", "Live 2019" };
+    static const char *const trk[5] = { "Morning Light", "Paper Boats", "Harbour at Dusk", "Salt and Glass", "Ferry" };
+    char d[12];
+    if (!depth_b) { it->icon = UI_ICON_FOLDER; put(l, ls, fold[i % 3]); return; }
+    it->icon = UI_ICON_NOTE;
+    char *p = l;
+    *p++ = (char)('0' + (i + 1) / 10); *p++ = (char)('0' + (i + 1) % 10); *p++ = ' ';
+    put(p, ls - 3, trk[i % 5]);
+    put(v, vs, ui_fmt_time(d, 150u + (unsigned)i * 37u % 300u));
+}
+static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 1; return 1; } return 2; }
+static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
+static void b_pp(void *c) { (void)c; now.playing ^= 1; }
+static void b_nop(void *c, int d) { (void)c; (void)d; }
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0 };
+
+enum { NAV, TICK, STATE, SCREEN, KINDS };
+static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
+struct acc { uint32_t n, draw_us, draw_max, flush_us, call_us, px; };
+static struct acc acc[2][KINDS];
+static int bt;
+
+static void bstep(int kind)
+{
+    (void)app_gfx_sync(&lease);
+    uint64_t t0 = sys_time_us();
+    ui_shell_draw_scene(&sh, &scene);
+    uint64_t t1 = sys_time_us();
+    struct acc *a = &acc[bt][kind];
+    uint32_t us = (uint32_t)(t1 - t0);
+    a->n++;
+    a->draw_us += us;
+    if (us > a->draw_max) a->draw_max = us;
+    if (sh.ndrawn) {
+        a->px += flush_rects();
+        uint64_t t2 = sys_time_us();
+        a->call_us += (uint32_t)(t2 - t1);      /* the request: queued, the display task sends it */
+        (void)app_gfx_sync(&lease);
+        a->flush_us += lease.page->flush_us;    /* the display's own time for it, as T21 measured */
+    }
+}
+static void bev(enum ui_ev e) { ui_shell_event(&sh, e, 0, 1000); }
+static void bticks(int n) { for (int i = 0; i < n; i++) { now.elapsed++; bev(UI_EV_TICK); bstep(TICK); } }
+
+static void bench_script(uint8_t theme)
+{
+    struct ui_prefs p;
+    ui_prefs_defaults(&p);
+    p.theme = theme;
+    ui_shell_init(&sh, &cv, inset, inset_rows, &p, &bench_ops, &now);
+    ui_scene_init(&scene, &cost);
+    depth_b = 0;
+    now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0 };
+    bstep(SCREEN);
+    for (int i = 0; i < 3; i++) { bev(i & 1 ? UI_EV_UP : UI_EV_DOWN); bstep(NAV); }
+    bticks(5);
+    bev(UI_EV_OK); bstep(SCREEN);
+    bev(UI_EV_DOWN); bstep(NAV);
+    bev(UI_EV_OK); bstep(SCREEN);
+    for (int i = 0; i < 14; i++) { bev(UI_EV_DOWN); bstep(NAV); }
+    for (int i = 0; i < 4; i++) { bev(UI_EV_UP); bstep(NAV); }
+    bticks(10);
+    now.battery--; bev(UI_EV_BATTERY); bstep(STATE);
+    bev(UI_EV_PLAY); bev(UI_EV_STATE); bstep(STATE);
+    bev(UI_EV_PLAY); bev(UI_EV_STATE); bstep(STATE);
+    bev(UI_EV_OK); bstep(SCREEN);
+    bticks(60);
+    bev(UI_EV_OK); bev(UI_EV_STATE); bstep(STATE);
+    bev(UI_EV_OK); bev(UI_EV_STATE); bstep(STATE);
+    now.title = "Paper Boats"; now.track = 2; now.elapsed = 0;
+    bev(UI_EV_TRACK); bstep(STATE);
+    bev(UI_EV_BACK); bstep(SCREEN);
+    bev(UI_EV_BACK); bstep(SCREEN);
+    bev(UI_EV_BACK); bstep(SCREEN);
+}
+
+static void bench(void)
+{
+    static const uint8_t themes[2] = { 2, 0 };   /* retro (the AP30 default), dark: as T21 */
+    for (bt = 0; bt < 2; bt++)
+        bench_script(themes[bt]);
+    /* the report: in the log, and on the panel in the UI's own font */
+    const struct ui_theme *th = &ui_themes[0];
+    const struct ui_font *f = th->type[0].caption;
+    (void)app_gfx_sync(&lease);
+    ui_fill(&cv, 0, 0, lease.w - 1, lease.h - 1, 0);
+    int y = 14;
+    ui_text(&cv, 34, y, "T23: the UI app, scene through the lease", f, 0xFFFFu);
+    y += 14;
+    ui_text(&cv, 34, y, "steps, draw us / max, flush us, call us, px", f, 0xC618u);
+    y += 16;
+    for (int t = 0; t < 2; t++) {
+        ui_text(&cv, 34, y, t ? "dark" : "retro", f, t ? 0x07E0u : 0xFD20u);
+        y += 14;
+        for (int k = 0; k < KINDS; k++) {
+            const struct acc *a = &acc[t][k];
+            uint32_t n = a->n ? a->n : 1u;
+            struct buf b = { { 0 }, 0 };
+            b_str(&b, kname[k]); b_str(&b, " "); b_dec(&b, a->n); b_str(&b, " "); b_dec(&b, a->draw_us / n);
+            b_str(&b, "/"); b_dec(&b, a->draw_max); b_str(&b, " "); b_dec(&b, a->flush_us / n); b_str(&b, " ");
+            b_dec(&b, a->call_us / n); b_str(&b, " "); b_dec(&b, a->px / n);
+            ui_text(&cv, 34, y, b.s, f, 0xFFFFu);
+            y += 13;
+            struct buf l = { { 0 }, 0 };
+            b_str(&l, "T23 "); b_str(&l, t ? "DARK " : "RETRO "); b_str(&l, b.s);
+            logb(&l);
+        }
+        y += 4;
+    }
+    ui_text(&cv, 34, y + 4, "A: on to the UI", f, 0xC618u);
+    (void)app_gfx_flush(0, 0);
+    for (;;) {
+        struct app_event e;
+        while (app_input_get(&e) == 1)
+            if (e.key == APP_KEY_A && e.type == APP_IN_PRESS) return;
+        (void)app_input_wait(1000u);
+    }
+}
+
+/* ---- the folder browser --------------------------------------------------------------------------------------- */
+#define WIN 12
+static struct brs_item win[WIN];
+static int win_first = -1, win_n;
+static int entries;
+static char ftitle_s[BRS_NAMEC];
+
+static void folder_info(void)
+{
+    sys_msg m;
+    if (brs_call(BRS_INFO, (uint32_t)(uintptr_t)ftitle_s, 0, 0, 0, &m) == APP_OK) entries = (int)m.w[2];
+    else { entries = 0; ftitle_s[0] = 0; }
+    if (!ftitle_s[0]) scpy(ftitle_s, sizeof ftitle_s, "Folders");
+    win_first = -1;
+}
+static const struct brs_item *item_at(int i)
+{
+    if (i < 0 || i >= entries) return 0;
+    if (win_first < 0 || i < win_first || i >= win_first + win_n) {
+        int first = i >= 2 ? i - 2 : 0;
+        int n = brs_read((uint32_t)first, WIN, win);
+        if (n <= 0) { win_first = -1; return 0; }
+        win_first = first;
+        win_n = n;
+        if (i >= win_first + win_n) return 0;
+    }
+    return &win[i - win_first];
+}
+static const char *f_title(void *c) { (void)c; return ftitle_s; }
+static int f_count(void *c) { (void)c; return entries; }
+static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)c;
+    const struct brs_item *b = item_at(i);
+    it->icon = b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : UI_ICON_NOTE;
+    scpy(l, ls, b ? b->name : "?");
+    if (vs) v[0] = 0;
+}
+static int f_open(void *c, int i)
+{
+    (void)c;
+    const struct brs_item *b = item_at(i);
+    if (!b) return 0;
+    uint32_t hash = b->hash;
+    sys_msg m;
+    if (brs_call(BRS_ENTER, (uint32_t)i, 0, 0, 0, &m) != APP_OK) return 0;
+    if (m.w[1]) { folder_info(); return 1; }
+    return pl_open(hash) == APP_OK ? 2 : 0;
+}
+static int f_up(void *c)
+{
+    (void)c;
+    sys_msg m;
+    if (brs_call(BRS_UP, 0, 0, 0, 0, &m) != APP_OK || !m.w[1]) return 0;
+    folder_info();
+    return 1;
+}
+
+/* ---- the player ----------------------------------------------------------------------------------------------- */
+static const volatile struct pl_status *plp;
+static const volatile struct sys_status *ssp;
+static struct pl_status pl;
+static struct sys_status ss;
+static char n_title[40], n_artist[33], n_album[33], n_format[40], n_levels[16];
+
+static void p_pp(void *c) { (void)c; (void)pl_cmd(PL_C_PAUSE, 0); }
+static void p_skip(void *c, int d) { (void)c; (void)pl_cmd(d > 0 ? PL_C_NEXT : PL_C_PREV, 0); }
+static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
+
+static void fourcc_name(char *d, uint32_t f)
+{
+    const char *s = f == 0x45564157u ? "WAV" : f == 0x43614C66u ? "FLAC" : f == 0x3347504Du ? "MP3" :
+                    f == 0x46445344u || f == 0x49445344u ? "DSD" : "";
+    scpy(d, 8, s);
+}
+static void now_from_page(void)
+{
+    if (pl.title[0]) scpy(n_title, sizeof n_title, pl.title);
+    else scpy(n_title, sizeof n_title, pl.file);
+    scpy(n_artist, sizeof n_artist, pl.artist);
+    scpy(n_album, sizeof n_album, pl.album);
+    struct buf b = { { 0 }, 0 };
+    char fn[8];
+    fourcc_name(fn, pl.fmt);
+    if (fn[0] && pl.rate) {
+        b_str(&b, fn); b_str(&b, " \xc2\xb7 ");
+        b_dec(&b, pl.rate / 1000u);
+        if (pl.rate % 1000u) { b_str(&b, "."); b_dec(&b, pl.rate % 1000u / 100u); }
+        b_str(&b, " kHz");
+        if (pl.bits) { b_str(&b, " \xc2\xb7 "); b_dec(&b, pl.bits); b_str(&b, " bit"); }
+    }
+    scpy(n_format, sizeof n_format, b.s);
+    struct buf v = { { 0 }, 0 };
+    b_str(&v, "\xe2\x88\x92"); b_dec(&v, pl.vol_db); b_str(&v, " dB");
+    scpy(n_levels, sizeof n_levels, v.s);
+    now.title = n_title;
+    now.artist = n_artist;
+    now.album = n_album;
+    now.track = pl.tracks ? pl.track + 1u : 0u;
+    now.tracks = pl.tracks;
+    now.elapsed = pl.pos_ms / 1000u;
+    now.length = pl.len_ms / 1000u;
+    now.playing = pl.state == PL_ST_PLAYING;
+    now.format = n_format;
+    now.levels = n_levels;
+}
+
+/* ---- preferences: the settings keys; screen off and backlight through the system's policy ---------------------- */
+static struct ui_prefs kept;
+static uint32_t get_u(uint32_t key, uint32_t dflt, unsigned bytes)
+{
+    uint8_t v[4] = { 0 };
+    int32_t n = set_get(key, v, sizeof v);
+    if (n != (int32_t)bytes) return dflt;
+    return bytes == 2u ? (uint32_t)v[0] | (uint32_t)v[1] << 8 : v[0];
+}
+static void prefs_load(struct ui_prefs *p)
+{
+    ui_prefs_defaults(p);
+    p->theme = (uint8_t)get_u(SETK_THEME, p->theme, 1);
+    p->wheel = (uint8_t)get_u(SETK_WHEEL, p->wheel, 1);
+    p->np_layout = (uint8_t)get_u(SETK_NP_LAYOUT, p->np_layout, 1);
+    p->density = (uint8_t)get_u(SETK_DENSITY, p->density, 1);
+    p->font = (uint8_t)get_u(SETK_FONT, p->font, 1);
+    p->screen_off_s = (uint16_t)get_u(SETK_SCREEN_OFF, p->screen_off_s, 2);
+    p->backlight = (uint8_t)get_u(SETK_BACKLIGHT, p->backlight, 1);
+}
+static void put_u8(uint32_t key, uint8_t v) { (void)set_put(key, &v, 1); }
+static void prefs_keep(void *c, const struct ui_prefs *p)
+{
+    (void)c;
+    if (p->theme != kept.theme) put_u8(SETK_THEME, p->theme);
+    if (p->wheel != kept.wheel) put_u8(SETK_WHEEL, p->wheel);
+    if (p->np_layout != kept.np_layout) put_u8(SETK_NP_LAYOUT, p->np_layout);
+    if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
+    if (p->font != kept.font) put_u8(SETK_FONT, p->font);
+    if (p->screen_off_s != kept.screen_off_s || p->backlight != kept.backlight) {
+        sys_msg m = { { SYSI_POLICY, p->screen_off_s, p->backlight, 0, 0, 0 } };   /* applied and saved */
+        (void)app_req(APP_CAP_SYSTEM, &m);
+    }
+    kept = *p;
+}
+
+static const struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep };
+
+/* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
+#define STATE_MAGIC 0x31534955u                  /* "UIS1" */
+struct kept_state { uint32_t magic; uint8_t scr, pad[3]; int16_t sel[UI_SCRS], first[UI_SCRS]; };
+static struct kept_state last_saved;
+static void state_save(void)
+{
+    struct kept_state k = { STATE_MAGIC, (uint8_t)sh.scr, { 0 }, { 0 }, { 0 } };
+    for (int i = 0; i < UI_SCRS; i++) { k.sel[i] = (int16_t)sh.sel[i]; k.first[i] = (int16_t)sh.first[i]; }
+    const uint8_t *a = (const uint8_t *)&k, *b = (const uint8_t *)&last_saved;
+    unsigned i = 0;
+    while (i < sizeof k && a[i] == b[i]) i++;
+    if (i == sizeof k) return;
+    last_saved = k;
+    (void)sysi_state_save(&k, sizeof k);
+}
+static void state_load(void)
+{
+    struct kept_state k;
+    if (sysi_state_load(&k, sizeof k) != (int32_t)sizeof k || k.magic != STATE_MAGIC) return;
+    /* the folder screen starts again at the browser's root: only the menu and the settings keep their place */
+    if (k.scr == UI_SCR_MENU || k.scr == UI_SCR_SETTINGS || k.scr == UI_SCR_NOW) sh.scr = k.scr;
+    for (int i = 0; i < UI_SCRS; i++)
+        if (i != UI_SCR_FOLDERS) { sh.sel[i] = k.sel[i]; sh.first[i] = k.first[i]; }
+    sh.dirty = UI_DIRTY_ALL;
+    last_saved = k;
+    logs("UI: STATE RESTORED");
+}
+
+/* ---- events ----------------------------------------------------------------------------------------------------- */
+static void input(uint32_t ms)
+{
+    struct app_event e;
+    while (app_input_get(&e) == 1) {
+        if (e.key == APP_KEY_WHEEL) {
+            if (e.type == APP_IN_TURN && e.detents) ui_shell_event(&sh, UI_EV_WHEEL, e.detents, ms);
+            continue;
+        }
+        if (e.type != APP_IN_PRESS && e.type != APP_IN_REPEAT) continue;
+        enum ui_ev ev = 0;
+        switch (e.key) {
+        case APP_KEY_UP: ev = UI_EV_UP; break;
+        case APP_KEY_DOWN: ev = UI_EV_DOWN; break;
+        case APP_KEY_LEFT: ev = UI_EV_LEFT; break;
+        case APP_KEY_RIGHT: ev = UI_EV_RIGHT; break;
+        case APP_KEY_A: ev = UI_EV_OK; break;
+        case APP_KEY_B: ev = UI_EV_BACK; break;
+        case APP_KEY_PLAY: ev = UI_EV_PLAY; break;
+        default: break;
+        }
+        if (ev && !(e.type == APP_IN_REPEAT && ev != UI_EV_UP && ev != UI_EV_DOWN))
+            ui_shell_event(&sh, ev, 0, ms);
+    }
+}
+
+static void player_news(uint32_t ms)
+{
+    struct pl_status n = pl;                    /* (filled by app_page_read; the copy keeps the compiler sure of it) */
+    if (!plp || !app_page_read(plp, &n, sizeof n)) return;
+    int track = n.c_track != pl.c_track || n.c_tags != pl.c_tags || n.c_vol != pl.c_vol;
+    int state = n.c_state != pl.c_state;
+    int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
+    pl = n;
+    now_from_page();
+    if (track) ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
+    if (state) ui_shell_event(&sh, UI_EV_STATE, 0, ms);
+    if (sec && !track) ui_shell_event(&sh, UI_EV_TICK, 0, ms);
+}
+
+static void system_news(uint32_t ms)
+{
+    struct sys_status n = ss;
+    if (!ssp || !app_page_read(ssp, &n, sizeof n)) return;
+    int bat = n.c_battery != ss.c_battery;
+    ss = n;
+    now.battery = ss.battery_pct;
+    if (bat) ui_shell_event(&sh, UI_EV_BATTERY, 0, ms);
+}
+
+int app_main(const struct app_start *st)
+{
+    if (lease_take()) return 1;
+    plp = pl_status_page();
+    ssp = sysi_status_page();
+    if (st->arg_len == 5 && ((const char *)st->arg)[0] == 'b')   /* "bench" */
+        bench();
+    struct ui_prefs p;
+    prefs_load(&p);
+    kept = p;
+    sys_msg m;
+    (void)brs_call(BRS_ROOT, 0, 0, 0, 0, &m);   /* the microSD */
+    folder_info();
+    if (plp) (void)app_page_read(plp, &pl, sizeof pl);
+    if (ssp) (void)app_page_read(ssp, &ss, sizeof ss);
+    now = (struct ui_now){ 0 };
+    now.eq[0] = 5; now.eq[1] = 9; now.eq[2] = 3; now.eq[3] = 7;
+    now_from_page();
+    now.battery = ss.battery_pct;
+    ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
+    state_load();
+    ui_scene_init(&scene, &cost);
+    logs("UI: RUNNING");
+    for (;;) {
+        (void)app_gfx_sync(&lease);
+        ui_shell_draw_scene(&sh, &scene);
+        (void)flush_rects();
+        state_save();
+        /* sleep until news, or the next second of the play position */
+        uint32_t wait = SYS_FOREVER;
+        if (pl.state == PL_ST_PLAYING) wait = 1000u - pl.pos_ms % 1000u + 5u;
+        uint32_t got = 0;
+        (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
+        uint32_t ms = sys_time_ms();
+        if (got & APP_EV_LEASE) {               /* the system took the screen back: lease again, draw everything */
+            if (lease_take()) return 2;
+            sh.dirty = UI_DIRTY_ALL;
+        }
+        if (got & APP_EV_INPUT) input(ms);
+        player_news(ms);
+        if (got & APP_EV_SYSTEM) system_news(ms);
+    }
+}

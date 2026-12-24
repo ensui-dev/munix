@@ -22,7 +22,7 @@ enum {
 /* PL_CMD (as the player's own commands) */
 enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, PL_C_VOLUME };
 #define PL_DSP_ON 1u
-#define PL_DSP_EQ 0x20514550u           /* "PEQ " */
+#define PL_DSP_EQ 0x42514550u           /* "PEQB": the EQ stage (coreb/dsp/peq) */
 
 enum { PL_ST_STOPPED = 0, PL_ST_PLAYING, PL_ST_PAUSED, PL_ST_CARD_OUT };
 #define PL_STATUS_VERSION 1u
