@@ -12,7 +12,9 @@
  *   Page 5, part 8.6: core B's rows (SMULL / SMLAL by operand size, a shifted operand, loads with writeback, an
  *     address computed just before), the data in SYSRAM0, outside core B's code bank.
  *   Pages 6 and 7, part 3: card read latency by pattern with the card's CID, every command's own time (read only).
- *   Page 8: the log (raw ticks).
+ *   Pages 8 and 9, parts 6, 6a, 6b: the CS43198's PDN_DONE and volume ramp, the audio PLL (silence only; earphones
+ *     out).
+ *   Page 10: the log (raw ticks).
  * Every row runs at 48 MHz (as booted) and at 200 MHz, best of 3, in cycles per operation (T10's shape).
  */
 #include <stdint.h>
@@ -39,6 +41,7 @@
 #include "munix/jpeg.h"
 #include "munix/rk_dmac.h"
 #include "card.h"
+#include "audio.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -512,6 +515,8 @@ static void main_entry(void *arg)
     rk_dmac1_init();                             /* first use of a DMAC in this image: after part 1 and the rows */
     card_run(1u);
     phase(0x90);
+    audio_run(5u);
+    phase(0xA0);
     for (;;)
         k_sleep(1000u * MS);
 }
@@ -656,23 +661,78 @@ static void draw_card(int raw)
     }
 }
 
-#define NPAGES 8
+static void l_pdn(struct line *l, const struct pdn_case *c)
+{
+    if (!c->done) { l_str(l, "-"); return; }
+    if (c->err) { l_str(l, "ERR "); l_dec(l, (uint32_t)-c->err, 1); return; }
+    if (c->us == 0xFFFFFFFFu) l_str(l, "NEVER");
+    else { l_dec(l, c->us / 1000u, 1); l_str(l, "."); l_dec(l, c->us % 1000u / 100u, 1); l_str(l, " MS"); }
+    if (c->restarted) { l_str(l, " (TX ON AT "); l_dec(l, c->restart_us / 1000u, 1); l_str(l, ")"); }
+}
+static void draw_audio(int pll)
+{
+    const struct audio_res *r = &audio_res;
+    struct line l;
+    if (r->state < 2) {
+        row_s(r->state == 0 ? "PARTS 6: AFTER THE CARD READS" : r->state == 1 ? "PARTS 6: RUNNING (EARPHONES OUT)" :
+              r->state == -1 ? "PARTS 6: NO CS43198" : "PARTS 6: DAC SET-UP FAILED", r->state < 0 ? RED : YELLOW);
+        return;
+    }
+    if (!pll) {
+        static const char *const cn[AUD_CASES] = { "TX OFF AT MUTE", "TX OFF AFTER RAMP", "TX 100MS OFF, ON" };
+        row_s("PART 6: PDN_HP -> PDN_DONE (1 MS POLLS)", CYAN);
+        for (int k = 0; k < AUD_CASES; k++) { l_init(&l); l_str(&l, cn[k]); l_to(&l, 19); l_pdn(&l, &r->c6[k]); row(&l, WHITE); }
+        row_s("6A: 0XFF FROM -40 DB, PDN_HP AT ONCE:", CYAN);
+        for (int k = 0; k < AUD_RATES; k++) {
+            l_init(&l); l_dec(&l, audio_rates[k] / 100u, 1); l_str(&l, "00 HZ"); l_to(&l, 19); l_pdn(&l, &r->rate[k]);
+            row(&l, WHITE);
+        }
+        l_init(&l); l_str(&l, "48K FROM -20 DB"); l_to(&l, 19); l_pdn(&l, &r->from20); row(&l, WHITE);
+        row_s("FROM -14 DB: +6 CODES / 3 MS, AGAINST ONE WRITE", CYAN);
+        static const char *const fn[2] = { "48K", "44.1K" };
+        for (int k = 0; k < 2; k++) {
+            l_init(&l); l_str(&l, fn[k]); l_str(&l, " STEP "); l_to(&l, 12); l_pdn(&l, &r->step[k]); row(&l, WHITE);
+            l_init(&l); l_str(&l, fn[k]); l_str(&l, " ONE "); l_to(&l, 12); l_pdn(&l, &r->single[k]); row(&l, WHITE);
+        }
+        return;
+    }
+    for (int k = 0; k < 2; k++) {
+        const struct pll_scan *p = k ? &r->fam : &r->cold;
+        l_init(&l); l_str(&l, k ? "6B: 44.1 -> 48 KHZ" : "6B: COLD START 44.1 KHZ"); l_str(&l, ", CALL ");
+        l_dec(&l, p->set_us, 1); l_str(&l, " US"); row(&l, CYAN);
+        int any = 0;
+        for (unsigned w = 0; w < AUD_PLL_WORDS; w++) {
+            if (p->first[w] == p->last[w]) continue;
+            any = 1;
+            l_init(&l); l_str(&l, " +"); l_hex(&l, 0x200u + 4u * w, 3); l_str(&l, " "); l_hex(&l, p->first[w], 8);
+            l_str(&l, ">"); l_hex(&l, p->last[w], 8); l_str(&l, " AT "); l_dec(&l, p->changed_us[w], 1); l_str(&l, " US");
+            row(&l, YELLOW);
+        }
+        if (!any) row_s(" NO BIT CHANGED IN 10 MS AFTER THE CALL", WHITE);
+        l_init(&l); l_str(&l, " 200-21C:");
+        for (unsigned w = 0; w < 8u; w++) { l_str(&l, " "); l_hex(&l, p->last[w] & 0xFFu, 2); }
+        row(&l, GREY);
+    }
+}
+
+#define NPAGES 10
 static int page;
 static void draw_page(void)
 {
     static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "CORE B", "CARD", "CARD RAW",
-                                                 "LOG" };
+                                                 "DAC", "PLL", "LOG" };
     struct line l;
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
     l_init(&l); l_str(&l, "T22 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
-    l_str(&l, "/8  FN: PAGE"); row(&l, YELLOW);
+    l_str(&l, "/10 FN: PAGE"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " CLK "); l_dec(&l, rk_clk_sys_hz() / 1000000u, 1);
     l_str(&l, " MHZ"); row(&l, prev_code ? RED : GREEN);
     if (page == 0) draw_dma();
     else if (page < 5) draw_rows(page + 1);
     else if (page < 7) draw_card(page == 6);
+    else if (page < 9) draw_audio(page == 8);
     else {
         row_s("LOG:", CYAN);
         uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;
