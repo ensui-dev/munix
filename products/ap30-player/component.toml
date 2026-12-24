@@ -11,7 +11,7 @@ licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "pwm", "panel",
             "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
             "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "mod-dsd", "dsp-peq", "eq", "disp", "browser", "settings", "cfgstore",
-            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
+            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser", "appsrv-font",
             "appsrv-settings", "appsrv-system", "res", "usbd", "usb-msc"]
 sources = ["main.c"]
 include = ["."]
@@ -36,7 +36,14 @@ size = 0x100
 name = "ap30_player_brapp"
 region = "PMUSRAM"
 base = 0x03090100
-size = 0x5800
+size = 0x4C00
+
+# the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
+[[buffer]]
+name = "ap30_player_font"
+region = "PMUSRAM"
+base = 0x03094D00
+size = 0xC00
 
 [[buffer]]
 name = "ap30_player_cfgstore"
