@@ -17,7 +17,8 @@ struct fs_entry;
 struct plapp {
     struct appsrv *srv;
     struct pl_status page;
-    /* where PL_OPEN finds the caller's folder (the browser service, munix/appsrv_browser.h); NULL: refused */
+    /* where PL_OPEN finds the caller's folder (the browser service, munix/appsrv_browser.h): 1 + its volume, 0 none;
+       NULL: refused */
     int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir);
     void *folder_ctx;
     uint32_t h_track, h_tags, h_state, h_err;    /* what the page last showed, hashed */

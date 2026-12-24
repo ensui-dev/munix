@@ -221,6 +221,28 @@ static char ftitle_s[BRS_NAMEC];
 static uint32_t path[PATH_MAX_DEPTH];            /* the folders entered from the root, by name hash (kept, A-4) */
 static int path_n;                               /* > PATH_MAX_DEPTH: deeper than kept */
 
+/* the volumes (BRS_ROOT's: 0 the microSD, 1 the internal user volume): with both, the folder screen's top is a
+   list of the two, and Back at a volume's root goes there; with one, its root is the top as before */
+static uint8_t vols[2];
+static int nvols, cur_v, vlist;
+static const char *const vol_names[2] = { "microSD", "Internal" };
+static int vol_root(int v)
+{
+    sys_msg m;
+    return brs_call(BRS_ROOT, (uint32_t)v, 0, 0, 0, &m) == APP_OK;
+}
+/* which volumes are there (BRS_VOLS: nothing read), and the counter that changes with them */
+static uint32_t vols_gen;
+static void vols_probe(void)
+{
+    sys_msg m;
+    nvols = 0;
+    if (brs_call(BRS_VOLS, 0, 0, 0, 0, &m) != APP_OK) return;
+    vols_gen = m.w[2];
+    for (int v = 0; v < 2; v++)
+        if (m.w[1] >> v & 1u) vols[nvols++] = (uint8_t)v;
+}
+
 static void browser_reopen(void);
 static void folder_info(void)
 {
@@ -235,7 +257,7 @@ static void folder_info(void)
     }
     if (r == APP_OK) entries = (int)m.w[2];
     else { entries = 0; ftitle_s[0] = 0; }
-    if (!ftitle_s[0]) scpy(ftitle_s, sizeof ftitle_s, "Folders");
+    if (!ftitle_s[0]) scpy(ftitle_s, sizeof ftitle_s, nvols > 1 ? vol_names[cur_v] : "Folders");
     win_first = -1;
 }
 static const struct brs_item *item_at(int i)
@@ -251,11 +273,17 @@ static const struct brs_item *item_at(int i)
     }
     return &win[i - win_first];
 }
-static const char *f_title(void *c) { (void)c; return ftitle_s; }
-static int f_count(void *c) { (void)c; return entries; }
+static const char *f_title(void *c) { (void)c; return vlist ? "Folders" : ftitle_s; }
+static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
 static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)c;
+    if (vlist) {
+        it->icon = UI_ICON_FOLDER;
+        scpy(l, ls, i >= 0 && i < nvols ? vol_names[vols[i]] : "?");
+        if (vs) v[0] = 0;
+        return;
+    }
     const struct brs_item *b = item_at(i);
     it->icon = b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : UI_ICON_NOTE;
     scpy(l, ls, b ? b->name : "?");
@@ -264,6 +292,14 @@ static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
 static int f_open(void *c, int i)
 {
     (void)c;
+    if (vlist) {                                 /* a volume: its root */
+        if (i < 0 || i >= nvols || !vol_root(vols[i])) return 0;
+        cur_v = vols[i];
+        vlist = 0;
+        path_n = 0;
+        folder_info();
+        return 1;
+    }
     const struct brs_item *b = item_at(i);
     if (!b) return 0;
     uint32_t hash = b->hash;
@@ -281,7 +317,19 @@ static int f_up(void *c)
 {
     (void)c;
     sys_msg m;
-    if (brs_call(BRS_UP, 0, 0, 0, 0, &m) != APP_OK || !m.w[1]) return 0;
+    if (vlist) return 0;                         /* the top: back to the menu */
+    int32_t r = brs_call(BRS_UP, 0, 0, 0, 0, &m);
+    if (r == SYS_ESTATE) {                       /* the session ended (a card swap): the volumes again */
+        browser_reopen();
+        return 1;
+    }
+    if (r != APP_OK || !m.w[1]) {
+        vols_probe();                            /* (a card may have come or gone meanwhile) */
+        if (nvols < 2) return 0;
+        vlist = 1;                               /* a volume's root: the list of volumes */
+        path_n = 0;
+        return 1;
+    }
     if (path_n) path_n--;
     folder_info();
     return 1;
@@ -305,19 +353,46 @@ static int path_enter(int n)
     return 1;
 }
 
+/* the volume list on the screen: a card swap changes BRS_VOLS's counter (the list makes no other request), so ask
+   each second (nothing is read) */
+static void vlist_check(void)
+{
+    sys_msg m;
+    if (brs_call(BRS_VOLS, 0, 0, 0, 0, &m) != APP_OK || m.w[2] == vols_gen) return;
+    vols_probe();
+    int here = 0;
+    for (int k = 0; k < nvols; k++) here |= vols[k] == cur_v;
+    if (!here && nvols) cur_v = vols[0];
+    if (nvols) (void)vol_root(cur_v);
+    vlist = nvols > 1;                           /* (at a volume's root or the list: the list again with two) */
+    path_n = 0;
+    folder_info();
+    sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
+    sh.dirty = UI_DIRTY_ALL;
+}
+
 /* the browser ended the session (the card was pulled or put in): open the root again and the kept path in it, as
    far as it is still there; the folder screen starts over at the top of where it lands */
 static void browser_reopen(void)
 {
-    sys_msg m;
     int n = path_n > PATH_MAX_DEPTH ? 0 : path_n;
-    if (brs_call(BRS_ROOT, 0, 0, 0, 0, &m) == APP_OK) {
+    vols_probe();
+    int here = 0;
+    for (int k = 0; k < nvols; k++) here |= vols[k] == cur_v;
+    if (here && vol_root(cur_v)) {               /* the volume it was on: its kept path again */
         path_n = 0;
         folder_info();
-        (void)path_enter(n);
+        if (!vlist) (void)path_enter(n);
+    } else if (nvols) {                          /* that one is gone (the card): the other, at its top */
+        cur_v = vols[0];
+        (void)vol_root(cur_v);
+        vlist = nvols > 1;
+        path_n = 0;
+        folder_info();
     } else {                                    /* the path stays kept for when the card is back */
-        entries = 0;                            /* no card: an empty list */
+        entries = 0;                            /* no volume: an empty list */
         win_first = -1;
+        vlist = 0;
         scpy(ftitle_s, sizeof ftitle_s, "No microSD");
     }
     sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
@@ -606,8 +681,10 @@ int app_main(const struct app_start *st)
     struct ui_prefs p;
     prefs_load(&p);
     kept = p;
-    sys_msg m;
-    (void)brs_call(BRS_ROOT, 0, 0, 0, 0, &m);   /* the microSD */
+    vols_probe();                                /* the microSD first, else the internal user volume */
+    cur_v = nvols ? vols[0] : 0;
+    if (nvols) (void)vol_root(cur_v);
+    vlist = nvols > 1;
     folder_info();
     if (plp) (void)app_page_read(plp, &pl, sizeof pl);
     if (ssp) (void)app_page_read(ssp, &ss, sizeof ss);
@@ -632,8 +709,9 @@ int app_main(const struct app_start *st)
         /* sleep until news, or the next second of the play position */
         uint32_t wait = SYS_FOREVER;
         if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
-        int empty = sh.scr == UI_SCR_FOLDERS && entries == 0 && (!ssp || ss.screen_on);
-        if (empty && wait > 1000u) wait = 1000u;   /* an empty folder screen (no card yet): look again each second */
+        /* an empty folder screen (no card yet) or the volume list: look again each second */
+        int empty = sh.scr == UI_SCR_FOLDERS && (entries == 0 || vlist || path_n == 0) && (!ssp || ss.screen_on);
+        if (empty && wait > 1000u) wait = 1000u;
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();
@@ -644,6 +722,7 @@ int app_main(const struct app_start *st)
         if (got & APP_EV_INPUT) input(ms);
         player_news(ms);
         if (got & APP_EV_SYSTEM) system_news(ms);
-        if (empty && sh.scr == UI_SCR_FOLDERS && entries == 0) browser_reopen();
+        if (empty && sh.scr == UI_SCR_FOLDERS && entries == 0 && !vlist) browser_reopen();
+        else if (empty && sh.scr == UI_SCR_FOLDERS && (vlist || path_n == 0)) vlist_check();
     }
 }

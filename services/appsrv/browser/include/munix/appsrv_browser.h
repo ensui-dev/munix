@@ -12,7 +12,7 @@
 #include "munix/browser.h"
 
 /* the playing track's picture, from the image (the player knows it): its file and where the picture is in it; 0 none */
-struct brapp_pic { struct fs_entry file; uint32_t off, len, token; uint8_t kind; };
+struct brapp_pic { struct fs_entry file; uint32_t off, len, token; uint8_t kind, vol; };   /* vol: as BRS_ROOT's */
 struct brapp {
     struct appsrv *srv;
     struct browser br;
@@ -20,6 +20,7 @@ struct brapp {
     uint32_t cur;                                /* the session's volume (BRS_ROOT's w1) */
     volatile uint8_t busy;                       /* a request is being served (its task may be reading a volume) */
     struct fs_vol *vol[2];                       /* 0 the microSD, 1 the internal user volume (NULL: absent) */
+    uint32_t vol_gen;                            /* BRS_VOLS's counter: brapp_volume adds one */
     int (*playing_pic)(void *ctx, struct brapp_pic *p);   /* BRS_PIC (NULL: no pictures); 0 = filled */
     void *pic_ctx;
     struct brapp_pic pic;                        /* the one BRS_PIC_READ serves, and its file's first extents */
@@ -36,9 +37,10 @@ void brapp_reset(struct brapp *b);
    away here and wait until brapp_busy() is 0: a request already running may still be reading it. */
 void brapp_volume(struct brapp *b, unsigned v, struct fs_vol *vol);
 int brapp_busy(const struct brapp *b);
-/* pictures of the playing track for BRS_PIC / BRS_PIC_READ, read from the microSD volume */
+/* pictures of the playing track for BRS_PIC / BRS_PIC_READ, read from the volume playing_pic names */
 void brapp_pictures(struct brapp *b, int (*playing_pic)(void *ctx, struct brapp_pic *p), void *ctx);
-/* the folder t's session lists, for player_open; 0 = t has no session */
+/* the folder t's session lists, for player_open_on: 1 + its volume (1 the microSD, 2 the internal user volume),
+   0 = t has no session */
 int brapp_folder(struct brapp *b, const struct k_task *t, struct fs_entry *dir);
 
 #endif

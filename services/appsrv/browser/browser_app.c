@@ -29,6 +29,11 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct browser *br = &b->br;
+    if (m->w[0] == BRS_VOLS) {
+        m->w[1] = (b->vol[0] ? 1u : 0u) | (b->vol[1] ? 2u : 0u);
+        m->w[2] = b->vol_gen;
+        return APP_OK;
+    }
     if (m->w[0] == BRS_ROOT) {
         uint32_t v = m->w[1];
         if (v > 1u || !b->vol[v]) return SYS_EINVAL;
@@ -71,9 +76,10 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         b->pic.kind = 0;
         b->pic_nrun = 0;
         b->pic_sect_lba = 0;
-        if (b->playing_pic && b->vol[0] && b->playing_pic(b->pic_ctx, &b->pic) == 0 && b->pic.kind) {
+        if (b->playing_pic && b->playing_pic(b->pic_ctx, &b->pic) == 0 && b->pic.kind && b->pic.vol <= 1u &&
+            b->vol[b->pic.vol]) {
             uint32_t total = 0;
-            if (fs_extents(b->vol[0], &b->pic.file, b->pic_run, 8, &b->pic_nrun, &total) && !b->pic_nrun)
+            if (fs_extents(b->vol[b->pic.vol], &b->pic.file, b->pic_run, 8, &b->pic_nrun, &total) && !b->pic_nrun)
                 b->pic.kind = 0;
         } else {
             b->pic.kind = 0;
@@ -98,7 +104,8 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
                 if (sec < acc + b->pic_run[r].sectors) { lba = b->pic_run[r].lba + (sec - acc); break; }
             if (!lba) break;                     /* past the extents kept (a very fragmented file) */
             if (lba != b->pic_sect_lba) {
-                if (b->vol[0]->read(b->vol[0]->ctx, lba, 1, b->pic_sect)) break;
+                struct fs_vol *pv = b->vol[b->pic.vol <= 1u ? b->pic.vol : 0];
+                if (!pv || pv->read(pv->ctx, lba, 1, b->pic_sect)) break;
                 b->pic_sect_lba = lba;
             }
             uint32_t at = fo % 512u, k = 512u - at < n - done ? 512u - at : n - done;
@@ -158,6 +165,7 @@ void brapp_volume(struct brapp *b, unsigned v, struct fs_vol *vol)
     if (v > 1u) return;
     uint32_t k = port_crit_enter();
     b->vol[v] = vol;
+    b->vol_gen++;
     if (b->cur == v) b->owner = 0;
     port_crit_exit(k);
 }
@@ -169,6 +177,7 @@ int brapp_folder(struct brapp *b, const struct k_task *t, struct fs_entry *dir)
     if (!t || t != b->owner) return 0;
     uint32_t k = port_crit_enter();              /* the browser's task changes the level while entering */
     br_dir_entry(&b->br, dir);
+    unsigned v = b->cur ? 1u : 0u;
     port_crit_exit(k);
-    return 1;
+    return 1 + (int)v;
 }

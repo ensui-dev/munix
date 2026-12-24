@@ -84,7 +84,11 @@ void player_cmd(enum player_cmd c, int arg) { cmds++; last_cmd = (int)c; last_ar
 int player_head(int *t, uint32_t *f) { *t = head_t; *f = head_f; return head_t >= 0; }
 int player_count(void) { return ntrk; }
 int player_track(int i, struct player_track *o) { if (i < 0 || i >= ntrk) return -1; *o = trk[i]; return 0; }
-void player_open(const struct fs_entry *d, uint32_t h) { opens++; open_cluster = d->cluster; open_hash = h; }
+static unsigned open_vol = 9;
+void player_open_on(unsigned v, const struct fs_entry *d, uint32_t h)
+{
+    opens++; open_cluster = d->cluster; open_hash = h; open_vol = v;
+}
 /* one DSP stage, the EQ: takes blocks of 1..8 bytes whose first byte is not 0xFF */
 static uint8_t dsp_got[PL_DSP_MAX];
 static uint32_t dsp_len, dsp_sets;
@@ -285,7 +289,18 @@ int main(int argc, char **argv)
     struct fs_entry here;
     CHECK(brapp_folder(&bra, &app, &here));
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && opens == 1 && open_hash == 1234 &&
-          open_cluster == here.cluster && here.cluster != 0);
+          open_cluster == here.cluster && here.cluster != 0 && open_vol == 0);
+    CHECK(brapp_folder(&bra, &app, &here) == 1);   /* 1 + the session's volume: the microSD */
+    /* the internal user volume (here the same image as volume 1): a folder browsed there plays from volume 1 */
+    brapp_volume(&bra, 1, &vol);
+    m = msg(BRS_ROOT, 1, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 3);
+    CHECK(brapp_folder(&bra, &app, &here) == 2);
+    m = msg(PL_OPEN, 77, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && opens == 2 && open_vol == 1 && open_hash == 77);
+    brapp_volume(&bra, 1, 0);
+    m = msg(BRS_ROOT, 0, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK);
     m = msg(PL_CMD, PL_C_VOLUME, (uint32_t)-2, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && last_cmd == PLAYER_VOLUME && last_arg == -2);
     m = msg(PL_CMD, 99, 0, 0, 0, 0);
