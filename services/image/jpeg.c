@@ -520,6 +520,10 @@ static HOT void idct(const int32_t blk[64], unsigned rows, unsigned n, uint8_t *
         }
 }
 
+/* the full 8 x 8 inverse DCT of one block, every row present (calibration: T22 part 8.5 times the decoder's own
+   code on a fixed block); unused by the decoder, dropped from images that do not call it */
+void jpeg_test_idct(const int32_t blk[64], uint8_t out[64]) { idct(blk, 0xFFu, 8u, out, 8u); }
+
 static int restart_marker(struct jpeg_dec *d)
 {
     d->bits = 0;

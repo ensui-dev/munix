@@ -2,16 +2,22 @@
 # Copyright (c) the MUNIX contributors
 #
 # T22: emulator calibration probes, step 1 (docs/t22.md): the DMACs as the boot loader leaves them (part 1), the
-# code-bank K rows (part 2) and core A's CPU rows (part 8.1-8.4), at 48 and 200 MHz in T10's loop shape.
+# code-bank K rows (part 2), core A's CPU rows (part 8.1-8.4) and core B's (8.6), at 48 and 200 MHz in T10's loop
+# shape.
 [component]
 name = "t22"
 layer = "test"
 origin = "own"
 licence = "GPL-2.0-only"
-requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk"]
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk",
+            "coreb-ctl", "jpeg"]
 sources = ["main.c", "timing.S"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power"]
+
+# A->B control doorbell (core B's replies)
+[[irq]]
+line = 9
 
 # reserved lines with no source: pended by software for the interrupt-entry rows (8.1); their handlers are in
 # timing.S, the first with its BX LR at halfword 0 of a word, the second at halfword 2
@@ -40,3 +46,10 @@ name = "t22_s1"
 region = "SYSRAM1"
 base = 0x0308F000
 size = 0x100
+
+# core B's walk for the writeback and dependent-address rows (8.6): 4 x 4096 bytes and a word
+[[buffer]]
+name = "t22_walk"
+region = "SYSRAM0"
+base = 0x03011000
+size = 0x5000

@@ -7,8 +7,11 @@
  *   Page 2, part 2: the K rows, loads and stores against SYSRAM1 (the code bank) and SYSRAM0.
  *   Page 3, part 8.1-8.2: interrupt entry in four variants and with the handler at halfword 0 / 2; divides.
  *   Page 4, part 8.3-8.4: 32-bit instructions in mixed code; stores to VOP DATA spaced by NOPs against a RAM word;
- *     the console's text pixel loop storing to VOP DATA against a RAM word.
- *   Page 5: the log (raw ticks).
+ *     the console's text pixel loop storing to VOP DATA against a RAM word; part 8.5: the JPEG decoder's own 8 x 8
+ *     inverse DCT on a fixed block in SYSRAM0, timed alone.
+ *   Page 5, part 8.6: core B's rows (SMULL / SMLAL by operand size, a shifted operand, loads with writeback, an
+ *     address computed just before), the data in SYSRAM0, outside core B's code bank.
+ *   Page 6: the log (raw ticks).
  * Every row runs at 48 MHz (as booted) and at 200 MHz, best of 3, in cycles per operation (T10's shape).
  */
 #include <stdint.h>
@@ -21,6 +24,7 @@
 #include "rknanod/grf.h"
 #include "rknanod/dmac.h"
 #include "rknanod/vop.h"
+#include "rknanod/mailbox.h"
 #include "munix/kernel.h"
 #include "munix/port.h"
 #include "munix/rk_kport.h"
@@ -29,9 +33,13 @@
 #include "munix/panel.h"
 #include "munix/console.h"
 #include "munix/input.h"
+#include "munix/rk_coreb.h"
+#include "munix/coreb_proto.h"
+#include "munix/jpeg.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
+#define EV_MB0 2u
 #define TIMER1_CUR 0x400E0028u                   /* TIMER ch1 current value, low word (TRM ch18) */
 #define DMAC2_BASE 0x01070000u                   /* the HIGH domain's DMAC (as coreb/exec/hifi.c) */
 #define PERSIST_MAGIC 0x54323231u                /* "T221" */
@@ -112,6 +120,88 @@ static void dma_entry_state(void)
     dma_read(&dmas[1], DMAC2_BASE, 1, 2);
 }
 
+/* ---- core B (as T10) ---------------------------------------------------------------------------------------- */
+static struct k_task t_main, t_ui;
+static volatile int coreb_ok;
+static volatile uint32_t coreb_hz;
+#define CB (rk_coreb_ctrl())
+void rk_irq9_handler(void)
+{
+    rk_mbox_ack(COREB_DB_CTRL);
+    k_signal(&t_main, EV_MB0);
+}
+static uint32_t cmd_seq;
+static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
+{
+    struct coreb_rec r = { type, ++cmd_seq, { 0 } };
+    for (unsigned i = 0; i < 6u && w; i++)
+        r.w[i] = w[i];
+    if (!coreb_ok || coreb_ring_push(&CB->cmd, &r) != 0)
+        return -1;
+    rk_mbox_ring(COREB_DB_CTRL, COREB_DB_CTRL, cmd_seq);
+    k_time_t end = k_now() + 500u * MS;
+    for (;;) {
+        struct coreb_rec x;
+        int n = coreb_ring_pop(&CB->evt, &x);
+        if (n < 0)
+            return -2;
+        if (n == 1 && x.seq == cmd_seq) {
+            *out = x;
+            return x.type == type ? 0 : -3;
+        }
+        if (n == 1)
+            continue;
+        k_time_t now = k_now();
+        if (now >= end)
+            return -4;
+        uint32_t got;
+        k_wait(EV_MB0, (uint32_t)(end - now), &got);
+    }
+}
+static int coreb_start(uint32_t want_hz)
+{
+    uint32_t t;
+    coreb_ok = 0;
+    if (rk_coreb_powered() && rk_coreb_power_off(10u * MS, &t) != 0)
+        return -1;
+    if (rk_coreb_power_on(10u * MS, &t) != 0)
+        return -2;
+    uint32_t hz = rk_coreb_set_clock(want_hz);  /* above ~150 MHz this also sets the HIGHRAM response cycle */
+    coreb_hz = hz;
+    rk_mbox_init();
+    rk_mbox_enable(COREB_DB_CTRL);
+    REG8(NVIC_IPR_BYTE(MBOX_IRQ(COREB_DB_CTRL))) = 0x80u;
+    REG32(NVIC_ICPR(0)) = 1u << MBOX_IRQ(0);
+    REG32(NVIC_ISER(0)) = 1u << MBOX_IRQ(0);
+    if (rk_coreb_load() != 0)
+        return -3;
+    (void)rk_coreb_ctrl_init(hz);
+    rk_coreb_release();
+    k_time_t end = k_now() + 500u * MS;
+    for (;;) {
+        struct coreb_rec r;
+        if (coreb_ring_pop(&CB->evt, &r) == 1 && r.type == COREB_R_READY)
+            break;
+        if (k_now() >= end)
+            return -4;
+        uint32_t got;
+        k_wait(EV_MB0, 10u * MS, &got);
+    }
+    coreb_ok = CB->state == COREB_ST_READY;
+    return coreb_ok ? 0 : -5;
+}
+
+/* core B off before the PLL rises: its divider was chosen for the boot clock and would run it at 200 MHz with
+   single-cycle HIGHRAM until the next start (as T10) */
+static void coreb_stop(void)
+{
+    uint32_t t;
+    REG32(NVIC_ICER(0)) = 1u << MBOX_IRQ(0);
+    coreb_ok = 0;
+    if (rk_coreb_powered())
+        (void)rk_coreb_power_off(10u * MS, &t);
+}
+
 /* ---- the timed rows ------------------------------------------------------------------------------------------ */
 typedef uint32_t (*loop_fn)(uint32_t addr, uint32_t iters, uint32_t timer, uint32_t value);
 #define LOOP(n) uint32_t n(uint32_t, uint32_t, uint32_t, uint32_t)
@@ -131,7 +221,7 @@ LOOP(t22_st1); LOOP(t22_st3); LOOP(t22_st7);
 /* K_FN: fn(addr, value) against the NOP loop (+1 cycle: the body replaces a NOP);
    K_PEND: fn(ISPR, bits) against fn(ISPR, 0): the exception's own cost per operation;
    K_VOP: as K_FN with the display quiet and the panel window set */
-enum { K_FN, K_PEND, K_VOP };
+enum { K_FN, K_PEND, K_VOP, K_B };
 struct item { const char *id, *name; uint8_t kind, page; uint32_t addr, value; loop_fn fn; };
 static const struct item items[] = {
     { "K1", "LDR;NOP S1",      K_FN, 2, S1 + 0x10u, 0, t22_k1 },
@@ -177,10 +267,34 @@ static const struct item items[] = {
     { "R1", "STR RAM;1NOP",    K_FN, 4, S0 + 0x40u, 0x18E3u, t22_st1 },
     { "R3", "STR RAM;3NOP",    K_FN, 4, S0 + 0x40u, 0x18E3u, t22_st3 },
     { "R7", "STR RAM;7NOP",    K_FN, 4, S0 + 0x40u, 0x18E3u, t22_st7 },
+    /* 8.6, core B (addr = a, value = b; fn unused, the kind is in the id table below) */
+    { "B1", "SMULL 7 X 7",          K_B, 5, 7u, 7u, 0 },
+    { "B2", "SMULL 12345H X 7",     K_B, 5, 0x12345u, 7u, 0 },
+    { "B3", "SMULL 7 X 12345H",     K_B, 5, 7u, 0x12345u, 0 },
+    { "B4", "SMULL 12345H X 89AB..",K_B, 5, 0x12345u, 0x89ABCDEFu, 0 },
+    { "B5", "SMULL 24 X 12 BIT",    K_B, 5, 0xABCDEFu, 0xABCu, 0 },
+    { "B6", "SMLAL 7 X 7",          K_B, 5, 7u, 7u, 0 },
+    { "B7", "SMLAL 12345H X 7",     K_B, 5, 0x12345u, 7u, 0 },
+    { "B8", "SMLAL 7 X 12345H",     K_B, 5, 7u, 0x12345u, 0 },
+    { "B9", "SMLAL 12345H X 89AB..",K_B, 5, 0x12345u, 0x89ABCDEFu, 0 },
+    { "B10", "SMLAL 24 X 12 BIT",   K_B, 5, 0xABCDEFu, 0xABCu, 0 },
+    { "B11", "ADD.W LSL #4",        K_B, 5, 3u, 0, 0 },
+    { "B12", "ADD.W",               K_B, 5, 3u, 0, 0 },
+    { "B13", "LDR WB;LDR",          K_B, 5, CFG_BUF_T22_WALK_BASE, S0 + 0x80u, 0 },
+    { "B14", "LDR;LDR WB",          K_B, 5, CFG_BUF_T22_WALK_BASE, S0 + 0x80u, 0 },
+    { "B15", "LDR WB;NOP",          K_B, 5, CFG_BUF_T22_WALK_BASE, 0, 0 },
+    { "B16", "ADDS;LDR DEPENDENT",  K_B, 5, CFG_BUF_T22_WALK_BASE, 0, 0 },
+    { "B17", "ADDS;LDR OTHER REG",  K_B, 5, S0 + 0x90u, 0, 0 },
 };
+#define B_FIRST 39u                              /* the index of B1 */
+static const uint8_t b_kind[17] = {
+    COREB_TIME_SMULL, COREB_TIME_SMULL, COREB_TIME_SMULL, COREB_TIME_SMULL, COREB_TIME_SMULL,
+    COREB_TIME_SMLAL, COREB_TIME_SMLAL, COREB_TIME_SMLAL, COREB_TIME_SMLAL, COREB_TIME_SMLAL,
+    COREB_TIME_ADDW_LSL, COREB_TIME_ADDW, COREB_TIME_WB_LDR, COREB_TIME_LDR_WB, COREB_TIME_WB_NOP,
+    COREB_TIME_ADDS_DEP, COREB_TIME_ADDS_IND };
 #define NIT (sizeof items / sizeof items[0])
 
-struct res { uint32_t ticks, base, hz; int32_t c100; uint8_t done; };
+struct res { uint32_t ticks, base, hz; int32_t c100; uint8_t done; int8_t err; };
 static struct res res[2][NIT];                   /* [0] the boot clock, [1] 200 MHz */
 static struct res txt[2][2];                     /* [set][0 VOP, 1 RAM]: the text loop, cycles a pixel x 100 */
 static volatile uint32_t set_hz[2];
@@ -213,6 +327,24 @@ static void run_item(int set, unsigned i)
     struct res *r = &res[set][i];
     uint32_t hz = rk_clk_sys_hz();
     r->hz = hz;
+    if (it->kind == K_B) {                      /* COREB_R_TIME on core B: the row and its NOP loop there */
+        uint32_t best = 0xFFFFFFFFu, bbase = 0xFFFFFFFFu, bhz = 0;
+        for (int k = 0; k < 3; k++) {
+            uint32_t w[6] = { b_kind[i - B_FIRST], it->addr, OPS, it->value, 0, 0 };
+            struct coreb_rec x;
+            int e = coreb_ok ? call(COREB_R_TIME, w, &x) : -9;
+            if (e) { r->err = (int8_t)e; r->done = 1; return; }
+            if (x.w[0] < best) best = x.w[0];
+            if (x.w[1] < bbase) bbase = x.w[1];
+            bhz = x.w[2];
+        }
+        r->ticks = best;
+        r->base = bbase;
+        r->hz = bhz;
+        r->c100 = cyc100(best, bbase, bhz, OPS, 100);
+        r->done = 1;
+        return;
+    }
     if (it->kind == K_PEND) {
         /* the two lines above BASEPRI (0x20): everything else, the kernel included, waits */
         REG8(NVIC_IPR_BYTE(IRQ_A)) = 0x00u;
@@ -289,6 +421,29 @@ static void run_text(int set)
     }
 }
 
+/* 8.5: one fixed block, every row non-zero (the full transform, no row skipped), cycles a block */
+static int32_t idct_blk[64];
+static uint8_t idct_out[64];
+static struct res idct_res[2];
+static void run_idct(int set)
+{
+    for (int i = 0; i < 64; i++) idct_blk[i] = (int32_t)((i * 37 + 11) % 61) - 30 + (i == 0 ? 400 : 0);
+    uint32_t hz = rk_clk_sys_hz(), best = 0xFFFFFFFFu;
+    for (int k = 0; k < 3; k++) {
+        uint32_t c = port_crit_enter();
+        uint32_t t0 = REG32(TIMER1_CUR);
+        for (int j = 0; j < 64; j++) jpeg_test_idct(idct_blk, idct_out);
+        cpu_dsb();
+        uint32_t t1 = REG32(TIMER1_CUR);
+        port_crit_exit(c);
+        if (t0 - t1 < best) best = t0 - t1;
+    }
+    idct_res[set].ticks = best;
+    idct_res[set].hz = hz;
+    idct_res[set].c100 = cyc100(best, 0, hz, 64u, 0);
+    idct_res[set].done = 1;
+}
+
 static void log_set(int set)
 {
     struct line l;
@@ -303,6 +458,8 @@ static void log_set(int set)
     }
     l_init(&l); l_str(&l, "TEXT VOP "); l_dec(&l, txt[set][0].ticks, 1); l_str(&l, " RAM "); l_dec(&l, txt[set][1].ticks, 1);
     l_str(&l, " PX "); l_dec(&l, 8u * (uint32_t)TEXT_PIX, 1); log_line(&l);
+    l_init(&l); l_str(&l, "IDCT 64 BLOCKS "); l_dec(&l, idct_res[set].ticks, 1); l_str(&l, " OUT0 ");
+    l_dec(&l, idct_out[0], 1); log_line(&l);
 }
 
 static void run_set(int set)
@@ -313,11 +470,12 @@ static void run_set(int set)
         run_item(set, i);
     }
     run_text(set);
+    run_idct(set);
     log_set(set);
 }
 
-static struct k_task t_main, t_ui;
 static int clk_rc;
+static int b_rc[2] = { 99, 99 };
 static void main_entry(void *arg)
 {
     (void)arg;
@@ -327,8 +485,10 @@ static void main_entry(void *arg)
     k_sleep(400u * MS);                           /* the UI is up */
     timing_state = 1;
     phase(0x10);
+    b_rc[0] = coreb_start(100000000u);           /* the PLL is off: core B runs at the boot clock (48 MHz) */
     run_set(0);
     phase(0x18);
+    coreb_stop();
     static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
                                             .apb_log2 = 3 };
     vop_quiet = 1;
@@ -342,6 +502,7 @@ static void main_entry(void *arg)
     struct line l; l_init(&l); l_str(&l, "200 MHZ SWITCH "); l_str(&l, clk_rc ? "FAILED " : "OK ");
     l_dec(&l, rk_clk_sys_hz() / 1000000u, 1); l_str(&l, " MHZ"); log_line(&l);
     timing_state = 2;
+    b_rc[1] = coreb_start(200000000u);           /* 200 MHz, with the extra HIGHRAM response cycle */
     run_set(1);
     timing_state = 3;
     phase(0x80);
@@ -407,9 +568,16 @@ static void draw_rows(int pg)
         l_init(&l); l_str(&l, items[i].id); l_to(&l, 5); l_str(&l, items[i].name);
         for (int s = 0; s < 2; s++) {
             l_to(&l, s ? 34 : 24);
-            if (!res[s][i].done) l_str(&l, "-"); else l_c(&l, res[s][i].c100);
+            if (!res[s][i].done) l_str(&l, "-");
+            else if (res[s][i].err) { l_str(&l, "ERR "); l_dec(&l, (uint32_t)-res[s][i].err, 1); }
+            else l_c(&l, res[s][i].c100);
         }
         row(&l, WHITE);
+    }
+    if (pg == 5) {
+        l_init(&l); l_str(&l, "CORE B "); l_dec(&l, res[0][B_FIRST].hz / 1000000u, 1); l_str(&l, " / ");
+        l_dec(&l, res[1][B_FIRST].hz / 1000000u, 1); l_str(&l, " MHZ, START "); l_dec(&l, (uint32_t)-b_rc[0], 1);
+        l_str(&l, "/"); l_dec(&l, (uint32_t)-b_rc[1], 1); row(&l, GREY);
     }
     if (pg == 4) {
         static const char *const tn[2] = { "TEXT PX VOP", "TEXT PX RAM" };
@@ -421,25 +589,31 @@ static void draw_rows(int pg)
             }
             row(&l, WHITE);
         }
+        l_init(&l); l_str(&l, "I1"); l_to(&l, 5); l_str(&l, "IDCT 8X8 /BLOCK");
+        for (int s = 0; s < 2; s++) {
+            l_to(&l, s ? 34 : 24);
+            if (!idct_res[s].done) l_str(&l, "-"); else l_c(&l, idct_res[s].c100);
+        }
+        row(&l, WHITE);
     }
     row_s(timing_state == 3 ? "DONE: PHOTOGRAPH THIS PAGE" : "RUNNING", timing_state == 3 ? GREEN : YELLOW);
 }
 
-#define NPAGES 5
+#define NPAGES 6
 static int page;
 static void draw_page(void)
 {
-    static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "LOG" };
+    static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "CORE B", "LOG" };
     struct line l;
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
     l_init(&l); l_str(&l, "T22 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
-    l_str(&l, "/5  FN: PAGE"); row(&l, YELLOW);
+    l_str(&l, "/6  FN: PAGE"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " CLK "); l_dec(&l, rk_clk_sys_hz() / 1000000u, 1);
     l_str(&l, " MHZ"); row(&l, prev_code ? RED : GREEN);
     if (page == 0) draw_dma();
-    else if (page < 4) draw_rows(page + 1);
+    else if (page < 5) draw_rows(page + 1);
     else {
         row_s("LOG:", CYAN);
         uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;

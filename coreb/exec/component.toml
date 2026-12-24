@@ -14,3 +14,8 @@ provides = ["coreb-exec"]
 sources = ["exec.c", "hifi.c", "timeloop.S", "../../soc/rknanod/src/libc.c"]   # memset/memcpy GCC may emit
 include = ["../include", "../../soc/rknanod/include"]
 ldscript = "exec.ld"
+
+[options.time_rows]
+type = "bool"
+default = false
+doc = "COREB_R_TIME's arithmetic and pipeline rows (T22 part 8.6: SMULL / SMLAL by operand size, shifted operands, loads with writeback, an address computed just before), for test images; off, the executive carries only the load / store loops."

@@ -351,6 +351,14 @@ class CoreB(unittest.TestCase):
         errs = self.errors([self.exec_comp(irq=[{"line": 9}])])
         self.assertTrue(any("not supported for core B" in e for e in errs), errs)
 
+    def test_core_b_options_allowed(self):
+        try:
+            self.resolve([self.exec_comp(options={"rows": {"type": "bool", "default": False}})])
+            errs = []
+        except gen.GenError as e:
+            errs = e.errors
+        self.assertFalse(any("not supported for core B" in e for e in errs), errs)
+
     def test_bad_core_value(self):
         c = comp("x")
         c["component"]["core"] = "c"
