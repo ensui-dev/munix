@@ -173,7 +173,7 @@ stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emu
 
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
-played. It now names the coming track at once: the title 0.15 s after Play. A noise track showed that nothing of
+played. It now names the coming track at once: the title 0.15 s after Play. Fixed the same day (found by review): in that window a skip, seek or resume reported frame 0, not its target, so a second seek or a Previous would have started from 0 and the resume point could have been saved as 0; it now reports the target (after a reset the now-bar shows the resume time at once). A noise track showed that nothing of
 the track is lost to that wait but the DAC's 37 ms ramp-in.
 
 **The internal volume (same day, ap30emu 0bb27f5 with `--internal-dir`):**
@@ -189,4 +189,4 @@ the track is lost to that wait but the DAC's 37 ms ramp-in.
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 376ecca3291cddaa429970f89b73670b3eb0aa3d6ce3504a5d6e9206e5fe4b0c.
+Image sha256 f5a0742e6c42da1e8c2c05b80e1a864506ab3fcf816341ddc09825fbd17fb17f.
