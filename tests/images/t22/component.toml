@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T22: emulator calibration probes, step 1 (docs/t22.md): the DMACs as the boot loader leaves them (part 1), the
+# code-bank K rows (part 2) and core A's CPU rows (part 8.1-8.4), at 48 and 200 MHz in T10's loop shape.
+[component]
+name = "t22"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk"]
+sources = ["main.c", "timing.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# reserved lines with no source: pended by software for the interrupt-entry rows (8.1); their handlers are in
+# timing.S, the first with its BX LR at halfword 0 of a word, the second at halfword 2
+[[irq]]
+line = 13
+
+[[irq]]
+line = 14
+
+[[buffer]]
+name = "t22_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# load / store targets in SYSRAM0 (the uncontended baselines, the RAM twin of the VOP rows)
+[[buffer]]
+name = "t22_s0"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x100
+
+# a load / store target in SYSRAM1, the code bank, past the image's code region
+[[buffer]]
+name = "t22_s1"
+region = "SYSRAM1"
+base = 0x0308F000
+size = 0x100
