@@ -87,7 +87,7 @@ struct ui {
     int inset_rows;
 };
 
-struct ui_box { int x0, y0, x1, y1; };           /* inclusive */
+/* struct ui_box: munix/ui_font.h */
 
 struct ui_item {
     uint8_t icon;                                /* enum ui_icon or UI_ICON_NONE */

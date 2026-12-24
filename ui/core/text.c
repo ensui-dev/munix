@@ -29,49 +29,94 @@ void ui_canvas_columns_rtl(struct ui_canvas *c, uint16_t *px, int w, int h)
 
 static const uint32_t extras[4] = { 0x00B7u, 0x2026u, 0x2212u, 0x2013u };
 
-int ui_next_char(const char **s, unsigned *index)
+int ui_next_cp_any(const char **s, uint32_t *cpo)
 {
     const uint8_t *p = (const uint8_t *)*s;
-    uint32_t cp;
-    int n;
     if (!*p)
         return 0;
+    uint32_t cp = UI_CP_BAD;
+    int n = 1;
     if (p[0] < 0x80u) {
         cp = p[0];
-        n = 1;
-    } else if ((p[0] & 0xE0u) == 0xC0u && (p[1] & 0xC0u) == 0x80u) {
+    } else if (p[0] >= 0xC2u && p[0] <= 0xDFu && (p[1] & 0xC0u) == 0x80u) {
         cp = (uint32_t)(p[0] & 0x1Fu) << 6 | (p[1] & 0x3Fu);
         n = 2;
     } else if ((p[0] & 0xF0u) == 0xE0u && (p[1] & 0xC0u) == 0x80u && (p[2] & 0xC0u) == 0x80u) {
-        cp = (uint32_t)(p[0] & 0x0Fu) << 12 | (uint32_t)(p[1] & 0x3Fu) << 6 | (p[2] & 0x3Fu);
-        n = 3;
-    } else {                                     /* malformed or 4-byte: one byte, shown as '?' */
-        cp = '?';
-        n = 1;
-        if ((p[0] & 0xF8u) == 0xF0u)
-            while (n < 4 && (p[n] & 0xC0u) == 0x80u)
-                n++;
+        uint32_t c = (uint32_t)(p[0] & 0x0Fu) << 12 | (uint32_t)(p[1] & 0x3Fu) << 6 | (p[2] & 0x3Fu);
+        if (c >= 0x800u && (c < 0xD800u || c > 0xDFFFu)) { cp = c; n = 3; }   /* not overlong, not a surrogate */
+    } else if (p[0] >= 0xF0u && p[0] <= 0xF4u && (p[1] & 0xC0u) == 0x80u && (p[2] & 0xC0u) == 0x80u &&
+               (p[3] & 0xC0u) == 0x80u) {
+        uint32_t c = (uint32_t)(p[0] & 0x07u) << 18 | (uint32_t)(p[1] & 0x3Fu) << 12 | (uint32_t)(p[2] & 0x3Fu) << 6 |
+                     (p[3] & 0x3Fu);
+        if (c >= 0x10000u && c <= 0x10FFFFu) { cp = c; n = 4; }
     }
-    *s += n;
-    if (cp >= 0x20u && cp <= 0x7Eu) {
-        *index = cp - 0x20u;
-        return 1;
-    }
-    for (unsigned i = 0; i < 4u; i++)
-        if (cp == extras[i]) {
-            *index = 95u + i;
-            return 1;
-        }
-    *index = '?' - 0x20u;
+    *s += n;                                     /* (a malformed byte: one UI_CP_BAD, the next byte read anew) */
+    *cpo = cp;
     return 1;
+}
+
+static int builtin_index(uint32_t cp)
+{
+    if (cp >= 0x20u && cp <= 0x7Eu)
+        return (int)(cp - 0x20u);
+    for (unsigned i = 0; i < 4u; i++)
+        if (cp == extras[i])
+            return (int)(95u + i);
+    return -1;
+}
+
+int ui_next_char(const char **s, unsigned *index)
+{
+    uint32_t cp;
+    if (!ui_next_cp(s, &cp))
+        return 0;
+    int i = builtin_index(cp);
+    *index = i >= 0 ? (unsigned)i : (unsigned)('?' - 0x20);
+    return 1;
+}
+
+static const struct ui_font_ext *font_ext;
+void ui_font_set_ext(const struct ui_font_ext *ext) { font_ext = ext; }
+
+struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp)
+{
+    int i = builtin_index(cp);
+    if (i >= 0)
+        return (struct ui_gl){ f, &f->glyph[i] };
+    const struct ui_font *as;
+    const struct ui_glyph *g;
+    if (cp != UI_CP_BAD && font_ext && font_ext->glyph(font_ext->ctx, f, cp, &as, &g))
+        return (struct ui_gl){ as, g };
+    return (struct ui_gl){ f, 0 };
+}
+
+
+/* a filled rectangle, clipped (the box's sides: text drawing needs no widget code) */
+static void rect(struct ui_canvas *c, int x0, int y0, int x1, int y1, uint16_t col)
+{
+    if (x0 < c->cx0) x0 = c->cx0;
+    if (y0 < c->cy0) y0 = c->cy0;
+    if (x1 > c->cx1) x1 = c->cx1;
+    if (y1 > c->cy1) y1 = c->cy1;
+    for (int y = y0; y <= y1; y++)
+        for (int x = x0; x <= x1; x++)
+            c->origin[x * c->xstep + y * c->ystep] = col;
+}
+
+/* the replacement box: an outline of the digit's ink box, at the pen (baseline base) */
+struct ui_box ui_gl_box(const struct ui_font *f, int pen, int base)
+{
+    const struct ui_glyph *d = &f->glyph['0' - 0x20];
+    int x0 = pen + (d->dx > 0 ? d->dx : 0), w = d->w >= 3 ? d->w : 3, h = d->h >= 4 ? d->h : 4;
+    return (struct ui_box){ x0, base - d->top, x0 + w - 1, base - d->top + h - 1 };
 }
 
 int ui_text_width(const struct ui_font *f, const char *s)
 {
     int w = 0;
-    unsigned g;
-    while (ui_next_char(&s, &g))
-        w += f->glyph[g].adv;
+    uint32_t cp;
+    while (ui_next_cp(&s, &cp))
+        w += ui_gl_adv(f, ui_glyph_lookup(f, cp));
     return w;
 }
 
@@ -181,12 +226,25 @@ static int text(struct ui_canvas *c, int x, int y, const char *s, const struct u
     /* the copy for this font and canvas, chosen once per string */
     glyph_fn *fn = f->columns && c->ystep == 1 ? glyph_cols1 : !f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
     int x0 = x, base = y + f->ascent;
-    unsigned g;
-    while (ui_next_char(&s, &g)) {
-        const struct ui_glyph *gl = &f->glyph[g];
-        if (gl->w)
-            fn(c, x, base, f, gl, color, lut);
-        x += gl->adv;
+    uint32_t cp;
+    while (ui_next_cp(&s, &cp)) {
+        struct ui_gl gl = ui_glyph_lookup(f, cp);
+        if (!gl.g) {                             /* the replacement box */
+            struct ui_box b = ui_gl_box(f, x, base);
+            rect(c, b.x0, b.y0, b.x1, b.y0, color);
+            rect(c, b.x0, b.y1, b.x1, b.y1, color);
+            rect(c, b.x0, b.y0, b.x0, b.y1, color);
+            rect(c, b.x1, b.y0, b.x1, b.y1, color);
+        } else if (gl.g->w) {
+            if (gl.f == f) {
+                fn(c, x, base, f, gl.g, color, lut);
+            } else {                             /* a fallback strike: its own format may differ */
+                glyph_fn *fx = gl.f->columns && c->ystep == 1 ? glyph_cols1
+                             : !gl.f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+                fx(c, x, base, gl.f, gl.g, color, gl.f->mask_bits ? 0 : lut);
+            }
+        }
+        x += ui_gl_adv(f, gl);
     }
     return x - x0;
 }
@@ -242,14 +300,15 @@ int ui_text_fit(const struct ui_font *f, const char *s, int max_w, char *out, un
     int ell = f->glyph[96].adv;                  /* U+2026 */
     const char *p = s, *keep = s;
     int w = 0;
-    unsigned g;
+    uint32_t cp;
     for (;;) {
         const char *q = p;
-        if (!ui_next_char(&q, &g))
+        if (!ui_next_cp(&q, &cp))
             break;
-        if (w + f->glyph[g].adv + ell > max_w || (unsigned)(q - s) + 4u > outsz)
+        int a = ui_gl_adv(f, ui_glyph_lookup(f, cp));
+        if (w + a + ell > max_w || (unsigned)(q - s) + 4u > outsz)
             break;
-        w += f->glyph[g].adv;
+        w += a;
         p = q;
         keep = q;
     }
