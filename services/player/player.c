@@ -517,6 +517,10 @@ static void scan_dir(const struct fs_entry *d, const char *label)
 
 static void scan(void)
 {
+    if (cfg->folder_dir && cfg->folder_dir->cluster) {
+        scan_dir(cfg->folder_dir, cfg->folder ? cfg->folder : "");
+        return;
+    }
     struct fs_entry root = { .cluster = 0 }, sub;
     int have_sub = 0;
     const char *want = cfg->folder ? cfg->folder : "";

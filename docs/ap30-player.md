@@ -35,8 +35,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   `min_gap_ms` 1 s: the store is in PMU-SRAM, so a write costs no flash wear; the defaults, 60 s and 2 s, are for
   the flash store and come back with it). A reset during playback resumes within about a second of the place, after
   a pause at the exact frame. ap30emu (2026-12-24, its new `reset` script command): a reset at 0:04 into the first
-  track resumed there, playing; with the 60 s interval the same run went back to the track's start. At boot it finds the folder again one level below the
-  card's root and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
+  track resumed there, playing; with the 60 s interval the same run went back to the track's start. At boot it finds the folder again by its path from the
+  card's root (up to the browser's 8 levels, a hash of each level's name, `SET_K_RES_PATH`) and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
   Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
   through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
 * **Cover art (phase 3):** the UI app decodes the playing track's embedded picture itself (services/image's JPEG
@@ -61,7 +61,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   swaps while USB is up are not followed yet (the microSD LUN is the card found at boot).
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
-* **Resume** through a power-off (with the flash store), and from folders deeper than one level; **EQ bands**
+* **Resume** through a power-off (with the flash store); **EQ bands**
   edited on the screen (the presets are in Settings).
 * **Memory:** data and bss use 67 548 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
   taken from the app arena, which keeps 66 KB for a 41 KB app; the player's track list for 256 tracks is 12.7 KB);
@@ -122,7 +122,11 @@ preset as the EQ key's block and the base applies it when the key changes. In ap
 tone) playing, Off to Bass: the level falls from -66.04 to -72.02 dBFS at the switch (the -6 dB preamp; the shelf
 barely touches a tone that far above 105 Hz).
 
+**Resume from any depth (same day):** a card with Artist/Album/Disc 1 holding three 5 s tones: Song 2 played from the
+browser, a reset at its 0:02, the player boots into Disc 1 and plays Song 2 on from there, then Song 3 (the root has no
+tracks: the one-level lookup before found nothing).
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 adf55002c91e4540ae53c9741d7800138d57cae789bb68a82ae2e9106b7bd157.
+Image sha256 fb7c7752c1994939c551a2ca2bd7bdd138b3a1c224f62fcc357b13b84a57ba6c.

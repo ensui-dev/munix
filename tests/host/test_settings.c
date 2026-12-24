@@ -131,6 +131,26 @@ int main(void)
     reopen();
     CHECK(s.v.volume == 33 && s.v.res_name == 3 && s.v.res_frame == 7);
 
+    /* the resume folder's path: written with the resume point, read back; the same path again changes nothing */
+    {
+        const uint32_t path[3] = { 0xAAAA0001u, 0xBBBB0002u, 0xCCCC0003u };
+        settings_resume_path(&s, 600000, path, 3);
+        CHECK(s.resume_dirty && s.resume_due && s.v.res_depth == 3);
+        CHECK(settings_poll(&s, 600000, 0) == 1);
+        reopen();
+        CHECK(s.v.res_depth == 3 && s.v.res_path[0] == 0xAAAA0001u && s.v.res_path[2] == 0xCCCC0003u);
+        settings_resume_path(&s, 600100, path, 3);
+        CHECK(!s.resume_dirty);
+        const uint32_t deep[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
+        settings_resume_path(&s, 600200, deep, 12);  /* cut at SET_RES_DEPTH */
+        CHECK(s.v.res_depth == SET_RES_DEPTH && s.v.res_path[7] == 8u);
+        settings_resume_path(&s, 600300, path, 0);   /* the root */
+        CHECK(s.v.res_depth == 0);
+        CHECK(settings_flush(&s, 600400) == CFG_OK);
+        reopen();
+        CHECK(s.v.res_depth == 0);
+    }
+
     /* by key, for apps (munix/svc_settings.h): the stored bytes, checked as at load */
     st.rdonly = 0;
     uint8_t kb[SET_VALUE_BYTES];
@@ -143,6 +163,7 @@ int main(void)
     CHECK(settings_put_key(&s, SET_K_VOLUME, &v8, 1, 800000) == SET_EINVAL && s.v.volume == 55);
     CHECK(settings_put_key(&s, SET_K_VOLUME, kb, 2, 800000) == SET_EINVAL);
     CHECK(settings_put_key(&s, SET_K_RESUME, kb, 14, 800000) == SET_EKEY);   /* the player's */
+    CHECK(settings_put_key(&s, SET_K_RES_PATH, kb, 1, 800000) == SET_EKEY);
     uint8_t eq[4 + 9] = { 1, 1, 0xF6, 0xFF, 0, 0xE8, 0x03, 0, 0, 0x1E, 0, 0x46, 0 };   /* on, 1 band, -1.0 dB */
     CHECK(settings_put_key(&s, SET_K_EQ, eq, sizeof eq, 800000) == 0 && s.v.eq_n == 1 && s.v.eq[0].f0 == 1000u &&
           s.v.eq[0].gain_db10 == 30 && s.v.eq_preamp_db10 == -10);

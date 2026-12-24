@@ -68,6 +68,8 @@ struct player_cfg {
     uint8_t *stage;                             /* sector staging buffer, stage_sect * 512 bytes */
     uint32_t stage_sect;
     const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
+    const struct fs_entry *folder_dir;          /* or the folder itself at any depth (cluster != 0; folder = its name
+                                                   for the log): a resume point deeper than the root's folders */
     const struct player_mod *mods;              /* up to 4; loaded into the two core-B slots on demand */
     unsigned nmods;
     /* modules not embedded (start NULL): n bytes (a multiple of 512) at offset of module i's container into dst (the

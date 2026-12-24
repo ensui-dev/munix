@@ -36,7 +36,7 @@ static int band_ok(const struct set_band *b)
 /* the keys, in the order they are stored */
 static const uint16_t keys[] = { SET_K_VOLUME, SET_K_THEME, SET_K_WHEEL, SET_K_BACKLIGHT, SET_K_NP_LAYOUT,
                                  SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ,
-                                 SET_K_RESUME };
+                                 SET_K_RESUME, SET_K_RES_PATH };
 
 /* a single-byte field and its range */
 static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint32_t *hi)
@@ -87,6 +87,12 @@ static int field_encode(const struct set_values *cv, uint16_t key, uint8_t *b)
         wr32(b + 6, v->res_name);
         wr32(b + 10, v->res_frame);
         return (int)RESUME_BYTES;
+    case SET_K_RES_PATH: {
+        unsigned n = v->res_depth <= SET_RES_DEPTH ? v->res_depth : SET_RES_DEPTH;
+        b[0] = (uint8_t)n;
+        for (unsigned i = 0; i < n; i++) wr32(b + 1 + 4u * i, v->res_path[i]);
+        return (int)(1u + 4u * n);
+    }
     default: return -1;
     }
 }
@@ -141,6 +147,11 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
         v->res_folder = rd32(b + 2);
         v->res_name = rd32(b + 6);
         v->res_frame = rd32(b + 10);
+        return 1;
+    case SET_K_RES_PATH:
+        if (n < 1 || b[0] > SET_RES_DEPTH || n != 1 + 4 * (int)b[0]) return -1;
+        v->res_depth = b[0];
+        for (unsigned i = 0; i < b[0]; i++) v->res_path[i] = rd32(b + 1 + 4u * i);
         return 1;
     default: return -2;
     }
@@ -200,7 +211,7 @@ int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned
 
 int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms)
 {
-    if (key == SET_K_RESUME) return SET_EKEY;   /* the player's, through settings_resume */
+    if (key == SET_K_RESUME || key == SET_K_RES_PATH) return SET_EKEY;   /* the player's: settings_resume */
     if (len > EQ_MAX_BYTES) return SET_EINVAL;
     lock(s);
     struct set_values t = s->v;
@@ -255,6 +266,21 @@ void settings_resume(struct settings *s, uint32_t now_ms, uint8_t volume, uint32
     }
     if (event && s->resume_dirty)
         s->resume_due = 1;
+}
+
+void settings_resume_path(struct settings *s, uint32_t now_ms, const uint32_t *path, unsigned n)
+{
+    struct set_values *v = &s->v;
+    if (n > SET_RES_DEPTH) n = SET_RES_DEPTH;
+    int same = v->res_depth == n;
+    for (unsigned i = 0; same && i < n; i++) same = v->res_path[i] == path[i];
+    if (same) return;
+    if (!s->resume_dirty)
+        s->resume_saved_at = now_ms;
+    s->resume_dirty = 1;
+    s->resume_due = 1;                           /* another folder: as a track change */
+    v->res_depth = (uint8_t)n;
+    for (unsigned i = 0; i < n; i++) v->res_path[i] = path[i];
 }
 
 int settings_poll(struct settings *s, uint32_t now_ms, int busy)
