@@ -66,6 +66,8 @@ struct app_display_page {
     volatile uint32_t flush_queued, flush_done;  /* equal: no flush is running, drawing needs no APP_GFX_SYNC */
     uint32_t tables_id;                 /* the shared UI tables' id (0 = none offered) */
     const void *tables;                 /* the base's one copy of the board's fonts and themes (ui/core) */
+    volatile uint32_t flush_us;         /* the last flush's time on the panel bus (window + DMA), us: a UI measuring
+                                           itself (T23); not needed to draw */
 };
 #define APP_DISPLAY_PAGE_VERSION 1u
 #define APP_RGB(r, g, b) ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))

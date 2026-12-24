@@ -6,6 +6,25 @@
 
 #define TEXT_H(f) ((f)->ascent + (f)->descent)
 
+#if defined(MUNIX_APP)
+const struct ui_tables *ui_shared;
+struct ui_metrics ui_m_app;
+const struct ui_theme *ui_themes_app;
+
+int ui_tables_use(const void *tables, uint32_t id, int columns_rtl, int w, int h)
+{
+    const struct ui_tables *t = (const struct ui_tables *)tables;
+    if (!t || id != UI_TABLES_VERSION || t->magic != UI_TABLES_MAGIC || t->version != UI_TABLES_VERSION ||
+        t->size != sizeof *t || t->columns_rtl != (columns_rtl ? 1 : 0) || t->w != w || t->h != h || !t->nthemes ||
+        !t->m || !t->themes)
+        return -1;
+    ui_shared = t;
+    ui_m_app = *t->m;
+    ui_themes_app = t->themes;
+    return 0;
+}
+#endif
+
 void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int font_style, const uint8_t *inset,
              int inset_rows)
 {

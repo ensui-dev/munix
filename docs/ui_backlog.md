@@ -44,9 +44,13 @@ D-025 to D-030.
 ## Architecture (D-031)
 | # | Point | State |
 |---|---|---|
-| A-1 | The UI becomes the default UI app on the app ABI: services through their interfaces only | open (first: the service interfaces) |
+| A-1 | The UI becomes the default UI app on the app ABI: services through their interfaces only | **built** 2026-12-24 (apps/ui, T23; emulator-checked, device run queued) |
 | A-2 | The player keeps 64 tracks per folder (about 160 bytes each), the browser lists 256: a track past the 64th can't be played from the browser yet | open |
 | A-3 | Resume at boot: the last folder is found again only one level below the root for now | open |
+| A-4 | The UI app's kept state has the screen and the selections, not the folder path: after a restart the folder screen starts at the card's root (T23) | open |
+| A-5 | The folder screen's title at the card's root is `/`: the volume's name, or "microSD" | open |
+| A-6 | A track without tags shows its file name with the extension (`01_GAPLESS_A.WAV`): drop the extension, keep the case | open |
+| A-7 | The UI app is copied from the image into the arena at boot; services.md § 9 wants it read from the flash (no second copy, ~1 ms) | open |
 
 ## Cost (D-030)
 | # | Point | State |

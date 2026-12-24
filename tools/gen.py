@@ -276,7 +276,7 @@ def check_unit_compat(components) -> list:
     return errors
 
 
-APP_PERMS = ("display", "input")
+APP_PERMS = ("display", "input", "player", "music", "settings", "system")   # munix/mapp.h MAPP_P_*
 
 
 def check_app_manifest(c: dict, cname: str) -> list:
@@ -557,9 +557,13 @@ def check_provenance(components, comp_dirs, root, registry, hasher=None):
 
     # ---- SDK purity (D-003a)
     foreign = []   # (abs dir, owner, licence) the SDK must not reach
+    # an include dir inside an MIT component (an app compiling the SDK's UI toolkit into itself) stays the SDK's
+    mit_dirs = [os.path.normpath(d) for meta, d, _ in info if meta.get("licence") == "MIT"]
     for meta, d, incs in info:
         if meta.get("licence") != "MIT":
             for x in incs + [os.path.normpath(d)]:
+                if any(_under(x, m) for m in mit_dirs):
+                    continue
                 foreign.append((x, meta.get("name", "?"), meta.get("licence")))
     for g, lic in GLOBAL_INCLUDES.items():
         foreign.append((os.path.normpath(os.path.join(root, g)), g, lic))

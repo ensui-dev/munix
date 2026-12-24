@@ -44,8 +44,40 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
     const struct ui_font *icons;                 /* indexed by enum ui_icon */
 };
 
+/* The shared UI tables (specs services.md § 3): the board's metrics, themes (with their fonts and icons) and panel
+ * shape, generated once per product (tools/uitheme.py: ui_tables_board). The base links them; an app gets the base's
+ * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
+ * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
+#define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
+#define UI_TABLES_VERSION 1u                     /* = the display page's tables_id; bumped with this struct */
+struct ui_tables {
+    uint32_t magic;
+    uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
+    uint16_t w, h;                               /* the panel they were made for */
+    uint8_t columns_rtl;                         /* the fonts' bit order: 1 = the columns-rtl frame buffer, 0 = rows */
+    uint8_t nthemes, inset_rows, pad;
+    const struct ui_metrics *m;
+    const struct ui_theme *themes;               /* nthemes */
+    const uint8_t *inset;                        /* the panel's corner insets (inset_rows), or NULL */
+};
+#if defined(MUNIX_APP)
+/* the metrics are copied into the app (read as directly as the base reads its own: the widgets use them all the
+   time); the themes, fonts and icons stay the base's, one pointer away */
+extern const struct ui_tables *ui_shared;
+extern struct ui_metrics ui_m_app;
+extern const struct ui_theme *ui_themes_app;
+#define ui_m ui_m_app
+#define ui_themes ui_themes_app
+#define ui_tab ui_shared
+/* use the base's tables (the display page's tables and tables_id) for a frame buffer of w x h in this order:
+   0, or -1 when they are missing, of another version, or made for another panel or order (then draw nothing) */
+int ui_tables_use(const void *tables, uint32_t id, int columns_rtl, int w, int h);
+#else
 extern const struct ui_metrics ui_m;
 extern const struct ui_theme ui_themes[];
+extern const struct ui_tables ui_tables_board;
+#define ui_tab (&ui_tables_board)
+#endif
 
 struct ui {
     struct ui_canvas *c;

@@ -14,6 +14,7 @@ import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import strokefont  # noqa: E402
+from gen import display_insets as gen_insets  # noqa: E402  (the same corner insets as config.h)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICONS = "FNPSGL"                                  # = enum ui_icon order; the sprites add C (cursor) last
@@ -148,6 +149,14 @@ def gen(tokens, board):
         c.append(f"      .type = {{ {fonts(styles[0])}, {fonts(styles[1])} }},\n")
         c.append(f"      .icons = &{'ui_icons_retro' if retro else 'ui_icons_modern'} }},\n")
     c.append("};\n")
+    # the shared tables (ui.h struct ui_tables): what an app reaches through the display page
+    disp = tomllib.load(open(board, "rb")).get("board", {}).get("display", {})
+    ins = gen_insets(disp)
+    if ins:
+        c.append(f"\nstatic const uint8_t ui_inset[{len(ins)}] = {{ {', '.join(str(v) for v in ins)} }};\n")
+    c.append(f"\nconst struct ui_tables ui_tables_board = {{ UI_TABLES_MAGIC, UI_TABLES_VERSION, sizeof(struct ui_tables), "
+             f"{int(disp.get('w', 0))}, {int(disp.get('h', 0))}, {1 if columns else 0}, UI_THEMES, {len(ins)}, 0, &ui_m, "
+             f"ui_themes, {'ui_inset' if ins else '0'} }};\n")
     for n, lut in luts:
         c_head.append(f"\n/* {n}: cover dither table, index r3 << 6 | g3 << 3 | b3 -> the nearest palette colour */\n")
         c_head.append(f"static const uint16_t ui_dither_{n}[512] = {{\n")

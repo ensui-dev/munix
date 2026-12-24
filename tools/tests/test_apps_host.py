@@ -247,6 +247,24 @@ class AppsHost(unittest.TestCase):
         self.assertEqual(mkapp.build(self.elf_blob, "Reloc test", "org.munix.test.reloc", "1.2.3", ["display"], 1024),
                          m, "reproducible")
 
+    def test_mkapp_abi13_perms(self):
+        m = mkapp.build(self.elf_blob, "All", "org.munix.test.all",
+                        perms=["display", "input", "player", "music", "settings", "system"])
+        self.assertEqual(struct.unpack_from("<IHHIIIIIIIIII", m, 0)[5], 0x3F)   # MAPP_P_DISPLAY .. MAPP_P_SYSTEM
+
+    def test_mkapp_data_bss_gap(self):
+        # .bss aligned past the end of .data: the gap goes into the data image as zeros, the bss follows it
+        elf = self.arm_app(os.path.join(ROOT, "tools/tests/data/gap_app.c"), "gap")
+        with open(elf, "rb") as f:
+            blob = f.read()
+        m = mkapp.build(blob, "Gap", "org.munix.test.gap")
+        h = struct.unpack_from("<IHHIIIIIIIIII", m, 0)
+        code_size, data_size, bss_size = h[7], h[8], h[9]
+        self.assertEqual(data_size, 8)                          # 4 bytes of data + the 4-byte gap
+        self.assertEqual(bss_size, 16)
+        self.assertEqual(m[HDR + code_size + 4:HDR + code_size + 8], bytes(4))
+        rc, info, _mem = self.place(m)
+        self.assertEqual(rc, 0)
 
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,7 @@
 #include <string.h>
 #include <time.h>
 #include "munix/ui_shell.h"
+#include "munix/ui_shell_settings.h"
 #include "munix/ui_scene.h"
 #include "munix/ui_theme_gen.h"
 
@@ -49,7 +50,8 @@ static struct ui_now now;
 static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, 0 };
+static void prefs_keep(void *c, const struct ui_prefs *p);
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep };
 
 static uint8_t disk[64 * 512];
 static int rd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }
@@ -57,6 +59,7 @@ static int wr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; memcp
 static const struct cfg_io io = { 0, rd, wr };
 static struct cfg_store st;
 static struct settings set;
+static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, 0); }
 
 static struct ui_canvas ca, cb, cr;
 static struct ui_shell sh;
@@ -81,6 +84,7 @@ static double now_s(void)
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
 
+static uint64_t frames = 0xCBF29CE484222325ull;          /* FNV-1a of every frame drawn by the scene */
 static void step(int kind)
 {
     struct ui_shell sb = sh, ref = sh;
@@ -117,6 +121,8 @@ static void step(int kind)
             }
         }
     CHECK(outside == 0);
+    for (int k = 0; k < W * H; k++)                         /* every frame, for the shared-tables build to match */
+        frames = (frames ^ fb[k]) * 0x100000001B3ull;
     CHECK(memcmp(fa, fr, sizeof fa) == 0);
     int same = memcmp(fb, fr, sizeof fb) == 0;
     CHECK(same);
@@ -136,7 +142,8 @@ static void ticks(int n) { for (int i = 0; i < n; i++) { now.elapsed++; ev(UI_EV
 
 static void script(void)
 {
-    ui_shell_init(&sh, &ca, inset, 62, &set, &ops, &now);
+    struct ui_prefs pr = ui_prefs_from(&set.v);
+    ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
     depth = 0;
     step(SCREEN);                                 /* the menu */
     ev(UI_EV_DOWN, 0); step(NAV);
@@ -180,6 +187,10 @@ static void script(void)
     ticks(30);
 }
 
+#if defined(MUNIX_APP)
+extern const struct ui_tables ui_tables_board;     /* compiled without MUNIX_APP: the base's copy */
+#endif
+
 int main(void)
 {
     for (int y = 0; y < 62; y++) {
@@ -187,6 +198,14 @@ int main(void)
         while ((62 - x) * (62 - x) + (62 - y) * (62 - y) > 62 * 62) x++;
         inset[y] = (uint8_t)x;
     }
+#if defined(MUNIX_APP)
+    /* the UI built as an app: every table through the shared pointer; refused for another panel or version */
+    CHECK(ui_tables_use(&ui_tables_board, UI_TABLES_VERSION, 1, W, H + 1) == -1);
+    CHECK(ui_tables_use(&ui_tables_board, UI_TABLES_VERSION + 1u, 1, W, H) == -1);
+    CHECK(ui_tables_use(&ui_tables_board, UI_TABLES_VERSION, 0, W, H) == -1);
+    CHECK(ui_tables_use(&ui_tables_board, UI_TABLES_VERSION, 1, W, H) == 0);
+    CHECK(ui_tab->inset_rows == 62 && memcmp(ui_tab->inset, inset, 62) == 0);   /* the board's corners */
+#endif
     ui_canvas_rows(&ca, fa, W, H, W);
     ui_canvas_rows(&cb, fb, W, H, W);
     ui_canvas_rows(&cr, fr, W, H, W);
@@ -214,6 +233,7 @@ int main(void)
     }
     printf("(per step; px sent and flush us by the AP30 model; * host CPU time, for the ratio only)\n");
     printf("scene memory: %zu bytes\n", sizeof scene);
+    printf("frames %016llx\n", (unsigned long long)frames);
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;
 }

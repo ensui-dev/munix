@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The UI app (D-031; specs services.md § 9): ui/shell with the scene as a fullscreen native app on app ABI 1.3,
+# drawing through the frame-buffer lease with the base's shared UI tables. Built against the SDK only: the UI toolkit
+# (ui/core, ui/screens, ui/scene, ui/scenes: MIT) and the shell (GPL) are compiled into it; the fonts and themes are
+# not (they come from the base through the display page). An image bundles it (tests/images/t23).
+[component]
+name = "app-ui"
+layer = "app"
+origin = "own"
+licence = "GPL-2.0-only"
+sources = ["ui_app.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/screens/screens.c",
+           "../../ui/scene/scene.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
+           "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+include = ["../../ui/core/include", "../../ui/screens/include", "../../ui/scene/include", "../../ui/scenes/include",
+           "../../ui/shell/include"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "ui"
+name = "UI"
+id = "org.munix.ui"
+version = "1.0.0"
+perms = ["display", "input", "player", "music", "settings", "system"]
+fullscreen = true
+stack = 6144
