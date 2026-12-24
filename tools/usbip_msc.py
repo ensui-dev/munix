@@ -3,7 +3,7 @@
 # Copyright (c) the MUNIX contributors
 """A USB/IP client that tests a read-only mass-storage device (M13a) exported by ap30emu (`--usbip PORT`).
 
-    tools/usbip_msc.py PORT [--lun0 FILE[@OFFSET]] [--lun1 FILE] [--reads N] [--reboot]
+    tools/usbip_msc.py PORT [--lun0 FILE[@OFFSET]] [--lun1 FILE] [--reads N] [--reboot] [--changed LUN]
 
 It imports bus id 1-1, configures the device and runs: GET MAX LUN, INQUIRY (also with a long allocation length:
 the short-packet end of BOT 6.7.2), READ CAPACITY, MODE SENSE (write-protect bit), TEST UNIT READY, random
@@ -122,6 +122,9 @@ def main():
     p.add_argument("--reads", type=int, default=200)
     p.add_argument("--reboot", action="store_true")
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--changed", type=int, action="append", default=[],
+                   help="LUN whose medium changed before the client attached: its first TEST UNIT READY must report "
+                        "UNIT ATTENTION, medium may have changed (sense 6/28/00)")
     a = p.parse_args()
     fails = []
 
@@ -141,8 +144,10 @@ def main():
 
     images, sizes = {}, {}
     for lun in range(nlun):
-        m.command(lun, bytes(6))                 # TEST UNIT READY: clears a pending unit attention
-        m.sense(lun)
+        st, _, _, _ = m.command(lun, bytes(6))   # TEST UNIT READY: clears a pending unit attention
+        s = m.sense(lun)
+        if lun in a.changed:
+            check(st == 1 and s == (6, 0x28, 0), f"LUN {lun} medium changed: TEST UNIT READY status {st}, sense {s}")
         st, d, res, _ = m.command(lun, bytes([0x12, 0, 0, 0, 36, 0]), 36)
         check(st == 0 and len(d) == 36 and d[8:13] == b"MUNIX", f"LUN {lun} INQUIRY {d[8:32]!r}")
         st, d, res, stalled = m.command(lun, bytes([0x12, 0, 0, 0, 255, 0]), 255)

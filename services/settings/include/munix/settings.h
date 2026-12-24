@@ -44,8 +44,8 @@
 #define SET_EQ_BANDS      10u
 #define SET_BL_MIN        5u
 #define SET_ACCENTS       6u
-#define SET_RESUME_PLAYING 1u
-#define SET_RES_DEPTH     8u                     /* = the browser's BR_DEPTH */                    /* flags: it was playing (not paused) */
+#define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
+#define SET_RES_DEPTH     8u                     /* = the browser's BR_DEPTH */
 
 struct set_band {                                /* = struct eq_band's fields (munix/eqcoef.h) */
     uint8_t type;                                /* 0 peak, 1 low shelf, 2 high shelf */

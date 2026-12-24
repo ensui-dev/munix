@@ -221,10 +221,19 @@ static char ftitle_s[BRS_NAMEC];
 static uint32_t path[PATH_MAX_DEPTH];            /* the folders entered from the root, by name hash (kept, A-4) */
 static int path_n;                               /* > PATH_MAX_DEPTH: deeper than kept */
 
+static void browser_reopen(void);
 static void folder_info(void)
 {
+    static int again;
     sys_msg m;
-    if (brs_call(BRS_INFO, (uint32_t)(uintptr_t)ftitle_s, 0, 0, 0, &m) == APP_OK) entries = (int)m.w[2];
+    int32_t r = brs_call(BRS_INFO, (uint32_t)(uintptr_t)ftitle_s, 0, 0, 0, &m);
+    if (r == SYS_ESTATE && !again) {            /* the session ended (a card swap): open it again, once */
+        again = 1;
+        browser_reopen();
+        again = 0;
+        return;
+    }
+    if (r == APP_OK) entries = (int)m.w[2];
     else { entries = 0; ftitle_s[0] = 0; }
     if (!ftitle_s[0]) scpy(ftitle_s, sizeof ftitle_s, "Folders");
     win_first = -1;
@@ -294,6 +303,25 @@ static int path_enter(int n)
     }
     path_n = n;
     return 1;
+}
+
+/* the browser ended the session (the card was pulled or put in): open the root again and the kept path in it, as
+   far as it is still there; the folder screen starts over at the top of where it lands */
+static void browser_reopen(void)
+{
+    sys_msg m;
+    int n = path_n > PATH_MAX_DEPTH ? 0 : path_n;
+    if (brs_call(BRS_ROOT, 0, 0, 0, 0, &m) == APP_OK) {
+        path_n = 0;
+        folder_info();
+        (void)path_enter(n);
+    } else {                                    /* the path stays kept for when the card is back */
+        entries = 0;                            /* no card: an empty list */
+        win_first = -1;
+        scpy(ftitle_s, sizeof ftitle_s, "No microSD");
+    }
+    sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
+    if (sh.scr == UI_SCR_FOLDERS) sh.dirty = UI_DIRTY_ALL;
 }
 
 /* ---- the player ----------------------------------------------------------------------------------------------- */
@@ -531,7 +559,9 @@ static void player_news(uint32_t ms)
     int track = n.c_track != pl.c_track || n.c_tags != pl.c_tags || n.c_vol != pl.c_vol;
     int state = n.c_state != pl.c_state;
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
+    int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT);   /* a card swap, as the player saw it */
     pl = n;
+    if (card) browser_reopen();
     now_from_page();
     if (track) {
         pic_refresh();
@@ -587,6 +617,8 @@ int app_main(const struct app_start *st)
         /* sleep until news, or the next second of the play position */
         uint32_t wait = SYS_FOREVER;
         if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
+        int empty = sh.scr == UI_SCR_FOLDERS && entries == 0 && (!ssp || ss.screen_on);
+        if (empty && wait > 1000u) wait = 1000u;   /* an empty folder screen (no card yet): look again each second */
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();
@@ -597,5 +629,6 @@ int app_main(const struct app_start *st)
         if (got & APP_EV_INPUT) input(ms);
         player_news(ms);
         if (got & APP_EV_SYSTEM) system_news(ms);
+        if (empty && sh.scr == UI_SCR_FOLDERS && entries == 0) browser_reopen();
     }
 }

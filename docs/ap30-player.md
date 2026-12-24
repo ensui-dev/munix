@@ -39,6 +39,13 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   card's root (up to the browser's 8 levels, a hash of each level's name, `SET_K_RES_PATH`) and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
   Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
   through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
+* **Card swaps:** the microSD can be pulled and put back (or swapped) at any time, with or without USB. Out: every
+  card read fails at once (no driver timeouts), the player holds its place (CARD OUT), the browser ends the app's
+  session, and USB reports the medium gone. In, once settled: the card is identified again inside the block
+  server's task (every card access already runs there, so nothing overlaps), the browser's view is remounted once
+  its requests have drained, the playing folder is found again by its path, the player picks up where it was
+  (playing if it was), the UI app opens the root and its kept folder path again, and USB reports UNIT ATTENTION
+  (medium may have changed). A boot without a card starts the player when the first card goes in.
 * **Cover art (phase 3):** the UI app decodes the playing track's embedded picture itself (services/image's JPEG
   decoder, compiled into the app), row by row straight into the cover box through `ui_cover_row`, masked or dithered
   per theme. The base only hands out the picture's bytes: `BRS_PIC` (its kind, length and a token per track, from
@@ -57,8 +64,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 ## Not yet
 * **Settings on the internal flash:** a RAM-only store here, nothing is written to the flash. The journaled store
   (M12b) comes once M12b has passed on the device and you decide to write the flash.
-* **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does; card
-  swaps while USB is up are not followed yet (the microSD LUN is the card found at boot).
+* **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store); **EQ bands**
@@ -126,7 +132,13 @@ barely touches a tone that far above 105 Hz).
 browser, a reset at its 0:02, the player boots into Disc 1 and plays Song 2 on from there, then Song 3 (the root has no
 tracks: the one-level lookup before found nothing).
 
+**Card swaps (same day):** the first M8B track playing, the card out at 0:02 (10 s) and back 3 s later: paused at 0:02
+while out, then playing on from 0:02; Back from Now playing shows the M8B folder with its selection. With USB up
+(ap30emu over USB/IP, the card out and in before the computer attached): LUN 1's first TEST UNIT READY reports
+UNIT ATTENTION 6/28/00, then READ CAPACITY 131 072 blocks and 60 random reads equal to the image
+(`tools/usbip_msc.py --changed 1`, new).
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 fb7c7752c1994939c551a2ca2bd7bdd138b3a1c224f62fcc357b13b84a57ba6c.
+Image sha256 189cac74bcb020f2c6023751261dfaf8b559d338e4a62b2543e2d5222cb4189c.
