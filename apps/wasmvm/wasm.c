@@ -15,19 +15,21 @@ static uint8_t u8(struct rd *r)
     if (r->p >= r->end) { r->err = WASM_EMALFORMED; return 0; }
     return *r->p++;
 }
+/* LEB128 as the WebAssembly spec has it (binary format, Integers): at most ceil(bits / 7) bytes; in the last byte the
+   bits past `bits` must be zero (unsigned) or copies of the sign bit (signed). Anything else is malformed, and no
+   shift ever reaches 64. */
 static uint64_t uleb(struct rd *r, unsigned bits)
 {
     uint64_t v = 0;
-    for (unsigned shift = 0; shift < bits + 7u; shift += 7) {
+    for (unsigned shift = 0; shift < bits; shift += 7) {
         uint8_t b = u8(r);
         if (r->err) return 0;
-        v |= (uint64_t)(b & 0x7Fu) << shift;
-        if (!(b & 0x80u)) {
-            if (bits < 64u && (v >> bits)) r->err = WASM_EMALFORMED;
-            return v;
-        }
+        uint64_t d = b & 0x7Fu;
+        if (shift + 7u > bits && (d >> (bits - shift))) break;      /* unused bits set in the last byte */
+        v |= d << shift;
+        if (!(b & 0x80u)) return v;
     }
-    r->err = WASM_EMALFORMED;
+    r->err = WASM_EMALFORMED;                    /* too long, or the last byte too big */
     return 0;
 }
 static int64_t sleb(struct rd *r, unsigned bits)
@@ -36,10 +38,15 @@ static int64_t sleb(struct rd *r, unsigned bits)
     unsigned shift = 0;
     uint8_t b;
     do {
-        if (shift >= bits + 7u) { r->err = WASM_EMALFORMED; return 0; }
+        if (shift >= bits) { r->err = WASM_EMALFORMED; return 0; }   /* more than ceil(bits / 7) bytes */
         b = u8(r);
         if (r->err) return 0;
-        v |= (uint64_t)(b & 0x7Fu) << shift;
+        uint64_t d = b & 0x7Fu;
+        if (shift + 7u > bits) {                 /* the last byte: the sign bit and the unused bits above it agree */
+            uint64_t top = d >> (bits - shift - 1u);
+            if (top != 0u && top != (0x7Fu >> (bits - shift - 1u))) { r->err = WASM_EMALFORMED; return 0; }
+        }
+        v |= d << shift;
         shift += 7;
     } while (b & 0x80u);
     if (shift < 64u && (b & 0x40u))

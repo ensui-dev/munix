@@ -128,6 +128,40 @@ class WasmHost(unittest.TestCase):
             f.write(b"\0asm\2\0\0\0")
         self.assertEqual(self.call("fib", [1], junk)[:2], ["load", "-1"])
 
+    def const_module(self, op, result, leb):
+        """a module with one export "c": () -> result, its body one const instruction with this immediate"""
+        def sec(i, body):
+            return bytes([i, len(body)]) + body
+        body = bytes([0, op]) + leb + b"\x0b"
+        mod = (b"\0asm\1\0\0\0" + sec(1, bytes([1, 0x60, 0, 1, result])) + sec(3, b"\1\0") +
+               sec(5, b"\1\1\1\2") + sec(7, b"\1\1c\0\0") + sec(10, bytes([1, len(body)]) + body))
+        p = os.path.join(self.tmp, f"c{op:x}_{leb.hex()}.wasm")
+        with open(p, "wb") as f:
+            f.write(mod)
+        r = subprocess.run([self.exe, p, "c"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)           # UBSan aborts on a bad shift
+        return r.stdout.split()
+
+    def test_leb128_limits(self):
+        # the spec's bounds (binary format, Integers): ceil(N / 7) bytes, the last byte's spare bits zero or the sign
+        i64, i32 = (0x42, 0x7E), (0x41, 0x7F)
+        ok = [(i64, b"\xff" * 9 + b"\x00", 2 ** 63 - 1), (i64, b"\xff" * 9 + b"\x7f", 2 ** 64 - 1),
+              (i64, b"\x80" * 9 + b"\x7f", 2 ** 64 - 2 ** 63), (i32, b"\xff" * 4 + b"\x07", 2 ** 31 - 1),
+              (i32, b"\xff" * 4 + b"\x7f", 2 ** 64 - 1), (i32, b"\x80" * 4 + b"\x78", 2 ** 64 - 2 ** 31)]
+        for (op, res), leb, want in ok:
+            out = self.const_module(op, res, leb)
+            self.assertEqual(out[0], "ok", leb.hex())
+            self.assertEqual(mask(int(out[1]), 64 if op == 0x42 else 32), mask(want, 64 if op == 0x42 else 32))
+        bad = [(i64, b"\xff" * 10 + b"\x00"),      # 11 bytes (the shift-70 case)
+               (i64, b"\xff" * 9 + b"\x02"),       # spare bits neither zero nor the sign
+               (i64, b"\x80" * 9 + b"\x40"),
+               (i32, b"\xff" * 5 + b"\x00"),       # 6 bytes
+               (i32, b"\xff" * 4 + b"\x08"),       # bit 31 set, the spare bits not
+               (i32, b"\x80" * 4 + b"\x70")]       # the spare bits set, bit 31 not
+        for (op, res), leb in bad:
+            out = self.const_module(op, res, leb)
+            self.assertNotEqual(out[0], "ok", leb.hex())
+
     def test_mutated_modules(self):
         with open(self.wasm, "rb") as f:
             good = f.read()
