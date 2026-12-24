@@ -346,11 +346,13 @@ static struct detail *det_find(int t)
     return 0;
 }
 
+static unsigned cur_vol;                         /* the mounted volume: 0 the card's, 1 cfg->read2's */
+static int vol_rd(uint32_t lba, uint32_t n, void *dst) { return cur_vol ? cfg->read2(lba, n, dst) : cfg->read(lba, n, dst); }
 static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
     k_time_t t0 = port_now();
-    int e = cfg->read(lba, n, dst);
+    int e = vol_rd(lba, n, dst);
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     if (us > player_st.fs_read_us_max) player_st.fs_read_us_max = us;
     return e;
@@ -409,7 +411,7 @@ static int tag_read(void *ctx, uint32_t off, void *dst, uint32_t n)
                 }
                 if (!left) break;
                 uint32_t m = tgroup - got < left ? tgroup - got : left;
-                if (cfg->read(lba, m, tcache + got * 512u)) { tcache_grp = 0xFFFFFFFFu; return -1; }
+                if (vol_rd(lba, m, tcache + got * 512u)) { tcache_grp = 0xFFFFFFFFu; return -1; }
                 player_st.tag_sectors++;        /* card reads */
                 got += m;
             }
@@ -603,7 +605,7 @@ static int file_lba(uint32_t off, uint32_t *lba, uint32_t *left)
 static int card_lost;                           /* a read failed with the card gone: the main loop handles it */
 static void mark_bad(int t, const char *why)
 {
-    if (cfg->card_present && !cfg->card_present()) {
+    if (!cur_vol && cfg->card_present && !cfg->card_present()) {
         card_lost = 1;                          /* not the file's fault: the card was pulled */
         fd.active = 0;
         return;
@@ -679,7 +681,7 @@ static int feed_step(void)
     if (ns > cfg->stage_sect) ns = cfg->stage_sect;
     if (ns > left) ns = left;
     k_time_t t0 = port_now();
-    int e = cfg->read(lba, ns, cfg->stage);
+    int e = vol_rd(lba, ns, cfg->stage);
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     player_st.reads++;
     player_st.read_us_sum += us;
@@ -1115,10 +1117,14 @@ static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_
 static volatile int cmd_open;
 static struct fs_entry open_dir;
 static volatile uint32_t open_hash;
+static volatile unsigned open_vol;
 
-void player_open(const struct fs_entry *d, uint32_t name_hash)
+void player_open(const struct fs_entry *d, uint32_t name_hash) { player_open_on(cur_vol, d, name_hash); }
+
+void player_open_on(unsigned vol, const struct fs_entry *d, uint32_t name_hash)
 {
     uint32_t k = port_crit_enter();
+    open_vol = vol && cfg->read2 ? 1u : 0u;
     open_dir.cluster = d->cluster;
     open_dir.size = d->size;
     open_dir.contiguous = d->contiguous;
@@ -1232,6 +1238,12 @@ static void stop_streams(void)
     unmute_armed = 0;
 }
 
+static int mount_cur(void)
+{
+    return cur_vol ? fs_mount(&vol, vol_read, 0, cfg->part2_start, cfg->part2_sectors)
+                   : fs_mount(&vol, vol_read, 0, cfg->part_start, cfg->part_sectors);
+}
+
 /* player_open: another folder, from the track with that name hash (else its first) */
 static void open_folder(void)
 {
@@ -1239,11 +1251,24 @@ static void open_folder(void)
     uint32_t k = port_crit_enter();
     struct fs_entry d = open_dir;
     uint32_t h = open_hash;
+    unsigned v = open_vol;
     cmd_open = 0;
     port_crit_exit(k);
     stop_streams();
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
+    if (v != cur_vol) {                          /* the other volume: mount it (back to the old one if it fails) */
+        unsigned was = cur_vol;
+        cur_vol = v;
+        if (mount_cur()) {
+            log_msg("OPEN: NO VOLUME");
+            cur_vol = was;
+            (void)mount_cur();
+            return;
+        }
+        s->vol = (int)v;
+        if (v) { s->card_out = 0; card_lost = 0; }   /* the card's state is not this volume's */
+    }
     k_time_t ts0 = k_now();
     scan_dir(&d, d.name);
     s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
@@ -1394,6 +1419,7 @@ static void card_poll(void)
     int p = cfg->card_present() ? 1 : 0;
     uint32_t now = now_ms();
     if (p != card_level) { card_level = p; card_since = now; }
+    if (cur_vol) return;                         /* playing from the other volume: the card's swaps are the base's */
     if (!player_st.card_out) {
         if (card_lost || (!p && now - card_since >= CARD_OUT_MS))
             card_out();
@@ -1434,7 +1460,9 @@ void player_task(void *arg)
     if (e) { player_st.state = -1; idle_forever(); }
 
     phase(0x11);
-    if (fs_mount(&vol, vol_read, 0, cfg->part_start, cfg->part_sectors)) {
+    cur_vol = cfg->start_vol && cfg->read2 ? 1u : 0u;
+    player_st.vol = (int)cur_vol;
+    if (mount_cur()) {
         log_msg("PLAYER: NO VOLUME");
         player_st.state = -2;
         idle_forever();

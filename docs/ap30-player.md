@@ -46,6 +46,15 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   its requests have drained, the playing folder is found again by its path, the player picks up where it was
   (playing if it was), the UI app opens the root and its kept folder path again, and USB reports UNIT ATTENTION
   (medium may have changed). A boot without a card starts the player when the first card goes in.
+* **The internal user volume (2026-12-24):** the 216 MiB FAT32 volume in part 2 of the internal flash (its MBR,
+  the volume at +0x40) is mounted at boot, read-only, and the player and the browser use it as volume 1. Folders
+  starts on a list of the two (microSD, Internal) when both are there, and goes straight to the one that is;
+  Back at a volume's root goes to the list. The player plays from either one (it remounts when a folder on the
+  other is opened); while it plays from the internal volume, the card can be pulled and put back without touching
+  playback (the base attaches it for the browser and USB itself). The resume point keeps its volume. Without a card
+  the player starts on the internal volume. The list follows card swaps through the browser's `BRS_VOLS` (which
+  volumes are there and a change counter; nothing is read), asked once a second while the list or a volume's root
+  is on the screen.
 * **Cover art (phase 3):** the UI app decodes the playing track's embedded picture itself (services/image's JPEG
   decoder, compiled into the app), row by row straight into the cover box through `ui_cover_row`, masked or dithered
   per theme. The base only hands out the picture's bytes: `BRS_PIC` (its kind, length and a token per track, from
@@ -74,8 +83,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store).
 * **Memory:** data and bss use 67 548 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
-  taken from the app arena, which keeps 66 KB for a 41 KB app; the player's track list for 256 tracks is 12.7 KB);
-  PMU-SRAM holds the rarely used state and USB.
+  taken from the app arena; the player's track list for 256 tracks is 12.7 KB); PMU-SRAM holds the rarely used state,
+  USB and the internal volume's mount (4.4 KB). **The app arena is 77 KB since 2026-12-24** (it was 66 KB): the UI
+  app had grown to 60.4 KB with a 6 KB stack and no longer fitted, so the player's sector stage went from 64 to 40
+  sectors (a feed step reads at most 16 KiB, 33 sectors with its ends; the tag cache takes 16), and the 12 KB went
+  to the arena.
 * **Folders:** up to 256 playable files, fewer when their names (cut at 39 characters) fill 8 KB: about 200 at that
   length. The files past it are left out in directory order, as the browser leaves out entries past its 256.
 
@@ -153,7 +165,17 @@ part of the boost at the test tone).
 **Keys (same day):** Settings → Keys, Play set to Back: pressing Play then left the Keys list for Settings (which
 reads "Remapped") and playback went on.
 
+**The internal volume (same day, ap30emu 0bb27f5 with `--internal-dir`):**
+* No card, the M8B set on the internal volume: Folders opens its root (no list with one volume), MUSIC, the first
+  track plays (-66.0 dBFS, as from the card).
+* Both (the 200-track set on the card, M8B inside): Folders shows microSD and Internal; Internal, M8B, the first
+  track plays. The card pulled at 9 s and put back at 18 s: the level stays at -66.0 dBFS every second of the
+  recording. After the pull the list folds to the internal root, and Back from there goes to the menu; once the
+  card is back, Folders shows both again.
+* Playing from the internal volume, then a reset: the player comes back on the same internal track, playing.
+* (Before the arena change the image booted to a black screen: the loader refused the grown UI app.)
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 388347ed079cb73f1ffcd85876425124ffc5c125497d72451c4eb8bda66afd1a.
+Image sha256 5ed6758b0cb6889251f598c8e2476fc5d7cdc3d78ebacf4f433aba9f97d899b4.

@@ -24,6 +24,9 @@ enum {
     BRS_PIC = 6,        /* -> w1 = BRS_PIC_* (0: none), w2 = its length in bytes, w3 = a token that changes with the
                            track (the file's name hash) */
     BRS_PIC_READ = 7,   /* w1 = offset in the picture, w2 = buffer, w3 = bytes (<= BRS_PIC_CHUNK) -> w1 = copied */
+    /* which volumes there are (no session needed, nothing read): a UI's list of volumes */
+    BRS_VOLS = 8,       /* -> w1 = bit v set: volume v is there (BRS_ROOT's numbering), w2 = a counter that changes
+                           whenever a volume goes or comes back (a card swap) */
 };
 enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
 #define BRS_PIC_CHUNK 512u

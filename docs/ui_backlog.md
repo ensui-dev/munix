@@ -52,6 +52,7 @@ D-025 to D-030.
 | A-5 | The folder screen's title at the card's root is `/`: the volume's name, or "microSD" | **built** 2026-12-24: the file system reads the name from the root's label entry (FAT32 and exFAT; FAT32's boot-sector "NO NAME" counts as none), the browser server returns it at the root, else "microSD" / "Internal" |
 | A-6 | A track without tags shows its file name with the extension (`01_GAPLESS_A.WAV`): drop the extension, keep the case | **built** 2026-12-24: the UI app drops a playable extension (.wav .flac .mp3 .dsf .dff, any case) |
 | A-7 | The UI app is copied from the image into the arena at boot; services.md § 9 wants it read from the flash (no second copy, ~1 ms) | **built** 2026-12-24: from the booted slot's resource store (T23); the read costs 0.6 ms, the app's check 19 ms (design review K5) |
+| A-8 | Music on the internal user volume (216 MiB) does not play: the player and the browser use the microSD only | **built** 2026-12-24 in the AP30 player: the internal volume is mounted at boot (read-only) and is the player's and the browser's volume 1; Folders lists microSD and Internal when both are there, else opens the one; playing from the internal volume is untouched by card swaps; the resume point keeps its volume; a boot without a card plays from the internal volume (`BRS_VOLS` keeps the list current) |
 
 ## Cost (D-030)
 | # | Point | State |

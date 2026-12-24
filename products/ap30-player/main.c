@@ -11,8 +11,10 @@
  *     screen-off setting; while off the policy's keys reach the player directly (pocket control: play / pause,
  *     previous / next, the wheel), the panel sleeps, core A drops to 50 MHz, the app draws nothing and its flushes
  *     are held. The battery: the level on the status page, power-off when the cell is empty.
- * Not yet (phase 2 on): USB storage mode, cover art, the settings store on the internal flash (after M12b; a RAM-only
- * store here: nothing is written to the flash), the codec modules from the resource store, resume at boot.
+ * Volumes: the microSD (volume 0) and the internal user volume (volume 1, read-only), both for the player and the
+ *   browser; card swaps are the player's while it plays from the card, the base's otherwise.
+ * Not yet: USB writes; the settings store on the internal flash is built and off (option flash_settings: on once M12b
+ * passes on the device; a RAM-only store by default, nothing written to the flash).
  *
  * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle.
  * Listening: headphones on the plug, NOT on the head; the level starts at -40 dB.
@@ -175,7 +177,7 @@ static struct player_mod mods[NMODS];
 static uint32_t mod_lba[NMODS];
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
 static const struct player_dsp *const dsp[1] = { &eq_stage };
-#define STAGE_SECT 64u
+#define STAGE_SECT 40u                           /* a feed step's 16 KiB (33 sectors with its ends) and the tag cache */
 _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
@@ -185,24 +187,34 @@ static struct player_cfg pcfg = {
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
 
-static void resume_lookup(void);
+static void resume_lookup(int card);
 static int card_attach(uint32_t *start, uint32_t *sectors);
 static int card_present(void) { return card_in_slot(); }
 static volatile uint8_t player_up;
-/* the card at boot, or the first card after a boot without one (base task): the player starts on it */
+/* the card at boot, or one put in while the player does not read it (base task): identified and mounted */
 static int card_up(void)
 {
     if (!card_in_slot()) { log_msg("NO MICROSD CARD"); return -1; }
     if (blk_read(&blk, CARD_REINIT, 0, sect)) { log_msg("SD: NO VOLUME"); return -1; }
     if (fs_mount(&bvol, dev_read, 0, card_map.start, card_map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
-    resume_lookup();
     pcfg.part_start = card_map.start;
     pcfg.part_sectors = card_map.sectors;
+    return 0;
+}
+/* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot, never written here */
+#define ivol (*(struct fs_vol *)CFG_BUF_AP30_PLAYER_IVOL_BASE)
+_Static_assert(CFG_BUF_AP30_PLAYER_IVOL_SIZE >= sizeof(struct fs_vol), "internal volume");
+static int ivol_ok;
+static int iread2(uint32_t lba, uint32_t n, void *dst);
+static void ivol_up(void);
+/* the player, once a volume is there: on the resume point's volume if it has one, else the card, else internal */
+static void player_start(int card)
+{
+    resume_lookup(card);
     pcfg.card_present = card_present;
     pcfg.card_attach = card_attach;
     player_up = 1;
     k_task_create(&t_player, &player_def);
-    return 0;
 }
 
 /* ---- settings: a RAM-only store (nothing is written to the flash) ------------------------------------------------ */
@@ -299,11 +311,15 @@ static uint32_t folder_hash(const char *name)
     b[i] = 0;
     return player_name_hash(b);
 }
-static void resume_lookup(void)
+static void resume_lookup(int card)
 {
     const struct set_values *v = &set.v;
     pcfg.vol_db = v->volume >= 20u && v->volume <= 80u ? v->volume : 40;
-    if (!v->res_name || v->res_volume != 1u) return;            /* 1: the microSD */
+    pcfg.start_vol = card ? 0u : 1u;             /* without a resume point: the card if there is one */
+    /* the resume point's volume (settings: 1 the microSD, 0 the internal user volume), if it is there */
+    struct fs_vol *rv = v->res_volume == 1u ? (card ? &bvol : 0) : (ivol_ok ? &ivol : 0);
+    if (!v->res_name || !rv) return;
+    pcfg.start_vol = v->res_volume == 1u ? 0u : 1u;
     struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* once, at boot: PMU-SRAM */
     _Static_assert(CFG_BUF_AP30_PLAYER_RESUMEDIR_SIZE >= sizeof(struct fs_dir), "resume directory");
     static struct fs_entry e;
@@ -314,10 +330,10 @@ static void resume_lookup(void)
     if (!depth && one != folder_hash("")) { depth = 1; want = &one; }   /* a point from before the path */
     for (unsigned k = 0; k < depth; k++) {       /* before the browser serves anyone */
         int found = 0;
-        if (fs_opendir(&bvol, dp, &at) == 0)
+        if (fs_opendir(rv, dp, &at) == 0)
             while (fs_readdir(dp, &e) > 0)
                 if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == want[k]) { found = 1; break; }
-        if (!found) { log_msg("RESUME: FOLDER GONE"); return; }
+        if (!found) { log_msg("RESUME: FOLDER GONE"); pcfg.start_vol = card ? 0u : 1u; return; }
         at = e;
         play_path[k] = want[k];
     }
@@ -346,8 +362,8 @@ static void resume_track(uint32_t t)
     last_t = tr;
     last_paused = player_st.paused;
     settings_resume_path(&set, t, play_path, play_depth);
-    settings_resume(&set, t, 1, play_depth ? play_path[play_depth - 1] : folder_hash(""), x.hash, f, !player_st.paused,
-                    event);
+    settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
+                    play_depth ? play_path[play_depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
     if (player_st.vol_db != last_vol) {
         last_vol = player_st.vol_db;
         if (set.v.volume != (uint8_t)player_st.vol_db) {
@@ -425,8 +441,8 @@ static int card_attach(uint32_t *start, uint32_t *sectors)
     card_changed = 1;
     log_msg(e ? "MICROSD IN: NO VOLUME" : "MICROSD IN");
     if (e) return -1;
-    *start = card_map.start;
-    *sectors = card_map.sectors;
+    *start = pcfg.part_start = card_map.start;
+    *sectors = pcfg.part_sectors = card_map.sectors;
     return 0;
 }
 /* the base task, every pass: a card pulled is gone for everyone at once; a card put in with the player running is
@@ -446,9 +462,16 @@ static void card_watch(uint32_t t)
         }
         return;
     }
-    if (in && !player_up && t - since >= 500u && since) {
+    /* a card in: the base's to attach when the player is not reading the card (not started, or on the internal
+       volume); otherwise the player's (card_attach) */
+    if (in && since && t - since >= 500u && (!player_up || player_st.vol)) {
         since = 0;
-        if (card_up() == 0) {
+        if (player_up) {                         /* the browser may be reading the card's old view: take it first */
+            brapp_volume(&bra, 0, 0);
+            while (brapp_busy(&bra)) k_sleep(5u * MS);
+        }
+        if (card_up() == 0) {                    /* (card_ok set by the identify) */
+            if (!player_up) player_start(1);
             brapp_volume(&bra, 0, &bvol);
             card_changed = 1;
             log_msg("MICROSD IN");
@@ -459,14 +482,15 @@ static void card_watch(uint32_t t)
 /* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
 static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
 {
-    if (!brapp_folder(ctx, t, dir)) return 0;
+    int r = brapp_folder(ctx, t, dir);
+    if (!r) return 0;
     struct brapp *b = ctx;
     uint32_t k = port_crit_enter();              /* the browser's task changes the levels while entering */
     unsigned d = (unsigned)b->br.depth < SET_RES_DEPTH ? (unsigned)b->br.depth : SET_RES_DEPTH;
     for (unsigned i = 0; i < d; i++) play_path[i] = folder_hash(b->br.stack[i + 1].name);
     play_depth = d;
     port_crit_exit(k);
-    return 1;
+    return r;
 }
 /* the playing (or paused) track's embedded picture, for the UI's cover (BRS_PIC) */
 static int playing_pic(void *ctx, struct brapp_pic *p)
@@ -480,6 +504,7 @@ static int playing_pic(void *ctx, struct brapp_pic *p)
     p->off = x.pic_off;
     p->len = x.pic_len;
     p->kind = x.pic_kind;
+    p->vol = player_st.vol ? 1u : 0u;            /* BRS_ROOT's numbering: 1 the internal user volume */
     p->token = x.hash;
     return 0;
 }
@@ -526,6 +551,24 @@ static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     (void)ctx;
     if (blk_read(&iblk, lba, n, dst)) { ifl_errs++; return -1; }
     return 0;
+}
+static int iread2(uint32_t lba, uint32_t n, void *dst) { return ifl_read(0, lba, n, dst); }
+static void ivol_up(void)
+{
+    if (!ipm.valid || ipm.user_end <= ipm.user) return;
+    /* the user area holds an MBR with the FAT32 volume at +0x40 (storage.md), or a volume boot record itself */
+    struct part_sd0 um;
+    uint32_t n = ipm.user_end - ipm.user;
+    if (ifl_read(0, ipm.user, 1, sect) || !part_map_sd0(&um, (const uint8_t *)sect, n) ||
+        fs_mount(&ivol, ifl_read, 0, ipm.user + um.start, um.sectors)) {
+        log_msg("INTERNAL: NO VOLUME");
+        return;
+    }
+    ivol_ok = 1;
+    pcfg.read2 = iread2;
+    pcfg.part2_start = ipm.user + um.start;
+    pcfg.part2_sectors = um.sectors;
+    log_msg("INTERNAL VOLUME");
 }
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n)
 {
@@ -927,6 +970,9 @@ static void base_entry(void *arg)
     phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
+    ivol_up();
+    if (!card_err || ivol_ok) player_start(!card_err);
+    else log_msg("NO VOLUME: THE PLAYER WAITS FOR A CARD");
     luns[0].present = ipm.valid && ipm.user_end > ipm.user;
     luns[0].blocks = luns[0].present ? ipm.user_end - ipm.user : 0u;
     luns[1].present = !card_err;
@@ -937,7 +983,7 @@ static void base_entry(void *arg)
         ((volatile uint32_t *)mscp)[i] = 0;
     k_task_create(&t_rd, &rd_def);
     k_task_create(&t_usb, &usb_def);
-    brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, 0);
+    brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, ivol_ok ? &ivol : 0);
     brapp_pictures(&bra, playing_pic, 0);
     phase(0x11);
     (void)start_app();

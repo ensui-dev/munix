@@ -24,8 +24,9 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         return APP_OK;
     case PL_OPEN: {
         struct fs_entry dir;
-        if (!p->folder || !p->folder(p->folder_ctx, c->task, &dir)) return SYS_ESTATE;   /* no browser session */
-        player_open(&dir, m->w[1]);
+        int r = p->folder ? p->folder(p->folder_ctx, c->task, &dir) : 0;
+        if (!r) return SYS_ESTATE;               /* no browser session */
+        player_open_on((unsigned)(r - 1), &dir, m->w[1]);   /* on the volume the session browses */
         return APP_OK;
     }
     case PL_DSP_INFO: {                          /* stage w1: its id (0 past the last), settings size, PL_DSP_ON */

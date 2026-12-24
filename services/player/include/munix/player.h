@@ -64,7 +64,12 @@ int player_dsp_set(uint32_t id, const void *p, uint32_t len);
 
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
-    uint32_t part_start, part_sectors;          /* the volume on the card */
+    uint32_t part_start, part_sectors;          /* the volume on the card (volume 0) */
+    /* a second volume (volume 1, e.g. the internal user volume; read2 NULL: none): player_open_on plays folders on
+       it, the card's swaps then leave playback alone. start_vol: the volume the start-up folder is on. */
+    int (*read2)(uint32_t lba, uint32_t n, void *dst);
+    uint32_t part2_start, part2_sectors;
+    unsigned start_vol;
     uint8_t *stage;                             /* sector staging buffer, stage_sect * 512 bytes */
     uint32_t stage_sect;
     const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
@@ -119,6 +124,8 @@ void player_dsp_changed(void);
    playing streams are stopped, the folder scanned, the track opened. */
 struct fs_entry;
 void player_open(const struct fs_entry *dir, uint32_t name_hash);
+/* the same on volume vol (0 the card's, 1 cfg->read2's): the player remounts when it is not the one it plays from */
+void player_open_on(unsigned vol, const struct fs_entry *dir, uint32_t name_hash);
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 
@@ -126,6 +133,7 @@ struct player_stats {
     volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log) */
     volatile int resumed;                       /* 1: started at the configured resume point */
     volatile int card_out;                      /* 1: the card is out (playback held at its position) */
+    volatile int vol;                           /* the volume playing from: 0 the card's, 1 the second */
     volatile uint32_t card_swaps, card_resumes; /* removals seen; insertions that found the same file again */
     volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;
     volatile uint32_t coreb_hz, out_fs, mclk_hz, in_wr, played;

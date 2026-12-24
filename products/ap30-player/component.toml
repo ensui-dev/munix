@@ -70,26 +70,34 @@ region = "PMUSRAM"
 base = 0x0309D700
 size = 0x1100
 
-# sector staging buffer for the player's stream feed (64 sectors)
+# the internal user volume's mount (its FAT window): the browser's and the base's view of it
+[[buffer]]
+name = "ap30_player_ivol"
+region = "PMUSRAM"
+base = 0x0309E800
+size = 0x1100
+
+# sector staging buffer for the player's stream feed (40 sectors: a feed step reads at most 16 KiB, 33 sectors with
+# its ends; the tag cache takes 16; 2026-12-24, from 64: the 12 KiB went to the app arena)
 [[buffer]]
 name = "ap30_player_sectors"
 region = "SYSRAM0"
 base = 0x03015000
-size = 0x8000
+size = 0x5000
 
 # the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
 [[buffer]]
 name = "ap30_player_fb"
 region = "SYSRAM0"
-base = 0x0301D000
+base = 0x0301A000
 size = 0x22B00
 
 # the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
 [[buffer]]
 name = "ap30_player_arena"
 region = "SYSRAM0"
-base = 0x0303FB00
-size = 0x10500
+base = 0x0303CB00
+size = 0x13500
 
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
 [[buffer]]
