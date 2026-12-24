@@ -936,10 +936,21 @@ int player_head(int *t, uint32_t *frame)
             if (fr && *frame > fr) *frame = fr;
             return 1;
         }
-    /* nothing of it played yet (the output still starting: the DAC's first power-up waits 500 ms): the track about
-       to play, at its start, so a UI shows it at once */
-    if (nseg > 0) { *t = seg[0].t; *frame = seg[0].frame0; return 1; }
-    if (fd.active && fd.t >= 0 && fd.t < ntrk) { *t = fd.t; *frame = 0; return 1; }
+    /* nothing of it played yet (the first output-on waits 500 ms; a skip, seek or resume waits for its first
+       segment): the track about to play, so a UI shows it at once, at the place it will start from: a pending seek's
+       or resume's target, else the latest segment's first frame. A second skip, Previous or seek in that window then
+       starts from there, not from 0. */
+    if (nseg > 0) {
+        const struct seg *g = &seg[nseg - 1];
+        *t = g->t;
+        *frame = pending_seek_frame && pending_seek_id == g->id ? pending_seek_frame : g->frame0;
+        return 1;
+    }
+    if (fd.active && fd.t >= 0 && fd.t < ntrk) {
+        *t = fd.t;
+        *frame = pending_seek_frame && pending_seek_id == fd.id ? pending_seek_frame : 0u;
+        return 1;
+    }
     return 0;
 }
 
@@ -992,11 +1003,14 @@ static void handle_event(const struct coreb_rec *r)
         }
         push_seg(r->w[1], r->w[0], r->w[2]);
         if (pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0) {
-            uint32_t w[6] = { pending_seek_frame, 0, 0, 0, 0, 0 };
+            uint32_t target = pending_seek_frame, w[6] = { target, 0, 0, 0, 0, 0 };
             struct coreb_rec x;
             pending_seek_frame = 0;
             if (player_st.out_on) play_poll();
             if (call(COREB_R_SEEK, w, &x) == 0 && !x.w[3]) {
+                /* the segment just pushed now starts at the target: player_head says so until the segment after
+                   the seek arrives (not frame 0) */
+                if (nseg > 0 && seg[nseg - 1].id == r->w[0]) seg[nseg - 1].frame0 = target;
                 fd = (struct feed){ 1, t, r->w[0], x.w[0], tk[t].size };
                 in_wr = x.w[2];                  /* = core B's input position after the flush */
                 CB->in_wr = in_wr;
