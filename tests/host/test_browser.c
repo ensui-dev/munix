@@ -24,14 +24,17 @@ static struct browser br;
 static void walk(void)
 {
     for (int i = 0; i < br.n; i++) {
-        const struct br_item *it = &br.item[i];
-        printf("%d %c %08x %s\n", br.depth, it->dir ? 'D' : 'F', it->hash, it->name);
-        if (it->dir) {
+        const struct pg_slot *at = br_at(&br, i);
+        if (!at) { printf("AT FAILED %d\n", i); exit(1); }
+        struct pg_slot it = *at;                 /* (a page read moves what the pointer shows) */
+        printf("%d %c %08x %s\n", br.depth, it.key.dir ? 'D' : 'F', it.key.hash, it.name);
+        if (it.key.dir) {
             int k = i;
-            if (br_enter(&br, k) != 1) { printf("ENTER FAILED %s\n", it->name); exit(1); }
+            if (br_enter(&br, k) != 1) { printf("ENTER FAILED %s\n", it.name); exit(1); }
             walk();
             if (br_up(&br) != 1) { printf("UP FAILED\n"); exit(1); }
-            if (br.item[k].hash != it->hash) { printf("RELIST DIFFERS\n"); exit(1); }
+            const struct pg_slot *again = br_at(&br, k);
+            if (!again || again->key.hash != it.key.hash) { printf("RELIST DIFFERS\n"); exit(1); }
         }
     }
 }

@@ -6,11 +6,6 @@
 
 static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
-static int name_cmp(const char *a, const char *b)
-{
-    while (*a && up(*a) == up(*b)) { a++; b++; }
-    return up(*a) - up(*b);
-}
 
 uint32_t br_name_hash(const char *name)
 {
@@ -38,16 +33,16 @@ int br_playable(const char *n)
 
 static void copy(char *d, const char *s)
 {
-    int i = 0;
-    for (; s[i] && i < BR_NAMEC - 1; i++) d[i] = s[i];
+    unsigned n = fs_utf8_fit(s, BR_NAMEC - 1), i = 0;   /* whole characters only */
+    for (; i < n; i++) d[i] = s[i];
     d[i] = 0;
 }
 
-/* folders before files, then by name (case ignored) */
-static int before(const struct br_item *a, const struct br_item *b)
+static int keep(const struct fs_entry *e)
 {
-    if (a->dir != b->dir) return a->dir > b->dir;
-    return name_cmp(a->name, b->name) < 0;
+    if (e->name[0] == '.') return 0;            /* hidden names */
+    if (e->attr & FS_ATTR_DIR) return PG_FOLDER;
+    return br_playable(e->name) && e->size ? 1 : 0;   /* files the player can't play are left out */
 }
 
 static int list(struct browser *b)
@@ -56,35 +51,34 @@ static int list(struct browser *b)
     struct fs_entry d = { .cluster = lv->cluster, .size = lv->size, .contiguous = lv->contiguous, .attr = FS_ATTR_DIR };
     b->n = b->folders = 0;
     b->skipped = 0;
-    b->err = fs_opendir(b->vol, &b->dir, &d);
+    b->chunk_n = 0;
+    b->err = pg_open(&b->pg, b->vol, &d, keep, BR_PAGE, BR_MAX, b->samp, b->count, BR_SAMP, b->heap, &b->dir, &b->ent);
     if (b->err)
         return -1;
-    int r;
-    while ((r = fs_readdir(&b->dir, &b->ent)) > 0) {
-        int isdir = (b->ent.attr & FS_ATTR_DIR) != 0;
-        if (b->ent.name[0] == '.' || (!isdir && (!br_playable(b->ent.name) || !b->ent.size)))
-            continue;                            /* hidden names and files the player can't play */
-        if (b->n >= BR_MAX) {
-            b->skipped++;
-            continue;
-        }
-        struct br_item it;
-        copy(it.name, b->ent.name);
-        it.hash = br_name_hash(b->ent.name);
-        it.cluster = b->ent.cluster;
-        it.size = b->ent.size > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)b->ent.size;
-        it.dir = (uint8_t)isdir;
-        it.contiguous = b->ent.contiguous;
-        int k = b->n++;                          /* insertion: the list stays sorted */
-        while (k > 0 && before(&it, &b->item[k - 1])) {
-            b->item[k] = b->item[k - 1];
-            k--;
-        }
-        b->item[k] = it;
-        b->folders += isdir;
+    b->n = (int)b->pg.total;
+    b->folders = (int)b->pg.dirs;
+    b->skipped = b->pg.left_out;
+    if (b->n && !br_at(b, 0))
+        return -1;
+    return 0;
+}
+
+const struct pg_slot *br_at(struct browser *b, int i)
+{
+    if (i < 0 || i >= b->n)
+        return 0;
+    uint32_t u = (uint32_t)i;
+    if (!b->chunk_n || u < b->chunk_first || u >= b->chunk_first + (uint32_t)b->chunk_n) {
+        b->chunk_n = 0;
+        uint32_t first = 0;
+        int c = pg_chunk(&b->pg, u, b->item, &first, &b->dir, &b->ent);
+        b->err = c < 0 ? c : 0;
+        if (c <= 0 || u < first || u >= first + (uint32_t)c)
+            return 0;
+        b->chunk_first = first;
+        b->chunk_n = c;
     }
-    b->err = r < 0 ? r : 0;
-    return r < 0 ? -1 : 0;
+    return &b->item[u - b->chunk_first];
 }
 
 int br_open_root(struct browser *b, struct fs_vol *vol)
@@ -97,10 +91,10 @@ int br_open_root(struct browser *b, struct fs_vol *vol)
 
 int br_enter(struct browser *b, int i)
 {
-    if (i < 0 || i >= b->n)
+    const struct pg_slot *it = br_at(b, i);
+    if (!it)
         return -1;
-    const struct br_item *it = &b->item[i];
-    if (!it->dir)
+    if (!it->key.dir)
         return 0;
     if (b->depth >= BR_DEPTH)
         return -1;

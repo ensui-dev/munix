@@ -16,7 +16,10 @@ enum {
     BRS_ROOT = 1,       /* w1 = volume (0 the microSD, 1 the internal user volume) -> w1 = entries, w2 = folders */
     BRS_ENTER = 2,      /* w1 = entry -> w1 = 1 entered, 0 a file; w2 = entries, w3 = folders */
     BRS_UP = 3,         /* -> w1 = 1 up, 0 at the root; w2 = entries, w3 = folders */
-    BRS_READ = 4,       /* w1 = first, w2 = count, w3 = struct brs_item[], w4 = its size in bytes -> w1 = copied */
+    BRS_READ = 4,       /* w1 = first, w2 = count, w3 = struct brs_item[], w4 = its size in bytes -> w1 = copied,
+                           w2 = the first index and w3 = the count of the chunk holding `first` (2026-12-24, F-005:
+                           a large folder is read a chunk at a time, up to 64 entries; the copy stops at the chunk's
+                           end, so w1 may be fewer than asked: ask again from first + w1) */
     BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes: the folder's name; at the root the volume's name, or
                            "microSD" / "Internal" without one) -> w1 = depth, w2 = entries, w3 = folders,
                            w4 = entries left out (past BRS_MAX), w5 = the last file-system error (0: none) */
@@ -30,7 +33,7 @@ enum {
 };
 enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
 #define BRS_PIC_CHUNK 512u
-#define BRS_MAX   256
+#define BRS_MAX   4096                            /* entries a folder lists (2026-12-24: from 256, feature F-005) */
 #define BRS_NAMEC 48
 enum { BRS_FILE = 0, BRS_FOLDER = 1 };
 struct brs_item { char name[BRS_NAMEC]; uint32_t hash, size; uint8_t kind, pad[3]; };   /* 60 bytes */

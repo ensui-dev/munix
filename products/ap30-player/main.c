@@ -43,6 +43,7 @@
 #include "munix/sdcard.h"
 #include "munix/part.h"
 #include "munix/fs.h"
+#include "munix/pager.h"
 #include "munix/blk.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
@@ -178,12 +179,19 @@ static struct player_mod mods[NMODS];
 static uint32_t mod_lba[NMODS];
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
 static const struct player_dsp *const dsp[1] = { &eq_stage };
-#define STAGE_SECT 40u                           /* a feed step's 16 KiB (33 sectors with its ends) and the tag cache */
+#define STAGE_SECT 32u                           /* a feed step, the tag cache, or a folder page's slots */
+#define PAGE_KEYS 48u                            /* the player's pager samples (4096 tracks: chunks of about 85) */
+_Static_assert(CFG_BUF_AP30_PLAYER_PAGEKEYS_SIZE >= PAGE_KEYS * sizeof(struct pg_key) + (PAGE_KEYS + 1u) * 2u,
+               "page keys and counts");
+_Static_assert(STAGE_SECT * 512u >= 128u * sizeof(struct pg_slot), "a page of slots in the stage buffer");
 _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
     .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 1, .coreb_hz = 100000000u, .vol_db = 40, .log = plog,
     .phase = pphase, .start_idle = 1,
+    .page_keys = (struct pg_key *)CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE,
+    .page_counts = (uint16_t *)(CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE + PAGE_KEYS * sizeof(struct pg_key)),
+    .npage_keys = PAGE_KEYS,
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };

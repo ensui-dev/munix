@@ -43,7 +43,7 @@ def expected(stored):
                  (d or (n.lower().endswith(PLAY) and len(b)))]
         items.sort(key=lambda x: (not x[1], x[0].upper()))
         for n, d, _ in items:
-            out.append(f"{depth} {'D' if d else 'F'} {fnv(n):08x} {n[:47]}")
+            out.append(f"{depth} {'D' if d else 'F'} {fnv(n):08x} {n[:39]}")   # PG_NAME - 1 (ASCII names here)
             if d:
                 walk((path.rstrip("/") + "/" + n), depth + 1)
     walk("/", 0)
@@ -56,8 +56,8 @@ class BrowserHost(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "t")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/storage/include",
-                    "-Iservices/browser/include", "tests/host/test_browser.c", "services/browser/browser.c",
-                    "services/storage/fs.c", "-o", exe]
+                    "-Iservices/browser/include", "-Iservices/library/include", "tests/host/test_browser.c", "services/browser/browser.c",
+                    "services/storage/fs.c", "services/library/pager.c", "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],
                                cwd=ROOT, capture_output=True, text=True)
             if r.returncode != 0:

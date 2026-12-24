@@ -83,6 +83,7 @@ static uint32_t head_f, open_cluster, open_hash;
 void player_cmd(enum player_cmd c, int arg) { cmds++; last_cmd = (int)c; last_arg = arg; }
 int player_head(int *t, uint32_t *f) { *t = head_t; *f = head_f; return head_t >= 0; }
 int player_count(void) { return ntrk; }
+int player_base(void) { return 0; }
 int player_track(int i, struct player_track *o) { if (i < 0 || i >= ntrk) return -1; *o = trk[i]; return 0; }
 static unsigned open_vol = 9;
 void player_open_on(unsigned v, const struct fs_entry *d, uint32_t h)

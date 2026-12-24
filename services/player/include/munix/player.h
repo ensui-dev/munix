@@ -62,6 +62,7 @@ int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags);
 /* settings for the stage with this id: 0 taken, -1 no such stage (or it takes none), -2 refused */
 int player_dsp_set(uint32_t id, const void *p, uint32_t len);
 
+struct pg_key;                                   /* munix/pager.h */
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
     uint32_t part_start, part_sectors;          /* the volume on the card (volume 0) */
@@ -102,6 +103,12 @@ struct player_cfg {
     /* 1: at start-up, scan the folder but play nothing (unless a resume point is set), and wait for player_open or
        Play (the UI shell's case); 0: play the folder from its first file (the test images) */
     int start_idle;
+    /* the pager's samples for folders larger than 128 tracks (munix/pager.h; NULL: two samples): npage_keys keys and
+       npage_keys + 1 counts. A folder of up to PLAYER_MAX_TRACKS plays a chunk of up to 128 at a time; more samples
+       make the chunks smaller and a move between them cheaper (about two samples per chunk is best) */
+    struct pg_key *page_keys;
+    uint16_t *page_counts;
+    unsigned npage_keys;
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME };
@@ -115,7 +122,10 @@ void player_cmd(enum player_cmd c, int arg);
    0 = nothing playing */
 int player_head(int *track, uint32_t *frame);
 /* the tracks of the folder: how many, and a copy of one (0; -1 past the last). Safe from any task. */
+#define PLAYER_MAX_TRACKS 4096                  /* a folder's most tracks (the browser's BR_MAX) */
 int player_count(void);
+/* the folder-wide number of track 0 of the page in the player's list (0 for a folder of one page) */
+int player_base(void);
 int player_track(int i, struct player_track *out);
 /* a DSP stage's settings changed (its core-A half calls this): every stage's parameters are rebuilt and sent to core
    B within a poll while the output runs (at once at the next output start otherwise) */
@@ -135,6 +145,7 @@ struct player_stats {
     volatile int resumed;                       /* 1: started at the configured resume point */
     volatile int card_out;                      /* 1: the card is out (playback held at its position) */
     volatile int vol;                           /* the volume playing from: 0 the card's, 1 the second */
+    volatile uint32_t wbase, wtotal;            /* a folder of pages (F-005): the page's first track, the tracks */
     volatile uint32_t card_swaps, card_resumes; /* removals seen; insertions that found the same file again */
     volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;
     volatile uint32_t coreb_hz, out_fs, mclk_hz, in_wr, played;

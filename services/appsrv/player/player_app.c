@@ -73,8 +73,8 @@ static uint32_t fnv(uint32_t h, const void *d, unsigned n)
 }
 static void scopy(char *d, const char *s, unsigned n)
 {
-    unsigned i = 0;
-    for (; s && s[i] && i + 1 < n; i++) d[i] = s[i];
+    unsigned i = 0, m = s ? fs_utf8_fit(s, n - 1u) : 0u;   /* whole UTF-8 characters only */
+    for (; i < m; i++) d[i] = s[i];
     for (; i < n; i++) d[i] = 0;
 }
 /* frames -> ms without a 64-bit division */
@@ -117,7 +117,7 @@ void plapp_update(struct plapp *p)
     g->repeat = (uint8_t)player_st.repeat;
     g->muted = (uint8_t)player_st.muted;
     g->vol_db = vol;
-    g->track = (uint16_t)(t < 0 ? 0 : t);
+    g->track = (uint16_t)(t < 0 ? 0 : t + player_base());   /* (in the whole folder: F-005) */
     g->tracks = (uint16_t)n;
     g->pos_ms = cur ? ms_of(f, cur->rate) : 0u;
     g->len_ms = cur ? ms_of(cur->frames, cur->rate) : 0u;

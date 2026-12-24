@@ -77,13 +77,21 @@ region = "PMUSRAM"
 base = 0x0309E800
 size = 0x1100
 
-# sector staging buffer for the player's stream feed (40 sectors: a feed step reads at most 16 KiB, 33 sectors with
-# its ends; the tag cache takes 16; 2026-12-24, from 64: the 12 KiB went to the app arena)
+# sector staging buffer for the player's stream feed (32 sectors: a feed step reads at most 32; the tag cache takes
+# 16; a folder page's 128 pager slots, 15.9 KiB, while it is read; 2026-12-24, from 64: 12 KiB to the app arena, 4 KiB
+# to the page keys)
 [[buffer]]
 name = "ap30_player_sectors"
 region = "SYSRAM0"
 base = 0x03015000
-size = 0x5000
+size = 0x4000
+
+# the player's folder page keys (feature F-005): 32 pages of 128 tracks
+[[buffer]]
+name = "ap30_player_pagekeys"
+region = "SYSRAM0"
+base = 0x03019000
+size = 0x1000
 
 # the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
 [[buffer]]
