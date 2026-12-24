@@ -16,6 +16,7 @@ void ui_scene_init(struct ui_scene *s, const struct ui_scene_cost *cost)
 
 void ui_scene_begin(struct ui_scene *s, uint32_t epoch)
 {
+    s->scroll_dy = 0;
     struct ui_scene_list *l = &s->l[s->cur];
     l->n = l->used = 0;
     l->epoch = epoch;
@@ -235,9 +236,15 @@ static uint32_t node_hash(const struct ui_scene_list *l, const struct ui_node *n
 {
     uint32_t h = 2166136261u;
     const uint32_t *a = (const uint32_t *)(const void *)(l->arena + n->arg);   /* argn is a multiple of 4 */
-    for (unsigned i = 0; i < n->argn / 4u; i++) h = (h ^ a[i]) * 16777619u;
-    h = (h ^ (uint32_t)(n->box.x0 | n->box.y0 << 16)) * 16777619u;
-    h = (h ^ (uint32_t)(n->box.x1 | n->box.y1 << 16)) * 16777619u;
+    unsigned mv = (n->flags & UI_NODE_MOVES) != 0;   /* a moving node: not its position word, not its y */
+    for (unsigned i = mv; i < n->argn / 4u; i++) h = (h ^ a[i]) * 16777619u;
+    if (mv) {
+        h = (h ^ (uint32_t)(uint16_t)n->box.x0) * 16777619u;
+        h = (h ^ (uint32_t)((uint16_t)n->box.x1 | (uint32_t)(uint16_t)(n->box.y1 - n->box.y0) << 16)) * 16777619u;
+    } else {
+        h = (h ^ (uint32_t)(n->box.x0 | n->box.y0 << 16)) * 16777619u;
+        h = (h ^ (uint32_t)(n->box.x1 | n->box.y1 << 16)) * 16777619u;
+    }
     return h ^ ((uint32_t)n->kind * 0x9E3779B1u);
 }
 
@@ -284,6 +291,97 @@ static int visible(const struct ui_scene_list *l, int i, const struct ui_box *r,
     return n;
 }
 
+void ui_scene_scroll(struct ui_scene *s, struct ui_box area, int dy)
+{
+    if (dy == 0 || empty(&area) || (dy < 0 ? -dy : dy) > area.y1 - area.y0) return;
+    s->scroll_area = area;
+    s->scroll_dy = dy;
+}
+
+int ui_scene_prev_box(const struct ui_scene *s, uint16_t key, struct ui_box *out)
+{
+    const struct ui_scene_list *pv = &s->l[!s->cur], *nx = &s->l[s->cur];
+    if (!s->have_prev || s->overflow || pv->epoch != nx->epoch) return 0;
+    for (int i = 0; i < pv->n; i++)
+        if (pv->node[i].key == key) { *out = nb(&pv->node[i]); return 1; }
+    return 0;
+}
+
+/* the canvas pixels of a move dy rows (a: clipped to the canvas): per column when columns are contiguous (the
+   AP30 frame buffer), per row when rows are, else per pixel; in the order that never reads a moved pixel */
+static void move_pixels(struct ui_canvas *c, const struct ui_box *a, int dy)
+{
+    int h = a->y1 - a->y0 + 1 - (dy < 0 ? -dy : dy), d0 = dy < 0 ? a->y0 : a->y0 + dy, s0 = d0 - dy;
+    if (c->ystep == 1 || c->ystep == -1) {
+        for (int x = a->x0; x <= a->x1; x++) {
+            uint16_t *col = c->origin + x * c->xstep;
+            if (c->ystep == 1) __builtin_memmove(col + d0, col + s0, (size_t)h * 2u);
+            else __builtin_memmove(col - (d0 + h - 1), col - (s0 + h - 1), (size_t)h * 2u);
+        }
+    } else {
+        for (int k = 0; k < h; k++) {
+            int y = dy < 0 ? d0 + k : d0 + h - 1 - k;
+            uint16_t *dst = c->origin + y * c->ystep + a->x0 * c->xstep, *src = dst - dy * c->ystep;
+            if (c->xstep == 1) { __builtin_memcpy(dst, src, (size_t)(a->x1 - a->x0 + 1) * 2u); continue; }
+            for (int x = 0; x <= a->x1 - a->x0; x++) dst[x * c->xstep] = src[x * c->xstep];
+        }
+    }
+}
+
+static struct ui_box cut_to(struct ui_box b, const struct ui_box *r)
+{
+    if (b.x0 < r->x0) b.x0 = r->x0;
+    if (b.y0 < r->y0) b.y0 = r->y0;
+    if (b.x1 > r->x1) b.x1 = r->x1;
+    if (b.y1 > r->y1) b.y1 = r->y1;
+    return b;
+}
+
+/* the move: pixels, the previous nodes, and the damage it leaves (the previous list's boxes change in place) */
+static void scroll(struct ui_scene *s, struct ui *u, struct ui_scene_list *pv, uint8_t stale[UI_SCENE_NODES])
+{
+    struct ui_canvas *c = u->c;
+    struct ui_box a = s->scroll_area, scr = { 0, 0, c->w - 1, c->h - 1 };
+    int dy = s->scroll_dy;
+    a = cut_to(a, &scr);
+    if (empty(&a) || (dy < 0 ? -dy : dy) > a.y1 - a.y0) { s->scroll_dy = 0; return; }
+    s->scroll_area = a;
+    /* other nodes' pixels in the area moved too: their visible parts there, where they were and where they went */
+    uint8_t opq[UI_SCENE_NODES];
+    int nopq = 0;
+    for (int i = 0; i < pv->n; i++)
+        if (pv->node[i].flags & UI_NODE_OPAQUE) opq[nopq++] = (uint8_t)i;
+    for (int i = 0; i < pv->n; i++) {
+        const struct ui_node *n = &pv->node[i];
+        if (!meets2(&n->box, &a)) continue;
+        struct ui_box nbx = nb(n);
+        if ((n->flags & UI_NODE_MOVES) && holds(&a, &nbx)) continue;
+        struct ui_box piece[VIS_MAX];
+        int np = visible(pv, i, &a, opq, nopq, piece);
+        for (int k = 0; k < np; k++) {
+            damage(s, u, piece[k]);
+            struct ui_box m = { piece[k].x0, piece[k].y0 + dy, piece[k].x1, piece[k].y1 + dy };
+            damage(s, u, cut_to(m, &a));
+        }
+    }
+    /* the strip the move leaves behind */
+    damage(s, u, dy < 0 ? (struct ui_box){ a.x0, a.y1 + dy + 1, a.x1, a.y1 } : (struct ui_box){ a.x0, a.y0, a.x1, a.y0 + dy - 1 });
+    move_pixels(c, &a, dy);
+    /* the moving nodes inside the area go with their pixels; one that leaves the area is stale (never matched) */
+    for (int i = 0; i < pv->n; i++) {
+        struct ui_node *n = &pv->node[i];
+        struct ui_box nbx = nb(n);
+        if (!(n->flags & UI_NODE_MOVES) || !holds(&a, &nbx)) {
+            if ((n->flags & UI_NODE_MOVES) && meets2(&n->box, &a)) stale[i] = 1;
+            continue;
+        }
+        n->box.y0 = (int16_t)(n->box.y0 + dy);
+        n->box.y1 = (int16_t)(n->box.y1 + dy);
+        nbx = nb(n);
+        if (!holds(&a, &nbx)) stale[i] = 1;
+    }
+}
+
 #define MAP 128u
 static int find(const uint8_t map[MAP], const struct ui_scene_list *l, uint16_t key)
 {
@@ -302,9 +400,12 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
     s->ndmg = 0;
     s->st_changed = 0;
     s->full = !s->have_prev || s->overflow || pv->epoch != nx->epoch;
+    if (s->full) s->scroll_dy = 0;
     if (!s->full) {
-        uint8_t map[MAP] = { 0 }, seen[UI_SCENE_NODES] = { 0 };
+        uint8_t map[MAP] = { 0 }, seen[UI_SCENE_NODES] = { 0 }, stale[UI_SCENE_NODES] = { 0 };
+        if (s->scroll_dy) scroll(s, u, pv, stale);
         for (int i = 0; i < pv->n; i++) {
+            if (stale[i]) continue;              /* (damaged below as unseen) */
             unsigned k = (pv->node[i].key * 2654435761u) >> 25;
             while (map[k]) k = (k + 1u) & (MAP - 1u);
             map[k] = (uint8_t)(i + 1);
@@ -315,7 +416,9 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
             if (j < 0) { damage(s, u, nb(n)); s->st_changed++; continue; }
             seen[j] = 1;
             const struct ui_node *p = &pv->node[j];
-            if (p->hash == n->hash) continue;
+            if (p->hash == n->hash && p->box.x0 == n->box.x0 && p->box.y0 == n->box.y0 && p->box.x1 == n->box.x1 &&
+                p->box.y1 == n->box.y1)
+                continue;
             s->st_changed++;
             struct ui_box out[2];
             int k = -1;
@@ -327,11 +430,27 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
             for (int m = 0; m < k; m++) damage(s, u, out[m]);
         }
         for (int j = 0; j < pv->n && !s->full; j++)
-            if (!seen[j]) { damage(s, u, nb(&pv->node[j])); s->st_changed++; }
+            if (!seen[j]) {                      /* a node moved out of the scrolled area: only its part inside
+                                                    (outside it, no pixel moved) */
+                damage(s, u, stale[j] ? cut_to(nb(&pv->node[j]), &s->scroll_area) : nb(&pv->node[j]));
+                s->st_changed++;
+            }
     }
     if (s->full) {
         s->dmg[0] = (struct ui_box){ 0, 0, c->w - 1, c->h - 1 };
         s->ndmg = 1;
+    } else if (s->scroll_dy) {
+        /* the scrolled area is sent whole: inside it, joining boxes saves nothing and paints more. Only the
+           damage outside it is merged (by the sending cost); the boxes inside are painted as they are. */
+        struct ui_box in[UI_SCENE_DAMAGE];
+        int nin = 0, nout = 0;
+        for (int i = 0; i < s->ndmg; i++) {
+            if (holds(&s->scroll_area, &s->dmg[i])) in[nin++] = s->dmg[i];
+            else s->dmg[nout++] = s->dmg[i];
+        }
+        s->ndmg = nout;
+        merge(s, nx);
+        for (int i = 0; i < nin; i++) s->dmg[s->ndmg++] = in[i];
     } else {
         merge(s, nx);
     }
@@ -345,8 +464,8 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         if (nx->node[i].flags & UI_NODE_OPAQUE) opq[nopq++] = (uint8_t)i;
     for (int r = 0; r < s->nrect; r++) {
         struct ui_box b = s->dmg[r];
-        s->rect[r] = b;
-        s->st_px += area(&b);
+        if (r < UI_SCENE_RECTS) s->rect[r] = b;
+        if (!s->scroll_dy) s->st_px += area(&b);
         if (b.x0 < cx0) b.x0 = cx0;
         if (b.y0 < cy0) b.y0 = cy0;
         if (b.x1 > cx1) b.x1 = cx1;
@@ -373,6 +492,19 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         }
     }
     c->cx0 = cx0; c->cy0 = cy0; c->cx1 = cx1; c->cy1 = cy1;
+    if (s->scroll_dy) {                          /* send the moved area, and what was painted outside it */
+        struct ui_box a = s->scroll_area;
+        int k = 0;
+        struct ui_box out[UI_SCENE_RECTS];
+        out[k++] = a;
+        for (int r = 0; r < s->nrect; r++) {
+            if (holds(&a, &s->dmg[r])) continue;
+            if (k < UI_SCENE_RECTS) out[k++] = s->dmg[r];
+            else out[k - 1] = join(out[k - 1], &s->dmg[r]);
+        }
+        for (int r = 0; r < k; r++) { s->rect[r] = out[r]; s->st_px += area(&out[r]); }
+        s->nrect = k;
+    }
     s->cur = !s->cur;
     s->have_prev = 1;
     s->overflow = 0;

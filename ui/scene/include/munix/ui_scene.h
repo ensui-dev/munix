@@ -10,6 +10,10 @@
  *            changed pixels); new and dropped nodes damage their boxes
  *   merge    the damage merged into at most UI_SCENE_RECTS rectangles by a cost model of the board (a fixed cost
  *            per rectangle sent, a cost per pixel, and a penalty for repainting an expensive node such as a cover)
+ *   scroll   (optional, ui_scene_scroll) the pixels of an area moved by dy in the canvas, and the previous build's
+ *            UI_NODE_MOVES nodes in it with them: a moved node that matches its next one (key, hash, box) is not
+ *            repainted; what the move cannot account for (the strip that comes in, other nodes' pixels in the
+ *            area) is damage. The whole area is sent.
  *   paint    per rectangle, clipped to it: every node whose box meets it, back to front, minus the parts that a
  *            later opaque node covers (no pixel is painted that a later node paints over: no overdraw)
  *
@@ -35,6 +39,9 @@
 
 #define UI_NODE_OPAQUE    1u    /* paints every pixel of its box: nodes under it need no repaint there */
 #define UI_NODE_EXPENSIVE 2u    /* costly to repaint (a cover's decode): damage is not merged across it */
+#define UI_NODE_MOVES     4u    /* draws the same pixels wherever it is moved vertically (a list row): its arguments
+                                   start with a 4-byte position word that the hash leaves out, and so does its y; a
+                                   ui_scene_scroll moves it with the pixels instead of repainting it (UI backlog C-1) */
 #define UI_NODE_TEXT      0x80u /* (the scene's own: a ui_scene_text node) */
 
 struct ui_node;
@@ -76,6 +83,8 @@ struct ui_scene {
     int ndmg;
     struct ui_box rect[UI_SCENE_RECTS];
     int nrect;
+    struct ui_box scroll_area;                   /* this build's ui_scene_scroll (scroll_dy 0: none) */
+    int scroll_dy;
     /* the last commit, for reports */
     uint32_t st_nodes, st_changed, st_painted, st_px;
 };
@@ -96,7 +105,13 @@ const char *ui_scene_str(const void *arg, size_t argsize, int k);
 /* a text node: s drawn with ui_text_bg at (x, y) (top of its line); its box is the ink of its glyphs */
 void ui_scene_text(struct ui_scene *s, uint16_t key, int x, int y, const char *str, const struct ui_font *f,
                    uint16_t col, uint16_t bg);
-/* diff, merge, paint; returns the rectangles painted (s->rect[0..nrect-1]) */
+/* during a build: the pixels of area (in the canvas) move by dy rows at the commit, with the previous build's
+   UI_NODE_MOVES nodes inside it; |dy| must be less than the area's height. Ignored when the commit repaints all. */
+void ui_scene_scroll(struct ui_scene *s, struct ui_box area, int dy);
+/* the previous build's box of key (same epoch as this build): 1 and *out, else 0. For a builder to find how far
+   its rows moved. */
+int ui_scene_prev_box(const struct ui_scene *s, uint16_t key, struct ui_box *out);
+/* diff, merge, paint; returns the rectangles to send (s->rect[0..nrect-1]: the painted ones, and a scrolled area) */
 int ui_scene_commit(struct ui_scene *s, struct ui *u);
 
 #endif
