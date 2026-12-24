@@ -36,7 +36,7 @@ D-025 to D-030.
 ## Behaviour
 | # | Point | State |
 |---|---|---|
-| B-1 | Settings: EQ (presets, bands) and key remap are not on the screen yet | open |
+| B-1 | Settings: EQ (presets, bands) and key remap are not on the screen yet | presets **built** 2026-12-24: an EQ row (Off, Bass, Treble, Vocal, Loudness; "Custom" when the stored bands are none of them), each preset's preamp minus its largest boost so it cannot clip; band editing and key remap open |
 | B-2 | A long press on a list could jump a page; the wheel in list mode could accelerate | idea |
 | B-3 | Retro fun: a blinking cursor, an animated equalizer sprite, a spinning disc on Now playing (D-029 asked for "fun") | idea |
 | B-4 | The screen-off timeout and the backlight settings change the values, but nothing applies them yet (the power manager joins in the integrated image) | open (A-2) |

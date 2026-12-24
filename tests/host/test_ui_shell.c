@@ -200,6 +200,37 @@ int main(void)
         set.v.font = 0;
     }
     CHECK(sh.full > 0 && sh.partial > 0);
+
+    /* EQ presets: each one's block is what the store encodes from the fields the glue writes, and matches back */
+    for (unsigned i = 0; i < UI_EQ_PRESETS; i++) {
+        struct ui_prefs q = ui_prefs_from(&set.v);
+        q.eq = (uint8_t)i;
+        ui_prefs_keep(&set, &q, 0);
+        uint8_t a[96], b[UI_EQ_BLOCK_MAX];
+        int n = settings_get_key(&set, SET_K_EQ, a, sizeof a);
+        unsigned m = ui_eq_block(i, b, sizeof b);
+        CHECK(n >= 2 && m >= 4 && ui_eq_of(&set.v) == i && ui_prefs_from(&set.v).eq == i);
+        CHECK(ui_eq_match(a, (unsigned)n) == i);
+        if (i) CHECK(n == (int)m && memcmp(a, b, m) == 0);
+        else CHECK(a[0] == 0);                   /* off */
+    }
+    /* bands that are no preset: Custom, kept as they are when the other preferences change */
+    {
+        struct ui_prefs q = ui_prefs_from(&set.v);
+        q.eq = 1;
+        ui_prefs_keep(&set, &q, 0);              /* Bass */
+        set.v.eq[0].gain_db10 = 15;              /* edited elsewhere */
+        q = ui_prefs_from(&set.v);
+        CHECK(q.eq == UI_EQ_CUSTOM);
+        q.theme ^= 1u;
+        ui_prefs_keep(&set, &q, 0);
+        CHECK(set.v.eq[0].gain_db10 == 15 && set.v.eq_on == 1);
+        uint8_t a[96];
+        int n = settings_get_key(&set, SET_K_EQ, a, sizeof a);
+        CHECK(n > 0 && ui_eq_match(a, (unsigned)n) == UI_EQ_CUSTOM);
+        uint8_t small[4];
+        CHECK(ui_eq_block(1, small, sizeof small) == 0 && ui_eq_block(UI_EQ_PRESETS, a, sizeof a) == 0);
+    }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;
 }

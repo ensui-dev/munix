@@ -428,6 +428,9 @@ static void prefs_load(struct ui_prefs *p)
     p->font = (uint8_t)get_u(SETK_FONT, p->font, 1);
     p->screen_off_s = (uint16_t)get_u(SETK_SCREEN_OFF, p->screen_off_s, 2);
     p->backlight = (uint8_t)get_u(SETK_BACKLIGHT, p->backlight, 1);
+    uint8_t eq[96];                             /* the EQ key's block (up to 4 + 10 x 9 bytes): its preset, or Custom */
+    int32_t n = set_get(SETK_EQ, eq, sizeof eq);
+    p->eq = n >= 0 ? ui_eq_match(eq, (unsigned)n) : 0u;
 }
 static void put_u8(uint32_t key, uint8_t v) { (void)set_put(key, &v, 1); }
 static void prefs_keep(void *c, const struct ui_prefs *p)
@@ -438,6 +441,11 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     if (p->np_layout != kept.np_layout) put_u8(SETK_NP_LAYOUT, p->np_layout);
     if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
     if (p->font != kept.font) put_u8(SETK_FONT, p->font);
+    if (p->eq != kept.eq && p->eq < UI_EQ_PRESETS) {   /* stored, and applied by the base when the key changes */
+        uint8_t blk[UI_EQ_BLOCK_MAX];
+        unsigned n = ui_eq_block(p->eq, blk, sizeof blk);
+        if (n) (void)set_put(SETK_EQ, blk, n);
+    }
     if (p->screen_off_s != kept.screen_off_s || p->backlight != kept.backlight) {
         sys_msg m = { { SYSI_POLICY, p->screen_off_s, p->backlight, 0, 0, 0 } };   /* applied and saved */
         (void)app_req(APP_CAP_SYSTEM, &m);
