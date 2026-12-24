@@ -526,6 +526,11 @@ static const char *death_name(uint8_t d)
     return d < 6u ? n[d] : "?";
 }
 
+/* design review K5 (decided 2026-12-24: once a boot): the first start of a boot checks the UI app's SHA-256; a later
+   start (a restart) of the same store entry with the same header hash checks its bytes against the entry's CRC-32
+   instead, which still catches a bad read: ~0.4 M cycles for the 35 KB app against ~3.2 M (ap30emu) */
+static struct { uint32_t lba, size, crc; uint8_t sha[32]; uint8_t ok; } app_seen;
+static int sha_same(const uint8_t *a) { for (int i = 0; i < 32; i++) if (a[i] != app_seen.sha[i]) return 0; return 1; }
 static int start_app(void)
 {
     k_time_t t0 = k_now();
@@ -534,8 +539,20 @@ static int start_app(void)
     int32_t got = res_load(&store_r, &b, ARENA, ARENA_SIZE);   /* straight into the arena: no other copy */
     if (got < 0) { log_msg(got == RES_ESIZE ? "UI APP TOO BIG" : "UI APP: READ ERROR"); return -1; }
     uint32_t len = (uint32_t)got;
+    const struct mapp_header *hd = (const struct mapp_header *)ARENA;
+    unsigned fl = 0;
+    if (app_seen.ok && app_seen.lba == b.lba && app_seen.size == b.size && app_seen.crc == b.crc &&
+        len >= sizeof *hd && sha_same(hd->sha256)) {
+        if (res_verify(&b, ARENA)) { log_msg("UI APP: CRC MISMATCH"); return -1; }
+        fl = APP_PLACE_TRUSTED;                  /* these bytes are the ones hashed at this boot's first start */
+    }
     struct app_image img;
-    int e = app_place(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img);
+    int e = app_place_ex(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img, fl);
+    if (e == APP_LOAD_OK && !fl) {
+        app_seen.lba = b.lba; app_seen.size = b.size; app_seen.crc = b.crc;
+        for (int i = 0; i < 32; i++) app_seen.sha[i] = img.h.sha256[i];
+        app_seen.ok = 1;
+    }
     load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
     struct line l; l_init(&l);
     l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B READ + PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");

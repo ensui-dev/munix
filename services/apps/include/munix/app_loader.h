@@ -44,6 +44,10 @@ int app_check(const void *file, uint32_t len, uint32_t abi, struct mapp_header *
 /* the file (len bytes) lies at the start of the arena, which is 8-byte aligned; abi = the system's
    SYS_ABI_VERSION. On success *img describes the laid-out app. */
 int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img);
+/* the same; with APP_PLACE_TRUSTED the SHA-256 is not computed, because the caller has verified these very bytes (design review
+   K5: the bundled UI app is hashed once a boot, later loads are checked against the resource store's CRC-32) */
+#define APP_PLACE_TRUSTED 1u
+int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img, unsigned flags);
 const char *app_load_error(int e);
 
 #endif

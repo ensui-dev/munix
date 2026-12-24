@@ -68,12 +68,13 @@ class AppsHost(unittest.TestCase):
                         *objs, "-o", elf], check=True)
         return elf
 
-    def place(self, blob, arena=ARENA, abi=SYS_ABI):
+    def place(self, blob, arena=ARENA, abi=SYS_ABI, trusted=False):
         f = os.path.join(self.tmp, "in.mapp")
         o = os.path.join(self.tmp, "arena.bin")
         with open(f, "wb") as fh:
             fh.write(blob)
-        r = subprocess.run([self.harness, "place", f, str(arena), str(abi), o], capture_output=True, text=True,
+        r = subprocess.run([self.harness, "placet" if trusted else "place", f, str(arena), str(abi), o],
+                           capture_output=True, text=True,
                            check=True)
         info = {}
         for line in r.stdout.splitlines()[1:]:
@@ -163,6 +164,9 @@ class AppsHost(unittest.TestCase):
         flip = bytearray(m)
         flip[HDR + 5] ^= 1
         self.assertEqual(self.place(bytes(flip))[0], -3, "hash")
+        # trusted (design review K5: the caller verified these bytes): no hash, the rest of the checks as before
+        self.assertEqual(self.place(bytes(flip), trusted=True)[0], 0, "trusted: no hash")
+        self.assertEqual(self.place(m[:-4], trusted=True)[0], -1, "trusted: still checked for size")
         bad = bytearray(m)
         bad[0] ^= 1
         self.assertEqual(self.place(bytes(bad))[0], -1, "magic")
