@@ -110,6 +110,7 @@ void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t
 char *ui_fmt_time(char *b, unsigned secs);
 
 /* the components (ui.md § Components) */
+/* playing: 1 playing, 0 paused, < 0 nothing loaded (no play / pause icon; the now-playing bar has no progress line) */
 void ui_status_bar(struct ui *u, const char *title, int playing, unsigned battery_pct);
 void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length);
 /* a retro window: frame, returns the inner box (a modern theme: the box unchanged, nothing drawn) */

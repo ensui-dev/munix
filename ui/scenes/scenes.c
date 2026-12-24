@@ -104,13 +104,16 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
                   t->surface);
     enum ui_icon st = now->playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     int iy = g.y + (g.band - ui_m.icon) / 2;
-    struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0, p_icon, 0,
-                                     sizeof *ic, 0, 0);
-    *ic = (struct a_icon){ g.l, iy, t->retro ? t->icon_col[st] : t->accent, t->surface, (uint8_t)st };
+    if (now->playing >= 0) {                     /* nothing loaded: no icon, no progress line (UI backlog L-5, L-6) */
+        struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0, p_icon,
+                                         0, sizeof *ic, 0, 0);
+        *ic = (struct a_icon){ g.l, iy, t->retro ? t->icon_col[st] : t->accent, t->surface, (uint8_t)st };
+    }
     int x = g.l + ui_m.icon + ui_m.m;
     ui_now_bar_title(u, now->title, now->artist, line);
     ui_text_fit(body, line, g.r - tw - ui_m.l - x, fitted, sizeof fitted);
     ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body, t->text, t->surface);
+    if (now->playing < 0) return;
     struct a_nbline *l = ui_scene_add(s, K_NB_LINE, bx(g.pl, g.py, g.pr, c->h - 1), 0, p_nbline, d_nbline, sizeof *l,
                                       0, 0);
     l->g = g;

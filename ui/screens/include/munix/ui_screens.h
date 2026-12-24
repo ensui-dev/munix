@@ -14,7 +14,7 @@ struct ui_now {                                  /* what the bars and Now playin
     const char *title, *artist, *album;
     unsigned year, track, tracks;                /* 0 = unknown */
     unsigned elapsed, length;                    /* seconds */
-    int playing;
+    int playing;                                 /* 1 playing, 0 paused, < 0 nothing loaded */
     unsigned battery;                            /* percent */
     const char *format, *levels;                 /* the info line's two sides, e.g. "FLAC · 44.1 kHz · 16 bit" */
     uint8_t eq[4];                               /* the equalizer sprite's bar heights */

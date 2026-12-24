@@ -386,7 +386,7 @@ static void now_from_page(void)
     now.tracks = pl.tracks;
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
-    now.playing = pl.state == PL_ST_PLAYING;
+    now.playing = pl.state == PL_ST_PLAYING ? 1 : pl.state == PL_ST_STOPPED ? -1 : 0;   /* -1: nothing loaded */
     now.format = n_format;
     now.levels = n_levels;
 }

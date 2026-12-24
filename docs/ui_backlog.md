@@ -18,12 +18,12 @@ D-025 to D-030.
 ## Look and layout
 | # | Point | State |
 |---|---|---|
-| L-1 | Retro list values are in capitals, so units read "30 S" and "60 %" (the info line already keeps its case) | open |
+| L-1 | Retro list values are in capitals, so units read "30 S" and "60 %" (the info line already keeps its case) | **built** 2026-12-24: a unit after a number keeps its case ("30 s", "2 min", "60 %"), other words stay in capitals |
 | L-2 | The retro status title is narrow between the corners: long folder names are cut early | open |
 | L-3 | Now playing (cover left): the title takes one line; the drafts had up to two | open |
 | L-4 | The modern main menu looks empty: four rows in the middle of the screen | idea |
-| L-5 | The status bar shows the pause icon when nothing is loaded; a "stopped" state would be clearer | open |
-| L-6 | The now-playing bar shows its empty progress line when nothing is playing | open |
+| L-5 | The status bar shows the pause icon when nothing is loaded; a "stopped" state would be clearer | **built** 2026-12-24: nothing loaded (`playing` < 0, the player STOPPED) shows no play / pause icon |
+| L-6 | The now-playing bar shows its empty progress line when nothing is playing | **built** 2026-12-24: no progress line and no icon while nothing is loaded |
 | L-7 | Library shows "soon" until the beta's index exists | open (beta) |
 
 ## Font (MUNIX Sans)

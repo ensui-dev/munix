@@ -212,6 +212,25 @@ static const char *cased(const struct ui *u, const char *s, char *buf, unsigned 
     return buf;
 }
 
+/* a list value in a retro theme: capitals, but a unit after a number keeps its case ("30 s", "2 min", "60 %", as
+   the info line keeps its case; UI backlog L-1) */
+static const char *cased_value(const struct ui *u, const char *s, char *buf, unsigned n)
+{
+    if (!u->t->retro || !s)
+        return s;
+    unsigned i = 0;
+    int after_num = 0, in_num = 0;
+    for (; s[i] && i + 1 < n; i++) {
+        char c = s[i];
+        if (c >= '0' && c <= '9') in_num = 1;
+        else if (c == ' ') { after_num = in_num; in_num = 0; }
+        else if (in_num && c != '.') { in_num = 0; after_num = 0; }   /* "12AB": not a number word */
+        buf[i] = !after_num && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+    }
+    buf[i] = 0;
+    return buf;
+}
+
 /* ---- components ---- */
 void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
 {
@@ -249,7 +268,8 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
         vtext(u, px, 0, h, b, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
     }
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
-    ui_icon(u, st, l, (h - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+    if (playing >= 0)                            /* < 0: nothing loaded, no play / pause icon (UI backlog L-5) */
+        ui_icon(u, st, l, (h - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
     int half = c->w / 2, a = half - (l + ui_m.icon + ui_m.l), b2 = (px - ui_m.l) - half;
     char buf[64], fitted[96];
     ui_text_fit(u->ty->title, cased(u, title, buf, sizeof buf), 2 * (a < b2 ? a : b2), fitted, sizeof fitted);
@@ -348,12 +368,14 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
     int tw = ui_text_width(u->ty->caption, tm);
     vtext(u, g.r - tw, g.y, g.band, tm, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
-    ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+    if (playing >= 0)
+        ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
     int x = g.l + ui_m.icon + ui_m.m;
     ui_now_bar_title(u, title, artist, line);
     fit_text(u, x, g.y, g.band, line, u->ty->body, g.r - tw - ui_m.l - x, t->text, t->surface);
-    /* the progress line: the bar's last rows */
-    ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));
+    /* the progress line: the bar's last rows; none while nothing is loaded (UI backlog L-6) */
+    if (playing >= 0)
+        ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));
 }
 
 struct ui_box ui_window(struct ui *u, struct ui_box b)
@@ -444,7 +466,7 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
         tx += ui_m.icon + ui_m.icon_gap;
     }
     char vb[32], lb[96];
-    const char *v = cased(u, item->value, vb, sizeof vb);
+    const char *v = cased_value(u, item->value, vb, sizeof vb);
     int vw = v ? ui_text_width(u->ty->caption, v) : 0;
     const struct ui_font *lf = on && !t->retro ? u->ty->label : u->ty->body;
     fit_text(u, tx, y, rh, cased(u, item->label, lb, sizeof lb), lf, ra - ui_m.pad - vw - ui_m.value_gap - tx, col,
