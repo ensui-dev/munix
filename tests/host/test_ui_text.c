@@ -51,7 +51,8 @@ static void dump(struct ui_canvas *c, const char *name)
 static const uint16_t fb_mask[3] = { 0x7u, 0x5u, 0x7u };
 static const struct ui_glyph fb_g = { 9, 1, 3, 3, 3, 0 };
 static struct ui_font fb_font;
-static int fb_calls;
+static int fb_calls, fb_prefetches;
+static void fb_prefetch(void *ctx, const struct ui_font *f, const char *s) { (void)ctx; (void)f; (void)s; fb_prefetches++; }
 static int fb_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
                     const struct ui_glyph **g)
 {
@@ -147,7 +148,7 @@ int main(void)
         /* a fallback strike: the app's glyph instead of the box, drawn in the strike's own format */
         fb_font = *bf;
         fb_font.bpp = 1; fb_font.mask_bits = 16; fb_font.columns = 0; fb_font.bits.m16 = fb_mask;
-        static const struct ui_font_ext ext = { fb_glyph, 0 };
+        static const struct ui_font_ext ext = { fb_glyph, 0, fb_prefetch };
         ui_font_set_ext(&ext);
         for (unsigned i = 0; i < 64u * 32u; i++) px[i] = 0;
         adv = ui_text(&bc, 4, 2, "\xe3\x81\x82", bf, 0xFFFF);
@@ -159,7 +160,9 @@ int main(void)
                 set += px[y * 64 + x] == 0xFFFF;
                 if ((px[y * 64 + x] == 0xFFFF) != want) right = 0;
             }
-        CHECK(adv == 9 && set == 8 && right && fb_calls > 0);
+        CHECK(adv == 9 && set == 8 && right && fb_calls > 0 && fb_prefetches == 1);   /* one prefetch a string */
+        (void)ui_text_width(bf, "plain ASCII");
+        CHECK(fb_prefetches == 1);               /* none for a string without a byte beyond ASCII */
         CHECK(ui_text_width(bf, "\xe3\x81\x82" "a") == 9 + bf->glyph['a' - 32].adv);
         CHECK(ui_glyph_lookup(bf, 0x3043).g == 0);   /* the fallback has no glyph for it: the box */
         ui_font_set_ext(0);

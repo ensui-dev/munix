@@ -1,0 +1,54 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The UI app's glyph cache (feature F-006; specs ui.md § Text beyond ASCII): ui/core's fallback (ui_font_ext) for
+ * the characters beyond the built-in font, filled from the font service (munix/svc_font.h, FNT_GLYPHS), a string at
+ * a time (the prefetch). The records are kept as they arrive (the 16-byte struct fnt_glyph and its lines) in a ring,
+ * found through a small hash index; when the ring is full, the oldest go first. The font set's change counter
+ * (FNT_INFO) is checked once a second (gc_check): a new font set empties the cache. The ring is memory the app lends
+ * (the UI app: the JPEG decoder's work buffer, idle between cover decodes): gc_flush before the memory is used for
+ * something else, and the cache starts over (D-030: no RAM of its own for the glyphs).
+ */
+#ifndef MUNIX_GLYPH_CACHE_H
+#define MUNIX_GLYPH_CACHE_H
+
+#include <stdint.h>
+#include "munix/ui_font.h"
+
+#define GC_INDEX 128u                            /* index slots (a power of two) */
+#define GC_STRIKES 6u
+
+/* the two font-service requests (for the host test: a font file behind them); NULL: the service's own */
+struct gc_io {
+    int32_t (*info)(uint32_t strike, uint32_t w[5]);                      /* FNT_INFO's reply words w1..w4 */
+    int32_t (*glyphs)(uint32_t strike, const uint32_t *cps, uint32_t n, void *out, uint32_t size, uint32_t *bytes,
+                      uint32_t *done);
+};
+
+struct gc_strike { uint8_t size, bpp, style, ascent; };
+struct gc {
+    const struct gc_io *io;
+    uint32_t gen;                                /* the font set's counter the cache holds glyphs of */
+    unsigned nstrikes;
+    struct gc_strike strike[GC_STRIKES];
+    struct ui_font font[GC_STRIKES];             /* per strike: the descriptor a glyph is drawn through */
+    uint16_t idx[GC_INDEX];                      /* record offset + 1 (0: free) */
+    uint32_t head, tail;                         /* the ring: records from tail to head */
+    uint32_t wrap_at, nrec;                      /* where the ring wraps (all ones: it doesn't), its records */
+    struct ui_glyph g;                           /* the glyph ui_glyph_lookup gets (until the next lookup) */
+    uint32_t hits, misses, fetches, evicted;     /* for the measurements */
+    uint8_t *ring;                               /* the lent memory: records (word-aligned) */
+    uint32_t ring_size;
+};
+
+/* the service's strikes; ring: size bytes the cache may use (word-aligned, under 64 KiB); 0, or < 0: no font
+   service or no font file (the UI then draws boxes) */
+int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size);
+/* the ring's memory is needed elsewhere for a while: the cache is empty until it is used again */
+void gc_flush(struct gc *c);
+/* about once a second: a new font set empties the cache (and reads the strikes again); 1 when it changed */
+int gc_check(struct gc *c);
+/* the fallback to install: ui_font_set_ext(gc_ext(c)) */
+const struct ui_font_ext *gc_ext(struct gc *c);
+
+#endif

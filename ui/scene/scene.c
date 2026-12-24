@@ -120,6 +120,7 @@ void ui_scene_text(struct ui_scene *s, uint16_t key, int x, int y, const char *s
     const char *p = str;
     uint32_t cp;
     int pen = x;
+    ui_text_prefetch(f, str);
     while (ui_next_cp(&p, &cp))
         pen += glyph_ink(f, ui_glyph_lookup(f, cp), pen, y, &b);
     struct txt *t = ui_scene_add(s, key, b, 0, paint_text, 0, sizeof(struct txt), &str, 1);

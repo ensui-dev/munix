@@ -18,6 +18,7 @@
 #include "munix/svc_browser.h"
 #include "munix/svc_settings.h"
 #include "munix/svc_system.h"
+#include "glyph_cache.h"
 #include "munix/ui.h"
 #include "munix/ui_scene.h"
 #include "munix/ui_shell.h"
@@ -264,8 +265,11 @@ static const struct brs_item *item_at(int i)
 {
     if (i < 0 || i >= entries) return 0;
     if (win_first < 0 || i < win_first || i >= win_first + win_n) {
+        /* a read copies from one chunk only (the browser's chunks vary in size): a short reply that stops before i
+           means i opens the next chunk, read from there */
         int first = i >= 2 ? i - 2 : 0;
         int n = brs_read((uint32_t)first, WIN, win);
+        if (n > 0 && i >= first + n) { first = i; n = brs_read((uint32_t)first, WIN, win); }
         if (n <= 0) { win_first = -1; return 0; }
         win_first = first;
         win_n = n;
@@ -527,6 +531,11 @@ static void now_from_page(void)
    anywhere: the decoder's tables and one MCU row are all the memory it takes. */
 static struct jpeg_dec jd;
 static uint8_t jwork[6144] __attribute__((aligned(4)));
+/* characters beyond the built-in font (F-006): the font service's glyphs through a cache whose ring is jwork while
+   no cover is being decoded; none: boxes */
+static struct gc gcache;
+static int gc_on;
+static uint32_t gc_seen_ms;
 static uint32_t pic_len, pic_token, pic_pos;
 static uint32_t pic_kind;
 static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
@@ -553,6 +562,7 @@ static int cover_draw(void *ctx, struct ui *u, int x, int y, int s)
     struct ui_cover cv;
     ui_cover_start(u, &cv, x, y, s, in.out_w, in.out_h);
     pic_pos = 0;
+    gc_flush(&gcache);                           /* the decoder takes the glyph cache's memory for a while */
     return jpeg_decode(&jd, pic_read, 0, (uint16_t)s, (uint16_t)s, jwork, sizeof jwork, ui_cover_row, &cv, &in) ==
            JPEG_OK ? 0 : -1;
 }
@@ -729,6 +739,8 @@ static void system_news(uint32_t ms)
 int app_main(const struct app_start *st)
 {
     if (lease_take()) return 1;
+    gc_on = gc_init(&gcache, 0, jwork, sizeof jwork) == 0;   /* none: boxes. The ring: the JPEG work buffer */
+    if (gc_on) ui_font_set_ext(gc_ext(&gcache));
     plp = pl_status_page();
     ssp = sysi_status_page();
     if (st->arg_len == 5 && ((const char *)st->arg)[0] == 'b')   /* "bench" */
@@ -776,6 +788,15 @@ int app_main(const struct app_start *st)
             sh.dirty = UI_DIRTY_ALL;
         }
         if (got & APP_EV_INPUT) input(ms);
+        if (ms - gc_seen_ms >= 1000u) {          /* a new font set (a card swap): the cache starts over */
+            gc_seen_ms = ms;
+            if (!gc_on) {
+                gc_on = gc_init(&gcache, 0, jwork, sizeof jwork) == 0;
+                if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); sh.dirty = UI_DIRTY_ALL; }
+            } else if (gc_check(&gcache)) {
+                sh.dirty = UI_DIRTY_ALL;
+            }
+        }
         player_news(ms);
         if (got & APP_EV_SYSTEM) system_news(ms);
         if (about) sh.dirty |= UI_DIRTY_LIST;
