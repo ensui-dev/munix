@@ -111,7 +111,8 @@ void player_task(void *arg);
 /* PLAYER_SEEK: arg > 0 forward 10 s, < 0 back; PLAYER_MUTE: arg 0 / 1; PLAYER_VOLUME: arg = wheel detents (+ =
    louder); the others ignore arg */
 void player_cmd(enum player_cmd c, int arg);
-/* the track and frame at the play head; 0 = nothing playing */
+/* the track and frame at the play head (before its first sample is heard: the track about to play, at its start);
+   0 = nothing playing */
 int player_head(int *track, uint32_t *frame);
 /* the tracks of the folder: how many, and a copy of one (0; -1 past the last). Safe from any task. */
 int player_count(void);

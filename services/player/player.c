@@ -936,6 +936,10 @@ int player_head(int *t, uint32_t *frame)
             if (fr && *frame > fr) *frame = fr;
             return 1;
         }
+    /* nothing of it played yet (the output still starting: the DAC's first power-up waits 500 ms): the track about
+       to play, at its start, so a UI shows it at once */
+    if (nseg > 0) { *t = seg[0].t; *frame = seg[0].frame0; return 1; }
+    if (fd.active && fd.t >= 0 && fd.t < ntrk) { *t = fd.t; *frame = 0; return 1; }
     return 0;
 }
 

@@ -171,6 +171,11 @@ stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emu
 622 per mille at 60 % (the default), 811 at 80 %, 1000 at 100 %; 0 with the screen off by Power, 811 again on
 (the period counted again for the restored clock).
 
+**The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
+waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
+played. It now names the coming track at once: the title 0.15 s after Play. A noise track showed that nothing of
+the track is lost to that wait but the DAC's 37 ms ramp-in.
+
 **The internal volume (same day, ap30emu 0bb27f5 with `--internal-dir`):**
 * No card, the M8B set on the internal volume: Folders opens its root (no list with one volume), MUSIC, the first
   track plays (-66.0 dBFS, as from the card).
@@ -184,4 +189,4 @@ stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emu
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 0ef26b5929e5f005d2775e77ed8041f3a73b9f5e48b73f7fc4092e1cf3175db6.
+Image sha256 376ecca3291cddaa429970f89b73670b3eb0aa3d6ce3504a5d6e9206e5fe4b0c.
