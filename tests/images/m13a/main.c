@@ -274,6 +274,7 @@ static void usb_entry(void *arg)
             rk_usbd_set_skip(mode_skip ? USBD_SKIP_PCGCCTL | USBD_SKIP_GRSTCTL3 : 0u);   /* GAHBCFG bit 7 is
                                                                  NPTxFEmpLvl, needed by multi-packet IN: kept */
             rk_usbd_start(&ops, &msc, &t_usb, BIT_USB);
+            rk_usbd_timing(1);
             usb_on = 1;
             attach_ms = t;
             log_msg(mode_skip ? "USB CONNECT (MINIMAL RESET)" : "USB CONNECT");
@@ -360,6 +361,15 @@ static void draw(void)
     l_init(&l); l_str(&l, "UP: IN TRANSFERS "); l_str(&l, mode_single ? "ONE PACKET" : "64 KIB MULTI-PACKET");
     { struct rk_usbd_info ui; rk_usbd_info(&ui); l_str(&l, "  N "); l_dec(&l, ui.multi, 1); }
     row(&l, YELLOW);
+    /* R3 (ap30emu's request): microseconds, min / mean / max since the mode was set: storing a full 512-byte packet
+       into the FIFO, and from the last store of a transfer to its XferCompl being taken */
+    l_init(&l); l_str(&l, "PKT STORE ");
+    l_dec(&l, u.st_n ? u.st_min / 24u : 0u, 1); l_str(&l, "/"); l_dec(&l, u.st_n ? (uint32_t)(u.st_sum / u.st_n / 24u) : 0u, 1);
+    l_str(&l, "/"); l_dec(&l, u.st_max / 24u, 1);
+    l_str(&l, " DONE "); l_dec(&l, u.done_n ? u.done_min / 24u : 0u, 1); l_str(&l, "/");
+    l_dec(&l, u.done_n ? (uint32_t)(u.done_sum / u.done_n / 24u) : 0u, 1); l_str(&l, "/"); l_dec(&l, u.done_max / 24u, 1);
+    l_str(&l, " US");
+    row(&l, CYAN);
     l_init(&l); l_str(&l, "SNPSID "); l_hex(&l, u.snpsid, 8); l_str(&l, " RXF "); l_hex(&l, u.grxfsiz, 8); l_str(&l, " NPTXSTS "); l_hex(&l, u.gnptxsts, 8);
     row(&l, GREY);
     l_init(&l); l_str(&l, "NPTXF "); l_hex(&l, u.gnptxfsiz, 8); l_str(&l, " TXF1-3 "); l_hex(&l, u.dieptxf[0], 8);
@@ -392,7 +402,7 @@ static void ui_entry(void *arg)
         while (input_get(&e)) {
             if (e.type != INPUT_PRESS) continue;
             if (e.key == KEY_A) mode_serial = !mode_serial;
-            if (e.key == KEY_UP) mode_single = !mode_single;
+            if (e.key == KEY_UP) { mode_single = !mode_single; rk_usbd_timing(1); }   /* the timers per mode */
             if (e.key == KEY_B) mode_skip = !mode_skip;          /* used at the next connect (re-plug) */
         }
         draw();
