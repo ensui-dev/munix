@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The folder browser for apps (APP_CAP_MUSIC, specs services.md § 6): one session; reads the card, so its own server.
+[component]
+name = "appsrv-browser"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-browser"]
+requires = ["appsrv", "browser", "fs", "sdk-headers"]
+sources = ["browser_app.c"]
+include = ["include"]

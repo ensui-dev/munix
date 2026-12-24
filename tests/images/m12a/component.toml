@@ -73,3 +73,15 @@ name = "m12a_scratch"
 region = "HIGHRAM1"
 base = 0x0105B000
 size = 0x1000
+
+[[buffer]]
+name = "m12a_dsp_code"
+region = "HIGHRAM0"
+base = 0x01002000
+size = 0x3000
+
+[[buffer]]
+name = "m12a_dsp_data"
+region = "HIGHRAM1"
+base = 0x0105C000
+size = 0x4000

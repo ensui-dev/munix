@@ -94,7 +94,7 @@ $(filter %.S.o,$(OBJS)): $(COREB_BIN)
 -include $(COREB_OBJS:.o=.d)
 endif
 
-# Core-B codec modules: one ELF per module, linked by its ldscript with the
+# Core-B codec modules and DSP stages: one ELF per module, linked by its ldscript with the
 # relocations kept (--emit-relocs), packed by tools/mkmod.py into
 # $(BUILD)/modules/<name>.mmod. Core-A assembler objects embed them with
 # .incbin (found through -I$(BUILD)/modules).
@@ -115,7 +115,7 @@ $(MOD_DIR)/$(1).elf: $$(MOD_$(1)_OBJS) $$(GEN_MOD_$(1)_LD) tools/linkcheck.py
 	$$(SIZE) $$@
 	$$(OBJDUMP) -d $$@ > $(MOD_DIR)/$(1).lst
 $(MOD_DIR)/$(1).mmod: $(MOD_DIR)/$(1).elf tools/mkmod.py
-	$$(PYTHON) tools/mkmod.py $$< --name $(1) --formats $$(GEN_MOD_$(1)_FORMATS) -o $$@
+	$$(PYTHON) tools/mkmod.py $$< --type $$(GEN_MOD_$(1)_TYPE) --name $(1) --formats $$(GEN_MOD_$(1)_FORMATS) -o $$@
 -include $$(MOD_$(1)_OBJS:.o=.d)
 endef
 $(foreach m,$(GEN_MODULES),$(eval $(call MODULE_RULES,$(m))))

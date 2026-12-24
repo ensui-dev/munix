@@ -104,11 +104,12 @@ int br_enter(struct browser *b, int i)
         return 0;
     if (b->depth >= BR_DEPTH)
         return -1;
-    struct br_level *lv = &b->stack[++b->depth];
-    lv->cluster = it->cluster;
+    struct br_level *lv = &b->stack[b->depth + 1];  /* the level filled in before the depth names it (another task may */
+    lv->cluster = it->cluster;                       /* read the current folder, brapp_folder) */
     lv->size = it->size;
     lv->contiguous = it->contiguous;
     copy(lv->name, it->name);
+    b->depth++;
     list(b);
     return 1;
 }

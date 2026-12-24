@@ -21,8 +21,8 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00020003u     /* major.minor = 2.3 (2.3: accelerator mode + counters; 2.2: EQ; 2.1: timed access test; 2.0: audio engine;
-                                               1.1: NVIC probe, memory load) */
+#define COREB_ABI           0x00030000u     /* major.minor = 3.0 (3.0: DSP stages, COREB_R_EQ retired; 2.3: accelerator mode + counters;
+                                               2.2: EQ; 2.1: timed access test; 2.0: audio engine; 1.1: NVIC probe, memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
 
@@ -59,9 +59,14 @@ enum {
     COREB_R_TIME = 13,      /* A->B (test images, T10): timed access loop with interrupts masked. w[0] COREB_TIME_*,
                                w[1] address, w[2] accesses (a multiple of 8, 8..65536). Reply w[0] TIMER ch1 ticks
                                (24 MHz) for the loop, w[1] ticks for the same loop with NOPs, w[2] core B's clock (Hz) */
-    COREB_R_EQ = 14,        /* A->B (2.2): w[0] band 0..PEQ_BANDS-1: w[1..5] its b0 b1 b2 a1 a2 (Q3.28, munix/peq.h);
-                               w[0] COREB_EQ_CTL: w[1] bands in use, w[2] preamp (Q3.28). Reply w[0] 0 or 1 (refused).
-                               Taken between two decode calls; the filter state is kept (it is zeroed by FLUSH / SEEK) */
+    /* 14 was COREB_R_EQ (2.2-2.3): the EQ is a DSP stage now */
+    COREB_R_DSP = 15,       /* A->B (3.0): DSP stages (coreb_module.h struct coreb_dsp), w[0] COREB_DSP_*:
+                               SET: w[1] stage 0..COREB_DSP_STAGES-1, w[2] address of its struct coreb_dsp in the DSP
+                                 code area (0 = remove); reply w[0] 0 / error, w[1] its id.
+                               CONFIG: w[1] stage, w[2] bytes at COREB_DSP_PARAM (<= COREB_DSP_PARAM_MAX), w[3] rate,
+                                 w[4] channels; reply w[0] 0 / error, w[1] configure()'s result (0 run,
+                                 COREB_DSP_IDENTITY skipped, < 0 refused). The area is free again once the reply is
+                                 posted. Taken between two decode calls; FLUSH and SEEK reset every stage */
     COREB_E_FORMAT = 0x20,  /* B->A: w[0] stream id, w[1] rate, w[2] channels, w[3] bits: core B waits for GO */
     COREB_E_SEGMENT = 0x21, /* B->A: w[0] stream id, w[1] PCM frame where its audio starts, w[2] its stream frame
                                there, w[3..4] total frames (lo, hi), w[5] COREB_SEG_FORMAT(rate, channels, bits) */
@@ -70,7 +75,13 @@ enum {
     COREB_R_ERROR = 0x7F,   /* B->A: unknown or invalid command (w[0] = its type) */
 };
 
-#define COREB_EQ_CTL        0x100u
+#define COREB_DSP_SET       0u
+#define COREB_DSP_CONFIG    1u
+/* COREB_R_DSP reply w[0] */
+#define COREB_DSP_EARG      1u      /* bad stage, sub-command or length */
+#define COREB_DSP_EADDR     2u      /* the entry is not inside the DSP code area */
+#define COREB_DSP_EMAGIC    3u      /* no struct coreb_dsp there, or another ABI major, or a missing function */
+#define COREB_DSP_EEMPTY    4u      /* CONFIG of an empty stage */
 
 /* COREB_R_TIME kinds and the addresses it accepts besides SYSRAM0/1, PMU-SRAM and the control block: the TIMER
    ch1 counter (loads only) and the UART1 scratchpad register (UART_SCR, TRM ch23: "temporary storage space"; core A ungates
@@ -103,6 +114,17 @@ enum {
 #define COREB_PCM_LEAD      1024u                           /* least lead of new data ahead of the DMA (frames) */
 #define COREB_PCM_LEAD_MAX  6144u                           /* the lead is rate / 32 (31 ms) within these bounds */
 #define COREB_PCM_CHUNK     512u                            /* frames per decode call */
+/* DSP stages (3.0; services.md § 10): their code packed into the DSP code area of HIGHRAM0 (between the executive and
+   code slot 0), their data and bss packed into the DSP data area of HIGHRAM1 (above the decode scratch block), the
+   parameter area for COREB_R_DSP CONFIG at the end of it */
+#define COREB_DSP_STAGES    4u
+#define COREB_DSP_CODE      0x01002000u
+#define COREB_DSP_CODE_SIZE 0x3000u                         /* 12 KiB */
+#define COREB_DSP_DATA      0x0105C000u
+#define COREB_DSP_DATA_SIZE 0x3C00u                         /* 15 KiB */
+#define COREB_DSP_PARAM     0x0105FC00u
+#define COREB_DSP_PARAM_MAX 0x400u                          /* 1 KiB, to the end of HIGHRAM1 */
+#define COREB_SCRATCH       0x0105B000u                     /* COREB_PCM_CHUNK stereo int32 frames: decode output */
 
 /* memory load window (COREB_R_LOAD): inside HIGHRAM1, past the control block and the stacks */
 #define COREB_LOAD_MIN      0x01023000u
@@ -171,7 +193,7 @@ struct coreb_ctrl {
     volatile uint32_t dec_us_max;   /* B: slowest decode() call, microseconds */
     volatile uint32_t dec_frames;   /* B: frames decoded */
     volatile uint32_t dec_us_sum;   /* B: time in decode(), microseconds (wraps) */
-    volatile uint32_t dsp_us_sum;   /* B (2.2): time in the EQ, microseconds (wraps) */
+    volatile uint32_t dsp_us_sum;   /* B (2.2): time in the DSP stages, microseconds (wraps) */
 };
 
 _Static_assert(sizeof(struct coreb_ctrl) <= 0x1000u, "control block exceeds 4 KiB");

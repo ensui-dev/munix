@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The parametric EQ as a core-B DSP stage (D-032; specs services.md § 10): a preamp and up to ten biquads per channel
+# on each decoded block. Its core-A half, services/eq, makes the coefficients for the output rate; an image without
+# the EQ carries neither.
+[component]
+name = "dsp-peq"
+layer = "dsp-module"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["dsp-peq"]
+sources = ["peq_stage.c", "peq.c", "../../../soc/rknanod/src/libc.c"]   # memset/memcpy GCC may emit
+include = ["../../include"]
+ldscript = "../dsp.ld"
+
+[module]
+name = "peq"
+id = "PEQB"

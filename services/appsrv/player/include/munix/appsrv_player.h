@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The player for apps (APP_CAP_PLAYER; munix/svc_player.h, specs services.md § 5) over services/player: commands,
+ * PL_OPEN of a file in the caller's browser folder, and the status page. The system calls plapp_update every 100 ms
+ * or so: it rewrites the page from the player's state and wakes the front app (APP_EV_PLAYER) when the track, the
+ * state, the tags, the volume or the errors changed (not for the position alone). The DSP chain (PL_DSP_*) answers
+ * SYS_ENOSYS until the DSP modules exist (module ABI 1.4).
+ */
+#ifndef MUNIX_APPSRV_PLAYER_H
+#define MUNIX_APPSRV_PLAYER_H
+
+#include "munix/appsrv.h"
+#include "munix/svc_player.h"
+
+struct fs_entry;
+struct plapp {
+    struct appsrv *srv;
+    struct pl_status page;
+    /* where PL_OPEN finds the caller's folder (the browser service, munix/appsrv_browser.h); NULL: refused */
+    int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir);
+    void *folder_ctx;
+    uint32_t h_track, h_tags, h_state, h_err;    /* what the page last showed, hashed */
+    uint8_t last_vol;
+};
+
+void plapp_init(struct plapp *p, struct appsrv *srv,
+                int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir), void *folder_ctx);
+void plapp_update(struct plapp *p);
+
+#endif

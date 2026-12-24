@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The system settings for apps (APP_CAP_SETTINGS, specs services.md § 7): keys by their stored bytes.
+[component]
+name = "appsrv-settings"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-settings"]
+requires = ["appsrv", "settings", "sdk-headers"]
+sources = ["settings_app.c"]
+include = ["include"]

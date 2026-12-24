@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""The EQ (M12a) on the host, under ASan + UBSan: services/player/eqcoef.c (fixed-point coefficients on core A)
-against the Audio EQ Cookbook formulas in floating point, coreb/exec/peq.c (the biquads core B runs): the measured
-gain of a sine equals the filter's response, an inactive EQ leaves the samples bit-exact, and full-scale square waves
-through ten +12 dB bands neither overflow nor upset the sanitizers."""
+"""The EQ (M12a) on the host, under ASan + UBSan: services/eq/eqcoef.c (fixed-point coefficients on core A) against
+the Audio EQ Cookbook formulas in floating point, coreb/dsp/peq/peq.c (the biquads core B runs): the measured gain of a
+sine equals the filter's response, an inactive EQ leaves the samples bit-exact, and full-scale square waves through
+ten +12 dB bands neither overflow nor upset the sanitizers. The DSP stage (coreb/dsp/peq/peq_stage.c, module ABI 1.4)
+run through its struct coreb_dsp gives the same samples as the filter called directly, with the parameter blocks
+services/eq/eq.c builds; the builder keeps to core B's time budget."""
 import cmath
 import math
 import os
@@ -52,8 +54,10 @@ class PeqHost(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="munix-peq-")
         cls.exe = os.path.join(cls.tmp, "test_peq")
         subprocess.run([HOSTCC, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-                        "-fno-sanitize-recover=all", "-Icoreb/include", "-Iservices/player/include",
-                        "coreb/exec/peq.c", "services/player/eqcoef.c", "tests/host/test_peq.c", "-lm", "-o", cls.exe],
+                        "-fno-sanitize-recover=all", "-Icoreb/include", "-Iservices/eq/include",
+                        "-Iservices/player/include", "-Ikernel/include", "-Iarch/armv7m/include",
+                        "coreb/dsp/peq/peq.c", "coreb/dsp/peq/peq_stage.c", "services/eq/eqcoef.c", "services/eq/eq.c",
+                        "tests/host/test_peq.c", "-lm", "-o", cls.exe],
                        cwd=ROOT, check=True)
 
     @classmethod
@@ -106,6 +110,30 @@ class PeqHost(unittest.TestCase):
         out = self.run_("stress")
         self.assertEqual(out[0], "max")
         self.assertLessEqual(int(out[1]), 2 ** 31)            # saturated, never wrapped
+
+    def test_stage_same_as_filter(self):
+        # presets 441 Hz, bass + treble, ten bands, flat (identity: skipped), preamp only, mono; then three refusals
+        self.assertEqual(self.run_("stage"), ["same", "0", "0", "0", "1", "0", "0", "-1", "-1", "-1", "changed", "6"])
+
+    TEN = [LOW, 32, 40, 70, PEAK, 64, 30, 100, PEAK, 125, 20, 100, PEAK, 250, -20, 100, PEAK, 500, -30, 100,
+           PEAK, 1000, 10, 100, PEAK, 2000, 20, 100, PEAK, 4000, 30, 100, PEAK, 8000, -20, 100, HIGH, 16000, 40, 70]
+    PRE_M6 = round(10 ** (-6 / 20) * 2 ** 28)
+
+    def test_budget(self):
+        # 44.1 kHz, core B at 100 MHz: five bands fit in 25 %; the five smallest gains go (10, then four of 20)
+        out = self.run_("budget", 44100, 100000000, 0, -60, *self.TEN)
+        self.assertEqual(out[:3], ["5", "5", str(8 + 5 * 20)])
+        self.assertLessEqual(abs(int(out[3]) - self.PRE_M6), 2)
+        self.assertEqual(out[-2:], ["small", "-1"])
+        ten = self.run_("budget", 44100, 200000000, 0, -60, *self.TEN)
+        self.assertEqual(ten[:3], ["10", "0", str(8 + 10 * 20)])
+        kept = [int(x) for x in out[4:-2]]
+        self.assertEqual(kept, [int(ten[4 + i]) for i in (0, 1, 4, 7, 9)])   # the kept bands, in their order
+        # DSD: no bands, the preamp stays
+        heavy = self.run_("budget", 44100, 100000000, 1, -60, *self.TEN)
+        self.assertEqual(heavy[:3], ["0", "10", "8"])
+        # a band at or above fs / 2 is left out; flat is unity
+        self.assertEqual(self.run_("budget", 44100, 100000000, 0, 0, PEAK, 25000, 60, 100)[:4], ["0", "1", "8", str(2 ** 28)])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Core-B codec module ABI 1.1 (MUNIX specs architecture.md § 3.4, § 5.1).
+ * Core-B module ABI 1.4 (MUNIX specs architecture.md § 3.4, § 5.1; services.md § 10): codec modules
+ * (MMOD_TYPE_DECODER, struct coreb_module) and DSP stages (MMOD_TYPE_DSP, struct coreb_dsp).
  *
  * A module is built from an ELF linked with its code at 0 and its data at
  * MMOD_DATA_LINK (tools/mkmod.py). The container is
@@ -9,6 +10,9 @@
  * Core A copies the code into a HIGHRAM0 code slot and the data into the
  * matching HIGHRAM1 data slot, applies the relocations, zeroes the bss and
  * tells the executive (COREB_R_MODULE) where the module's entry table is.
+ * A DSP stage is placed the same way, packed with the other stages into the
+ * DSP code area (HIGHRAM0) and the DSP data area (HIGHRAM1), and registered
+ * with COREB_R_DSP.
  *
  * Calls are made by the executive on its own stack, one at a time. A module
  * touches nothing but its own data slot and the buffers the executive passes;
@@ -25,9 +29,12 @@
 #define MMOD_MAGIC        0x444F4D4Du   /* "MMOD" */
 #define MMOD_VERSION      1u
 #define MMOD_TYPE_DECODER 1u
+#define MMOD_TYPE_DSP     2u            /* 1.4: a DSP stage; formats[0] = its id */
 #define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
-#define COREB_MOD_ABI     0x00010003u   /* module ABI major.minor = 1.3 (1.3: svc->continues; 1.2: svc->hifi_lpc / accel; 1.1: svc->size) */
+#define COREB_MOD_ABI     0x00010004u   /* module ABI major.minor = 1.4 (1.4: DSP stages; 1.3: svc->continues; 1.2: svc->hifi_lpc /
+                                           accel; 1.1: svc->size) */
 #define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
+#define COREB_DSP_MAGIC   0x5053444Du   /* "MDSP": start of struct coreb_dsp */
 
 /* relocation word: bit 31 = the word lives in the data image (else code image), bit 30 = it points into the
  * data image (else into the code image), bits 0..29 = byte offset of the word in its image (multiple of 4) */
@@ -40,7 +47,7 @@ struct mmod_header {                    /* 64 bytes, little-endian, at the start
     uint16_t version, type;
     uint32_t abi;                       /* COREB_MOD_ABI the module was built for */
     char name[12];                      /* NUL-padded */
-    uint32_t formats[2];                /* four-character codes the module decodes, 0 = unused */
+    uint32_t formats[2];                /* four-character codes the module decodes, 0 = unused; a DSP stage: its id, 0 */
     uint32_t code_size;                 /* code + rodata image, follows the header */
     uint32_t data_size;                 /* initialised data image, follows the code */
     uint32_t bss_size;
@@ -118,6 +125,25 @@ struct coreb_module {
      * where core A must restart the input and *actual to the frame decode() will return next */
     int (*seek)(uint32_t frame, uint32_t *byte_pos, uint32_t *actual);
     void (*close)(void);
+};
+
+/* A DSP stage (1.4; services.md § 10): runs in place on each decoded block, after the codec and before the PCM ring,
+ * in the executive's 32-bit samples (MSB-aligned, interleaved). Stages run in the order of their stage numbers. Like a
+ * codec module it touches only its data and the block it is given; it may not call svc->read and friends (it gets no
+ * svc). All calls come from the executive's main loop, between two decode calls. */
+#define COREB_DSP_IDENTITY 1            /* configure(): the parameters make the stage a no-op: the executive skips it */
+struct coreb_dsp {
+    uint32_t magic;                     /* COREB_DSP_MAGIC */
+    uint32_t abi;                       /* COREB_MOD_ABI */
+    uint32_t id;                        /* four-character code, = the container's formats[0] */
+    /* New parameters (len bytes at params, copied by the stage: the area is reused) made by the stage's core-A half
+     * for output rate `rate` and `channels` (1-2). 0 = run, COREB_DSP_IDENTITY = skip run() (the samples pass
+     * untouched), < 0 = refused (the stage keeps its previous parameters). The filter state is kept. */
+    int (*configure)(const void *params, uint32_t len, uint32_t rate, unsigned channels);
+    /* frames frames of `channels` interleaved samples, in place */
+    void (*run)(int32_t *pcm, uint32_t frames, unsigned channels);
+    /* forget the past samples (a flush or a seek: no tail rings into what follows) */
+    void (*reset)(void);
 };
 
 #endif /* MUNIX_COREB_MODULE_H */

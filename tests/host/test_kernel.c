@@ -434,6 +434,18 @@ static void test_syscalls(void)
     CHECK(mk_user(1, "u", 5, 0, 0) == u);
     k_cur = u;
     CHECK(r0of(k_syscall(0, req, rep, 0, SYS_CALL)) == K_EINVAL);
+    /* badges (ABI 1.3): the kernel stamps the slot's badge over bits 24-31 of word 0, whatever the app wrote */
+    k_msg_t m = { { 0xAB000005u, 1, 2, 3, 4, 5 } };
+    CHECK(k_cap_stamp(u, 1, &m) == 0);                                    /* slot 1 is empty */
+    CHECK(k_cap_grant_badge(u, 1, &ep, 3) == K_OK && k_cap_grant(u, 2, &ep) == K_OK);
+    CHECK(k_cap_stamp(u, 1, &m) == &ep && m.w[0] == 0x03000005u && SYS_REQ_BADGE(m.w[0]) == 3u && m.w[1] == 1u);
+    m.w[0] = 0xFF000007u;
+    CHECK(k_cap_stamp(u, 2, &m) == &ep && m.w[0] == 0x00000007u);       /* an unbadged slot: bits cleared */
+    CHECK(k_cap_stamp(u, SYS_CAPS, &m) == 0);
+    k_cur = s;
+    k_task_kill(u);
+    CHECK(mk_user(1, "u", 5, 0, 0) == u && k_cap_stamp(u, 1, &m) == 0);   /* gone with the task */
+    k_cur = u;
     /* exit: the code is kept */
     k_sys_log = 0;
 }

@@ -1,0 +1,69 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The player service for apps (app ABI 1.3, permission MAPP_P_PLAYER, capability APP_CAP_PLAYER; specs services.md
+ * § 5). Commands are one call each; everything the player shows is on its status page, read without a call
+ * (app_page_read). APP_EV_PLAYER is set on a change of the track, state, tags, volume or DSP chain, not of the
+ * position: a UI reads the position when it redraws its progress.
+ */
+#ifndef MUNIX_SVC_PLAYER_H
+#define MUNIX_SVC_PLAYER_H
+
+#include <stdint.h>
+#include "munix/app.h"
+
+enum {
+    PL_STATUS = 1,      /* -> w1 = status page, w2 = its size, w3 = PL_STATUS_VERSION */
+    PL_CMD = 2,         /* w1 = PL_C_*, w2 = argument */
+    PL_OPEN = 3,        /* w1 = name hash of a file in the caller's browser folder (0: its first file) */
+    PL_DSP_INFO = 4,    /* w1 = stage index -> w1 = FourCC (0: past the last), w2 = parameter size, w3 = PL_DSP_ON */
+    PL_DSP_SET = 5,     /* w1 = FourCC, w2 = parameters, w3 = length (0 = off); SYS_ENOSYS: not in this image */
+};
+/* PL_CMD (as the player's own commands) */
+enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, PL_C_VOLUME };
+#define PL_DSP_ON 1u
+#define PL_DSP_EQ 0x20514550u           /* "PEQ " */
+
+enum { PL_ST_STOPPED = 0, PL_ST_PLAYING, PL_ST_PAUSED, PL_ST_CARD_OUT };
+#define PL_STATUS_VERSION 1u
+struct pl_status {
+    volatile uint32_t seq;              /* odd while the player writes the page */
+    uint16_t size, version;
+    /* change counters: a UI redraws the parts whose counter moved */
+    uint16_t c_track, c_state, c_tags, c_vol, c_dsp, c_err;
+    uint8_t state, repeat, muted, vol_db;   /* vol_db: attenuation, dB */
+    uint16_t track, tracks;             /* the track's index in its folder, the folder's playable files */
+    uint32_t pos_ms, len_ms;            /* the position (every 100 ms at most) and the length (0: unknown) */
+    uint32_t fmt, rate;                 /* FourCC of the format, the rate in Hz */
+    uint8_t bits, channels, dsp_on, pad;
+    char title[32], artist[32], album[32];   /* UTF-8 from the tags, cut at a character; empty: none */
+    char file[40];                      /* the file's name */
+    char folder[48];                    /* the folder's name */
+    uint32_t underruns, skipped;        /* since boot: for a diagnostics screen */
+};
+
+#if !defined(__wasm__)
+static inline const volatile struct pl_status *pl_status_page(void)
+{
+    sys_msg m = { { PL_STATUS, 0, 0, 0, 0, 0 } };
+    if (app_req(APP_CAP_PLAYER, &m) != APP_OK || m.w[3] != PL_STATUS_VERSION)
+        return 0;
+    return (const volatile struct pl_status *)(uintptr_t)m.w[1];
+}
+static inline int32_t pl_cmd(uint32_t cmd, int32_t arg)
+{
+    sys_msg m = { { PL_CMD, cmd, (uint32_t)arg, 0, 0, 0 } };
+    return app_req(APP_CAP_PLAYER, &m);
+}
+static inline int32_t pl_open(uint32_t name_hash)
+{
+    sys_msg m = { { PL_OPEN, name_hash, 0, 0, 0, 0 } };
+    return app_req(APP_CAP_PLAYER, &m);
+}
+static inline int32_t pl_dsp_set(uint32_t id, const void *params, uint32_t len)
+{
+    sys_msg m = { { PL_DSP_SET, id, (uint32_t)(uintptr_t)params, len, 0, 0 } };
+    return app_req(APP_CAP_PLAYER, &m);
+}
+#endif
+#endif

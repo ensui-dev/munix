@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The EQ's core-A half (D-032; specs services.md § 10): bands and preamp set by a UI become, for each output rate and
+# within a share of core B's time, the coefficients the core-B stage dsp-peq runs (fixed point: eqcoef). Embeds the
+# stage. An image with the EQ lists eq_stage among the player's DSP stages.
+[component]
+name = "eq"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["eq"]
+requires = ["kernel", "player", "dsp-peq"]
+sources = ["eq.c", "eqcoef.c", "stage.c", "peq_blob.S"]
+include = ["include"]

@@ -14,7 +14,8 @@ MAGIC_WORD = struct.pack("<I", mkmod.COREB_MOD_MAGIC)
 ABI_WORD = struct.pack("<I", mkmod.COREB_MOD_ABI)
 
 
-def elf(text: bytes, data: bytes = b"", bss: int = 0, rels=(), entry_off=0, extra_alloc=None):
+def elf(text: bytes, data: bytes = b"", bss: int = 0, rels=(), entry_off=0, extra_alloc=None,
+        entry_name=b"coreb_module_entry"):
     """A minimal ET_EXEC ARM ELF: .text at 0, .data at 0x40000000, .bss after it, .rel.text / .rel.data,
     a symbol table with coreb_module_entry and one symbol per section. rels = [(section, offset, type, symsec)]
     where symsec names the section the relocation's symbol lives in."""
@@ -24,7 +25,7 @@ def elf(text: bytes, data: bytes = b"", bss: int = 0, rels=(), entry_off=0, extr
     shstr = b"\0".join(names) + b"\0"
     off_name = {n: shstr.index(n + b"\0") if n else 0 for n in names}
     # symbols: 0 null, 1 .text section, 2 .data section, 3 .bss section, 4 coreb_module_entry
-    strtab = b"\0coreb_module_entry\0"
+    strtab = b"\0" + entry_name + b"\0"
     syms = struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0)
     syms += struct.pack("<IIIBBH", 0, 0, 0, 3, 0, 1)
     syms += struct.pack("<IIIBBH", 0, 0x40000000, 0, 3, 0, 2)
@@ -116,6 +117,44 @@ class Container(unittest.TestCase):
             mkmod.build(elf(module_text([0] * (mkmod.CODE_MAX // 4))), "m", ["WAVE"])
         with self.assertRaisesRegex(mkmod.ModError, "four characters"):
             mkmod.build(elf(module_text([0])), "m", ["WAV"])
+
+
+class DspStage(unittest.TestCase):
+    """module ABI 1.4: a DSP stage's container (type 2, its id as the only format, struct coreb_dsp at
+    coreb_dsp_entry, the DSP areas' sizes as limits)"""
+    DSP_MAGIC = struct.pack("<I", mkmod.COREB_DSP_MAGIC)
+
+    def stage_text(self, sid=b"PEQB", pad=8):
+        # magic, ABI, id, configure / run / reset (Thumb code pointers at 0x19, 0x1b, 0x1d)
+        return self.DSP_MAGIC + ABI_WORD + sid + struct.pack("<3I", 0x19, 0x1B, 0x1D) + b"\0" * pad
+
+    def build(self, text, fmts=("PEQB",), **kw):
+        return mkmod.build(elf(text, entry_name=b"coreb_dsp_entry", rels=[("text", 12, 2, "text"),
+                                                                          ("text", 16, 2, "text"),
+                                                                          ("text", 20, 2, "text")], **kw),
+                           "peq", list(fmts), 0, "dsp")
+
+    def test_container(self):
+        out = self.build(self.stage_text())
+        h = struct.unpack_from("<IHHI12s2I8I", out)
+        self.assertEqual((h[0], h[1], h[2]), (mkmod.MMOD_MAGIC, 1, mkmod.MMOD_TYPE_DSP))
+        self.assertEqual(h[3], mkmod.COREB_MOD_ABI)
+        self.assertEqual((h[5], h[6]), (int.from_bytes(b"PEQB", "little"), 0))
+        self.assertEqual(h[12], 3)                                   # the three function pointers are relocated
+
+    def test_rejected(self):
+        with self.assertRaisesRegex(mkmod.ModError, "id is not"):
+            self.build(self.stage_text(b"XXXX"))
+        with self.assertRaisesRegex(mkmod.ModError, "exactly one id"):
+            self.build(self.stage_text(), ("PEQB", "PEQC"))
+        with self.assertRaisesRegex(mkmod.ModError, "COREB_DSP_MAGIC"):
+            self.build(module_text([0, 0, 0, 0]))
+        with self.assertRaisesRegex(mkmod.ModError, "too big"):       # 12 KiB DSP code area
+            self.build(self.stage_text(pad=mkmod.DSP_CODE_MAX))
+        with self.assertRaisesRegex(mkmod.ModError, "too big"):       # 15 KiB DSP data area
+            self.build(self.stage_text(), bss=mkmod.DSP_DATA_MAX + 4)
+        with self.assertRaisesRegex(mkmod.ModError, "no coreb_module_entry"):   # a stage is not a codec module
+            mkmod.build(elf(self.stage_text(), entry_name=b"coreb_dsp_entry"), "peq", ["PEQB"])
 
 
 if __name__ == "__main__":

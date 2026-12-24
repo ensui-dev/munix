@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The app server (specs services.md, D-031): the app-facing services on one endpoint and one task, told apart by
+# capability badges. Each service is its own component under services/appsrv/; an image links the ones it offers.
+[component]
+name = "appsrv"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv"]
+requires = ["kernel", "kernel-user", "sdk-headers"]
+sources = ["appsrv.c"]
+include = ["include"]

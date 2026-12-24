@@ -28,27 +28,28 @@ static uint32_t crc32(const uint8_t *p, uint32_t n)
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
-int rk_coreb_module_place(unsigned slot, const void *blob, uint32_t len, struct rk_coreb_mod *out)
+/* check the container, then copy and relocate it to code at cbase (cmax bytes free) and data at dbase (dmax) */
+static int place(uint32_t type, uint32_t entry_size, uint32_t cbase, uint32_t cmax, uint32_t dbase, uint32_t dmax,
+                 const void *blob, uint32_t len, struct rk_coreb_mod *out)
 {
     const uint8_t *b = (const uint8_t *)blob;
     struct mmod_header h;
-    if (slot >= COREB_SLOTS || len < sizeof h)
+    if (len < sizeof h)
         return RK_COREB_ESIZE;
     for (unsigned i = 0; i < sizeof h; i++)
         ((uint8_t *)&h)[i] = b[i];
-    if (h.magic != MMOD_MAGIC || h.version != MMOD_VERSION || h.type != MMOD_TYPE_DECODER ||
+    if (h.magic != MMOD_MAGIC || h.version != MMOD_VERSION || h.type != type ||
         (h.abi >> 16) != (COREB_MOD_ABI >> 16))
         return RK_COREB_EFORMAT;
     uint64_t body = (uint64_t)h.code_size + h.data_size + (uint64_t)h.nrel * 4u;
     if ((h.code_size | h.data_size) & 3u || sizeof h + body != len)
         return RK_COREB_ESIZE;
-    if (h.code_size > COREB_CODE_SIZE(slot) || (uint64_t)h.data_size + h.bss_size > COREB_DATA_SIZE ||
-        h.entry + sizeof(struct coreb_module) > h.code_size || (h.entry & 3u))
+    if (h.code_size > cmax || (uint64_t)h.data_size + h.bss_size > dmax ||
+        (uint64_t)h.entry + entry_size > h.code_size || (h.entry & 3u))
         return RK_COREB_ESIZE;
     if (crc32(b + sizeof h, (uint32_t)body) != h.crc)
         return RK_COREB_EVERIFY;
 
-    uint32_t cbase = COREB_CODE_SLOT(slot), dbase = COREB_DATA_SLOT(slot);
     volatile uint32_t *code = (volatile uint32_t *)cbase, *data = (volatile uint32_t *)dbase;
     const uint8_t *src = b + sizeof h;
     for (uint32_t i = 0; i < h.code_size / 4u; i++)
@@ -77,4 +78,20 @@ int rk_coreb_module_place(unsigned slot, const void *blob, uint32_t len, struct 
         out->name[i] = i < sizeof h.name ? h.name[i] : 0;
     out->name[sizeof out->name - 1u] = 0;
     return 0;
+}
+
+int rk_coreb_module_place(unsigned slot, const void *blob, uint32_t len, struct rk_coreb_mod *out)
+{
+    if (slot >= COREB_SLOTS)
+        return RK_COREB_ESIZE;
+    return place(MMOD_TYPE_DECODER, sizeof(struct coreb_module), COREB_CODE_SLOT(slot), COREB_CODE_SIZE(slot),
+                 COREB_DATA_SLOT(slot), COREB_DATA_SIZE, blob, len, out);
+}
+
+int rk_coreb_dsp_place(uint32_t code_off, uint32_t data_off, const void *blob, uint32_t len, struct rk_coreb_mod *out)
+{
+    if ((code_off | data_off) & 7u || code_off > COREB_DSP_CODE_SIZE || data_off > COREB_DSP_DATA_SIZE)
+        return RK_COREB_ESIZE;
+    return place(MMOD_TYPE_DSP, sizeof(struct coreb_dsp), COREB_DSP_CODE + code_off, COREB_DSP_CODE_SIZE - code_off,
+                 COREB_DSP_DATA + data_off, COREB_DSP_DATA_SIZE - data_off, blob, len, out);
 }

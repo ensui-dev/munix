@@ -1,0 +1,42 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The folder browser for apps (app ABI 1.3, permission MAPP_P_MUSIC, capability APP_CAP_MUSIC; specs services.md
+ * § 6). One session per app: the current folder of a music volume, listed in system RAM (folders first, then
+ * playable files, each sorted without case as the player sorts). An app copies only the rows it shows, and plays a
+ * file of the listed folder through PL_OPEN by its hash.
+ */
+#ifndef MUNIX_SVC_BROWSER_H
+#define MUNIX_SVC_BROWSER_H
+
+#include <stdint.h>
+#include "munix/app.h"
+
+enum {
+    BRS_ROOT = 1,       /* w1 = volume (0 the microSD, 1 the internal user volume) -> w1 = entries, w2 = folders */
+    BRS_ENTER = 2,      /* w1 = entry -> w1 = 1 entered, 0 a file; w2 = entries, w3 = folders */
+    BRS_UP = 3,         /* -> w1 = 1 up, 0 at the root; w2 = entries, w3 = folders */
+    BRS_READ = 4,       /* w1 = first, w2 = count, w3 = struct brs_item[], w4 = its size in bytes -> w1 = copied */
+    BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes) -> w1 = depth, w2 = entries, w3 = folders,
+                           w4 = entries left out (past BRS_MAX), w5 = the last file-system error (0: none) */
+};
+#define BRS_MAX   256
+#define BRS_NAMEC 48
+enum { BRS_FILE = 0, BRS_FOLDER = 1 };
+struct brs_item { char name[BRS_NAMEC]; uint32_t hash, size; uint8_t kind, pad[3]; };   /* 60 bytes */
+
+#if !defined(__wasm__)
+static inline int32_t brs_call(uint32_t req, uint32_t a, uint32_t b, uint32_t c, uint32_t d, sys_msg *m)
+{
+    *m = (sys_msg){ { req, a, b, c, d, 0 } };
+    return app_req(APP_CAP_MUSIC, m);
+}
+/* the rows first..first+count-1 into it; returns how many, or < 0 */
+static inline int32_t brs_read(uint32_t first, uint32_t count, struct brs_item *it)
+{
+    sys_msg m;
+    int32_t r = brs_call(BRS_READ, first, count, (uint32_t)(uintptr_t)it, count * (uint32_t)sizeof *it, &m);
+    return r != APP_OK ? r : (int32_t)m.w[1];
+}
+#endif
+#endif

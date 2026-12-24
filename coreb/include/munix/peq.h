@@ -1,17 +1,19 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Parametric EQ on core B (M12a; specs architecture.md § 7.4): a preamp and up to PEQ_BANDS cascaded biquads per
- * channel, run on each decoded block before it is packed into the PCM ring. Direct form I, coefficients in Q3.28
+ * Parametric EQ on core B (M12a; specs architecture.md § 7.4, services.md § 10): a preamp and up to PEQ_BANDS
+ * cascaded biquads per channel, run on each decoded block before it is packed into the PCM ring. Built as the DSP
+ * stage `PEQB` (coreb/dsp/peq); its core-A half (services/eq) makes the coefficients. Direct form I, coefficients in Q3.28
  * (|c| < 8), samples as the modules produce them (32-bit, left-justified), 64-bit accumulation: with gains up to
  * +12 dB (|b| <= 4, |a1| <= 2, |a2| <= 1) the five products of a step cannot overflow. Each result is rounded and
  * saturated to 32 bits. Off (no bands, unity preamp) the samples pass untouched: bit-perfect.
- * Portable C: core B and the host tests (tools/tests/test_peq_host.py) build the same file.
+ * Portable C: the stage and the host tests (tools/tests/test_peq_host.py) build the same file.
  */
 #ifndef MUNIX_PEQ_H
 #define MUNIX_PEQ_H
 
 #include <stdint.h>
+#include "munix/coreb_module.h"
 
 #define PEQ_BANDS 10u
 #define PEQ_ONE   (1 << 28)             /* 1.0 in Q3.28 */
@@ -24,6 +26,15 @@ struct peq {
     struct peq_coef c[PEQ_BANDS];
     int32_t st[2][PEQ_BANDS][4];        /* per channel and band: x1, x2, y1, y2 */
 };
+
+/* the stage's parameter block (COREB_R_DSP CONFIG): PEQ_PARAMS_LEN(nbands) bytes */
+#define PEQ_ID FOURCC('P', 'E', 'Q', 'B')
+struct peq_params {
+    uint32_t nbands;                    /* 0 .. PEQ_BANDS */
+    int32_t pre;                        /* Q3.28 */
+    struct peq_coef c[PEQ_BANDS];       /* the first nbands are sent */
+};
+#define PEQ_PARAMS_LEN(n) (8u + 20u * (n))
 
 void peq_init(struct peq *q);
 void peq_reset(struct peq *q);          /* zero the filter state (after a flush or a seek) */
