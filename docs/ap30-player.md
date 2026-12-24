@@ -165,6 +165,12 @@ part of the boost at the test tone).
 **Keys (same day):** Settings → Keys, Play set to Back: pressing Play then left the Keys list for Settings (which
 reads "Remapped") and playback went on.
 
+**The backlight (same day):** the Backlight setting drives PWM0 channel 0 (GPIO2_A4 at 15 kHz, as stock; the duty
+is the off time, M4 DI-6): 5..100 % is an on-time of 10..100 % (100 % is the pin high as a GPIO, so the PWM's clock
+stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emulator read 0x00; reported):
+622 per mille at 60 % (the default), 811 at 80 %, 1000 at 100 %; 0 with the screen off by Power, 811 again on
+(the period counted again for the restored clock).
+
 **The internal volume (same day, ap30emu 0bb27f5 with `--internal-dir`):**
 * No card, the M8B set on the internal volume: Folders opens its root (no list with one volume), MUSIC, the first
   track plays (-66.0 dBFS, as from the card).
@@ -178,4 +184,4 @@ reads "Remapped") and playback went on.
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 5ed6758b0cb6889251f598c8e2476fc5d7cdc3d78ebacf4f433aba9f97d899b4.
+Image sha256 a9b83c05bb457c1f70a42ca6c051c1c834269e96f9d4fe6de09c0f51578ab3e8.

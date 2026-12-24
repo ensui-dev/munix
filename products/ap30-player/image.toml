@@ -7,7 +7,7 @@
 name = "ap30-player"
 board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk",
-              "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",
+              "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/pwm", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",
               "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",
               "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "coreb/modules/dsd",
               "coreb/dsp/peq", "services/player", "services/eq",
