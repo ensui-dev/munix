@@ -457,6 +457,9 @@ static void prefs_load(struct ui_prefs *p)
     p->screen_off_s = (uint16_t)get_u(SETK_SCREEN_OFF, p->screen_off_s, 2);
     p->backlight = (uint8_t)get_u(SETK_BACKLIGHT, p->backlight, 1);
     uint8_t eq[96];                             /* the EQ key's block (up to 4 + 10 x 9 bytes): its preset, or Custom */
+    uint8_t km[2 * UI_KEYS];
+    int32_t kn = set_get(SETK_KEYMAP, km, sizeof km);
+    ui_keymap_from_pairs(km, kn > 0 ? (unsigned)kn : 0u, p->keymap);
     int32_t n = set_get(SETK_EQ, eq, sizeof eq);
     if (n >= 0) ui_eq_from_block(eq, (unsigned)n, p);   /* a preset, the band editor's bands, or Custom */
 }
@@ -469,6 +472,12 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     if (p->np_layout != kept.np_layout) put_u8(SETK_NP_LAYOUT, p->np_layout);
     if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
     if (p->font != kept.font) put_u8(SETK_FONT, p->font);
+    int keys = 0;
+    for (int k = 0; k < UI_KEYS; k++) keys |= p->keymap[k] != kept.keymap[k];
+    if (keys) {                                  /* the key remaps (an empty map is stored as absent) */
+        uint8_t km[2 * UI_KEYS];
+        (void)set_put(SETK_KEYMAP, km, ui_keymap_pairs(p->keymap, km));
+    }
     int gains = 0;
     for (int k = 0; k < UI_EQ_NB; k++) gains |= p->eq_g[k] != kept.eq_g[k];
     if (p->eq != kept.eq && p->eq < UI_EQ_PRESETS) {   /* stored, and applied by the base when the key changes */
@@ -543,7 +552,7 @@ static void input(uint32_t ms)
         }
         if (e.type != APP_IN_PRESS && e.type != APP_IN_REPEAT) continue;
         enum ui_ev ev = 0;
-        switch (e.key) {
+        switch (ui_key_action(&sh.p, e.key)) {   /* the action the key takes (Settings > Keys) */
         case APP_KEY_UP: ev = UI_EV_UP; break;
         case APP_KEY_DOWN: ev = UI_EV_DOWN; break;
         case APP_KEY_LEFT: ev = UI_EV_LEFT; break;

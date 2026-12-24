@@ -72,7 +72,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
-* **Resume** through a power-off (with the flash store); key remapping.
+* **Resume** through a power-off (with the flash store).
 * **Memory:** data and bss use 67 548 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
   taken from the app arena, which keeps 66 KB for a 41 KB app; the player's track list for 256 tracks is 12.7 KB);
   PMU-SRAM holds the rarely used state and USB.
@@ -150,7 +150,10 @@ image (RAM store) came back in the old one.
 shows +6 dB on that row and the level steps down from -66.05 to -70.62 dBFS as the presses arrive (the -6 dB preamp,
 part of the boost at the test tone).
 
+**Keys (same day):** Settings → Keys, Play set to Back: pressing Play then left the Keys list for Settings (which
+reads "Remapped") and playback went on.
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 ef7405446fa482101193dcf76d2f2d5a2e919d7ec902e5135fea11db8c05e6e5.
+Image sha256 1dcaddee046b04e7c36317ae34a59849c1144ce69042cddb5ac01a59eb3966e1.

@@ -270,13 +270,60 @@ int main(void)
         for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] == 8);
         ev(UI_EV_OK, 0);
-        CHECK(step() == 2 && sh.eqb && sh.sel[UI_SCR_SETTINGS] == 0);
+        CHECK(step() == 2 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         ev(UI_EV_RIGHT, 0); step();              /* 60 Hz +1 dB: from Custom, the editor starts flat */
         CHECK(sh.p.eq == UI_EQ_BANDS && sh.p.eq_g[0] == 1 && sh.p.eq_g[4] == 0 && set.v.eq_n == 1);
         for (int i = 0; i < 20; i++) { ev(UI_EV_RIGHT, 0); step(); }
         CHECK(sh.p.eq_g[0] == UI_EQ_GAIN_MAX);   /* held at the limit */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 2 && !sh.eqb && sh.sel[UI_SCR_SETTINGS] == 8);
+        CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 8);
+    }
+    /* key remaps (UI backlog B-1): the pairs, the guard, the store, the Keys screen */
+    {
+        uint8_t m[UI_KEYS] = { 0 }, b[2 * UI_KEYS];
+        CHECK(ui_keymap_ok(m) && ui_keymap_pairs(m, b) == 0);
+        m[UI_KEY_PLAY - 1] = UI_KEY_B;           /* Play does Back */
+        CHECK(ui_keymap_ok(m) && ui_keymap_pairs(m, b) == 2 && b[0] == UI_KEY_PLAY && b[1] == UI_KEY_B);
+        m[UI_KEY_B - 1] = UI_KEY_FN;             /* B does nothing: Back still on Play */
+        CHECK(ui_keymap_ok(m));
+        m[UI_KEY_PLAY - 1] = 0;                  /* no key left for Back */
+        CHECK(!ui_keymap_ok(m));
+        const uint8_t bad[4] = { UI_KEY_B, UI_KEY_FN, 9, 1 };   /* B -> nothing (no Back), a key 9: dropped */
+        ui_keymap_from_pairs(bad, 4, m);
+        CHECK(m[UI_KEY_B - 1] == 0 && m[8 - 1] == 0);
+        const uint8_t sw[4] = { UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_RIGHT, UI_KEY_LEFT };
+        ui_keymap_from_pairs(sw, 4, m);
+        struct ui_prefs q = ui_prefs_from(&set.v);
+        for (int k = 0; k < UI_KEYS; k++) q.keymap[k] = m[k];
+        CHECK(ui_key_action(&q, UI_KEY_LEFT) == UI_KEY_RIGHT && ui_key_action(&q, UI_KEY_A) == UI_KEY_A);
+        ui_prefs_keep(&set, &q, 0);
+        CHECK(set.v.nkeymap == 2);
+        uint8_t kb[16];
+        CHECK(settings_get_key(&set, SET_K_KEYMAP, kb, sizeof kb) == 4 && memcmp(kb, sw, 4) == 0);
+        struct ui_prefs r = ui_prefs_from(&set.v);
+        CHECK(memcmp(r.keymap, m, sizeof m) == 0);
+        /* the screen: Settings > Keys, B steps through the actions but never to one that drops Back */
+        ui_prefs_defaults(&r);
+        ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        step();
+        for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
+        ev(UI_EV_OK, 0); step();
+        for (int i = 0; i < 9; i++) { ev(UI_EV_DOWN, 0); step(); }
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
+        for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the B row */
+        for (int i = 0; i < 20; i++) {
+            ev(UI_EV_RIGHT, 0); step();
+            CHECK(ui_key_action(&sh.p, UI_KEY_B) == UI_KEY_B);   /* the only Back: it cannot move */
+        }
+        for (int i = 0; i < 2; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the Play row */
+        ev(UI_EV_RIGHT, 0); step();              /* Play: Play / pause -> Up */
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_UP);
+        ev(UI_EV_DOWN, 0); step();               /* Reset to default */
+        ev(UI_EV_OK, 0); step();
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
+        ev(UI_EV_BACK, 0);
+        CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 9);
     }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;

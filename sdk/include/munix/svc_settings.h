@@ -21,6 +21,7 @@ enum {
 /* the system keys a UI keeps (storage.md § Settings keys), with their stored form */
 #define SETK_THEME        0x0101u        /* u8: 0 dark, 1 light, 2 retro, 3 retro LCD */
 #define SETK_WHEEL        0x0102u        /* u8: 0 volume only, 1 volume + lists */
+#define SETK_KEYMAP       0x0103u        /* n x {u8 from, u8 to}: key remaps (APP_KEY_* codes, n <= 8) */
 #define SETK_NP_LAYOUT    0x0104u        /* u8: Now playing 0 cover left, 1 cover top */
 #define SETK_DENSITY      0x0105u        /* u8: rows 0 compact, 1 normal, 2 large */
 #define SETK_FONT         0x0107u        /* u8: 0 smooth, 1 pixel */
