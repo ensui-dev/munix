@@ -272,8 +272,18 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
         ui_icon(u, st, l, (h - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
     int half = c->w / 2, a = half - (l + ui_m.icon + ui_m.l), b2 = (px - ui_m.l) - half;
     char buf[64], fitted[96];
-    ui_text_fit(u->ty->title, cased(u, title, buf, sizeof buf), 2 * (a < b2 ? a : b2), fitted, sizeof fitted);
-    vtext(u, (c->w - ui_text_width(u->ty->title, fitted)) / 2, 0, h, fitted, u->ty->title, t->text, t->surface);
+    const char *ct = cased(u, title, buf, sizeof buf);
+    int tw = ct ? ui_text_width(u->ty->title, ct) : 0;
+    if (tw <= 2 * (a < b2 ? a : b2)) {           /* centred on the screen */
+        vtext(u, (c->w - tw) / 2, 0, h, ct ? ct : "", u->ty->title, t->text, t->surface);
+        return;
+    }
+    /* too wide for that: the whole span between the icon and the battery, centred in it, and in the caption font
+       when the title font still does not fit (UI backlog L-2: the corners leave little room at the top) */
+    int x0 = l + ui_m.icon + ui_m.l, x1 = px - ui_m.l;
+    const struct ui_font *f = tw <= x1 - x0 ? u->ty->title : u->ty->caption;
+    int fw = ui_text_fit(f, ct, x1 - x0, fitted, sizeof fitted);
+    vtext(u, x0 + (x1 - x0 - fw) / 2, 0, h, fitted, f, t->text, t->surface);
 }
 
 void ui_now_bar_geom(const struct ui *u, struct ui_nbgeom *g)
