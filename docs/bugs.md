@@ -1,0 +1,16 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# Bugs
+
+Every confirmed or possible bug in MUNIX, found in review, in a test or on the device, with its fix. Since
+2026-12-24; earlier ones are in each fix's commit message. Each area (`owners.md`) appends the bugs of its own code.
+
+**How to add one:** read the file again, take the highest number + 1 (`M-001` for the first), append a row. Public
+words only: what happened, where, how it was found, the fix and its commit (or "open").
+
+| # | Date | Area | Where | What | Found by | Fix |
+|---|---|---|---|---|---|---|
+| M-001 | 2026-12-24 | media | `services/player/player.c` `player_head()` | Before a track's first sample is heard (the first output-on's 500 ms wait, a skip, a seek or a resume waiting for its first segment), the early answer gave frame 0 instead of the pending seek's target, so a second seek or a Previous in that window started from 0 and the resume point could be saved as 0 | review | 2f1c3fd: the target of a pending seek or resume, and the latest segment (also right after the seek is sent) |
+| M-002 | 2026-12-24 | base | `services/storage/fs.c` | Every non-ASCII character of a long file name became `?` (names were kept ASCII), so Japanese and other names could not be shown or told apart | the device (the first night's player image) | UTF-8 names: the long name's UTF-16 into UTF-8 (surrogate pairs too, also split across exFAT name records), whole characters within 255 bytes; host-tested on FAT32 and exFAT (this commit) |
+| M-003 | 2026-12-24 | media | `services/browser`, `services/player` | A folder of more than 256 entries listed only its first 256 in directory order: a folder of about 2,000 tracks hid most of them | the device (a large folder) | open: the folder pager (feature F-005, in progress) |
+| M-004 | 2026-12-24 | media | `services/browser`, `services/player` | Names were sorted on their first 47 (browser) or 39 (player) bytes: names that share a longer start (`Artist - Album - NN`, Japanese names past about 15 characters) were in an arbitrary order past it | review (while building F-005) | open: the pager sorts from the end of the folder's common prefix on 63 bytes |

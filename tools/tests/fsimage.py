@@ -21,7 +21,7 @@ def _lfn_entries(name, short11):
     s = 0
     for b in short11:
         s = ((s & 1) << 7) + (s >> 1) + b & 0xFF
-    u = [ord(c) for c in name] + [0]
+    u = list(struct.unpack("<%dH" % (len(name.encode("utf-16-le")) // 2), name.encode("utf-16-le"))) + [0]   # UTF-16 units
     while len(u) % 13:
         u.append(0xFFFF)
     pieces = [u[i:i + 13] for i in range(0, len(u), 13)]
@@ -156,14 +156,14 @@ def _entry_set_checksum(raw):
 
 def _name_hash(name):
     h = 0
-    for ch in name.upper():
-        for b in struct.pack("<H", ord(ch)):
-            h = ((h >> 1) | ((h & 1) << 15)) + b & 0xFFFF
+    for b in name.upper().encode("utf-16-le"):              # the up-cased name's UTF-16 units, byte by byte
+        h = ((h >> 1) | ((h & 1) << 15)) + b & 0xFFFF
     return h
 
 
 def _file_set(name, attr, cluster, size, nofatchain):
-    n15 = [name[i:i + 15] for i in range(0, len(name), 15)] or [""]
+    units = list(struct.unpack("<%dH" % (len(name.encode("utf-16-le")) // 2), name.encode("utf-16-le")))
+    n15 = [units[i:i + 15] for i in range(0, len(units), 15)] or [[]]   # (a surrogate pair may span two records)
     f = bytearray(32)
     f[0] = 0x85
     f[1] = 1 + len(n15)
@@ -171,7 +171,7 @@ def _file_set(name, attr, cluster, size, nofatchain):
     s = bytearray(32)
     s[0] = 0xC0
     s[1] = 0x01 | (0x02 if nofatchain else 0)
-    s[3] = len(name)
+    s[3] = len(units)
     struct.pack_into("<H", s, 4, _name_hash(name))
     struct.pack_into("<Q", s, 8, size)
     struct.pack_into("<I", s, 20, cluster)
@@ -180,8 +180,8 @@ def _file_set(name, attr, cluster, size, nofatchain):
     for part in n15:
         e = bytearray(32)
         e[0] = 0xC1
-        for i, ch in enumerate(part):
-            struct.pack_into("<H", e, 2 + 2 * i, ord(ch))
+        for i, unit in enumerate(part):
+            struct.pack_into("<H", e, 2 + 2 * i, unit)
         names.append(bytes(e))
     raw = bytes(f) + bytes(s) + b"".join(names)
     struct.pack_into("<H", f, 2, _entry_set_checksum(raw))

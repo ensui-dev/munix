@@ -18,6 +18,40 @@ static int clus_ok(const struct fs_vol *v, uint32_t c) { return c >= 2u && c < v
 
 static char ascii(uint32_t u) { return u >= 32u && u < 127u ? (char)u : '?'; }
 
+/* a long name's UTF-16 unit u appended to name (UTF-8, at most FS_NAME_MAX bytes, never a part of a character):
+   a high surrogate waits in *hi for its low half; a lone half or a control character is '?'. Returns 0 once a
+   character no longer fits (the name ends before it). */
+static int put16(char *name, uint32_t *n, uint16_t *hi, uint32_t u)
+{
+    if (u >= 32u && u < 127u && !*hi) {         /* the common case: ASCII, one byte */
+        if (*n + 1u > FS_NAME_MAX) return 0;
+        name[(*n)++] = (char)u;
+        return 1;
+    }
+    uint32_t c;
+    if (u >= 0xD800u && u < 0xDC00u) {          /* high surrogate: wait for the low one */
+        if (*hi && !put16(name, n, &(uint16_t){ 0 }, '?')) return 0;
+        *hi = (uint16_t)u;
+        return 1;
+    }
+    if (u >= 0xDC00u && u < 0xE000u) {
+        if (!*hi) { c = '?'; } else { c = 0x10000u + ((uint32_t)(*hi - 0xD800u) << 10) + (u - 0xDC00u); *hi = 0; }
+    } else {
+        if (*hi) { *hi = 0; if (!put16(name, n, hi, '?')) return 0; }
+        c = u < 32u || u == 127u ? '?' : u;
+    }
+    unsigned len = c < 0x80u ? 1u : c < 0x800u ? 2u : c < 0x10000u ? 3u : 4u;
+    if (*n + len > FS_NAME_MAX) return 0;
+    char *o = name + *n;
+    if (len == 1) o[0] = (char)c;
+    else if (len == 2) { o[0] = (char)(0xC0u | c >> 6); o[1] = (char)(0x80u | (c & 63u)); }
+    else if (len == 3) { o[0] = (char)(0xE0u | c >> 12); o[1] = (char)(0x80u | (c >> 6 & 63u)); o[2] = (char)(0x80u | (c & 63u)); }
+    else { o[0] = (char)(0xF0u | c >> 18); o[1] = (char)(0x80u | (c >> 12 & 63u)); o[2] = (char)(0x80u | (c >> 6 & 63u));
+           o[3] = (char)(0x80u | (c & 63u)); }
+    *n += len;
+    return 1;
+}
+
 /* 11 characters, one byte (w = 1) or UTF-16LE (w = 2) each, trailing spaces dropped; FAT32's "NO NAME" = none */
 static void set_label(struct fs_vol *v, const uint8_t *s, int w)
 {
@@ -220,10 +254,13 @@ static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
         uint8_t sum = 0;
         for (int i = 0; i < 11; i++)
             sum = (uint8_t)(((sum & 1u) << 7) + (sum >> 1) + r[i]);
-        int n = 0;
-        if (have_lfn && lfn_next == 0 && sum == lfn_sum) {
-            for (int i = 0; i < lfn_n && lfn[i] != 0x0000u && lfn[i] != 0xFFFFu && n < FS_NAME_MAX; i++)
-                e->name[n++] = ascii(lfn[i]);
+        uint32_t n = 0;
+        if (have_lfn && lfn_next == 0 && sum == lfn_sum) {   /* the long name, UTF-16 into UTF-8 */
+            uint16_t hi = 0;
+            int room = 1;
+            for (int i = 0; room && i < lfn_n && lfn[i] != 0x0000u && lfn[i] != 0xFFFFu; i++)
+                room = put16(e->name, &n, &hi, lfn[i]);
+            if (room && hi) (void)put16(e->name, &n, &(uint16_t){ 0 }, '?');
         } else {
             for (int i = 0; i < 8 && r[i] != ' '; i++)
                 e->name[n++] = ascii(i == 0 && r[0] == 0x05u ? 0xE5u : r[i]);
@@ -277,15 +314,18 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
         e->cluster = le32(r + 20);
         e->size = le64(r + 24);
         e->attr = attr;
-        uint32_t n = 0;
+        uint32_t n = 0, units = 0;               /* bytes of UTF-8 out, UTF-16 units in */
+        uint16_t hi = 0;
+        int room = 1;
         for (uint32_t k = 2; k <= sec_count; k++) {
             if ((g = next_rec(d, r)) <= 0)
                 return g < 0 ? g : FS_EFORMAT;
             if (r[0] != 0xC1u)                   /* file name entries; others (vendor) are skipped */
                 continue;
-            for (int i = 0; i < 15 && n < name_len && n < FS_NAME_MAX; i++, n++)
-                e->name[n] = ascii(le16(r + 2 + 2 * i));
+            for (int i = 0; i < 15 && units < name_len; i++, units++)
+                if (room) room = put16(e->name, &n, &hi, le16(r + 2 + 2 * i));
         }
+        if (room && hi) (void)put16(e->name, &n, &(uint16_t){ 0 }, '?');
         e->name[n] = 0;
         return 1;
     }

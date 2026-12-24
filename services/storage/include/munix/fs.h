@@ -22,7 +22,7 @@
 #define FS_EXFAT 2
 
 #define FS_ATTR_DIR  0x10u
-#define FS_NAME_MAX  255                         /* ASCII (non-ASCII shown as '?'), NUL-terminated */
+#define FS_NAME_MAX  255                         /* bytes of UTF-8 (whole characters; an 8.3 name: ASCII, others as ?), NUL */
 
 typedef int (*fs_read_fn)(void *ctx, uint32_t lba, uint32_t n, void *buf);
 
@@ -67,6 +67,16 @@ struct fs_vol {
     uint32_t fat_cached;                         /* first FAT sector in fat_buf, 0xFFFFFFFF = none */
     uint32_t fat_buf[128u * FS_FAT_WINDOW];      /* FS_FAT_WINDOW sectors (fewer at the FAT's end) */
 };
+
+/* the bytes of s's longest start of whole UTF-8 characters that fits max bytes (a cut never splits a character) */
+static inline unsigned fs_utf8_fit(const char *s, unsigned max)
+{
+    unsigned n = 0;
+    while (n < max && s[n]) n++;
+    if (n == max && s[n])                        /* cut: back off to the start of the character at the cut */
+        while (n && ((unsigned char)s[n] & 0xC0u) == 0x80u) n--;
+    return n;
+}
 
 struct fs_entry {
     char name[FS_NAME_MAX + 1];
