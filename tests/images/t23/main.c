@@ -138,7 +138,7 @@ extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], 
 static const struct player_mod mods[3] = {
     { rk_mod_wav_start, rk_mod_wav_end, 0 }, { rk_mod_flac_start, rk_mod_flac_end, 0 }, { rk_mod_mp3_start, rk_mod_mp3_end, 0 },
 };
-#define STAGE_SECT 64u
+#define STAGE_SECT 32u                           /* a feed step (as the AP30 player) */
 _Static_assert(CFG_BUF_T23_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_T23_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
