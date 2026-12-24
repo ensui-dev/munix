@@ -19,5 +19,7 @@ mkimage_flags = "--storage-in mshc_"
 data_limit = 0x03010000
 
 [options]
+"player.tracks" = 128                         # RAM: this image passed with 64 tracks (2 KB + 4 KB of names)
+"player.names" = 4096
 "storage.fat_window" = 1                     # RAM: two volumes; this image passed before the window (8) existed
 "storage.dir_window" = 1                     # RAM, as the FAT window

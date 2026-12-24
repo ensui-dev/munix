@@ -17,6 +17,7 @@ struct brapp {
     struct appsrv *srv;
     struct browser br;
     struct k_task *owner;                        /* the session's app, or NULL */
+    uint32_t cur;                                /* the session's volume (BRS_ROOT's w1) */
     struct fs_vol *vol[2];                       /* 0 the microSD, 1 the internal user volume (NULL: absent) */
     int (*playing_pic)(void *ctx, struct brapp_pic *p);   /* BRS_PIC (NULL: no pictures); 0 = filled */
     void *pic_ctx;

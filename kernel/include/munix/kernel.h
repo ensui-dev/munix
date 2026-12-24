@@ -101,6 +101,8 @@ struct k_timer {
     uint8_t active;
 };
 
+#define K_CANARY_WORDS 16u                      /* the lowest 64 bytes of a user task's stack: its canary */
+
 struct k_task {
     uint32_t *sp;                   /* saved stack pointer (port); first member */
     uint32_t ctrl;                  /* port: privilege state (ARMv7-M CONTROL); second member */

@@ -29,9 +29,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     flushes (`dispapp_hold`), so nothing is sent to a sleeping panel; on wake the app draws what changed.
 * **The battery:** the level on the system page, the low-battery warning in the log, power-off when the cell is
   empty, no start below the boot threshold without USB.
-* **Resume (backlog A-3):** while something plays, the base keeps the settings' resume point current every half
-  second (the folder by the hash of its name, the file, the exact frame, playing or paused; written soon after a
-  track change or a pause) and the volume setting with it. At boot it finds the folder again one level below the
+* **Resume (backlog A-3):** while something plays, the base updates the settings' resume point every half second
+  (the folder by the hash of its name, the file, the exact frame, playing or paused) and the volume setting with it.
+  The store writes it soon after a track change or a pause, otherwise once a minute (`resume_every_ms`, 60 s, sized
+  for the flash store's wear): so a reset during playback resumes at the track and at most a minute back, and only
+  after a pause at the exact frame (ap30emu, 2026-12-24: a reset 3.5 s into the first track went back to frame 0). At boot it finds the folder again one level below the
   card's root and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
   Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
   through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
@@ -59,8 +61,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store), and from folders deeper than one level; an **EQ screen**
   in the UI (the setting exists; no row in Settings yet).
-* **Memory:** data and bss use 68 096 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
-  taken from the app arena, which keeps 66 KB for a 41 KB app); PMU-SRAM holds the rarely used state and USB.
+* **Memory:** data and bss use 67 548 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
+  taken from the app arena, which keeps 66 KB for a 41 KB app; the player's track list for 256 tracks is 12.7 KB);
+  PMU-SRAM holds the rarely used state and USB.
+* **Folders:** up to 256 playable files, fewer when their names (cut at 39 characters) fill 8 KB: about 200 at that
+  length. The files past it are left out in directory order, as the browser leaves out entries past its 256.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
 A 16 s script:
@@ -96,7 +101,18 @@ to show it: the emulator has none to give from outside, the device has the watch
 playing shows it in the retro theme's palette, the title and artist from the tags, no emulator warnings. The app:
 31 KB of code, 24 KB of data, 6 KB of stack, in its 66 KB arena.
 
+**UI backlog A-4..A-6 (same day):** on the emulator's FAT32 card the folder screen's root is titled with the card's
+name ("AP30EMU SD", from the root's label entry), an untagged WAV plays as "01_GAPLESS_A" (no extension), and after
+the kill chord ("UI RESTARTED / KILLED") the new UI app is back in the M8B folder with the same selection while the
+music plays on.
+
+**256-track folders (UI backlog A-2, same day):** a folder of 200 WAVs whose last one sorts last and has a 60-character
+name: from the browser (Up wraps to it) it plays, "200 / 200", with the name cut on screen. Before, a track past the
+64th or with a name of 40 characters or more played the folder's first track. The M8b gapless set records
+bit-identical audio against the previous build (39 s, only the DAC's unmute ramp in the first 52 ms differs in
+phase, at most 0.0007 full scale), and the cover-art frame is pixel-identical.
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 3efe15939e04585e522bdfb1a927aacb26584a3df751fcf3bc8031820f49039f.
+Image sha256 07b5148487dca0da4bd52f9cdec29bd1a4d73010aaf4cd34fadba3cd950b9276.

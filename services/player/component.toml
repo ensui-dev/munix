@@ -21,3 +21,13 @@ line = 9
 
 [[irq]]
 line = 11
+
+[options.tracks]
+type = "int"
+default = 256
+doc = "Tracks kept per folder (16 bytes each; the browser lists 256): playable files past it are left out."
+
+[options.names]
+type = "int"
+default = 8192
+doc = "Bytes for the folder's file names (each cut at 39 characters, plus its end): 8192 holds 256 names of 32 bytes on average; past it the later files are left out."

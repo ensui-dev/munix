@@ -58,6 +58,13 @@ void port_svc(uint32_t *f, unsigned imm)
     struct k_task *t = k_current();
     uint32_t ctrl = get_control();
     int user = t && (t->flags & K_TASK_USER);
+    /* the stack pointer (the frame just stacked) in or below the canary zone: the task has overrun its stack. One
+       compare per call: a task that only yields when no other is ready never reaches k_switch()'s canary check */
+    if (user && (uintptr_t)f < (uintptr_t)(t->stack_base + K_CANARY_WORDS)) {
+        end_current(t, K_DEATH_STACK, 0, 0);
+        set_control(ctrl | 1u);
+        return;
+    }
     if (user && imm == 0u && !t->in_sys && (ctrl & 1u)) {
         t->usr_pc = f[6];
         t->in_sys = 1;

@@ -52,7 +52,7 @@ def expected(stored):
 
 @unittest.skipUnless(CC, "needs a host C compiler")
 class BrowserHost(unittest.TestCase):
-    def run_on(self, img, stored):
+    def run_on(self, img, stored, label=""):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "t")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/storage/include",
@@ -66,8 +66,8 @@ class BrowserHost(unittest.TestCase):
             r = subprocess.run([exe, img], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             lines = r.stdout.splitlines()
-            self.assertEqual(lines[-1], "END /")
-            self.assertEqual(lines[:-1], expected(stored))
+            self.assertEqual(lines[-2:], ["END /", "LABEL " + label])
+            self.assertEqual(lines[:-2], expected(stored))
 
     @unittest.skipUnless(shutil.which("mkfs.fat"), "needs mkfs.fat")
     def test_fat32(self):
@@ -87,14 +87,24 @@ class BrowserHost(unittest.TestCase):
             f.add_file(f.root, "readme.txt", b"x")
             f.add_file(f.root, "A rather long file name that is longer than forty-seven characters.wav",
                        fsimage.data(22, 600))
+            f.add_label("MY MUSIC")
             f.finish()
-            self.run_on(img, f.stored)
+            self.run_on(img, f.stored, "MY MUSIC")
+
+    @unittest.skipUnless(shutil.which("mkfs.fat"), "needs mkfs.fat")
+    def test_fat32_no_label(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            img = os.path.join(tmp, "f.img")
+            f = fsimage.Fat32(img, 80000)
+            f.add_file(f.root, "a.mp3", fsimage.data(1, 2000))
+            f.finish()
+            self.run_on(img, f.stored)               # the boot sector's NO NAME counts as none
 
     def test_exfat(self):
         with tempfile.TemporaryDirectory() as tmp:
             img = os.path.join(tmp, "x.img")
             stored = fsimage.build_exfat(img)
-            self.run_on(img, stored)
+            self.run_on(img, stored, "MUNIXEX")
             # the sub-folder holds no playable file in that image: the walk must still enter it (checked by the
             # FAT32 case's contents); here only the order and the root are compared
 

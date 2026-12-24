@@ -18,11 +18,14 @@
 #include <stdint.h>
 #include "munix/kernel.h"
 
-#define PLAYER_MAXTRK 64
 #define PLAYER_NAMEC  40
 
+/* One track as player_track() copies it out. The player keeps a 16-byte entry per track and the details (rate,
+ * frames, tags, picture) of the few in use: for the others those fields read 0 / empty and tags is 0. */
 struct player_track {
-    char name[PLAYER_NAMEC];
+    char name[PLAYER_NAMEC];                    /* cut at PLAYER_NAMEC - 1 */
+    uint32_t hash;                              /* player_name_hash of the full name */
+    uint8_t tags;                               /* 1: the details below are known (its tags were read) */
     uint32_t cluster, size, fmt;
     uint8_t contiguous, bad, ch, bits;
     const char *why;                            /* bad: why it is skipped */
@@ -103,7 +106,9 @@ void player_task(void *arg);
 void player_cmd(enum player_cmd c, int arg);
 /* the track and frame at the play head; 0 = nothing playing */
 int player_head(int *track, uint32_t *frame);
-const struct player_track *player_tracks(int *n);
+/* the tracks of the folder: how many, and a copy of one (0; -1 past the last). Safe from any task. */
+int player_count(void);
+int player_track(int i, struct player_track *out);
 /* a DSP stage's settings changed (its core-A half calls this): every stage's parameters are rebuilt and sent to core
    B within a poll while the output runs (at once at the next output start otherwise) */
 void player_dsp_changed(void);
@@ -133,7 +138,9 @@ struct player_stats {
     volatile uint32_t reclocks, rc_off_us, rc_pdn_us, rc_start_us, rc_on_us, rc_total_us, rc_max_us;
     volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;
     volatile uint32_t dsp_stages, dsp_sends, dsp_errors;            /* stages placed, parameter sends, failures */
-    volatile uint32_t scan_ms, tag_files, tag_sectors;              /* the folder scan with its tag reads */
+    volatile uint32_t scan_ms, tag_files, tag_sectors;              /* the folder scan; tags read (as tracks open) */
+    volatile uint32_t left_out, bad_tracks;     /* playable files past the player's options tracks /
+                                                   names (component.toml); skipped ones */
     volatile uint32_t loops;                    /* passes of the task's loop (2 ms each while it plays) */
     volatile uint32_t mod_read_us;              /* the last module read from the store (cfg->mod_read) */
 };

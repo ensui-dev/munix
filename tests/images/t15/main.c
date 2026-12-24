@@ -40,6 +40,17 @@
 #include "munix/pm.h"
 #include "munix/battery.h"
 
+/* track i as the player copies it out (a ring of four: a few in one expression stay valid) */
+static const struct player_track *trk_at(int i)
+{
+    static struct player_track b[4];
+    static unsigned k;
+    struct player_track *p = &b[k++ & 3u];
+    if (player_track(i, p)) *p = (struct player_track){ .name = { 0 } };
+    return p;
+}
+
+
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
 #define SD_DMA_CH 1u
@@ -319,18 +330,18 @@ static void draw_page_rows(void)
     if (page == 0) {
         int t = -1; uint32_t f = 0;
         int ntrk;
-        const struct player_track *trk = player_tracks(&ntrk);
+        ntrk = player_count();
         int ok = player_head(&t, &f) && t >= 0;
         l_init(&l);
-        if (ok) { l_dec(&l, (uint32_t)t + 1u, 1); l_str(&l, "/"); l_dec(&l, (uint32_t)ntrk, 1); l_str(&l, " "); if (trk[t].title[0]) { l_str(&l, trk[t].title); if (trk[t].artist[0]) { l_str(&l, " - "); l_str(&l, trk[t].artist); } }
-                  else l_up(&l, trk[t].name, 40); }
+        if (ok) { l_dec(&l, (uint32_t)t + 1u, 1); l_str(&l, "/"); l_dec(&l, (uint32_t)ntrk, 1); l_str(&l, " "); if (trk_at(t)->title[0]) { l_str(&l, trk_at(t)->title); if (trk_at(t)->artist[0]) { l_str(&l, " - "); l_str(&l, trk_at(t)->artist); } }
+                  else l_up(&l, trk_at(t)->name, 40); }
         else l_str(&l, ntrk ? "-" : "NO FILES");
         row(&l, CYAN);
         l_init(&l);
-        if (ok && trk[t].rate) {
-            l_str(&l, P->paused ? "PAUSED " : "PLAYING "); l_dec(&l, trk[t].rate, 1); l_str(&l, " HZ "); l_dec(&l, trk[t].bits, 1);
-            l_str(&l, " BIT "); l_str(&l, trk[t].ch == 1u ? "MONO " : "STEREO ");
-            l_mmss(&l, f / trk[t].rate); l_str(&l, "/"); l_mmss(&l, trk[t].frames / trk[t].rate);
+        if (ok && trk_at(t)->rate) {
+            l_str(&l, P->paused ? "PAUSED " : "PLAYING "); l_dec(&l, trk_at(t)->rate, 1); l_str(&l, " HZ "); l_dec(&l, trk_at(t)->bits, 1);
+            l_str(&l, " BIT "); l_str(&l, trk_at(t)->ch == 1u ? "MONO " : "STEREO ");
+            l_mmss(&l, f / trk_at(t)->rate); l_str(&l, "/"); l_mmss(&l, trk_at(t)->frames / trk_at(t)->rate);
         } else l_str(&l, P->paused ? "PAUSED" : "STOPPED");
         row(&l, P->paused ? YELLOW : ok ? GREEN : RED);
         l_init(&l); l_str(&l, "VOLUME -"); l_dec(&l, (uint32_t)P->vol_db, 1); l_str(&l, " DB");
@@ -409,14 +420,14 @@ static void draw_page_rows(void)
         }
     } else {
         int ntrk;
-        const struct player_track *trk = player_tracks(&ntrk);
+        ntrk = player_count();
         l_init(&l); l_str(&l, "FOLDER "); l_str(&l, P->folder); l_str(&l, " "); l_dec(&l, (uint32_t)ntrk, 1); l_str(&l, " FILES");
         row(&l, CYAN);
         int t = -1; uint32_t f;
         (void)player_head(&t, &f);
         int start = t > 6 ? t - 6 : 0;
         for (int i = start; i < ntrk && i < start + 16; i++) {
-            const struct player_track *x = &trk[i];
+            const struct player_track *x = trk_at(i);
             l_init(&l); l_str(&l, i == t ? ">" : " "); l_dec(&l, (uint32_t)i + 1u, 2); l_str(&l, " ");
             if (x->title[0]) l_str(&l, x->title); else l_up(&l, x->name, 22);
             if (l.n > 26) { l.n = 26; l.s[26] = 0; }

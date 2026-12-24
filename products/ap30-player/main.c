@@ -253,15 +253,15 @@ static void resume_lookup(void)
 static void resume_track(uint32_t t)
 {
     static int last_t = -1, last_paused = -1, last_vol = -1;
-    int tr = -1, n = 0;
+    int tr = -1;
     uint32_t f = 0;
-    const struct player_track *trk = player_tracks(&n);
-    if (player_st.state != 1 || !player_head(&tr, &f) || tr < 0 || tr >= n) return;
+    static struct player_track x;                /* off the stack */
+    if (player_st.state != 1 || !player_head(&tr, &f) || tr < 0 || player_track(tr, &x)) return;
     const char *fo = player_st.folder[0] == '/' ? player_st.folder + 1 : player_st.folder;
     int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
     last_t = tr;
     last_paused = player_st.paused;
-    settings_resume(&set, t, 1, folder_hash(fo), player_name_hash(trk[tr].name), f, !player_st.paused, event);
+    settings_resume(&set, t, 1, folder_hash(fo), x.hash, f, !player_st.paused, event);
     if (player_st.vol_db != last_vol) {
         last_vol = player_st.vol_db;
         if (set.v.volume != (uint8_t)player_st.vol_db) {
@@ -301,16 +301,15 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir) { 
 static int playing_pic(void *ctx, struct brapp_pic *p)
 {
     (void)ctx;
-    int t = -1, n = 0;
+    int t = -1;
     uint32_t f = 0;
-    const struct player_track *trk = player_tracks(&n);
-    if (!player_head(&t, &f) || t < 0 || t >= n || !trk[t].pic_kind || !trk[t].pic_len) return -1;
-    p->file = (struct fs_entry){ .attr = 0, .contiguous = trk[t].contiguous, .cluster = trk[t].cluster,
-                                 .size = trk[t].size };
-    p->off = trk[t].pic_off;
-    p->len = trk[t].pic_len;
-    p->kind = trk[t].pic_kind;
-    p->token = player_name_hash(trk[t].name);
+    static struct player_track x;                /* off the browser task's stack */
+    if (!player_head(&t, &f) || t < 0 || player_track(t, &x) || !x.pic_kind || !x.pic_len) return -1;
+    p->file = (struct fs_entry){ .attr = 0, .contiguous = x.contiguous, .cluster = x.cluster, .size = x.size };
+    p->off = x.pic_off;
+    p->len = x.pic_len;
+    p->kind = x.pic_kind;
+    p->token = x.hash;
     return 0;
 }
 
