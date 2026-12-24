@@ -53,9 +53,19 @@ void *ui_scene_add(struct ui_scene *s, uint16_t key, struct ui_box box, unsigned
         } while (*q++);
     }
     while (o & 3u) a[o++] = 0;                   /* to a word for the hash */
+    unsigned kd = 0;
+    while (kd < s->nkinds && (s->kinds[kd].paint != paint || s->kinds[kd].diff != diff)) kd++;
+    if (kd == s->nkinds) {
+        if (kd == UI_SCENE_KINDS) {              /* more kinds than the table holds: draw everything this frame */
+            s->overflow = 1;
+            for (size_t i = 0; i < argsize; i++) sink[i] = 0;
+            return sink;
+        }
+        s->kinds[s->nkinds++] = (struct ui_scene_kind){ paint, diff };
+    }
     struct ui_node *n = &l->node[l->n++];
-    *n = (struct ui_node){ { (int16_t)box.x0, (int16_t)box.y0, (int16_t)box.x1, (int16_t)box.y1 }, 0, paint, diff, key,
-                           (uint16_t)at, (uint16_t)o, (uint8_t)flags, 0 };
+    *n = (struct ui_node){ { (int16_t)box.x0, (int16_t)box.y0, (int16_t)box.x1, (int16_t)box.y1 }, 0, key,
+                           (uint16_t)at, (uint16_t)o, (uint8_t)(flags & ~UI_NODE_TEXT), (uint8_t)kd };
     l->used = at + (int)o;
     return a;
 }
@@ -108,7 +118,7 @@ void ui_scene_text(struct ui_scene *s, uint16_t key, int x, int y, const char *s
     }
     struct txt *t = ui_scene_add(s, key, b, 0, paint_text, 0, sizeof(struct txt), &str, 1);
     if ((void *)t != (void *)sink)
-        s->l[s->cur].node[s->l[s->cur].n - 1].text = 1;
+        s->l[s->cur].node[s->l[s->cur].n - 1].flags |= UI_NODE_TEXT;
     t->f = f;
     t->col = col;
     t->bg = bg;
@@ -228,7 +238,7 @@ static uint32_t node_hash(const struct ui_scene_list *l, const struct ui_node *n
     for (unsigned i = 0; i < n->argn / 4u; i++) h = (h ^ a[i]) * 16777619u;
     h = (h ^ (uint32_t)(n->box.x0 | n->box.y0 << 16)) * 16777619u;
     h = (h ^ (uint32_t)(n->box.x1 | n->box.y1 << 16)) * 16777619u;
-    return h ^ (uint32_t)(uintptr_t)n->paint;
+    return h ^ ((uint32_t)n->kind * 0x9E3779B1u);
 }
 
 /* the parts of node i inside rectangle r that no later opaque node covers (painter's order: those pixels would be
@@ -309,10 +319,10 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
             s->st_changed++;
             struct ui_box out[2];
             int k = -1;
-            if (n->text && p->text)
+            if ((n->flags & UI_NODE_TEXT) && (p->flags & UI_NODE_TEXT))
                 k = text_diff((const void *)(pv->arena + p->arg), (const void *)(nx->arena + n->arg), out);
-            else if (n->diff && n->diff == p->diff && n->paint == p->paint)
-                k = n->diff(u, pv->arena + p->arg, nx->arena + n->arg, out);
+            else if (n->kind == p->kind && s->kinds[n->kind].diff)
+                k = s->kinds[n->kind].diff(u, pv->arena + p->arg, nx->arena + n->arg, out);
             if (k < 0) { damage(s, u, nb(p)); damage(s, u, nb(n)); }
             for (int m = 0; m < k; m++) damage(s, u, out[m]);
         }
@@ -357,7 +367,7 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
             }
             for (int k = 0; k < np; k++) {
                 c->cx0 = piece[k].x0; c->cy0 = piece[k].y0; c->cx1 = piece[k].x1; c->cy1 = piece[k].y1;
-                n->paint(u, nx->arena + n->arg);
+                s->kinds[n->kind].paint(u, nx->arena + n->arg);
                 s->st_painted++;
             }
         }
