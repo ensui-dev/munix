@@ -42,7 +42,24 @@ struct ui_prefs {
     uint8_t eq;                                  /* an EQ preset (ui_eq_presets), UI_EQ_BANDS = the band editor's
                                                     gains below, UI_EQ_CUSTOM = bands set otherwise */
     int8_t eq_g[5];                              /* the band editor's gains, dB (UI_EQ_GAIN_MAX): ui_eq_bands */
+    uint8_t keymap[8];                           /* per key (UI_KEY_UP .. UI_KEY_PLAY, index key - 1): the key whose
+                                                    action it takes, 0 = its own (the settings key's pairs) */
 };
+/* the keys a UI can remap (the app key codes, munix/app.h APP_KEY_*): the D-pad, A, B, Function, Play; never Power
+   (the power and kill-chord key) nor the wheel (its own setting) */
+enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B, UI_KEY_FN, UI_KEY_PLAY, UI_KEYS = 8 };
+/* 1 when the map keeps Up, Down, OK (A) and Back (B) each on some key, so the UI stays usable */
+int ui_keymap_ok(const uint8_t map[UI_KEYS]);
+/* the map as the settings key's pairs (SETK_KEYMAP: n x {u8 from, u8 to}); returns the byte count */
+unsigned ui_keymap_pairs(const uint8_t map[UI_KEYS], uint8_t out[2 * UI_KEYS]);
+/* stored pairs into the map; a pair outside the remappable keys is skipped, a map without the needed actions is
+   dropped (all keys their own) */
+void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS]);
+/* the key whose action physical key k takes */
+static inline unsigned ui_key_action(const struct ui_prefs *p, unsigned k)
+{
+    return k >= 1u && k <= UI_KEYS && p->keymap[k - 1u] ? p->keymap[k - 1u] : k;
+}
 #define UI_BL_MIN 5u
 
 /* EQ presets and the band editor (UI backlog B-1). The EQ's own form is the settings
@@ -107,7 +124,7 @@ struct ui_shell {
     struct ui_now *now;
     int scr, prev;
     int sel[UI_SCRS], first[UI_SCRS];
-    int eqb, eqb_sel, eqb_first;                 /* Settings shows the EQ bands; the Settings row to go back to */
+    int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;
     int row_a, row_b;
     uint32_t full, partial;                      /* draws, for the report */

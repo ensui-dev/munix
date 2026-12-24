@@ -157,7 +157,10 @@ uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
 }
 
 /* ---- settings screen ---- */
-#define NSET 10
+#define NSET 11
+enum { UI_SUB_EQB = 1, UI_SUB_KEYS };            /* Settings' sub-lists */
+#define ROW_EQB 8
+#define ROW_KEYS 9
 static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
@@ -195,6 +198,12 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
     }
     case 7: s = v->eq < UI_EQ_PRESETS ? ui_eq_presets[v->eq].name : v->eq == UI_EQ_BANDS ? "Bands" : "Custom"; break;
     case 8: s = "Edit"; break;
+    case 9: {
+        int changed = 0;
+        for (int k = 0; k < UI_KEYS; k++) changed |= v->keymap[k] != 0;
+        s = changed ? "Remapped" : "Default";
+        break;
+    }
     default: s = "MUNIX"; break;
     }
     unsigned k = 0;
@@ -203,7 +212,7 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
 }
 
 static const char *const set_labels[NSET] = { "Theme", "Font", "Row size", "Now playing", "Wheel", "Screen off",
-                                               "Backlight", "EQ", "EQ bands", "About" };
+                                               "Backlight", "EQ", "EQ bands", "Keys", "About" };
 
 /* the band editor's rows: a band's gain, "+3 dB" */
 static void eqb_value(const struct ui_shell *sh, int k, char *b, unsigned n)
@@ -226,6 +235,69 @@ static void eqb_step(struct ui_shell *sh, int k, int dir)
     if (g < -UI_EQ_GAIN_MAX) g = -UI_EQ_GAIN_MAX;
     v->eq_g[k] = (int8_t)g;
     v->eq = UI_EQ_BANDS;
+    if (sh->ops && sh->ops->apply)
+        sh->ops->apply(sh->ops->ctx, v);
+}
+
+/* the keys sub-list: a row per remappable key, then "Reset"; a key's value is the action it takes */
+static const char *const key_labels[UI_KEYS + 1] = { "Up", "Down", "Left", "Right", "A", "B", "Function", "Play",
+                                                     "Reset to default" };
+static const char *const key_actions[UI_KEYS] = { "Up", "Down", "Left", "Right", "OK", "Back", "Nothing",
+                                                  "Play / pause" };
+/* the map keeps a way to every action a UI cannot do without: Up, Down, OK and Back each on some key */
+int ui_keymap_ok(const uint8_t m[UI_KEYS])
+{
+    static const uint8_t need[4] = { UI_KEY_UP, UI_KEY_DOWN, UI_KEY_A, UI_KEY_B };
+    for (int i = 0; i < 4; i++) {
+        int found = 0;
+        for (unsigned k = 1; k <= UI_KEYS && !found; k++) found = (m[k - 1] ? m[k - 1] : k) == need[i];
+        if (!found) return 0;
+    }
+    return 1;
+}
+unsigned ui_keymap_pairs(const uint8_t map[UI_KEYS], uint8_t out[2 * UI_KEYS])
+{
+    unsigned n = 0;
+    for (unsigned k = 1; k <= UI_KEYS; k++)
+        if (map[k - 1] && map[k - 1] != k) { out[n++] = (uint8_t)k; out[n++] = map[k - 1]; }
+    return n;
+}
+
+void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS])
+{
+    for (unsigned k = 0; k < UI_KEYS; k++) map[k] = 0;
+    for (unsigned i = 0; i + 1 < n; i += 2)
+        if (b[i] >= 1u && b[i] <= UI_KEYS && b[i + 1] >= 1u && b[i + 1] <= UI_KEYS && b[i] != b[i + 1])
+            map[b[i] - 1] = b[i + 1];
+    if (!ui_keymap_ok(map))
+        for (unsigned k = 0; k < UI_KEYS; k++) map[k] = 0;
+}
+
+static void keys_value(const struct ui_shell *sh, int k, char *b, unsigned n)
+{
+    const char *s = k < UI_KEYS ? key_actions[ui_key_action(vals(sh), (unsigned)k + 1u) - 1u] : "";
+    unsigned i = 0;
+    while (s[i] && i + 1 < n) { b[i] = s[i]; i++; }
+    if (n) b[i] = 0;
+}
+/* the next action for key k that leaves the map usable (dir +1 / -1); the last row resets the map */
+static void keys_step(struct ui_shell *sh, int k, int dir)
+{
+    struct ui_prefs *v = &sh->p;
+    if (k >= UI_KEYS) {
+        for (int i = 0; i < UI_KEYS; i++) v->keymap[i] = 0;
+    } else {
+        uint8_t m[UI_KEYS];
+        for (int i = 0; i < UI_KEYS; i++) m[i] = v->keymap[i];
+        unsigned a = ui_key_action(v, (unsigned)k + 1u);
+        for (int tries = 0; tries < UI_KEYS; tries++) {
+            a = (a - 1u + UI_KEYS + (unsigned)dir) % UI_KEYS + 1u;
+            m[k] = a == (unsigned)k + 1u ? 0u : (uint8_t)a;
+            if (ui_keymap_ok(m)) break;
+        }
+        if (!ui_keymap_ok(m)) return;
+        for (int i = 0; i < UI_KEYS; i++) v->keymap[i] = m[i];
+    }
     if (sh->ops && sh->ops->apply)
         sh->ops->apply(sh->ops->ctx, v);
 }
@@ -281,7 +353,7 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 static int list_total(struct ui_shell *sh)
 {
     if (sh->scr == UI_SCR_SETTINGS)
-        return sh->eqb ? UI_EQ_NB : NSET;
+        return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS ? UI_KEYS + 1 : NSET;
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
 
@@ -291,9 +363,12 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
 {
     for (int i = 0; i < n; i++) {
         int k = first + i;
-        if (sh->scr == UI_SCR_SETTINGS && sh->eqb) {
+        if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_EQB) {
             eqb_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, eqb_labels[k], val[i] };
+        } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_KEYS) {
+            keys_value(sh, k, val[i], sizeof val[i]);
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0 };
         } else if (sh->scr == UI_SCR_SETTINGS) {
             setting_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == 1 && sh->u.t->retro), set_labels[k], val[i] };
@@ -383,24 +458,29 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_BACK) {
             go(sh, sh->prev == UI_SCR_NOW ? UI_SCR_MENU : sh->prev);
         }
-    } else if (s == UI_SCR_SETTINGS && sh->eqb) {   /* the band editor: Left / Right (OK: up) set a band's gain */
+    } else if (s == UI_SCR_SETTINGS && sh->sub) {   /* a sub-list: Left / Right (OK: forward) change the row */
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             list_move(sh, ev == UI_EV_UP ? -1 : 1);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
-            eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
-            sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
-            sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
+            if (sh->sub == UI_SUB_EQB) {
+                eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
+                sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
+                sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
+            } else {
+                keys_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
+                sh->dirty |= UI_DIRTY_LIST;      /* a reset or a swap may change other rows */
+            }
         } else if (ev == UI_EV_BACK) {
-            sh->eqb = 0;
-            sh->sel[s] = sh->eqb_sel;
-            sh->first[s] = sh->eqb_first;
+            sh->sub = 0;
+            sh->sel[s] = sh->sub_sel;
+            sh->first[s] = sh->sub_first;
             sh->dirty |= UI_DIRTY_ALL;
         }
     } else if (s == UI_SCR_SETTINGS) {
-        if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && sh->sel[s] == 8) {   /* EQ bands: the editor */
-            sh->eqb = 1;
-            sh->eqb_sel = sh->sel[s];
-            sh->eqb_first = sh->first[s];
+        if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS)) {
+            sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : UI_SUB_KEYS;   /* EQ bands or Keys: the sub-list */
+            sh->sub_sel = sh->sel[s];
+            sh->sub_first = sh->first[s];
             sh->sel[s] = sh->first[s] = 0;
             sh->dirty |= UI_DIRTY_ALL;
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
@@ -444,7 +524,7 @@ static const char *title_of(struct ui_shell *sh)
 {
     switch (sh->scr) {
     case UI_SCR_FOLDERS: return sh->ops && sh->ops->folder_title ? sh->ops->folder_title(sh->ops->ctx) : "Folders";
-    case UI_SCR_SETTINGS: return sh->eqb ? "EQ bands" : "Settings";
+    case UI_SCR_SETTINGS: return sh->sub == UI_SUB_EQB ? "EQ bands" : sh->sub == UI_SUB_KEYS ? "Keys" : "Settings";
     case UI_SCR_NOW: return "Now playing";
     default: return "MUNIX";
     }
