@@ -184,4 +184,4 @@ stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emu
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 a9b83c05bb457c1f70a42ca6c051c1c834269e96f9d4fe6de09c0f51578ab3e8.
+Image sha256 e6ef9bd7bf881f829fc4a1dd131b0c28ce4e132846edfedf20ec52ff2990ecf7.
