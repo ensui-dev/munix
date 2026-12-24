@@ -14,7 +14,9 @@
  *   Pages 6 and 7, part 3: card read latency by pattern with the card's CID, every command's own time (read only).
  *   Pages 8 and 9, parts 6, 6a, 6b: the CS43198's PDN_DONE and volume ramp, the audio PLL (silence only; earphones
  *     out).
- *   Page 10: the log (raw ticks).
+ *   Page 10, part 5 (on key A only, after the other pages are photographed): an I2C0 register read and write with
+ *     its pclk gated; a hang is caught by the watchdog, and the next boot shows where it stopped.
+ *   Page 11: the log (raw ticks).
  * Every row runs at 48 MHz (as booted) and at 200 MHz, best of 3, in cycles per operation (T10's shape).
  */
 #include <stdint.h>
@@ -49,9 +51,10 @@
 #define TIMER1_CUR 0x400E0028u                   /* TIMER ch1 current value, low word (TRM ch18) */
 #define DMAC2_BASE 0x01070000u                   /* the HIGH domain's DMAC (as coreb/exec/hifi.c) */
 #define PERSIST_MAGIC 0x54323231u                /* "T221" */
-struct persist { uint32_t magic, code, phase, boots; };
+struct persist { uint32_t magic, code, phase, boots, g_stage, g_before, g_read, g_back; };
 static volatile struct persist *const persist = (volatile struct persist *)CFG_BUF_T22_PERSIST_BASE;
 static uint32_t prev_code, prev_phase, boots;
+static uint32_t prev_g_stage, prev_g_before, prev_g_read, prev_g_back;   /* part 5 as the last boot left it */
 static void record(uint32_t code) { persist->magic = PERSIST_MAGIC; persist->code = code; cpu_dsb(); }
 static void phase(uint32_t p) { persist->phase = p; cpu_dsb(); }
 
@@ -128,6 +131,11 @@ static void dma_entry_state(void)
 
 /* ---- core B (as T10) ---------------------------------------------------------------------------------------- */
 static struct k_task t_main, t_ui;
+static volatile int gated_cmd, gated_state;      /* part 5: 0 idle, 1 running, 2 done */
+static void gated_run(void);
+struct line;
+static void row(struct line *l, uint16_t fg);
+static void row_s(const char *s, uint16_t fg);
 static volatile int coreb_ok;
 static volatile uint32_t coreb_hz;
 #define CB (rk_coreb_ctrl())
@@ -517,8 +525,67 @@ static void main_entry(void *arg)
     phase(0x90);
     audio_run(5u);
     phase(0xA0);
-    for (;;)
-        k_sleep(1000u * MS);
+    for (;;) {
+        if (gated_cmd && !gated_state) { gated_cmd = 0; gated_run(); }
+        k_sleep(50u * MS);
+    }
+}
+
+/* ---- part 5: a register with its pclk gated (key A on its page) ------------------------------------------------ */
+/* I2C0 (no device on the AP30's bus 0; its pins are not muxed): CLKDIV written with the clock on, the pclk gated,
+   a read and a write, the pclk back, a read. The stages go to PMU-SRAM before each step: a hang leaves the stage,
+   the watchdog (started here, ~2.7 s, not stoppable) resets, and the next boot shows it. */
+#define I2C0_CLKDIV (RK_I2C0_BASE + 0x04u)
+static void gated_stage(uint32_t s) { persist->g_stage = s; cpu_dsb(); }
+static void gated_run(void)
+{
+    gated_state = 1;
+    rk_kport_wd_start(9u);
+    cru_gate(CLK_PCLK_I2C(0), 0);
+    cru_reset(RST_I2C(0), 0);
+    REG32(I2C0_CLKDIV) = 0x00230023u;
+    persist->g_before = REG32(I2C0_CLKDIV);
+    gated_stage(1);
+    cru_gate(CLK_PCLK_I2C(0), 1);                /* pclk off */
+    cpu_dsb();
+    gated_stage(2);                              /* the read */
+    persist->g_read = REG32(I2C0_CLKDIV);
+    gated_stage(3);                              /* the write */
+    REG32(I2C0_CLKDIV) = 0x00470047u;
+    cpu_dsb();
+    gated_stage(4);
+    cru_gate(CLK_PCLK_I2C(0), 0);                /* pclk on */
+    cpu_dsb();
+    persist->g_back = REG32(I2C0_CLKDIV);
+    gated_stage(5);                              /* done */
+    gated_state = 2;
+}
+static void draw_gated(void)
+{
+    struct line l;
+    row_s("PART 5: I2C0 CLKDIV WITH ITS PCLK GATED", CYAN);
+    row_s("WRITTEN 00230023 CLOCKED; GATED: READ, WRITE", GREY);
+    row_s("00470047; CLOCKED AGAIN: READ", GREY);
+    uint32_t st = gated_state == 2 ? persist->g_stage : prev_g_stage;
+    int now = gated_state == 2;
+    if (!now && !st) {
+        row_s(gated_state == 1 ? "RUNNING..." : "A: RUN (LAST: PHOTOGRAPH THE OTHER PAGES FIRST)", YELLOW);
+        row_s("IF IT HANGS THE WATCHDOG RESETS IN ~3 S;", GREY);
+        row_s("THIS PAGE THEN SHOWS WHERE IT STOPPED", GREY);
+        return;
+    }
+    uint32_t before = now ? persist->g_before : prev_g_before, rd = now ? persist->g_read : prev_g_read,
+             back = now ? persist->g_back : prev_g_back;
+    l_init(&l); l_str(&l, now ? "THIS BOOT: " : "LAST BOOT: ");
+    l_str(&l, st == 5 ? "COMPLETED" : st == 2 ? "HUNG AT THE GATED READ" : st == 3 ? "HUNG AT THE GATED WRITE" :
+              st == 4 ? "HUNG UNGATING" : "STOPPED EARLY"); row(&l, st == 5 ? GREEN : RED);
+    l_init(&l); l_str(&l, "CLOCKED BEFORE "); l_hex(&l, before, 8); row(&l, WHITE);
+    if (st >= 3) { l_init(&l); l_str(&l, "GATED READ     "); l_hex(&l, rd, 8); row(&l, WHITE); }
+    if (st == 5) {
+        l_init(&l); l_str(&l, "CLOCKED AFTER  "); l_hex(&l, back, 8);
+        l_str(&l, back == 0x00470047u ? " (GATED WRITE LANDED)" : back == 0x00230023u ? " (GATED WRITE LOST)" : "");
+        row(&l, WHITE);
+    }
 }
 
 /* ---- drawing ---------------------------------------------------------------------------------------------- */
@@ -713,19 +780,25 @@ static void draw_audio(int pll)
         for (unsigned w = 0; w < 8u; w++) { l_str(&l, " "); l_hex(&l, p->last[w] & 0xFFu, 2); }
         row(&l, GREY);
     }
+    row_s("PART 7: DAC REG OVER I2C, US MIN/MEAN/MAX", CYAN);
+    l_init(&l); l_str(&l, " WRITE "); l_dec(&l, r->w_min, 1); l_str(&l, "/"); l_dec(&l, r->w_mean, 1); l_str(&l, "/");
+    l_dec(&l, r->w_max, 1); l_str(&l, "  READ "); l_dec(&l, r->r_min, 1); l_str(&l, "/"); l_dec(&l, r->r_mean, 1);
+    l_str(&l, "/"); l_dec(&l, r->r_max, 1); row(&l, WHITE);
+    l_init(&l); l_str(&l, " I2C1 CLKDIV "); l_hex(&l, r->i2c_clkdiv, 8); l_str(&l, " PCLK "); l_dec(&l, r->pclk_hz / 1000u, 1);
+    l_str(&l, " KHZ"); row(&l, WHITE);
 }
 
-#define NPAGES 10
+#define NPAGES 11
 static int page;
 static void draw_page(void)
 {
     static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "CORE B", "CARD", "CARD RAW",
-                                                 "DAC", "PLL", "LOG" };
+                                                 "DAC", "PLL", "GATED CLK", "LOG" };
     struct line l;
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
     l_init(&l); l_str(&l, "T22 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
-    l_str(&l, "/10 FN: PAGE"); row(&l, YELLOW);
+    l_str(&l, "/11 FN: PAGE"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " CLK "); l_dec(&l, rk_clk_sys_hz() / 1000000u, 1);
     l_str(&l, " MHZ"); row(&l, prev_code ? RED : GREEN);
@@ -733,6 +806,7 @@ static void draw_page(void)
     else if (page < 5) draw_rows(page + 1);
     else if (page < 7) draw_card(page == 6);
     else if (page < 9) draw_audio(page == 8);
+    else if (page == 9) draw_gated();
     else {
         row_s("LOG:", CYAN);
         uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;
@@ -762,6 +836,8 @@ static void ui_entry(void *arg)
             if (e.type != INPUT_PRESS) continue;
             force = 1;
             if (e.key == KEY_SELECT) page = (page + 1) % NPAGES;
+            if (e.key == KEY_A && page == 9 && timing_state == 3 && audio_res.state == 2 && !gated_state)
+                gated_cmd = 1;
         }
         uint32_t t = (uint32_t)(port_now() / MS);
         if (!vop_quiet && (force || t - last >= 500u)) {
@@ -815,10 +891,16 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
         prev_code = persist->code;
         prev_phase = persist->phase;
         boots = ++persist->boots;
+        prev_g_stage = persist->g_stage;
+        prev_g_before = persist->g_before;
+        prev_g_read = persist->g_read;
+        prev_g_back = persist->g_back;
     } else {
         prev_code = prev_phase = 0;
         boots = persist->boots = 1;
+        prev_g_stage = 0;
     }
+    persist->g_stage = 0;
     persist->magic = PERSIST_MAGIC;
     persist->code = 0;
     persist->phase = 0;

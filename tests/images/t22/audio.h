@@ -19,6 +19,8 @@ struct audio_res {
     struct pdn_case from20;                      /* 6a: from -20 dB at 48 kHz */
     struct pdn_case step[2], single[2];          /* 6a: [0] 48 kHz, [1] 44.1 kHz from -14 dB */
     struct pll_scan cold, fam;                   /* 6b: the first start (44.1) and 44.1 -> 48 */
+    uint32_t w_min, w_mean, w_max, r_min, r_mean, r_max;   /* part 7: one register write / read, START to STOP, us */
+    uint32_t i2c_clkdiv, pclk_hz;                /* I2C1's CLKDIV and the APB clock it divides */
 };
 extern struct audio_res audio_res;
 extern const uint32_t audio_rates[AUD_RATES];
