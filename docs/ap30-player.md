@@ -115,4 +115,4 @@ phase, at most 0.0007 full scale), and the cover-art frame is pixel-identical.
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 07b5148487dca0da4bd52f9cdec29bd1a4d73010aaf4cd34fadba3cd950b9276.
+Image sha256 abce50ef975e153ac855aec4fd89c799109e378268c47830911ded0dcc400d1b.

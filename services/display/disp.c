@@ -212,13 +212,18 @@ void disp_wait(void)
 
 void disp_get_stats(struct disp_stats *s) { *s = st; }
 
-/* the DMA started for words 32-bit items: sleep through most of a long transfer, spin through a short one */
+/* the DMA started for words 32-bit items: sleep through it. The estimate (33 ns a byte: 4.82 ms for a full frame on
+ * the device at 200 MHz, T13) is a lower bound (a slower clock only lengthens it), so it is slept through but its
+ * last 20 us, and the rest in 20 us sleeps: a gather chain of a narrow rectangle (40 rows, a few hundred us) spun
+ * before and took core A from every other task for the whole flush. ap30emu, T13 service mode: FREE 14.29 M ->
+ * 17.76 M rounds/s, the flush 3684 -> 3710 us (40 us steps: 17.65 M, 3904 us). Only a transfer under 80 us is
+ * spun through. */
 static void dma_finish(uint32_t words)
 {
-    /* about 33 ns per byte at 200 MHz with 1/1/1 (M4D) */
     uint32_t est_us = words * 4u * 33u / 1000u;
-    if (est_us > 400u)
-        k_sleep((est_us - 200u) * K_TICKS_PER_US);
+    int nap = est_us >= 80u;
+    if (nap)
+        k_sleep((est_us - 20u) * K_TICKS_PER_US);
     k_time_t end = port_now() + 50u * 1000u * K_TICKS_PER_US;
     while (rk_dma_busy(dma_ch)) {
         if (port_now() > end) {
@@ -226,8 +231,8 @@ static void dma_finish(uint32_t words)
             st.dma_timeouts++;
             break;
         }
-        if (est_us > 400u)
-            k_sleep(200u * K_TICKS_PER_US);
+        if (nap)
+            k_sleep(20u * K_TICKS_PER_US);
     }
 }
 
