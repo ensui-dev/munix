@@ -10,7 +10,7 @@ release is. The definitions are in the specification (architecture.md § 11.1). 
 
 The kernel can reach v1 before the player does.
 
-Status: 2026-12-23. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **open**
+Status: 2026-12-24. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **open**
 (not started), **waits** (blocked on a decision in the last section).
 
 ## Alpha: a read-only player you can use
@@ -20,11 +20,11 @@ the library index and favourites come with the beta.
 | # | Gate | State |
 |---|---|---|
 | A-1 | Device runs passed: [M8a](m8a.md), [M8b](m8b.md), [M12a](m12a.md), [M13a](m13a.md) R3, [T14](t14.md), [T15](t15.md), [M3b](m3b.md) R2 ([device queue](device_queue.md)) | **built**; about 4 hours on the device |
-| A-2 | The "AP30 player" preset (D-031 to D-033, architecture § 6.6): the base image (kernel, drivers, core services behind versioned service interfaces: player with its DSP chain and status page, settings, browser data, power, USB) plus the bundled default UI app, the codec modules and the EQ as a DSP module | **open**: first the service interfaces, then the EQ as a DSP module, then the UI as an app |
+| A-2 | The "AP30 player" preset (D-031 to D-033, architecture § 6.6): the base image (kernel, drivers, core services behind versioned service interfaces: player with its DSP chain and status page, settings, browser data, power, USB) plus the bundled default UI app, the codec modules and the EQ as a DSP module | **built** (2026-12-24): [AP30 player](ap30-player.md): the base with the player and its DSP chain (the EQ as the core-B stage `PEQB`), the codec modules read from the slot's resource store, the bundled UI app ([T23](t23.md)) on the services' interfaces, the power manager, USB storage (read-only), both volumes (the microSD and the internal user volume); emulator-checked, the device run queued ([device queue](device_queue.md) row 25) |
 | A-3 | A minimal player UI (D-025, D-026): main menu (Now playing, Folders, Library greyed, Settings) with a now-playing bar; folder and file browser; Now playing in two layouts; Play key = play / pause; wheel = volume, with a setting for other wheel behaviour; dark and light themes; row size and accent as settings | **built and run**: components, screens, covers ([T18](t18.md)) and the shell (navigation, settings, partial redraws; [T19](t19.md) **R1 pass 2026-12-23**); polish points in [ui_backlog.md](ui_backlog.md) |
 | A-4 | A 2-hour mixed-use soak without a reboot or an underrun | **open** (after A-2) |
 | A-5 | The vendor reboot reaches loader mode, so an alpha can always be left without the button combination | **built** (M13a R3) |
-| A-6 | The settings store (volume, EQ, last position, theme, wheel behaviour), surviving power cuts (D-017 stage 1, D-018): a ring of checksummed slots in MUNIX's own area, the last 1 MiB of part 1 | **built**: [M12b](m12b.md), host-tested, and in ap30emu through power cuts at chosen bytes (torn and unreadable sectors); device run to come. The settings service on top (`services/settings`: typed fields, when to write) is host-tested; it goes into the integrated image (A-2) |
+| A-6 | The settings store (volume, EQ, last position, theme, wheel behaviour), surviving power cuts (D-017 stage 1, D-018): a ring of checksummed slots in MUNIX's own area, the last 1 MiB of part 1 | **built**: [M12b](m12b.md), host-tested, and in ap30emu through power cuts at chosen bytes (torn and unreadable sectors); device run to come. The settings service on top (`services/settings`: typed fields, when to write) is host-tested; in the AP30 player since 2026-12-24 behind the option `flash_settings` (off: a RAM store), switched on once M12b passes on the device |
 | A-7 | A tagged release with published hashes and an install / recovery guide for the few testers (D-019) | **open** |
 
 ## Beta: daily-driver complete (M12 and M13 done)
