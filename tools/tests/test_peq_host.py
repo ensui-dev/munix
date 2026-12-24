@@ -119,6 +119,10 @@ class PeqHost(unittest.TestCase):
            PEAK, 1000, 10, 100, PEAK, 2000, 20, 100, PEAK, 4000, 30, 100, PEAK, 8000, -20, 100, HIGH, 16000, 40, 70]
     PRE_M6 = round(10 ** (-6 / 20) * 2 ** 28)
 
+    def test_block(self):
+        # the PL_DSP_SET / settings-key form gives the same coefficients as eq_set; bad blocks change nothing
+        self.assertEqual(self.run_("block"), ["same", "kept", "-1", "-1", "-1", "-1", "0", "8", "0", "1"])
+
     def test_budget(self):
         # 44.1 kHz, core B at 100 MHz: five bands fit in 25 %; the five smallest gains go (10, then four of 20)
         out = self.run_("budget", 44100, 100000000, 0, -60, *self.TEN)

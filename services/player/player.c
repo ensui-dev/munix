@@ -39,6 +39,8 @@
 #define MS K_TICKS_PER_MS
 #define EV_MB0 2u
 #define EV_MB2 4u
+#define EV_CMD 8u                               /* a command or player_open: wakes the loop while nothing plays */
+#define IDLE_WAIT_MS 50u                        /* nothing plays: wake for core B, a command, or this (the card) */
 #define DAC_BUS 1u
 #define DAC_ROUTE 2u
 #define DAC_ADDR7 0x33u
@@ -204,6 +206,7 @@ static uint32_t playing_fmt;                    /* format of the stream core B d
 static volatile int dsp_dirty;                  /* a stage's settings changed: send its parameters to core B */
 static int dsp_heavy;                           /* core B decodes DSD: little time left (design review A5) */
 static uint8_t dsp_ok;                          /* bit per placed stage */
+static volatile uint8_t dsp_run;                 /* bit per stage core B runs (its last CONFIG: not an identity) */
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -893,6 +896,28 @@ static void jump(int t, uint32_t frame)
 /* ---- DSP stages (module ABI 1.4; services.md § 10) ---------------------------------------------------- */
 void player_dsp_changed(void) { dsp_dirty = 1; }
 
+int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags)
+{
+    if (!cfg || !cfg->dsp || i >= cfg->ndsp || i >= COREB_DSP_STAGES) return -1;
+    const struct player_dsp *d = cfg->dsp[i];
+    *id = d->id;
+    *size = d->set ? d->set_max : 0u;
+    *flags = (dsp_run >> i) & 1u;               /* 1 = PL_DSP_ON (munix/svc_player.h; checked in the player server) */
+    return 0;
+}
+
+int player_dsp_set(uint32_t id, const void *p, uint32_t len)
+{
+    unsigned n = cfg && cfg->dsp ? (cfg->ndsp < COREB_DSP_STAGES ? cfg->ndsp : COREB_DSP_STAGES) : 0u;
+    for (unsigned i = 0; i < n; i++) {
+        const struct player_dsp *d = cfg->dsp[i];
+        if (d->id != id) continue;
+        if (!d->set || !(dsp_ok & (1u << i))) return -1;
+        return len > d->set_max || d->set(p, len) ? -2 : 0;
+    }
+    return -1;
+}
+
 /* place every stage, packed into the DSP areas in order, and register it with the executive */
 static void dsp_place(void)
 {
@@ -929,6 +954,8 @@ static void dsp_send(uint32_t fs)
         struct coreb_rec r;
         uint32_t w[6] = { COREB_DSP_CONFIG, i, (uint32_t)len, fs, 2, 0 };
         if (call(COREB_R_DSP, w, &r) || r.w[0] || (int32_t)r.w[1] < 0) player_st.dsp_errors++;
+        else if (r.w[1] == 0) dsp_run |= (uint8_t)(1u << i);
+        else dsp_run &= (uint8_t)~(1u << i);
         player_st.dsp_sends++;
     }
 }
@@ -952,6 +979,7 @@ void player_open(const struct fs_entry *d, uint32_t name_hash)
     open_hash = name_hash;
     cmd_open = 1;
     port_crit_exit(k);
+    if (me) k_signal(me, EV_CMD);
 }
 
 void player_cmd(enum player_cmd c, int arg)
@@ -967,6 +995,7 @@ void player_cmd(enum player_cmd c, int arg)
     case PLAYER_VOLUME: cmd_vol += arg; break;
     }
     port_crit_exit(k);
+    if (me) k_signal(me, EV_CMD);
 }
 
 /* Pause keeps the DMA and I2S running (no underrun, so no question of frame alignment, audio.md A16): the DAC mutes,
@@ -1330,6 +1359,14 @@ void player_task(void *arg)
             commands();
         if (dsp_dirty && s->out_on)
             dsp_send(s->out_fs);
-        k_sleep(2u * MS);
+        s->loops++;
+        /* with the output off and no stream open there is nothing to feed or play: sleep until core B rings, a
+           command comes, or the card needs a look (design review P5); otherwise the 2 ms poll the ring needs */
+        if (!s->out_on && !fd.active && !fmt_wait && evq_t == evq_h) {
+            uint32_t got;
+            (void)k_wait(EV_MB0 | EV_CMD, IDLE_WAIT_MS * MS, &got);
+        } else {
+            k_sleep(2u * MS);
+        }
     }
 }

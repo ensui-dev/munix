@@ -42,10 +42,19 @@ struct player_dsp_env {
     int heavy;                                  /* 1: core B decodes DSD and has little time left (design review A5) */
 };
 struct player_dsp {
+    uint32_t id;                                /* its FourCC (= the module's), as apps name it (PL_DSP_*) */
     const uint8_t *start, *end;                 /* the stage's .mmod */
     /* the parameter block for env into out (max bytes): its length, or < 0 = leave the stage as it is */
     int (*params)(const struct player_dsp_env *env, void *out, uint32_t max);
+    /* the stage's settings from an app (PL_DSP_SET, munix/svc_player.h: in the caller's form, len bytes, len 0 = off):
+       0 taken (the stage calls player_dsp_changed), < 0 refused; may be NULL (apps cannot set it) */
+    int (*set)(const void *p, uint32_t len);
+    uint16_t set_max;                           /* the longest block set takes (PL_DSP_INFO) */
 };
+/* for the app servers: stage i's id, its settings' size and whether it runs (PL_DSP_ON); -1 past the last */
+int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags);
+/* settings for the stage with this id: 0 taken, -1 no such stage (or it takes none), -2 refused */
+int player_dsp_set(uint32_t id, const void *p, uint32_t len);
 
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
@@ -117,6 +126,7 @@ struct player_stats {
     volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;
     volatile uint32_t dsp_stages, dsp_sends, dsp_errors;            /* stages placed, parameter sends, failures */
     volatile uint32_t scan_ms, tag_files, tag_sectors;              /* the folder scan with its tag reads */
+    volatile uint32_t loops;                    /* passes of the task's loop (2 ms each while it plays) */
 };
 extern struct player_stats player_st;
 

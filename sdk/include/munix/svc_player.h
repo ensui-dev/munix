@@ -22,7 +22,12 @@ enum {
 /* PL_CMD (as the player's own commands) */
 enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, PL_C_VOLUME };
 #define PL_DSP_ON 1u
-#define PL_DSP_EQ 0x42514550u           /* "PEQB": the EQ stage (coreb/dsp/peq) */
+#define PL_DSP_MAX 128u                 /* the longest parameter block PL_DSP_SET takes */
+/* "PEQB": the EQ stage (coreb/dsp/peq). Its parameters are the EQ settings key's bytes (munix/svc_settings.h
+   SETK_EQ), little-endian: u8 on, u8 bands (0-10), i16 preamp (0.1 dB, -240..0), then per band u8 type (0 peak,
+   1 low shelf, 2 high shelf), u32 frequency (Hz, 20..24000), i16 gain (0.1 dB, -120..120), u16 Q x 100 (10..2000).
+   on = 0 or no bands with a 0 dB preamp: off, bit-perfect. */
+#define PL_DSP_EQ 0x42514550u
 
 enum { PL_ST_STOPPED = 0, PL_ST_PLAYING, PL_ST_PAUSED, PL_ST_CARD_OUT };
 #define PL_STATUS_VERSION 1u

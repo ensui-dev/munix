@@ -26,6 +26,7 @@ enum {
 #define SETK_FONT         0x0107u        /* u8: 0 smooth, 1 pixel */
 #define SETK_SCREEN_OFF   0x0130u        /* u16 little-endian: seconds, 0 = never */
 #define SETK_BACKLIGHT    0x0131u        /* u8: percent, 5..100 */
+#define SETK_EQ           0x0110u        /* the EQ: the block PL_DSP_SET takes for PL_DSP_EQ (munix/svc_player.h) */
 
 #if !defined(__wasm__)
 static inline int32_t set_get(uint32_t key, void *buf, uint32_t size)

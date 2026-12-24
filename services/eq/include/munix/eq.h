@@ -20,6 +20,12 @@ extern const struct player_dsp eq_stage;
    rate is left out, eq_st.skipped) */
 void eq_set(const struct eq_band *bands, unsigned n, int16_t preamp_db10);
 
+/* the EQ from a settings block (PL_DSP_SET for PL_DSP_EQ, = the settings key SET_K_EQ: u8 on, u8 n, i16 preamp,
+   n x {u8 type, u32 f0, i16 gain, u16 q100}, little-endian); len 0 or on = 0: off. 0 taken, -1 refused (the EQ
+   keeps what it had) */
+#define EQ_BLOCK_MAX (4u + PEQ_BANDS * 9u)
+int eq_set_block(const void *block, uint32_t len);
+
 /* struct peq_params for env into out (the player's struct player_dsp params callback): its length, < 0 = too small */
 int eq_params(const struct player_dsp_env *env, void *out, uint32_t max);
 
