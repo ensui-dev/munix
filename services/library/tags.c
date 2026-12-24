@@ -67,13 +67,18 @@ static void set_text(char *field, const uint8_t *p, uint32_t n, unsigned enc)
             }
             put_cp(&o, u);
         }
-    } else if (enc == 3) {                      /* UTF-8: copied as is, up to a whole character */
+    } else if (enc == 3) {                      /* UTF-8: whole, valid characters (RFC 3629) copied; anything else is U+FFFD */
         uint32_t i = 0;
         while (i < n && p[i] && o.n < TAGS_TEXT) {
             uint32_t k = p[i] < 0x80 ? 1 : (p[i] & 0xE0) == 0xC0 ? 2 : (p[i] & 0xF0) == 0xE0 ? 3 : (p[i] & 0xF8) == 0xF0 ? 4 : 0;
             if (!k || i + k > n) { put_cp(&o, 0xFFFD); i++; continue; }
-            uint32_t ok = 1;
-            for (uint32_t j = 1; j < k; j++) if ((p[i + j] & 0xC0) != 0x80) ok = 0;
+            uint32_t ok = 1, cp = k == 1 ? p[i] : k == 2 ? p[i] & 0x1Fu : k == 3 ? p[i] & 0x0Fu : p[i] & 0x07u;
+            for (uint32_t j = 1; j < k; j++) {
+                if ((p[i + j] & 0xC0) != 0x80) ok = 0;
+                cp = cp << 6 | (p[i + j] & 0x3Fu);
+            }
+            static const uint32_t least[5] = { 0, 0, 0x80, 0x800, 0x10000 };   /* overlong forms are not characters */
+            if (ok && (cp < least[k] || cp > 0x10FFFF || (cp >= 0xD800 && cp < 0xE000))) ok = 0;
             if (!ok) { put_cp(&o, 0xFFFD); i++; continue; }
             if (o.n + k >= TAGS_TEXT) break;
             for (uint32_t j = 0; j < k; j++) field[o.n++] = (char)p[i + j];

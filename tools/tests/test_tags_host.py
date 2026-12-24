@@ -53,7 +53,7 @@ def vorbis_block(comments, last=True):
     vendor = b"munix test"
     body = struct.pack("<I", len(vendor)) + vendor + struct.pack("<I", len(comments))
     for c in comments:
-        b = c.encode("utf-8")
+        b = c if isinstance(c, bytes) else c.encode("utf-8")    # (bytes: raw, possibly invalid UTF-8)
         body += struct.pack("<I", len(b)) + b
     return bytes([0x84 if last else 0x04]) + struct.pack(">I", len(body))[1:] + body
 
@@ -158,6 +158,30 @@ class TagsHost(unittest.TestCase):
         self.assertEqual(g[1], (5, "Behind ID3", "Id3 Artist", "", 0, 0))
         self.assertEqual(g[2], (8, "Wav Title", "Wav Artist", "Wav Album", 2, 2010))
         self.assertEqual(g[3][1], "Chunk Title")
+
+    def test_invalid_utf8(self):
+        """tag text in UTF-8 (ID3v2 encoding 3, Vorbis comments) comes out valid UTF-8: every byte of a malformed
+        sequence (overlong, a surrogate, past U+10FFFF, a stray continuation, a cut end, F5-FF) is U+FFFD"""
+        bad = [(b"A\xc0\x80B", "A\ufffd\ufffdB"),                    # overlong NUL
+               (b"x\xed\xa0\x80y", "x\ufffd\ufffd\ufffdy"),            # a UTF-16 surrogate in UTF-8
+               (b"p\xf4\x90\x80\x80q", "p\ufffd\ufffd\ufffd\ufffdq"),   # past U+10FFFF
+               (b"\x80lone", "\ufffdlone"),                          # a stray continuation byte
+               (b"cut \xe3\x81", "cut \ufffd\ufffd"),                  # a character cut at the end
+               (b"\xff\xf5ok", "\ufffd\ufffdok"),
+               ("ok 日本語 𝄞".encode(), "ok 日本語 𝄞")]                  # valid text stays as it is
+        blobs = [id3(4, [frame(4, "TIT2", b"\x03" + raw)]) + MP3_BODY for raw, _ in bad]
+        blobs += [flac([b"TITLE=" + raw]) for raw, _ in bad]
+        r = subprocess.run([self.exe] + [self.write(i, b) for i, b in enumerate(blobs)], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        titles = [ln.split(b"|")[1] for ln in r.stdout.split(b"\n")[:-1]]
+        for got, (_, want) in zip(titles, bad + bad):
+            self.assertEqual(got.decode("utf-8"), want)              # strict: the field is valid UTF-8
+
+    def write(self, i, b):
+        p = os.path.join(self.tmp, f"u{i}.bin")
+        with open(p, "wb") as f:
+            f.write(b)
+        return p
 
     def test_long_text_cut_at_a_character(self):
         g = self.read(id3(3, [frame(3, "TIT2", text(1, "é" * 100))]) + MP3_BODY)[0]
