@@ -869,6 +869,11 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
 
     int fresh = cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH;   /* PMU-SRAM keeps it through a reset */
     settings_load(&set, &store);
+    /* the store is in PMU-SRAM here: a commit costs no flash wear, so the resume point goes in every second (the
+       defaults, 60 s and 2 s apart, are sized for the flash store): a reset resumes within about a second of where
+       it played, not up to a minute back (ap30emu, 2026-12-24). Back to the defaults with the flash store (M12b). */
+    set.resume_every_ms = 1000;
+    set.min_gap_ms = 1000;
     if (fresh)
         set.v.theme = 2;                         /* the AP30 product's default: retro (D-029); a kept store keeps its own */
     set.lock = set_lock;

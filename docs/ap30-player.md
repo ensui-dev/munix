@@ -31,9 +31,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   empty, no start below the boot threshold without USB.
 * **Resume (backlog A-3):** while something plays, the base updates the settings' resume point every half second
   (the folder by the hash of its name, the file, the exact frame, playing or paused) and the volume setting with it.
-  The store writes it soon after a track change or a pause, otherwise once a minute (`resume_every_ms`, 60 s, sized
-  for the flash store's wear): so a reset during playback resumes at the track and at most a minute back, and only
-  after a pause at the exact frame (ap30emu, 2026-12-24: a reset 3.5 s into the first track went back to frame 0). At boot it finds the folder again one level below the
+  The store writes it soon after a track change or a pause, otherwise every second here (`resume_every_ms` and
+  `min_gap_ms` 1 s: the store is in PMU-SRAM, so a write costs no flash wear; the defaults, 60 s and 2 s, are for
+  the flash store and come back with it). A reset during playback resumes within about a second of the place, after
+  a pause at the exact frame. ap30emu (2026-12-24, its new `reset` script command): a reset at 0:04 into the first
+  track resumed there, playing; with the 60 s interval the same run went back to the track's start. At boot it finds the folder again one level below the
   card's root and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
   Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
   through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
@@ -94,8 +96,9 @@ flash: `wav.mmod` 0.21 ms and `flac.mmod` 0.45 ms at start-up, `mp3.mmod` (43 KB
 No emulator warnings. Code 129 960 bytes.
 
 **Resume (same day):** the resume frame in the settings, watched in ap30emu while a file plays: it moves every 0.5 s
-by 22 050 frames (44.1 kHz). The boot side (finding the folder again, starting paused or playing) waits for a reset
-to show it: the emulator has none to give from outside, the device has the watchdog and, with M12b, power-offs.
+by 22 050 frames (44.1 kHz). The boot side, checked later the same day with ap30emu's `reset` script command: playing
+at 0:04, reset, the player boots into M8B and plays on from 0:04; paused, reset, Play continues at the same place
+(the emulator session's run). Power-offs wait for the flash store (M12b).
 
 **Cover art (phase 3, same day):** an MP3 with a 500 x 500 JPEG front cover (ID3v2 APIC, made with ffmpeg): Now
 playing shows it in the retro theme's palette, the title and artist from the tags, no emulator warnings. The app:
@@ -115,4 +118,4 @@ phase, at most 0.0007 full scale), and the cover-art frame is pixel-identical.
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 abce50ef975e153ac855aec4fd89c799109e378268c47830911ded0dcc400d1b.
+Image sha256 9bfe0472223383cf1b36b9c650408f908e769f9c86dbcc9dff5150f97c88bd61.
