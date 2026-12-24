@@ -23,6 +23,8 @@ void ui_scene_begin(struct ui_scene *s, uint32_t epoch)
 
 static unsigned slen(const char *p) { unsigned n = 0; while (p[n]) n++; return n; }
 
+static struct ui_box nb(const struct ui_node *n) { return (struct ui_box){ n->box.x0, n->box.y0, n->box.x1, n->box.y1 }; }
+
 void *ui_scene_add(struct ui_scene *s, uint16_t key, struct ui_box box, unsigned flags, ui_paint_fn paint,
                    ui_diff_fn diff, size_t argsize, const char *const *strs, int nstr)
 {
@@ -52,7 +54,8 @@ void *ui_scene_add(struct ui_scene *s, uint16_t key, struct ui_box box, unsigned
     }
     while (o & 3u) a[o++] = 0;                   /* to a word for the hash */
     struct ui_node *n = &l->node[l->n++];
-    *n = (struct ui_node){ box, 0, paint, diff, key, (uint16_t)at, (uint16_t)o, (uint8_t)flags, 0 };
+    *n = (struct ui_node){ { (int16_t)box.x0, (int16_t)box.y0, (int16_t)box.x1, (int16_t)box.y1 }, 0, paint, diff, key,
+                           (uint16_t)at, (uint16_t)o, (uint8_t)flags, 0 };
     l->used = at + (int)o;
     return a;
 }
@@ -152,6 +155,10 @@ static int meets(const struct ui_box *a, const struct ui_box *b)
 {
     return a->x0 <= b->x1 && b->x0 <= a->x1 && a->y0 <= b->y1 && b->y0 <= a->y1;
 }
+static int meets2(const struct ui_sbox *a, const struct ui_box *b)
+{
+    return a->x0 <= b->x1 && b->x0 <= a->x1 && a->y0 <= b->y1 && b->y0 <= a->y1;
+}
 static int holds(const struct ui_box *a, const struct ui_box *b)   /* a contains b */
 {
     return a->x0 <= b->x0 && a->y0 <= b->y0 && a->x1 >= b->x1 && a->y1 >= b->y1;
@@ -179,7 +186,7 @@ static uint64_t cost(const struct ui_scene *s, const struct ui_scene_list *l, co
 {
     uint64_t c = s->cost.rect_ns + (uint64_t)s->cost.px_ns * area(b);
     for (int i = 0; i < l->n; i++)
-        if ((l->node[i].flags & UI_NODE_EXPENSIVE) && meets(&l->node[i].box, b))
+        if ((l->node[i].flags & UI_NODE_EXPENSIVE) && meets2(&l->node[i].box, b))
             c += s->cost.expensive_ns;
     return c;
 }
@@ -230,7 +237,7 @@ static uint32_t node_hash(const struct ui_scene_list *l, const struct ui_node *n
 static int visible(const struct ui_scene_list *l, int i, const struct ui_box *r, const uint8_t *opq, int nopq,
                    struct ui_box out[VIS_MAX])
 {
-    struct ui_box b = l->node[i].box;
+    struct ui_box b = nb(&l->node[i]);
     if (b.x0 < r->x0) b.x0 = r->x0;
     if (b.y0 < r->y0) b.y0 = r->y0;
     if (b.x1 > r->x1) b.x1 = r->x1;
@@ -239,7 +246,7 @@ static int visible(const struct ui_scene_list *l, int i, const struct ui_box *r,
     int n = 1;
     for (int k = 0; k < nopq && n; k++) {
         if (opq[k] <= i) continue;
-        const struct ui_box *o = &l->node[opq[k]].box;
+        const struct ui_box ob = nb(&l->node[opq[k]]), *o = &ob;
         struct ui_box next[VIS_MAX];
         int m = 0, full = 0;
         for (int p = 0; p < n && !full; p++) {
@@ -295,7 +302,7 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         for (int i = 0; i < nx->n && !s->full; i++) {
             const struct ui_node *n = &nx->node[i];
             int j = find(map, pv, n->key);
-            if (j < 0) { damage(s, u, n->box); s->st_changed++; continue; }
+            if (j < 0) { damage(s, u, nb(n)); s->st_changed++; continue; }
             seen[j] = 1;
             const struct ui_node *p = &pv->node[j];
             if (p->hash == n->hash) continue;
@@ -306,11 +313,11 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
                 k = text_diff((const void *)(pv->arena + p->arg), (const void *)(nx->arena + n->arg), out);
             else if (n->diff && n->diff == p->diff && n->paint == p->paint)
                 k = n->diff(u, pv->arena + p->arg, nx->arena + n->arg, out);
-            if (k < 0) { damage(s, u, p->box); damage(s, u, n->box); }
+            if (k < 0) { damage(s, u, nb(p)); damage(s, u, nb(n)); }
             for (int m = 0; m < k; m++) damage(s, u, out[m]);
         }
         for (int j = 0; j < pv->n && !s->full; j++)
-            if (!seen[j]) { damage(s, u, pv->node[j].box); s->st_changed++; }
+            if (!seen[j]) { damage(s, u, nb(&pv->node[j])); s->st_changed++; }
     }
     if (s->full) {
         s->dmg[0] = (struct ui_box){ 0, 0, c->w - 1, c->h - 1 };
@@ -336,7 +343,7 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         if (b.y1 > cy1) b.y1 = cy1;
         for (int i = 0; i < nx->n; i++) {
             const struct ui_node *n = &nx->node[i];
-            if (!meets(&n->box, &b))
+            if (!meets2(&n->box, &b))
                 continue;
             struct ui_box piece[VIS_MAX];
             int np = visible(nx, i, &b, opq, nopq, piece);
