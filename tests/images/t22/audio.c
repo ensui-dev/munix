@@ -233,6 +233,27 @@ void audio_run(unsigned dma_ch)
     (void)tx(0);
     pll_scan(&r->fam, 48000u);
 
+    /* part 7: one register write and one read over I2C (the volume, the output muted and off), 32 of each */
+    r->w_min = r->r_min = 0xFFFFFFFFu;
+    uint32_t ws = 0, rs = 0;
+    for (int k = 0; k < 32; k++) {
+        uint32_t t0 = now_us();
+        (void)cs43198_write(&dac, CS43198_PCM_VOL_A, 0xFFu);
+        uint32_t t1 = now_us();
+        uint8_t v;
+        (void)cs43198_read(&dac, CS43198_PCM_VOL_A, &v);
+        uint32_t t2 = now_us(), w = t1 - t0, rd = t2 - t1;
+        ws += w; rs += rd;
+        if (w < r->w_min) r->w_min = w;
+        if (w > r->w_max) r->w_max = w;
+        if (rd < r->r_min) r->r_min = rd;
+        if (rd > r->r_max) r->r_max = rd;
+    }
+    r->w_mean = ws / 32u;
+    r->r_mean = rs / 32u;
+    r->i2c_clkdiv = REG32(RK_I2C1_BASE + 0x04u);
+    r->pclk_hz = rk_clk_pclk_hz();
+
     (void)cs43198_power_down_all(&dac);
     audio_lines_off();
     r->state = 2;
