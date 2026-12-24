@@ -29,6 +29,7 @@
 #include "rknanod/cru.h"
 #include "rknanod/grf.h"
 #include "munix/kernel.h"
+#include "munix/rk_pwm.h"
 #include "munix/ksys.h"
 #include "munix/port.h"
 #include "munix/port_user.h"
@@ -391,7 +392,7 @@ static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
 {
     (void)c;
     screen_off_s = off_s;
-    backlight_pct = bl;                          /* kept; the AP30's backlight is on / off (a GPIO) */
+    backlight_pct = bl;                          /* the base task sets the PWM (policy_dirty) */
     uint8_t b = (uint8_t)bl;
     uint8_t o[2] = { (uint8_t)off_s, (uint8_t)(off_s >> 8) };
     (void)settings_put_key(&set, SET_K_BACKLIGHT, &b, 1, now_ms());   /* each takes the settings lock itself */
@@ -521,7 +522,7 @@ static void set_changed(void *ctx, uint16_t key)
 {
     (void)ctx;
     if (key == SET_K_EQ) eq_apply();
-    if (key == SET_K_SCREEN_OFF) policy_dirty = 1;
+    if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT) policy_dirty = 1;
 }
 
 /* ---- the app's life ----------------------------------------------------------------------------------------- */
@@ -769,11 +770,33 @@ static void set_clock(unsigned level)            /* T14's switch: core A's divid
     sys_hz = rk_clk_sys_hz();
     input_set_core_hz(sys_hz);
 }
-static void h_backlight(int on) { gpio_write(BOARD_PIN_BACKLIGHT, on ? BOARD_BACKLIGHT_ACTIVE_HIGH : !BOARD_BACKLIGHT_ACTIVE_HIGH); }
+/* the backlight (peripherals.md § 1.6, UI backlog B-4): PWM0 channel 0 on GPIO2_A4 at 15 kHz, as stock. Its DUTY
+   is the off time (M4 DI-6: dark from 950 per mille on). The Backlight setting 5..100 % is an on-time of
+   10..100 %; 100 % is the pin high as a GPIO (no PWM clock), off the pin low. Set again after a clock change (the
+   period is counted in APB clocks). */
+static int bl_lit;
+static void bl_set(int on)
+{
+    bl_lit = on;
+    uint32_t pct = backlight_pct < 5u ? 5u : backlight_pct > 100u ? 100u : backlight_pct;
+    uint32_t off_pm = on ? 1000u - (100u + (pct - 5u) * 900u / 95u) : 1000u;
+    if (on && off_pm && rk_pwm_start(0, 0, rk_clk_pclk_hz(), 15000u, off_pm, 0)) {
+        GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0300u, 0x0100u);   /* GPIO2_A4 = pwm0_out (after the start) */
+        return;
+    }
+    gpio_write(BOARD_PIN_BACKLIGHT, on ? BOARD_BACKLIGHT_ACTIVE_HIGH : !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0300u, 0x0000u);       /* the pin as a GPIO again */
+    rk_pwm_stop(0, 0);
+}
+static void h_backlight(int on) { bl_set(on); }
 static void h_panel_sleep(int on) { disp_wait(); panel_sleep(on); }
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
 static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
-static void h_clock_low(int low) { set_clock(low && !usb_on ? 2u : 0u); }
+static void h_clock_low(int low)
+{
+    set_clock(low && !usb_on ? 2u : 0u);
+    if (bl_lit) bl_set(1);                       /* its period for the new APB clock */
+}
 static void h_lowwake(int on) { input_set_lowwake(on || CFG_INPUT_LOWWAKE); }
 static void h_changed(int off) { log_msg(off ? "SCREEN OFF" : "SCREEN ON"); }
 static const struct pm_ops pm_ops = { h_backlight, h_panel_sleep, h_hold, h_clock_low, h_lowwake, h_changed };
@@ -794,7 +817,7 @@ static void battery_off(const char *why)
     k_sleep(300u * MS);
     base_screen("BATTERY EMPTY", "");
     k_sleep(1000u * MS);
-    gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    bl_set(0);
     panel_sleep(1);
     gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
     for (;;) k_sleep(1000u * MS);               /* still running: USB power or the Power key holds the supply */
@@ -889,7 +912,7 @@ static void reboot_to_loader(void)
     player_cmd(PLAYER_MUTE, 1);
     k_sleep(400u * MS);                          /* the host has the CSW */
     rk_usbd_stop();
-    gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);   /* black screen: the cue, as stock */
+    bl_set(0);                                   /* black screen: the cue, as stock (and the PWM stopped) */
     k_sleep(50u * MS);
     rk_reboot(PMU_MARK_LOADER_REQ);              /* clocks, resets and the PHY back to reset values first */
 }
@@ -950,7 +973,8 @@ static void base_entry(void *arg)
     panel_init();
     rk_vop_timing(1, 1, 1);
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
-    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
+    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);   /* full until the settings are read */
+    bl_lit = 1;
     rk_dmac1_init();
     disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
@@ -966,6 +990,8 @@ static void base_entry(void *arg)
 #endif
     pm_init(&pm, &pm_ops, &pm_policy_default, now_ms());
     pm_policy_from_settings();
+    backlight_pct = set.v.backlight;
+    bl_set(1);                                   /* the stored Backlight setting */
     eq_apply();
     phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
@@ -1029,7 +1055,12 @@ static void base_entry(void *arg)
             plapp_update(&pla);
             last_page = t;
         }
-        if (policy_dirty) { policy_dirty = 0; pm_policy_from_settings(); }
+        if (policy_dirty) {
+            policy_dirty = 0;
+            pm_policy_from_settings();
+            backlight_pct = set.v.backlight;
+            if (bl_lit) bl_set(1);               /* a new Backlight setting shows at once */
+        }
         pm_tick(&pm, t);
         if (t - last_sys >= 500u) {
             unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);

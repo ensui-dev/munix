@@ -8,7 +8,7 @@ name = "ap30-player"
 layer = "product"
 origin = "own"
 licence = "GPL-2.0-only"
-requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "panel",
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "pwm", "panel",
             "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
             "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "mod-dsd", "dsp-peq", "eq", "disp", "browser", "settings", "cfgstore",
             "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
