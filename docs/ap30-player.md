@@ -8,7 +8,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 
 ## What it has (phase 1)
 * **The base**, owning the hardware and the services, as T23: the player (WAV, FLAC, MP3 and DSD on core B), the
-  folder browser over the microSD, the settings, the system page, the display with the frame-buffer lease, the input,
+  folder browser over the microSD and the internal user volume, the settings, the system page, the display with the frame-buffer lease, the input,
   all served to apps by `services/appsrv`. The base keeps Power, the volume wheel in volume mode and the kill chord
   (Power + B held 1 s), and restarts the UI app with its kept state when it ends (3 ends in 60 s: the recovery
   screen).
@@ -82,7 +82,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store).
-* **Memory:** data and bss use 67 548 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
+* **Memory:** data and bss use 68 360 of their 69 632 bytes (2026-12-24) (the window grew by 4 KB for the flash's block server,
   taken from the app arena; the player's track list for 256 tracks is 12.7 KB); PMU-SRAM holds the rarely used state,
   USB and the internal volume's mount (4.4 KB). **The app arena is 77 KB since 2026-12-24** (it was 66 KB): the UI
   app had grown to 60.4 KB with a 6 KB stack and no longer fitted, so the player's sector stage went from 64 to 40
