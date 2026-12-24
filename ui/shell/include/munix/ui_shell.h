@@ -105,6 +105,9 @@ struct ui_shell_ops {
     /* a preference changed (the shell has already redrawn for it): keep it, and apply what is outside the UI
        (screen-off time, backlight, ...); may be NULL */
     void (*apply)(void *ctx, const struct ui_prefs *p);
+    /* Settings > About, row i: its label and value (ls / vs 0: only whether the row is there); 0 past the last row
+       (may be NULL: About is a plain row) */
+    int (*about)(void *ctx, int i, char *lab, unsigned ls, char *val, unsigned vs);
 };
 
 #define UI_DIRTY_ALL      1u
@@ -114,6 +117,7 @@ struct ui_shell_ops {
 #define UI_DIRTY_LIST     16u                    /* every visible row (the list scrolled) */
 #define UI_DIRTY_PROGRESS 32u
 
+enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT };   /* Settings' sub-lists (ui_shell.sub) */
 struct ui_shell {
     struct ui u;
     struct ui_canvas *c;

@@ -131,7 +131,7 @@ static void skip(void *c, int d)
 }
 static void vol(void *c, int d) { (void)c; volume += d; if (volume < 0) volume = 0; if (volume > 100) volume = 100; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, vol, prefs_keep };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, vol, prefs_keep, 0 };
 
 /* settings in RAM only */
 static uint8_t ram_disk[64 * 512] __attribute__((aligned(4)));

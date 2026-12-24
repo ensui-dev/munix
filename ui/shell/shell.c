@@ -158,7 +158,9 @@ uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
 
 /* ---- settings screen ---- */
 #define NSET 11
-enum { UI_SUB_EQB = 1, UI_SUB_KEYS };            /* Settings' sub-lists */
+/* Settings' sub-lists: UI_SUB_* (ui_shell.h) */
+#define ROW_ABOUT 10
+#define ABOUT_MAX 12
 #define ROW_EQB 8
 #define ROW_KEYS 9
 static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
@@ -352,6 +354,11 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 /* ---- list screens: folders and settings ---- */
 static int list_total(struct ui_shell *sh)
 {
+    if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT) {   /* the owner's rows, as many as it has */
+        int n = 0;
+        while (n < ABOUT_MAX && sh->ops && sh->ops->about && sh->ops->about(sh->ops->ctx, n, 0, 0, 0, 0)) n++;
+        return n;
+    }
     if (sh->scr == UI_SCR_SETTINGS)
         return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS ? UI_KEYS + 1 : NSET;
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
@@ -366,6 +373,10 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
         if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_EQB) {
             eqb_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, eqb_labels[k], val[i] };
+        } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT) {
+            lab[i][0] = val[i][0] = 0;
+            (void)sh->ops->about(sh->ops->ctx, k, lab[i], sizeof lab[i], val[i], sizeof val[i]);
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], val[i][0] ? val[i] : 0 };
         } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_KEYS) {
             keys_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0 };
@@ -462,7 +473,9 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             list_move(sh, ev == UI_EV_UP ? -1 : 1);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
-            if (sh->sub == UI_SUB_EQB) {
+            if (sh->sub == UI_SUB_ABOUT) {
+                /* nothing to change */
+            } else if (sh->sub == UI_SUB_EQB) {
                 eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
                 sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
                 sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
@@ -477,8 +490,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->dirty |= UI_DIRTY_ALL;
         }
     } else if (s == UI_SCR_SETTINGS) {
-        if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS)) {
-            sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : UI_SUB_KEYS;   /* EQ bands or Keys: the sub-list */
+        if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
+            (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS ||
+             (sh->sel[s] == ROW_ABOUT && sh->ops && sh->ops->about))) {
+            sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : sh->sel[s] == ROW_KEYS ? UI_SUB_KEYS : UI_SUB_ABOUT;
             sh->sub_sel = sh->sel[s];
             sh->sub_first = sh->first[s];
             sh->sel[s] = sh->first[s] = 0;
@@ -524,7 +539,8 @@ static const char *title_of(struct ui_shell *sh)
 {
     switch (sh->scr) {
     case UI_SCR_FOLDERS: return sh->ops && sh->ops->folder_title ? sh->ops->folder_title(sh->ops->ctx) : "Folders";
-    case UI_SCR_SETTINGS: return sh->sub == UI_SUB_EQB ? "EQ bands" : sh->sub == UI_SUB_KEYS ? "Keys" : "Settings";
+    case UI_SCR_SETTINGS: return sh->sub == UI_SUB_EQB ? "EQ bands" : sh->sub == UI_SUB_KEYS ? "Keys" :
+                                 sh->sub == UI_SUB_ABOUT ? "About" : "Settings";
     case UI_SCR_NOW: return "Now playing";
     default: return "MUNIX";
     }

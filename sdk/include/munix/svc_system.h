@@ -8,6 +8,7 @@
 #ifndef MUNIX_SVC_SYSTEM_H
 #define MUNIX_SVC_SYSTEM_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "munix/app.h"
 
@@ -28,7 +29,11 @@ struct sys_status {
     uint16_t battery_mv;
     uint8_t battery_pct, charging, low, usb, screen_on, pad;
     uint32_t uptime_s;
+    /* appended 2026-12-24 (still version 1: fields are only ever appended; size says which are there) */
+    char kernel[16], product[16];       /* the versions (SemVer, D-024), NUL-terminated */
+    uint32_t read_errs;                 /* storage read errors since boot (both devices) */
 };
+#define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 
 #if !defined(__wasm__)
 static inline const volatile struct sys_status *sysi_status_page(void)

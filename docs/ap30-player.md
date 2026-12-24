@@ -176,6 +176,11 @@ waits 500 ms after the DAC's first output-on (as stock, design review A7) and na
 played. It now names the coming track at once: the title 0.15 s after Play. Fixed the same day (found by review): in that window a skip, seek or resume reported frame 0, not its target, so a second seek or a Previous would have started from 0 and the resume point could have been saved as 0; it now reports the target (after a reset the now-bar shows the resume time at once). A noise track showed that nothing of
 the track is lost to that wait but the DAC's 37 ms ramp-in.
 
+**About (same day):** Settings → About lists the kernel's and the player's versions (both 0.1.0-dev until a
+release is tagged; D-024), the uptime, the battery, the player's underruns and skipped files and the storage read
+errors, read from the system and player pages (the system page gained the versions and the read errors, still
+version 1), redrawn each second while it is open. The image header carries the player's version (0.1.0).
+
 **The internal volume (same day, ap30emu 0bb27f5 with `--internal-dir`):**
 * No card, the M8B set on the internal volume: Folders opens its root (no list with one volume), MUSIC, the first
   track plays (-66.0 dBFS, as from the card).
@@ -189,4 +194,4 @@ the track is lost to that wait but the DAC's 37 ms ramp-in.
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 f5a0742e6c42da1e8c2c05b80e1a864506ab3fcf816341ddc09825fbd17fb17f.
+Image sha256 1823bac5e0a0045be279f82bb1724c03a1c21d5e867b8a962d186760e4588ea4.

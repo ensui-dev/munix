@@ -105,7 +105,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -399,11 +399,66 @@ static void browser_reopen(void)
     if (sh.scr == UI_SCR_FOLDERS) sh.dirty = UI_DIRTY_ALL;
 }
 
-/* ---- the player ----------------------------------------------------------------------------------------------- */
+/* ---- Settings > About: the versions and the diagnostics (for a tester's report) ------------------------------- */
 static const volatile struct pl_status *plp;
 static const volatile struct sys_status *ssp;
 static struct pl_status pl;
 static struct sys_status ss;
+static void b_num(char *b, unsigned n, unsigned *k, uint32_t v)
+{
+    char t[10];
+    int m = 0;
+    do { t[m++] = (char)('0' + v % 10u); v /= 10u; } while (v && m < 10);
+    while (m && *k + 1 < n) b[(*k)++] = t[--m];
+    b[*k] = 0;
+}
+static void b_s(char *b, unsigned n, unsigned *k, const char *s)
+{
+    while (*s && *k + 1 < n) b[(*k)++] = *s++;
+    b[*k] = 0;
+}
+static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)c;
+    static const char *const labs[] = { "MUNIX", "Player", "Uptime", "Battery", "Underruns", "Skipped files",
+                                        "Read errors" };
+    int has = ssp && SYSI_STATUS_HAS(ss.size, read_errs);
+    if (i < 0 || i >= (int)(sizeof labs / sizeof labs[0])) return 0;
+    if (!ls || !vs) return 1;
+    if (i == 0) {                                /* the pages as they are now (the copies follow only news) */
+        if (ssp) { struct sys_status n = ss; if (app_page_read(ssp, &n, sizeof n)) ss = n; }
+        if (plp) { struct pl_status n = pl; if (app_page_read(plp, &n, sizeof n)) pl = n; }
+        has = ssp && SYSI_STATUS_HAS(ss.size, read_errs);
+    }
+    unsigned k = 0;
+    b_s(l, ls, &k, labs[i]);
+    k = 0;
+    v[0] = 0;
+    switch (i) {
+    case 0: b_s(v, vs, &k, has && ss.kernel[0] ? ss.kernel : "?"); break;
+    case 1: b_s(v, vs, &k, has && ss.product[0] ? ss.product : "?"); break;
+    case 2: {
+        uint32_t t = ssp ? ss.uptime_s : 0u;
+        if (t >= 3600u) { b_num(v, vs, &k, t / 3600u); b_s(v, vs, &k, " h "); b_num(v, vs, &k, t / 60u % 60u); b_s(v, vs, &k, " min"); }
+        else if (t >= 60u) { b_num(v, vs, &k, t / 60u); b_s(v, vs, &k, " min"); }
+        else { b_num(v, vs, &k, t); b_s(v, vs, &k, " s"); }
+        break;
+    }
+    case 3:
+        if (!ssp) { b_s(v, vs, &k, "?"); break; }
+        b_num(v, vs, &k, ss.battery_mv / 1000u); b_s(v, vs, &k, ".");
+        b_num(v, vs, &k, ss.battery_mv / 100u % 10u); b_num(v, vs, &k, ss.battery_mv / 10u % 10u);
+        b_s(v, vs, &k, " V, "); b_num(v, vs, &k, ss.battery_pct); b_s(v, vs, &k, " %");
+        if (ss.charging) b_s(v, vs, &k, ", charging");
+        break;
+    case 4: b_num(v, vs, &k, plp ? pl.underruns : 0u); break;
+    case 5: b_num(v, vs, &k, plp ? pl.skipped : 0u); break;
+    case 6: b_num(v, vs, &k, has ? ss.read_errs : 0u); break;
+    }
+    return 1;
+}
+
+/* ---- the player ----------------------------------------------------------------------------------------------- */
 static char n_title[40], n_artist[33], n_album[33], n_format[40], n_levels[16];
 
 static void p_pp(void *c) { (void)c; (void)pl_cmd(PL_C_PAUSE, 0); }
@@ -571,7 +626,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     kept = *p;
 }
 
-static const struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep };
+static const struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about };
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
 #define STATE_MAGIC 0x32534955u                  /* "UIS2": with the folder path */
@@ -711,7 +766,8 @@ int app_main(const struct app_start *st)
         if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
         /* an empty folder screen (no card yet) or the volume list: look again each second */
         int empty = sh.scr == UI_SCR_FOLDERS && (entries == 0 || vlist || path_n == 0) && (!ssp || ss.screen_on);
-        if (empty && wait > 1000u) wait = 1000u;
+        int about = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_ABOUT && (!ssp || ss.screen_on);
+        if ((empty || about) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();
@@ -722,6 +778,7 @@ int app_main(const struct app_start *st)
         if (got & APP_EV_INPUT) input(ms);
         player_news(ms);
         if (got & APP_EV_SYSTEM) system_news(ms);
+        if (about) sh.dirty |= UI_DIRTY_LIST;
         if (empty && sh.scr == UI_SCR_FOLDERS && entries == 0 && !vlist) browser_reopen();
         else if (empty && sh.scr == UI_SCR_FOLDERS && (vlist || path_n == 0)) vlist_check();
     }

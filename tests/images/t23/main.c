@@ -458,7 +458,7 @@ static void base_entry(void *arg)
             unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);
             if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
             struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned, usb_present(), 1,
-                                    t / 1000u };
+                                    t / 1000u, 0 };
             sysapp_update(&sysa, &n);
             (void)settings_poll(&set, t, 0);        /* RAM only here; takes the settings lock while it writes */
             last_sys = t;

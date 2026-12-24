@@ -12,7 +12,8 @@
 #include "munix/appsrv.h"
 #include "munix/svc_system.h"
 
-struct sysapp_now { uint16_t battery_mv; uint8_t battery_pct, charging, low, usb, screen_on; uint32_t uptime_s; };
+struct sysapp_now { uint16_t battery_mv; uint8_t battery_pct, charging, low, usb, screen_on; uint32_t uptime_s;
+                    uint32_t read_errs; };
 
 struct sysapp {
     struct appsrv *srv;
@@ -32,5 +33,7 @@ void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *c
 /* the launcher: the app now running (its MAPP id); its kept state is offered to it, any other's is dropped */
 void sysapp_app(struct sysapp *a, const char *id, unsigned idlen);
 void sysapp_update(struct sysapp *a, const struct sysapp_now *now);
+/* the kernel's and the product's versions for the page (once, after sysapp_init) */
+void sysapp_versions(struct sysapp *a, const char *kernel, const char *product);
 
 #endif

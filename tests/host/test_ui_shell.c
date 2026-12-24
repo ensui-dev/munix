@@ -42,7 +42,15 @@ static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep };
+static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)c;
+    if (i < 0 || i > 2) return 0;
+    if (ls) snprintf(l, ls, "Row %d", i);
+    if (vs) snprintf(v, vs, "%d", 10 * i);
+    return 1;
+}
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -324,6 +332,24 @@ int main(void)
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
         ev(UI_EV_BACK, 0);
         CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 9);
+    }
+    /* Settings > About: the owner's rows, read only, Back to its row */
+    {
+        struct ui_prefs r;
+        ui_prefs_defaults(&r);
+        ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        step();
+        for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
+        ev(UI_EV_OK, 0); step();
+        for (int i = 0; i < 10; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == 10);
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
+        for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] < 3);      /* three rows (the list wraps) */
+        ev(UI_EV_RIGHT, 0); step();              /* nothing to change */
+        ev(UI_EV_BACK, 0);
+        CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 10);
     }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;

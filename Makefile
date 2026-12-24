@@ -195,7 +195,7 @@ RES_ARGS = $(foreach r,$(GEN_RES_APPS),--res $(call res_name,$(r))=$(APP_DIR)/$(
            $(foreach r,$(GEN_RES_MODS),--res $(call res_name,$(r))=$(MOD_DIR)/$(call res_file,$(r)).mmod)
 
 $(IMAGE): $(ELF) tools/mkimage.py $(RES_FILES)
-	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(RES_ARGS)
+	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(GEN_MKIMAGE_VERSION) $(RES_ARGS)
 	$(PYTHON) tools/mkimage.py info $@ --elf $< $(GEN_MKIMAGE_FLAGS)
 	sha256sum $@ | tee $@.sha256
 

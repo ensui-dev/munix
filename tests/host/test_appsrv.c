@@ -383,13 +383,18 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[3] == SYSI_STATUS_VERSION);
     const struct sys_status *ss = (const struct sys_status *)(uintptr_t)m.w[1];
     signalled = 0;
-    struct sysapp_now sn = { 3900, 76, 0, 0, SYSI_USB_NONE, 1, 10 };
+    struct sysapp_now sn = { 3900, 76, 0, 0, SYSI_USB_NONE, 1, 10, 3 };
     sysapp_update(&sya, &sn);
     CHECK(signalled == APP_EV_SYSTEM && ss->battery_pct == 76 && ss->c_battery == 1 && (ss->seq & 1u) == 0);
     signalled = 0;
     sn.uptime_s = 11;
     sysapp_update(&sya, &sn);
     CHECK(signalled == 0 && ss->uptime_s == 11);
+    sysapp_versions(&sya, "0.1.0-dev", "0.2.3-alpha.1");
+    CHECK(SYSI_STATUS_HAS(ss->size, read_errs) && ss->read_errs == 3 && strcmp(ss->kernel, "0.1.0-dev") == 0 &&
+          strcmp(ss->product, "0.2.3-alpha.1") == 0);
+    sysapp_versions(&sya, "0.1.0-a-very-long-pre-release", 0);   /* cut to fit, NUL-terminated */
+    CHECK(strlen(ss->kernel) == 15 && ss->product[0] == 0);
     m = msg(SYSI_POLICY, 60, 80, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
     m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);

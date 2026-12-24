@@ -1069,7 +1069,7 @@ static void base_entry(void *arg)
             if (usb_pc) pm_activity(&pm, t);     /* a computer reading the disks keeps the screen on */
             struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned,
                                     (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
-                                    (uint8_t)!pm_is_off(&pm), t / 1000u };
+                                    (uint8_t)!pm_is_off(&pm), t / 1000u, read_errs + ifl_errs };
             sysapp_update(&sysa, &n);
             resume_track(t);
             (void)settings_poll(&set, t, 0);        /* RAM only here; takes the settings lock while it writes */
@@ -1154,6 +1154,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     plapp_init(&pla, &srv, folder_of, &bra);
     setapp_init(&seta, &srv, &set, now_ms, set_changed, 0);
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
+    sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);
 
     k_task_create(&t_beat, &beat_def);
     k_task_create(&t_srv, &srv_def);
