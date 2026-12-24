@@ -23,6 +23,28 @@ void eq_set(const struct eq_band *bands, unsigned n, int16_t preamp_db10)
     player_dsp_changed();
 }
 
+static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+
+int eq_set_block(const void *block, uint32_t len)
+{
+    const uint8_t *b = (const uint8_t *)block;
+    struct eq_band bands[PEQ_BANDS];
+    if (!len || !b[0]) { eq_set(0, 0, 0); return 0; }       /* off */
+    if (len < 4u || b[1] > PEQ_BANDS || len != 4u + b[1] * 9u) return -1;
+    int16_t pre = (int16_t)rd16(b + 2);
+    if (pre < -240 || pre > 0) return -1;
+    for (unsigned i = 0; i < b[1]; i++) {
+        const uint8_t *p = b + 4 + i * 9u;
+        bands[i] = (struct eq_band){ p[0], rd16(p + 1) | rd16(p + 3) << 16, (int16_t)rd16(p + 5), (uint16_t)rd16(p + 7) };
+        /* the settings key's ranges (services/settings band_ok) */
+        if (bands[i].type > 2u || bands[i].f0 < 20u || bands[i].f0 > 24000u || bands[i].gain_db10 < -EQ_GAIN_MAX ||
+            bands[i].gain_db10 > EQ_GAIN_MAX || bands[i].q100 < 10u || bands[i].q100 > 2000u)
+            return -1;
+    }
+    eq_set(bands, b[1], pre);
+    return 0;
+}
+
 /* Core B's time for the EQ: at most EQ_BUDGET_PCT of its clock. A biquad costs about EQ_CYCLES per sample and channel
  * (five 64-bit multiply-accumulates: measured in ap30emu, M12a; to be calibrated by the device runs, T10). With more
  * bands than that at the current rate, the bands with the smallest gain are left out (eq_st.skipped). DSD leaves no

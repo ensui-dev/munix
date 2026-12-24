@@ -84,6 +84,24 @@ void player_cmd(enum player_cmd c, int arg) { cmds++; last_cmd = (int)c; last_ar
 int player_head(int *t, uint32_t *f) { *t = head_t; *f = head_f; return head_t >= 0; }
 const struct player_track *player_tracks(int *n) { *n = ntrk; return trk; }
 void player_open(const struct fs_entry *d, uint32_t h) { opens++; open_cluster = d->cluster; open_hash = h; }
+/* one DSP stage, the EQ: takes blocks of 1..8 bytes whose first byte is not 0xFF */
+static uint8_t dsp_got[PL_DSP_MAX];
+static uint32_t dsp_len, dsp_sets;
+int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags)
+{
+    if (i) return -1;
+    *id = PL_DSP_EQ; *size = 8; *flags = dsp_sets ? 1u : 0u;
+    return 0;
+}
+int player_dsp_set(uint32_t id, const void *p, uint32_t len)
+{
+    if (id != PL_DSP_EQ) return -1;
+    if (len > 8 || (len && ((const uint8_t *)p)[0] == 0xFF)) return -2;
+    memcpy(dsp_got, p, len);
+    dsp_len = len;
+    dsp_sets++;
+    return 0;
+}
 
 /* ---- the card: a FAT32 image ---- */
 static FILE *img;
@@ -269,8 +287,28 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && last_cmd == PLAYER_VOLUME && last_arg == -2);
     m = msg(PL_CMD, 99, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EINVAL);
+    /* the DSP chain: the stages by index, settings copied out of the caller, refusals passed on */
+    m = msg(PL_DSP_INFO, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[1] == PL_DSP_EQ && m.w[2] == 8 && m.w[3] == 0);
+    m = msg(PL_DSP_INFO, 1, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[1] == 0);            /* past the last */
+    uint8_t *blk = (uint8_t *)region + 2048;
+    blk[0] = 1; blk[1] = 2; blk[2] = 3;
+    m = msg(PL_DSP_SET, PL_DSP_EQ, (uint32_t)(uintptr_t)blk, 3, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && dsp_len == 3 && dsp_got[2] == 3);
+    m = msg(PL_DSP_INFO, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[3] == PL_DSP_ON);
+    m = msg(PL_DSP_SET, 0x58585858u, (uint32_t)(uintptr_t)blk, 3, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ENOSYS);                       /* no such stage */
+    blk[0] = 0xFF;
+    m = msg(PL_DSP_SET, PL_DSP_EQ, (uint32_t)(uintptr_t)blk, 3, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EINVAL && dsp_sets == 1);    /* refused by the stage */
+    m = msg(PL_DSP_SET, PL_DSP_EQ, (uint32_t)(uintptr_t)blk, PL_DSP_MAX + 1u, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EINVAL);                       /* too long */
+    m = msg(PL_DSP_SET, PL_DSP_EQ, (uint32_t)(uintptr_t)fb, 3, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EFAULT && dsp_sets == 1);     /* not the caller's */
     m = msg(PL_DSP_SET, PL_DSP_EQ, 0, 0, 0, 0);
-    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ENOSYS);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && dsp_len == 0);           /* off */
     /* the status page: whole between updates, counters move only with news, events only for news */
     m = msg(PL_STATUS, 0, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[3] == PL_STATUS_VERSION &&

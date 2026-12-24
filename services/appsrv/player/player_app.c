@@ -7,6 +7,7 @@
 #include "munix/fs.h"
 
 _Static_assert((int)PL_C_NEXT == (int)PLAYER_NEXT && (int)PL_C_VOLUME == (int)PLAYER_VOLUME, "the app's commands are the player's");
+_Static_assert(PL_DSP_ON == 1u, "player_dsp_info's flag");
 
 static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
@@ -27,9 +28,24 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         player_open(&dir, m->w[1]);
         return APP_OK;
     }
-    case PL_DSP_INFO:
-    case PL_DSP_SET:
-        return SYS_ENOSYS;                       /* the DSP modules come with module ABI 1.4 */
+    case PL_DSP_INFO: {                          /* stage w1: its id (0 past the last), settings size, PL_DSP_ON */
+        uint32_t id = 0, size = 0, flags = 0;
+        (void)player_dsp_info(m->w[1], &id, &size, &flags);
+        m->w[1] = id;
+        m->w[2] = size;
+        m->w[3] = flags;
+        return APP_OK;
+    }
+    case PL_DSP_SET: {                           /* copied out of the app before the stage looks at it */
+        uint32_t len = m->w[3];
+        uint8_t buf[PL_DSP_MAX];
+        if (len > PL_DSP_MAX) return SYS_EINVAL;
+        if (len && !appsrv_range(c, m->w[2], len)) return SYS_EFAULT;
+        const uint8_t *src = (const uint8_t *)(uintptr_t)m->w[2];
+        for (uint32_t i = 0; i < len; i++) buf[i] = src[i];
+        int r = player_dsp_set(m->w[1], buf, len);
+        return r == 0 ? APP_OK : r == -1 ? SYS_ENOSYS : SYS_EINVAL;
+    }
     default:
         return SYS_EINVAL;
     }

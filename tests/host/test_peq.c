@@ -10,6 +10,8 @@
  *   test_peq stage                                  the stage through its struct coreb_dsp against peq_run, presets
  *                                                   built by eq_params: "same", then the configure() results
  *   test_peq budget FS HZ HEAVY PRE10 [TYPE F0 GAIN10 Q100]...   eq_params: bands sent, left out, length, preamp
+ *   test_peq block                                  eq_set_block (the PL_DSP_SET / settings form) against eq_set:
+ *                                                   "same", then the results for the refused blocks
  */
 #include <math.h>
 #include <stdio.h>
@@ -178,6 +180,42 @@ int main(int argc, char **argv)
         printf("%s", same ? "same" : "differ");
         for (int i = 0; i < nres; i++) printf(" %d", res[i]);
         printf(" changed %d\n", changed);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "block")) {
+        static const struct eq_band b[3] = { { EQ_LOWSHELF, 120, 60, 70 }, { EQ_PEAK, 1000, -35, 141 },
+                                             { EQ_HIGHSHELF, 8000, 40, 70 } };
+        struct player_dsp_env env = { 48000u, 200000000u, 0 };
+        struct peq_params pa, pb;
+        uint8_t blk[4 + 3 * 9];
+        blk[0] = 1; blk[1] = 3; blk[2] = (uint8_t)(uint16_t)-60; blk[3] = (uint8_t)((uint16_t)-60 >> 8);
+        for (int i = 0; i < 3; i++) {
+            uint8_t *p = blk + 4 + 9 * i;
+            p[0] = b[i].type;
+            p[1] = (uint8_t)b[i].f0; p[2] = (uint8_t)(b[i].f0 >> 8); p[3] = (uint8_t)(b[i].f0 >> 16); p[4] = 0;
+            p[5] = (uint8_t)b[i].gain_db10; p[6] = (uint8_t)((uint16_t)b[i].gain_db10 >> 8);
+            p[7] = (uint8_t)b[i].q100; p[8] = (uint8_t)(b[i].q100 >> 8);
+        }
+        eq_set(b, 3, -60);
+        int la = eq_params(&env, &pa, sizeof pa);
+        int r0 = eq_set_block(blk, sizeof blk);
+        int lb = eq_params(&env, &pb, sizeof pb);
+        int same = r0 == 0 && la == lb && !memcmp(&pa, &pb, (size_t)la);
+        int r[6];
+        r[0] = eq_set_block(blk, sizeof blk - 1);                  /* the length does not match the count */
+        blk[2] = 1; blk[3] = 0;                                    /* a positive preamp */
+        r[1] = eq_set_block(blk, sizeof blk);
+        blk[2] = 0; blk[4] = 3;                                    /* no such band type */
+        r[2] = eq_set_block(blk, sizeof blk);
+        blk[4] = 0; blk[1] = 11;                                   /* too many bands */
+        r[3] = eq_set_block(blk, 4 + 11 * 9);
+        eq_params(&env, &pb, sizeof pb);
+        int kept = pb.nbands == 3 && !memcmp(&pa, &pb, (size_t)la);   /* the refusals changed nothing */
+        blk[0] = 0;                                                /* off */
+        r[4] = eq_set_block(blk, 4);
+        r[5] = eq_params(&env, &pb, sizeof pb);
+        printf("%s %s %d %d %d %d %d %d %u %d\n", same ? "same" : "differ", kept ? "kept" : "lost", r[0], r[1], r[2],
+               r[3], r[4], r[5], pb.nbands, pb.pre == PEQ_ONE);
         return 0;
     }
     if (argc >= 6 && !strcmp(argv[1], "budget")) {
