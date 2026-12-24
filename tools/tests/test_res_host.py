@@ -60,7 +60,9 @@ class ResHost(unittest.TestCase):
         out = self.run_(d, 0x2000, *names)
         self.assertEqual(out[0], ["open", "0", str(len(self.RES))])
         for (name, data), line in zip(self.RES, out[1:]):
-            self.assertEqual(line, [name, str(len(data)), f"{zlib.crc32(data) & 0xFFFFFFFF:08x}", "-5"], name)
+            # res_verify: 0 on the bytes as read, RES_ECRC (-6) with one bit changed (an empty blob has no bit)
+            self.assertEqual(line, [name, str(len(data)), f"{zlib.crc32(data) & 0xFFFFFFFF:08x}", "-5", "0",
+                                    "-6" if data else "0"], name)
         # one header sector, one table head sector, the table again (two sectors), each blob in one read
         reads, sectors = int(out[-1][1]), int(out[-1][3])
         self.assertLessEqual(reads, 2 + len(self.RES) * 3)

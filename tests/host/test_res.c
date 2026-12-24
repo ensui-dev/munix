@@ -50,8 +50,11 @@ int main(int argc, char **argv)
         uint8_t *buf = malloc(max ? max : 1u);
         int32_t got = res_load(&s, &b, buf, max);
         int32_t small = b.size ? res_load(&s, &b, buf, max - 1u) : 0;
-        if (got < 0) printf("%s %d\n", argv[i], got);
-        else printf("%s %d %08x %d\n", argv[i], got, crc32(buf, (uint32_t)got), small);
+        if (got < 0) { printf("%s %d\n", argv[i], got); free(buf); continue; }
+        uint32_t c = crc32(buf, (uint32_t)got);
+        int v = res_verify(&b, buf), bad = 0;    /* the blob's own CRC-32: right, then with one bit changed */
+        if (b.size) { buf[b.size / 2u] ^= 0x10u; bad = res_verify(&b, buf); }
+        printf("%s %d %08x %d %d %d\n", argv[i], got, c, small, v, bad);
         free(buf);
     }
     printf("reads %u sectors %u\n", reads, sectors);

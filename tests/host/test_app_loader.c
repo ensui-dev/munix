@@ -3,7 +3,8 @@
 /*
  * Host harness for services/apps (built and driven by tools/tests/test_apps_host.py):
  *   test_app_loader sha FILE                       SHA-256 of FILE in uneven chunks, as hex
- *   test_app_loader place FILE ARENA ABI OUT       app_place() on FILE in an ARENA-byte arena; prints the result and
+ *   test_app_loader place FILE ARENA ABI OUT       app_place() on FILE in an ARENA-byte arena (placet: with
+ *                                                  APP_PLACE_TRUSTED, no hash); prints the result and
  *                                                  the layout (offsets in the arena), writes the arena to OUT
  */
 #include <stdio.h>
@@ -50,7 +51,8 @@ int main(int argc, char **argv)
         free(b);
         return 0;
     }
-    if (argc != 6 || strcmp(argv[1], "place")) {
+    int trusted = argc == 6 && !strcmp(argv[1], "placet");   /* app_place_ex with APP_PLACE_TRUSTED (K5) */
+    if (argc != 6 || (strcmp(argv[1], "place") && !trusted)) {
         fprintf(stderr, "usage: see the source\n");
         return 2;
     }
@@ -62,7 +64,8 @@ int main(int argc, char **argv)
     memcpy(arena, file, (size_t)n < size ? (size_t)n : size);
     struct app_image img;
     memset(&img, 0, sizeof img);
-    int rc = app_place(arena, size, (uint32_t)n, abi, &img);
+    int rc = trusted ? app_place_ex(arena, size, (uint32_t)n, abi, &img, APP_PLACE_TRUSTED)
+                     : app_place(arena, size, (uint32_t)n, abi, &img);
     printf("rc %d %s\n", rc, app_load_error(rc));
     if (rc == APP_LOAD_OK) {
         uintptr_t a = (uintptr_t)arena;

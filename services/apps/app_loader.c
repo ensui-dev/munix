@@ -53,6 +53,11 @@ int app_check(const void *file, uint32_t len, uint32_t abi, struct mapp_header *
 
 int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img)
 {
+    return app_place_ex(arena, arena_size, len, abi, img, 0);
+}
+
+int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img, unsigned flags)
+{
     uint8_t *a = (uint8_t *)arena;
     struct mapp_header h;
     if ((uintptr_t)a & 7u)
@@ -79,16 +84,18 @@ int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, stru
         return APP_LOAD_ENOMEM;
     uint32_t stack_at = top - h.stack_size;
 
-    struct sha256 s;
-    uint8_t d[32];
-    sha256_init(&s);
-    sha256_update(&s, a + sizeof h, (uint32_t)body);
-    sha256_final(&s, d);
-    unsigned diff = 0;
-    for (unsigned i = 0; i < 32; i++)
-        diff |= d[i] ^ h.sha256[i];
-    if (diff)
-        return APP_LOAD_EHASH;
+    if (!(flags & APP_PLACE_TRUSTED)) {
+        struct sha256 s;
+        uint8_t d[32];
+        sha256_init(&s);
+        sha256_update(&s, a + sizeof h, (uint32_t)body);
+        sha256_final(&s, d);
+        unsigned diff = 0;
+        for (unsigned i = 0; i < 32; i++)
+            diff |= d[i] ^ h.sha256[i];
+        if (diff)
+            return APP_LOAD_EHASH;
+    }
 
     uintptr_t code = (uintptr_t)(a + sizeof h), data = code + h.code_size;
     const uint8_t *rel = a + sizeof h + h.code_size + h.data_size;
