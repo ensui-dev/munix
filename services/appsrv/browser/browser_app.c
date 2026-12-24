@@ -6,7 +6,7 @@
 #include "munix/svc_browser.h"
 #include "munix/port.h"
 
-_Static_assert(BRS_MAX == BR_MAX && BRS_NAMEC == BR_NAMEC, "the app view matches the browser");
+_Static_assert(BRS_MAX == BR_MAX && BRS_NAMEC == BR_NAMEC && BRS_NAMEC >= PG_NAME, "the app view matches the browser");
 
 static void counts(const struct browser *br, k_msg_t *m, int at)
 {
@@ -63,13 +63,20 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         if (first > (uint32_t)br->n) first = (uint32_t)br->n;
         if (n > (uint32_t)br->n - first) n = (uint32_t)br->n - first;
         struct brs_item *out = (struct brs_item *)(uintptr_t)m->w[3];
-        for (uint32_t i = 0; i < n; i++) {
-            const struct br_item *it = &br->item[first + i];
-            struct brs_item o = { { 0 }, it->hash, it->size, it->dir ? BRS_FOLDER : BRS_FILE, { 0, 0, 0 } };
-            for (int k = 0; k < BR_NAMEC && it->name[k]; k++) o.name[k] = it->name[k];
+        /* only from the chunk holding `first` (read if it is not the one in RAM): the reply says its span */
+        uint32_t i = 0, cf = 0;
+        int cn = n && br_at(br, (int)first) ? br_chunk(br, &cf) : 0;
+        if (cn && n > cf + (uint32_t)cn - first) n = cf + (uint32_t)cn - first;
+        for (; cn && i < n; i++) {
+            const struct pg_slot *it = br_at(br, (int)(first + i));   /* (in the chunk: no read) */
+            if (!it) break;
+            struct brs_item o = { { 0 }, it->key.hash, it->size, it->key.dir ? BRS_FOLDER : BRS_FILE, { 0, 0, 0 } };
+            for (int k = 0; k < PG_NAME && it->name[k]; k++) o.name[k] = it->name[k];
             out[i] = o;
         }
-        m->w[1] = n;
+        m->w[1] = i;
+        m->w[2] = cn ? cf : first;               /* empty or a read error: 0 copied, a chunk of 0 */
+        m->w[3] = (uint32_t)cn;
         return APP_OK;
     }
     case BRS_PIC: {                              /* the playing track's picture: noted for the reads that follow */

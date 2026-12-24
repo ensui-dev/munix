@@ -29,6 +29,7 @@
 #include "munix/rk_i2c.h"
 #include "munix/cs43198.h"
 #include "munix/fs.h"
+#include "munix/pager.h"
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
 #include "munix/coreb_module.h"
@@ -334,6 +335,21 @@ struct detail {
 static struct detail det[NDETAIL];
 static volatile uint32_t det_seq, det_clock;    /* det_seq odd while the player task writes a slot */
 
+/* Folders larger than a chunk (feature F-005): tk[] holds one chunk of the folder in name order (munix/pager.h),
+ * its tracks numbered 0 .. ntrk - 1 as before; the folder's other chunks are reached through the pager (about one
+ * directory pass each, its slots in the stage buffer). Next / previous past the chunk's edge moves to the chunk
+ * after / before it (at once for a skip; after the track has played out at a track's end: a short gap at each chunk
+ * boundary, the gapless join there is not kept yet). */
+#define PL_PAGE (NTRK < 128 ? NTRK : 128)
+static struct pager ppg;
+static struct pg_key psamp_def[2];               /* without player_cfg.page_keys: two samples */
+static uint16_t pcount_def[3];
+static uint16_t pheap[PL_PAGE];                  /* the pager's heap: the player's own (the browser has its own) */
+static unsigned page_cnt, wbase;                 /* page_cnt > 1: the folder is larger than a chunk; tk[0]'s position */
+static volatile int page_move;                   /* a track's end reached the chunk's last: the next, once played */
+#define NEXT_PAGE (-2)
+#define PREV_PAGE (-3)
+
 static const char *tk_name(int t) { return pool + tk[t].name; }
 static uint32_t tk_fmt(int t) { return fmts[tk[t].fw & 7u]; }
 static int tk_bad(int t) { return (tk[t].flags & TK_BAD) != 0; }
@@ -478,43 +494,93 @@ static uint32_t rate_of(int t) { struct detail *d = det_find(t); return d ? d->r
 static uint32_t frames_of(int t) { struct detail *d = det_find(t); return d ? d->frames : 0u; }
 
 /* the tracks of one folder (dir: its entry, cluster 0 = the root), sorted by name; label = its name for the log */
+static int fmt_index(const char *name)
+{
+    uint32_t f = format_of(name);
+    if (!f) return 0;
+    int fi = 1;
+    while (fmts[fi] != f) fi++;
+    return fi;
+}
+/* the pager's filter: playable files (their format index), not folders, not hidden names */
+static int keep_track(const struct fs_entry *e)
+{
+    if (e->name[0] == '.' || (e->attr & FS_ATTR_DIR) || !e->size || e->size > 0xFFFFFFF0u) return 0;
+    return fmt_index(e->name);
+}
+
+/* the chunk holding position pos into tk[] and the pool (the details, the tag cache and the stage buffer start
+   over): its tracks, its first position in wbase */
+static int load_chunk(uint32_t pos)
+{
+    struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
+    unsigned room = cfg->stage_sect * 512u / (unsigned)sizeof(struct pg_slot);
+    if (room < PL_PAGE) return -1;               /* (the stage buffer holds a chunk of slots) */
+    uint32_t first = 0;
+    int c = pg_chunk(&ppg, pos, sl, &first, &dir, &ent);
+    tcache_grp = 0xFFFFFFFFu;                    /* the stage buffer held slots */
+    if (c < 0) return c;
+    det_begin();
+    for (int i = 0; i < NDETAIL; i++) det[i] = (struct detail){ .t1 = 0 };
+    det_end();
+    pool_n = 0;
+    int n = 0;
+    for (int i = 0; i < c && n < NTRK; i++) {
+        unsigned j = 0;
+        while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
+        if (pool_n + j + 1u > POOL) { player_st.left_out++; continue; }
+        tk[n] = (struct tk){ sl[i].cluster, sl[i].size, sl[i].key.hash, (uint16_t)pool_n, sl[i].kind,
+                             (uint8_t)(sl[i].contiguous ? TK_CONTIG : 0) };
+        for (unsigned k = 0; k < j; k++) pool[pool_n++] = sl[i].name[k];
+        pool[pool_n++] = 0;
+        n++;
+    }
+    ntrk = n;
+    wbase = first;
+    player_st.wbase = wbase;
+    return n;
+}
+
 static void scan_dir(const struct fs_entry *d, const char *label)
 {
     int i = 0;
     player_st.folder[i++] = '/';
     for (int k = 0; label && label[k] && i < 15; k++) player_st.folder[i++] = (char)up(label[k]);
     player_st.folder[i] = 0;
-    if (fs_opendir(&vol, &dir, d))
-        return;
-    int n = 0;
-    pool_n = 0;
+    ntrk = 0;
+    page_cnt = 0;
+    page_move = 0;
     player_st.left_out = player_st.bad_tracks = 0;
-    det_begin();
-    for (int i = 0; i < NDETAIL; i++) det[i] = (struct detail){ .t1 = 0 };
-    det_end();
-    while (fs_readdir(&dir, &ent) > 0) {
-        uint32_t f = format_of(ent.name);
-        if ((ent.attr & FS_ATTR_DIR) || !f || !ent.size || ent.size > 0xFFFFFFF0u)
-            continue;
-        int j = 0;
-        while (ent.name[j] && j < PLAYER_NAMEC - 1) j++;
-        if (n == NTRK || pool_n + (uint32_t)j + 1u > POOL) { player_st.left_out++; continue; }
-        /* binary insertion by name (the names as kept, cut at PLAYER_NAMEC - 1) */
-        int lo = 0, hi = n;
-        while (lo < hi) {
-            int mid = (lo + hi) / 2;
-            if (name_cmp(tk_name(mid), ent.name) > 0) hi = mid; else lo = mid + 1;
-        }
-        for (int k = n; k > lo; k--) tk[k] = tk[k - 1];
-        unsigned fi = 1;
-        while (fmts[fi] != f) fi++;
-        tk[lo] = (struct tk){ (uint32_t)ent.cluster, (uint32_t)ent.size, player_name_hash(ent.name), (uint16_t)pool_n,
-                              (uint8_t)fi, (uint8_t)(ent.contiguous ? TK_CONTIG : 0) };
-        for (int k = 0; k < j; k++) pool[pool_n++] = ent.name[k];
-        pool[pool_n++] = 0;
-        n++;
+    player_st.wtotal = 0;
+    int own = cfg->page_keys && cfg->page_counts;
+    struct pg_key *sm = own ? cfg->page_keys : psamp_def;
+    uint16_t *cn = own ? cfg->page_counts : pcount_def;
+    unsigned ns = own ? cfg->npage_keys : 2u;
+    if (pg_open(&ppg, &vol, d, keep_track, PL_PAGE, PLAYER_MAX_TRACKS, sm, cn, ns, pheap, &dir, &ent))
+        return;
+    page_cnt = ppg.total > PL_PAGE ? 2u : ppg.total ? 1u : 0u;
+    player_st.left_out = ppg.left_out;
+    player_st.wtotal = ppg.total;
+    if (page_cnt) (void)load_chunk(0);
+}
+
+/* the track named by hash h: the chunk in tk[] first, then every chunk in turn; its index there, -1 if none (the
+   first chunk is left in tk[] then) */
+static int find_hash(uint32_t h)
+{
+    for (int i = 0; h && i < ntrk; i++)
+        if (tk[i].hash == h) return i;
+    if (!h || page_cnt < 2) return -1;
+    uint32_t was = wbase;
+    for (uint32_t pos = 0; pos < ppg.total;) {
+        if (pos == was) { pos += (uint32_t)ntrk ? (uint32_t)ntrk : 1u; continue; }
+        if (load_chunk(pos) <= 0) break;
+        for (int i = 0; i < ntrk; i++)
+            if (tk[i].hash == h) return i;
+        pos = wbase + (uint32_t)ntrk;
     }
-    ntrk = n;
+    (void)load_chunk(0);
+    return -1;
 }
 
 static void scan(void)
@@ -540,7 +606,8 @@ uint32_t player_name_hash(const char *name)
     return h ? h : 1u;                          /* 0 means "no resume point" */
 }
 
-int player_count(void) { return ntrk; }
+int player_count(void) { return page_cnt > 1 ? (int)ppg.total : ntrk; }
+int player_base(void) { return page_cnt > 1 ? (int)wbase : 0; }
 
 int player_track(int i, struct player_track *o)
 {
@@ -622,11 +689,29 @@ static void mark_bad(int t, const char *why)
 
 static int next_from(int t, int dir_)
 {
+    if (page_cnt > 1) {                          /* a folder of pages: the page's edge leads to the next page */
+        for (int j = t + dir_; j >= 0 && j < ntrk; j += dir_)
+            if (!tk_bad(j)) return j;
+        return dir_ > 0 ? NEXT_PAGE : PREV_PAGE;
+    }
     for (int k = 1; k <= ntrk; k++) {
         int j = ((t + dir_ * k) % ntrk + ntrk) % ntrk;
         if (!tk_bad(j)) return j;
     }
     return -1;
+}
+
+/* next_from with the page moved now (a skip): the track's index in the new page, -1 if none */
+static int step_track(int t, int dir_)
+{
+    int n = next_from(t, dir_);
+    for (unsigned tries = 0; (n == NEXT_PAGE || n == PREV_PAGE) && tries < 64u; tries++) {
+        uint32_t end = wbase + (uint32_t)ntrk, total = ppg.total;   /* the position past / before the chunk */
+        uint32_t pos = n == NEXT_PAGE ? (end < total ? end : 0u) : (wbase ? wbase - 1u : total - 1u);
+        if (load_chunk(pos) <= 0) return -1;
+        n = next_from(n == NEXT_PAGE ? -1 : ntrk, dir_);
+    }
+    return n < 0 ? -1 : n;
 }
 
 /* open track t as a new stream: its bytes follow in the input ring */
@@ -662,7 +747,8 @@ static int feed_step(void)
             return 0;
         fd.active = 0;
         int nt = player_st.repeat && !tk_bad(fd.t) ? fd.t : next_from(fd.t, 1);
-        if (nt >= 0) (void)open_feed(nt);
+        if (nt == NEXT_PAGE) page_move = 1;      /* once this track has played out (the main loop) */
+        else if (nt >= 0) (void)open_feed(nt);
         return 1;
     }
     uint32_t rd = CB->in_rd;
@@ -1053,11 +1139,12 @@ static void jump(int t, uint32_t frame)
     CB->in_wr = in_wr;
     fd.active = 0;
     opens_ahead = 0;
+    page_move = 0;                               /* (a move to the next chunk pending is void: playback moves here) */
     started_id = next_id;
     nseg = 0;
     fmt_wait = 0;
     evq_t = evq_h;                               /* events of the dropped streams no longer matter */
-    if (open_feed(t)) { int nt = next_from(t, 1); if (nt >= 0) (void)open_feed(nt); }
+    if (open_feed(t)) { int nt = step_track(t, 1); if (nt >= 0) (void)open_feed(nt); }
     pending_seek_id = next_id;
     pending_seek_frame = frame;
     unmute_at_seg = 1;
@@ -1220,13 +1307,13 @@ static int paused_move(void)
 {
     if (!player_st.paused || pause_t < 0 || pause_t >= ntrk)
         return 0;
-    if (cmd_next) { cmd_next = 0; pause_t = next_from(pause_t, 1); pause_f = 0; }
-    if (cmd_prev) { cmd_prev = 0; if (pause_f <= rate_of(pause_t) * 3u) pause_t = next_from(pause_t, -1); pause_f = 0; }
+    if (cmd_next) { cmd_next = 0; pause_t = step_track(pause_t, 1); pause_f = 0; }
+    if (cmd_prev) { cmd_prev = 0; if (pause_f <= rate_of(pause_t) * 3u) pause_t = step_track(pause_t, -1); pause_f = 0; }
     if (cmd_seek) {
         int d = cmd_seek; cmd_seek = 0;
         uint32_t step = rate_of(pause_t) * 10u, fr = frames_of(pause_t);
         if (d > 0) {
-            if (fr && pause_f + step >= fr) { pause_t = next_from(pause_t, 1); pause_f = 0; }
+            if (fr && pause_f + step >= fr) { pause_t = step_track(pause_t, 1); pause_f = 0; }
             else pause_f += step;
         } else pause_f = pause_f > step ? pause_f - step : 0;
     }
@@ -1290,9 +1377,8 @@ static void open_folder(void)
     k_time_t ts0 = k_now();
     scan_dir(&d, d.name);
     s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
-    int t = ntrk ? 0 : -1;
-    for (int i = 0; h && i < ntrk; i++)
-        if (tk[i].hash == h) { t = i; break; }
+    int t = find_hash(h);                        /* (on any page of the folder) */
+    if (t < 0) t = ntrk ? 0 : -1;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_str(&l, s->folder); l_str(&l, ": ");
     l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES");
@@ -1313,13 +1399,13 @@ static void commands(void)
         open_folder();
     if (cmd_next || cmd_prev || cmd_seek)
         (void)paused_move();                     /* while paused: consumes them */
-    if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(next_from(t, 1), 0); }
-    if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > rate_of(t) * 3u ? t : next_from(t, -1), 0); }
+    if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(step_track(t, 1), 0); }
+    if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > rate_of(t) * 3u ? t : step_track(t, -1), 0); }
     if (cmd_seek) {
         int d = cmd_seek; cmd_seek = 0;
         if (player_head(&t, &f) && rate_of(t)) {
             uint32_t step = rate_of(t) * 10u, fr = frames_of(t);
-            if (d > 0) { if (fr && f + step >= fr) jump(next_from(t, 1), 0); else jump(t, f + step); }
+            if (d > 0) { if (fr && f + step >= fr) jump(step_track(t, 1), 0); else jump(t, f + step); }
             else jump(t, f > step ? f - step : 0);
         }
     }
@@ -1411,8 +1497,7 @@ static void card_in(void)
     s->card_out = 0;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;   /* presses while it was out are void */
     int t = -1;
-    for (int i = 0; resume_hash_c && i < ntrk && t < 0; i++)
-        if (tk[i].hash == resume_hash_c) t = i;
+    t = find_hash(resume_hash_c);
     uint32_t f = resume_frame_c;
     if (t < 0) { t = ntrk ? 0 : -1; f = 0; }
     else s->card_resumes++;
@@ -1496,8 +1581,7 @@ void player_task(void *arg)
         l_str(&l, " MS"); log_line(&l);
     }
     int first = 0, resume = 0;
-    for (int i = 0; cfg->resume_hash && i < ntrk && !resume; i++)
-        if (tk[i].hash == cfg->resume_hash) { first = i; resume = 1; }
+    if (cfg->resume_hash) { int i = find_hash(cfg->resume_hash); if (i >= 0) { first = i; resume = 1; } }
     if (cfg->start_idle && !resume) {
         player_st.paused = 1;                    /* nothing plays until player_open (or Play) */
         pause_t = 0;
@@ -1561,6 +1645,13 @@ void player_task(void *arg)
             phase(0x20);
         }
         card_poll();
+        /* the page's last track has played out: the next page, from its first track */
+        if (page_move && !fd.active && !fmt_wait && last_end_id == next_id &&
+            (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
+            page_move = 0;
+            int nt = step_track(ntrk - 1, 1);
+            if (nt >= 0) jump(nt, 0);
+        }
         for (int k = 0; !s->card_out && k < 4 && feed_step(); k++) { }
         if (now_ms() - t_int >= 500u && dac_up) {
             uint8_t v;

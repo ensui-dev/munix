@@ -10,6 +10,6 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["browser"]
-requires = ["fs"]
+requires = ["fs", "pager"]
 sources = ["browser.c"]
 include = ["include"]
