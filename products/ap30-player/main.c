@@ -227,6 +227,59 @@ static struct settings set;
 static uint32_t set_crit;
 static void set_lock(void *c) { (void)c; set_crit = port_crit_enter(); }
 static void set_unlock(void *c) { (void)c; port_crit_exit(set_crit); }
+/* the settings as loaded from an opened store: the hooks, the write pacing for the store's kind, a fresh store's
+   product defaults */
+static void settings_setup(int fresh, int on_flash)
+{
+    settings_load(&set, &store);
+    if (!on_flash) {
+        /* the store is in PMU-SRAM: a commit costs no flash wear, so the resume point goes in every second (the
+           defaults, 60 s and 2 s apart, are sized for the flash store): a reset resumes within about a second of
+           where it played, not up to a minute back (ap30emu, 2026-12-24) */
+        set.resume_every_ms = 1000;
+        set.min_gap_ms = 1000;
+    }
+    if (fresh)
+        set.v.theme = 2;                         /* the AP30 product's default: retro (D-029); a kept store keeps its own */
+    set.lock = set_lock;
+    set.unlock = set_unlock;
+}
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+/* the settings on the internal flash (option flash_settings, D-017 stage 1, as M12b proves it): MUNIX's area only, the
+   driver's write guard set to it; reads and writes both through the internal flash's block server, so a commit never
+   overlaps a module or USB read */
+#if !MSHC_WRITES
+#error "flash_settings needs the mshc option writes"
+#endif
+static struct sd_card iflash;
+static struct blk_srv iblk;
+static struct part_int0 ipm;
+static int guard_munix(void *ctx, uint32_t lba, uint32_t n)
+{
+    return part_write_allowed_munix((const struct part_int0 *)ctx, lba, n) == PART_ALLOW;
+}
+static int ifl_wr(void *ctx, uint32_t lba, uint32_t n, const void *src) { (void)ctx; return sd_write(&iflash, lba, n, src); }
+static int frd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; return blk_read(&iblk, lba, n, b); }
+static int fwr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; return blk_write(&iblk, lba, n, b); }
+static const struct cfg_io fio = { 0, frd, fwr };
+/* after iflash_up: the store on the flash, or the RAM store when the map is invalid or the flash cannot be opened */
+static void settings_open_flash(void)
+{
+    int rc = -1;
+    if (ipm.valid) {
+        mshc_set_write_guard(MSHC_EMMC, guard_munix, &ipm);
+        blk_srv_writer(&iblk, ifl_wr);
+        rc = cfg_open(&store, &fio, part_munix_base(&ipm), PART_CFG_SLOTS, PART_CFG_SLOT_SECT);
+    }
+    if (rc == CFG_OK || rc == CFG_FRESH) {
+        settings_setup(rc == CFG_FRESH, 1);
+        log_msg(rc == CFG_FRESH ? "SETTINGS: FLASH, FRESH" : "SETTINGS: FLASH");
+    } else {
+        settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);
+        log_msg("SETTINGS: FLASH NOT USABLE, RAM");
+    }
+}
+#endif
 
 /* ---- resume (backlog A-3): where the music was, kept through the settings' resume point ---------------------------- */
 /* The folder is kept as its path from the card's root (SET_K_RES_PATH: a hash of each level's name as the browser
@@ -864,11 +917,14 @@ static void base_entry(void *arg)
     k_sleep(200u * MS);                          /* the input service's battery average fills */
     if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present()))
         battery_off("BATTERY TOO LOW TO START");
+    iflash_up();                                 /* first: the flash store (option flash_settings) needs it */
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+    settings_open_flash();
+#endif
     pm_init(&pm, &pm_ops, &pm_policy_default, now_ms());
     pm_policy_from_settings();
     eq_apply();
     phase(0x10);
-    iflash_up();
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     luns[0].present = ipm.valid && ipm.user_end > ipm.user;
@@ -1011,17 +1067,9 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     k_init();
     k_sys_log = app_log;
 
-    int fresh = cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH;   /* PMU-SRAM keeps it through a reset */
-    settings_load(&set, &store);
-    /* the store is in PMU-SRAM here: a commit costs no flash wear, so the resume point goes in every second (the
-       defaults, 60 s and 2 s apart, are sized for the flash store): a reset resumes within about a second of where
-       it played, not up to a minute back (ap30emu, 2026-12-24). Back to the defaults with the flash store (M12b). */
-    set.resume_every_ms = 1000;
-    set.min_gap_ms = 1000;
-    if (fresh)
-        set.v.theme = 2;                         /* the AP30 product's default: retro (D-029); a kept store keeps its own */
-    set.lock = set_lock;
-    set.unlock = set_unlock;
+#if !CFG_AP30_PLAYER_FLASH_SETTINGS
+    settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);   /* PMU-SRAM keeps it through a reset */
+#endif                                           /* (the flash store opens in the base task, after iflash_up) */
     appsrv_init(&srv);
     appsrv_init(&srv_brs);
     dispapp_init(&dispa, &srv, APP_FB_COLUMNS_RTL, 0x30335041u /* "AP30" */, UI_TABLES_VERSION, &ui_tables_board);

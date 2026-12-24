@@ -148,3 +148,8 @@ name = "ap30_player_dsp_data"
 region = "HIGHRAM1"
 base = 0x0105C000
 size = 0x4000
+
+[options.flash_settings]
+type = "bool"
+default = false
+doc = "Keep the settings on the internal flash (MUNIX's area, the last 1 MiB of part 1, through the write guard: design D-017 stage 1) instead of PMU-SRAM; needs the mshc option writes. Off until M12b has passed on the device."

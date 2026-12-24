@@ -16,6 +16,7 @@ struct blk_srv {
     struct k_endpoint ep;
     struct k_task task;
     int (*read)(void *ctx, uint32_t lba, uint32_t n, void *dst);
+    int (*write)(void *ctx, uint32_t lba, uint32_t n, const void *src);   /* NULL: reads only */
     void *ctx;
     volatile uint32_t calls, errors;
 };
@@ -25,5 +26,9 @@ int blk_srv_start(struct blk_srv *b, uint32_t *stack, uint32_t stack_words, uint
                   int (*read)(void *ctx, uint32_t lba, uint32_t n, void *dst), void *ctx);
 /* read n sectors at lba into dst through the server; 0 = ok */
 int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst);
+/* the device's write function (the caller's guard and driver decide what may be written); before any blk_write */
+void blk_srv_writer(struct blk_srv *b, int (*write)(void *ctx, uint32_t lba, uint32_t n, const void *src));
+/* write n sectors from src at lba through the server, in turn with its reads; 0 = ok, -1 without a writer */
+int blk_write(struct blk_srv *b, uint32_t lba, uint32_t n, const void *src);
 
 #endif

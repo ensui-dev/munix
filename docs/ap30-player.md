@@ -62,8 +62,13 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   reach (PMU-SRAM, HIGHRAM0) go by PIO.
 
 ## Not yet
-* **Settings on the internal flash:** a RAM-only store here, nothing is written to the flash. The journaled store
-  (M12b) comes once M12b has passed on the device and you decide to write the flash.
+* **Settings on the internal flash:** built and off (decided 2026-12-24: on once M12b passes on the device). The
+  product option `flash_settings` puts the store in MUNIX's area of the internal flash (the last 1 MiB of part 1,
+  M12b's ring of slots) behind the driver's write guard, written through the internal flash's block server in turn
+  with its reads (`blk_write`). To switch it on, add to `image.toml`'s `[options]`:
+  `"ap30-player.flash_settings" = true` and `"soc-rknanod-mshc.writes" = true`. The resume point then goes back to
+  the store's flash pacing (every 60 s, and at once on a pause or track change). An invalid partition map or an
+  unusable store falls back to the RAM store.
 * **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
@@ -138,7 +143,11 @@ while out, then playing on from 0:02; Back from Now playing shows the M8B folder
 UNIT ATTENTION 6/28/00, then READ CAPACITY 131 072 blocks and 60 random reads equal to the image
 (`tools/usbip_msc.py --changed 1`, new).
 
+**The flash store (same day, option on, not the default image):** in ap30emu the theme changed in Settings, the store
+committed (2 sectors written), then the power was cut (RAM lost): the player came back in the new theme; the default
+image (RAM store) came back in the old one.
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 5ad8aa5d7c4062b25a90adfe0c8e30d7925bef9bbb17b1a3a88eccd91a0df944.
+Image sha256 af48b0cd5de679691589208cd65b35b0afddf8c91f77db5d640f9911cfddb511.
