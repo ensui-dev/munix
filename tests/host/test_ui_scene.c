@@ -51,7 +51,7 @@ static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, 0 };
 
 static uint8_t disk[64 * 512];
 static int rd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }

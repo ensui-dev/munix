@@ -5,6 +5,7 @@
 # the EQ stage and the power manager. Phase 1 of the integrated alpha image (gate A-2).
 [product]
 name = "ap30-player"
+version = "0.1.0-dev"                            # the product's version (D-024: SemVer; kernel/VERSION is the kernel's)
 board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk",
               "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/pwm", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",

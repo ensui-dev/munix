@@ -68,6 +68,16 @@ void sysapp_app(struct sysapp *a, const char *id, unsigned idlen)
     if (a->kept_id != a->app_id) a->kept_len = 0;   /* another app's state is not offered */
 }
 
+void sysapp_versions(struct sysapp *a, const char *kernel, const char *product)
+{
+    struct sys_status *g = &a->page;
+    unsigned i = 0;
+    for (; kernel && kernel[i] && i + 1 < sizeof g->kernel; i++) g->kernel[i] = kernel[i];
+    g->kernel[i] = 0;
+    for (i = 0; product && product[i] && i + 1 < sizeof g->product; i++) g->product[i] = product[i];
+    g->product[i] = 0;
+}
+
 void sysapp_update(struct sysapp *a, const struct sysapp_now *n)
 {
     struct sys_status *g = &a->page;
@@ -86,6 +96,7 @@ void sysapp_update(struct sysapp *a, const struct sysapp_now *n)
     g->usb = n->usb;
     g->screen_on = n->screen_on;
     g->uptime_s = n->uptime_s;
+    g->read_errs = n->read_errs;
     __asm volatile("" ::: "memory");
     g->seq++;
     a->last = *n;
