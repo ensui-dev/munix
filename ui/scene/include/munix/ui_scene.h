@@ -35,6 +35,7 @@
 
 #define UI_NODE_OPAQUE    1u    /* paints every pixel of its box: nodes under it need no repaint there */
 #define UI_NODE_EXPENSIVE 2u    /* costly to repaint (a cover's decode): damage is not merged across it */
+#define UI_NODE_TEXT      0x80u /* (the scene's own: a ui_scene_text node) */
 
 struct ui_node;
 typedef void (*ui_paint_fn)(struct ui *u, const void *arg);
@@ -43,14 +44,17 @@ typedef void (*ui_paint_fn)(struct ui *u, const void *arg);
 typedef int (*ui_diff_fn)(struct ui *u, const void *old_arg, const void *new_arg, struct ui_box out[2]);
 
 struct ui_sbox { int16_t x0, y0, x1, y1; };     /* a node's box, inclusive: 8 bytes instead of 16 (UI backlog C-5) */
-struct ui_node {                                 /* 28 bytes on the M3 */
+struct ui_node {                                 /* 20 bytes on the M3 (36 before UI backlog C-5) */
     struct ui_sbox box;
     uint32_t hash;
-    ui_paint_fn paint;
-    ui_diff_fn diff;
     uint16_t key, arg, argn;    /* arg: offset of its arguments in the arena, argn: their size */
-    uint8_t flags, text;        /* text: a ui_scene_text node (glyph-exact diff) */
+    uint8_t flags;              /* UI_NODE_*; UI_NODE_TEXT: a ui_scene_text node (glyph-exact diff) */
+    uint8_t kind;               /* its paint and diff functions: ui_scene.kinds[kind] */
 };
+#ifndef UI_SCENE_KINDS
+#define UI_SCENE_KINDS 24       /* distinct (paint, diff) pairs a scene meets (ui/scenes has 16) */
+#endif
+struct ui_scene_kind { ui_paint_fn paint; ui_diff_fn diff; };
 
 struct ui_scene_list {
     struct ui_node node[UI_SCENE_NODES];
@@ -64,6 +68,8 @@ struct ui_scene_cost { uint32_t rect_ns, px_ns, expensive_ns; };
 
 struct ui_scene {
     struct ui_scene_list l[2];
+    struct ui_scene_kind kinds[UI_SCENE_KINDS];  /* kept across frames: a node's kind index stays its own */
+    unsigned nkinds;
     int cur, have_prev, overflow, full;
     struct ui_scene_cost cost;
     struct ui_box dmg[UI_SCENE_DAMAGE];

@@ -59,7 +59,7 @@ D-025 to D-030.
 | C-2 | A cover takes ~55 ms (the JPEG decoder); decode once per track (in place), or make the decoder faster | open |
 | C-3 | Smooth text is ~8 µs a character in ap30emu; device figures come from T17 | open |
 | C-4 | The scene (ui/scene, T21) wins 48 % on a playback second, 34 % on state changes, 10 % on navigation, and loses 5 % on a screen change: skip builders whose inputs did not change (status-page change counters), for navigation's and screen changes' CPU | open |
-| C-5 | Scene nodes are 36 bytes on the M3 (7.2 KB for two lists): 16-bit boxes and paint functions by index would halve it | **built** 2026-12-24 (in part): 16-bit boxes, 28 bytes a node, 768 bytes less in the UI app (bss 23 144 B); the paint and diff functions by index (24 bytes) still open |
+| C-5 | Scene nodes are 36 bytes on the M3 (7.2 KB for two lists): 16-bit boxes and paint functions by index would halve it | **built** 2026-12-24: 16-bit boxes, the paint and diff functions by a one-byte kind index into a table the scene keeps (24 pairs), the text mark a flag bit: 20 bytes a node, the UI app's bss 23 896 → 22 568 B (code +156 B). Cost in ap30emu (T23): the playback second 254 → 270 µs (retro), 327 → 335 (dark), navigation and screen changes 1-2 % faster |
 | C-6 | Scene: the UI sleeps until the next visible change (the progress bar knows when its next pixel is due), not every second | open |
 | C-7 | T21 on the device: calibrate the scene's flush model (125 µs a rectangle, 66 ns a pixel in ap30emu) | queued (device_queue row 22) |
 | C-8 | The shell moves to the scene once C-4 closes; the hand-written partial redraws (dirty flags, ui_list_rows, ui_scr_*_progress) then go | open |
