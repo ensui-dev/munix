@@ -73,6 +73,9 @@ uint32_t mshc_refused(void);                     /* count of refused commands */
 /* DMAC1 channel for data reads (requests 12 SDMMC / 13 EMMC), or -1 for PIO only. The caller has initialised
    DMAC1 (rk_dmac1_init). Transfers must be whole 64-byte bursts (sectors are). */
 void mshc_use_dma(int channel);
+/* the same for one controller only (MSHC_SDMMC / MSHC_EMMC): each with its own channel and descriptor chain, so the
+   card and the internal flash can be read from two tasks at once */
+void mshc_use_dma_for(unsigned id, int channel);
 /* 1: DMA reads let the calling task sleep while the data moves (task context only); 0 (default): spin */
 void mshc_sleep_while_waiting(int on);
 /* DMA burst for reads: 1 / 2 / 3 = 4 / 8 / 16 words (default 3, the stock value; design_review C6) */

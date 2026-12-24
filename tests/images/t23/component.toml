@@ -12,8 +12,8 @@ requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-use
             "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
             "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "disp", "browser", "settings", "cfgstore",
             "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
-            "appsrv-settings", "appsrv-system"]
-sources = ["main.c", "modules.S", "bundle.S"]
+            "appsrv-settings", "appsrv-system", "res"]
+sources = ["main.c", "modules.S"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 

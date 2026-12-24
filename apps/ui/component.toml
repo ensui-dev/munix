@@ -12,9 +12,10 @@ origin = "own"
 licence = "GPL-2.0-only"
 sources = ["ui_app.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/screens/screens.c",
            "../../ui/scene/scene.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
+           "../../services/image/jpeg.c",
            "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
 include = ["../../ui/core/include", "../../ui/screens/include", "../../ui/scene/include", "../../ui/scenes/include",
-           "../../ui/shell/include"]
+           "../../ui/shell/include", "../../services/image/include"]
 ldscript = "../../sdk/app.ld"
 
 [app]

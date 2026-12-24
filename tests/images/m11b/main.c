@@ -782,7 +782,7 @@ static void pphase(uint32_t p) { phase(0x40u + p); }
 extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
     rk_mod_mp3_start[], rk_mod_mp3_end[];
 static const struct player_mod mods[3] = {
-    { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
+    { rk_mod_wav_start, rk_mod_wav_end, 0 }, { rk_mod_flac_start, rk_mod_flac_end, 0 }, { rk_mod_mp3_start, rk_mod_mp3_end, 0 },
 };
 #define STAGE_SECT 64u
 _Static_assert(CFG_BUF_M11B_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");

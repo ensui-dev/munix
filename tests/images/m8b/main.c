@@ -119,7 +119,7 @@ static void plog(const char *s) { log_msg(s); }
 extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
     rk_mod_mp3_start[], rk_mod_mp3_end[];
 static const struct player_mod mods[3] = {
-    { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
+    { rk_mod_wav_start, rk_mod_wav_end, 0 }, { rk_mod_flac_start, rk_mod_flac_end, 0 }, { rk_mod_mp3_start, rk_mod_mp3_end, 0 },
 };
 static struct player_cfg pcfg = {
     .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 3,

@@ -21,6 +21,7 @@
 #include "munix/ui.h"
 #include "munix/ui_scene.h"
 #include "munix/ui_shell.h"
+#include "munix/jpeg.h"
 
 static struct app_lease lease;
 static struct ui_canvas cv;
@@ -317,6 +318,52 @@ static void now_from_page(void)
     now.levels = n_levels;
 }
 
+/* ---- the cover: the playing track's embedded picture, decoded here straight into the canvas ---------------------- */
+/* The base only hands out the picture's bytes (BRS_PIC, BRS_PIC_READ); the decoder (services/image) runs in the app,
+   row by row into the cover box through ui_cover_row (masked or dithered per theme), so no whole picture is held
+   anywhere: the decoder's tables and one MCU row are all the memory it takes. */
+static struct jpeg_dec jd;
+static uint8_t jwork[6144] __attribute__((aligned(4)));
+static uint32_t pic_len, pic_token, pic_pos;
+static uint32_t pic_kind;
+static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
+{
+    (void)ctx;
+    uint32_t got = 0;
+    while (got < n) {
+        uint32_t k = n - got < BRS_PIC_CHUNK ? n - got : BRS_PIC_CHUNK;
+        sys_msg m;
+        if (brs_call(BRS_PIC_READ, pic_pos, (uint32_t)(uintptr_t)(dst + got), k, 0, &m) != APP_OK || !m.w[1]) break;
+        pic_pos += m.w[1];
+        got += m.w[1];
+    }
+    return got;
+}
+static int cover_draw(void *ctx, struct ui *u, int x, int y, int s)
+{
+    (void)ctx;
+    if (pic_kind != BRS_PIC_JPEG) return -1;
+    struct jpeg_info in;
+    pic_pos = 0;
+    if (jpeg_info(&jd, pic_read, 0, (uint16_t)s, (uint16_t)s, &in) != JPEG_OK || jpeg_work_size(&jd, &in) > sizeof jwork)
+        return -1;
+    struct ui_cover cv;
+    ui_cover_start(u, &cv, x, y, s, in.out_w, in.out_h);
+    pic_pos = 0;
+    return jpeg_decode(&jd, pic_read, 0, (uint16_t)s, (uint16_t)s, jwork, sizeof jwork, ui_cover_row, &cv, &in) ==
+           JPEG_OK ? 0 : -1;
+}
+/* after a track change: is there a picture, and which one */
+static void pic_refresh(void)
+{
+    sys_msg m;
+    if (brs_call(BRS_PIC, 0, 0, 0, 0, &m) != APP_OK) m.w[1] = m.w[2] = m.w[3] = 0;
+    pic_kind = m.w[1];
+    pic_len = m.w[2];
+    pic_token = m.w[3];
+    now.cover = pic_kind == BRS_PIC_JPEG ? cover_draw : 0;
+}
+
 /* ---- preferences: the settings keys; screen off and backlight through the system's policy ---------------------- */
 static struct ui_prefs kept;
 static uint32_t get_u(uint32_t key, uint32_t dflt, unsigned bytes)
@@ -418,7 +465,10 @@ static void player_news(uint32_t ms)
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
     pl = n;
     now_from_page();
-    if (track) ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
+    if (track) {
+        pic_refresh();
+        ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
+    }
     if (state) ui_shell_event(&sh, UI_EV_STATE, 0, ms);
     if (sec && !track) ui_shell_event(&sh, UI_EV_TICK, 0, ms);
 }
@@ -452,18 +502,23 @@ int app_main(const struct app_start *st)
     now.eq[0] = 5; now.eq[1] = 9; now.eq[2] = 3; now.eq[3] = 7;
     now_from_page();
     now.battery = ss.battery_pct;
+    pic_refresh();
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     state_load();
     ui_scene_init(&scene, &cost);
     logs("UI: RUNNING");
     for (;;) {
-        (void)app_gfx_sync(&lease);
-        ui_shell_draw_scene(&sh, &scene);
-        (void)flush_rects();
+        /* with the screen off nothing is drawn: the shell keeps what changed, and the first pass after the screen
+           comes back draws it (the panel kept its picture meanwhile) */
+        if (!ssp || ss.screen_on) {
+            (void)app_gfx_sync(&lease);
+            ui_shell_draw_scene(&sh, &scene);
+            (void)flush_rects();
+        }
         state_save();
         /* sleep until news, or the next second of the play position */
         uint32_t wait = SYS_FOREVER;
-        if (pl.state == PL_ST_PLAYING) wait = 1000u - pl.pos_ms % 1000u + 5u;
+        if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();

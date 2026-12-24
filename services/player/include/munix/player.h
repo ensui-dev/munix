@@ -29,9 +29,12 @@ struct player_track {
     uint32_t rate, frames;                      /* once core B has opened it */
     char title[32], artist[32], album[32];      /* from its tags (UTF-8, cut at a character; empty = none) */
     uint16_t track_no, year;
+    uint8_t pic_kind;                           /* its embedded picture (munix/tags.h TAGS_PIC_*, 0 = none): */
+    uint32_t pic_off, pic_len;                  /* where it is in the file, for a cover */
 };
 
-struct player_mod { const uint8_t *start, *end; };  /* an embedded .mmod */
+/* a codec module: embedded (start / end), or start NULL and size bytes read on demand through player_cfg.mod_read */
+struct player_mod { const uint8_t *start, *end; uint32_t size; };
 
 /* A DSP stage on core B (module ABI 1.4; specs services.md § 10): its container and its core-A half, which turns the
  * stage's settings into the parameter block core B runs. The player places the stages at start-up, in this order,
@@ -64,6 +67,10 @@ struct player_cfg {
     const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
     const struct player_mod *mods;              /* up to 4; loaded into the two core-B slots on demand */
     unsigned nmods;
+    /* modules not embedded (start NULL): n bytes (a multiple of 512) at offset of module i's container into dst (the
+       stage buffer for its header at start-up, else the core-B code slot it goes to: HIGHRAM0); 0 = read */
+    int (*mod_read)(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
+    void *mod_ctx;
     const struct player_dsp *const *dsp;        /* DSP stages (up to COREB_DSP_STAGES), run in this order; may be
                                                    NULL: none, the decoded samples go to the output untouched */
     unsigned ndsp;
@@ -72,6 +79,7 @@ struct player_cfg {
     int vol_db;                                 /* starting attenuation, 20..80 dB */
     void (*log)(const char *line);              /* log lines (may be NULL) */
     void (*phase)(uint32_t p);                  /* breadcrumbs for a reset record (may be NULL) */
+    int resume_paused;                          /* with a resume point: come back paused there (Play starts it) */
     uint32_t resume_hash, resume_frame;         /* start at this track (player_name_hash of its name) and frame
                                                    instead of the first file; 0 = from the start (M11 "reboot to
                                                    music") */
@@ -127,6 +135,7 @@ struct player_stats {
     volatile uint32_t dsp_stages, dsp_sends, dsp_errors;            /* stages placed, parameter sends, failures */
     volatile uint32_t scan_ms, tag_files, tag_sectors;              /* the folder scan with its tag reads */
     volatile uint32_t loops;                    /* passes of the task's loop (2 ms each while it plays) */
+    volatile uint32_t mod_read_us;              /* the last module read from the store (cfg->mod_read) */
 };
 extern struct player_stats player_st;
 

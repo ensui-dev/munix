@@ -1,0 +1,911 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The "AP30 player" preset (specs architecture.md § 6.6, step 4; D-031 to D-033): the base on the AP30 with the
+ * bundled UI app, the codec modules, the EQ stage and the power manager. Grown from T23 (the UI as an app), which
+ * stays the test of the app path. The base owns the hardware and the services; the UI app (apps/ui) is read from the
+ * booted slot's resource store and runs as an unprivileged task with six capabilities (services/appsrv).
+ *   EQ: the stage `PEQB` on core B (coreb/dsp/peq) with its core-A half (services/eq); the stored EQ setting is applied
+ *     at boot and whenever the settings key changes, so a UI only stores it (or sets it live with PL_DSP_SET).
+ *   Power (services/power): Power's short press switches the screen off and on, the screen goes off after the
+ *     screen-off setting; while off the policy's keys reach the player directly (pocket control: play / pause,
+ *     previous / next, the wheel), the panel sleeps, core A drops to 50 MHz, the app draws nothing and its flushes
+ *     are held. The battery: the level on the status page, power-off when the cell is empty.
+ * Not yet (phase 2 on): USB storage mode, cover art, the settings store on the internal flash (after M12b; a RAM-only
+ * store here: nothing is written to the flash), the codec modules from the resource store, resume at boot.
+ *
+ * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle.
+ * Listening: headphones on the plug, NOT on the head; the level starts at -40 dB.
+ * Never touched: any flash write (read-only storage driver), GPIO0_14, GPIO1_0 as GPIO.
+ */
+#include <stdint.h>
+#include "armv7m.h"
+#include "config.h"
+#include "rknanod/memmap.h"
+#include "rknanod/entry.h"
+#include "rknanod/gpio.h"
+#include "rknanod/cru.h"
+#include "rknanod/grf.h"
+#include "munix/kernel.h"
+#include "munix/ksys.h"
+#include "munix/port.h"
+#include "munix/port_user.h"
+#include "munix/rk_kport.h"
+#include "munix/rk_vop.h"
+#include "munix/rk_dmac.h"
+#include "munix/panel.h"
+#include "munix/console.h"
+#include "munix/input.h"
+#include "munix/rk_mshc.h"
+#include "munix/sdcard.h"
+#include "munix/part.h"
+#include "munix/fs.h"
+#include "munix/blk.h"
+#include "munix/res.h"
+#include "rknanod/pmu.h"
+#include "munix/app_loader.h"
+#include "munix/rk_clk.h"
+#include "munix/rk_coreb.h"
+#include "munix/player.h"
+#include "munix/disp.h"
+#include "munix/settings.h"
+#include "munix/cfgstore.h"
+#include "munix/battery.h"
+#include "munix/ui.h"
+#include "munix/appsrv.h"
+#include "munix/appsrv_disp.h"
+#include "munix/appsrv_input.h"
+#include "munix/appsrv_player.h"
+#include "munix/appsrv_browser.h"
+#include "munix/appsrv_settings.h"
+#include "munix/appsrv_system.h"
+#include "munix/pm.h"
+#include "munix/eq.h"
+#include "munix/rk_usbd.h"
+#include "munix/usbmsc.h"
+
+#define MS K_TICKS_PER_MS
+#define BIT_INPUT 1u
+#define BIT_APP_END 2u
+#define SD_DMA_CH 1u
+#define DISP_DMA_CH 0u
+static uint32_t sys_hz = 48000000u;
+static uint32_t now_ms(void) { return (uint32_t)(k_now() / MS); }
+
+/* ---- PMU-SRAM record -------------------------------------------------------------------------------------------- */
+#define PERSIST_MAGIC 0x50335041u                /* "AP3P" */
+struct persist { uint32_t magic, boots, code, phase; };
+static volatile struct persist *const persist = (volatile struct persist *)CFG_BUF_AP30_PLAYER_PERSIST_BASE;
+static uint32_t prev_code, prev_phase, boots;
+static void record(uint32_t code) { persist->magic = PERSIST_MAGIC; persist->code = code; cpu_dsb(); }
+static void phase(uint32_t p) { persist->phase = p; cpu_dsb(); }
+
+/* ---- the log (the app's SYS_LOG lines and the base's own) ------------------------------------------------------- */
+#define LINE_CH 49
+struct line { char s[LINE_CH + 1]; int n; };
+static void l_init(struct line *l) { l->n = 0; l->s[0] = 0; }
+static void l_str(struct line *l, const char *s) { while (*s && l->n < LINE_CH) l->s[l->n++] = *s++; l->s[l->n] = 0; }
+static void l_dec(struct line *l, uint32_t v) { char b[12]; l_str(l, con_dec(b, v, 1)); }
+static void l_hex(struct line *l, uint32_t v) { char b[12]; l_str(l, con_hex(b, v, 8)); }
+#define LOG_N 24u
+static char logbuf[LOG_N][LINE_CH + 1];
+static volatile uint32_t log_head;
+static void log_line(const struct line *l)
+{
+    uint32_t c = port_crit_enter();
+    uint32_t i = log_head % LOG_N;
+    for (int k = 0; k <= l->n; k++) logbuf[i][k] = l->s[k];
+    log_head++;
+    port_crit_exit(c);
+}
+static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
+static void app_log(struct k_task *t, const char *text, uint32_t len)
+{
+    (void)t;
+    struct line l;
+    l_init(&l);
+    for (uint32_t i = 0; i < len && l.n < LINE_CH; i++) l.s[l.n++] = text[i] >= ' ' && text[i] <= '~' ? text[i] : '?';
+    l.s[l.n] = 0;
+    log_line(&l);
+}
+
+/* ---- tasks -------------------------------------------------------------------------------------------------------- */
+static struct k_task t_beat, t_srv, t_brs, t_base, t_app, t_player;
+static void beat_entry(void *arg)
+{
+    (void)arg;
+    k_wd_register(k_self(), 200u * MS);
+    for (;;) { k_sleep(10u * MS); k_wd_checkin(); }
+}
+
+/* ---- the card, the player ----------------------------------------------------------------------------------------- */
+static struct sd_card card, card_pio;           /* the same card: DMA into SYSRAM, PIO elsewhere */
+/* DMAC1 is known to reach SYSRAM (and HIGHRAM1's rings); HIGHRAM0 and PMU-SRAM are not established: PIO there */
+static int dma_dst(const void *dst) { uintptr_t a = (uintptr_t)dst; return a >= 0x03000000u && a < 0x03090000u; }
+static struct fs_vol bvol;                       /* the browser's (its own FAT cache); the base borrows it at boot */
+static uint32_t sect[128] __attribute__((aligned(8)));
+static struct blk_srv blk;
+static uint32_t s_blk[256] __attribute__((aligned(8)));
+static volatile uint32_t read_errs;
+static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    (void)ctx;
+    return sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
+}
+static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    (void)ctx;
+    if (blk_read(&blk, lba, n, dst)) { read_errs++; return -1; }
+    return 0;
+}
+static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
+static void plog(const char *s) { log_msg(s); }
+static void pphase(uint32_t p) { phase(0x40u + p); }
+/* the codec modules are not linked in: they live in the slot's resource store and are read on demand into the core-B
+   code slot they go to (sizes and places filled in by iflash_up, before the player starts) */
+#define NMODS 4
+static const char *const mod_res[NMODS] = { "wav.mmod", "flac.mmod", "mp3.mmod", "dsd.mmod" };
+static struct player_mod mods[NMODS];
+static uint32_t mod_lba[NMODS];
+static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
+static const struct player_dsp *const dsp[1] = { &eq_stage };
+#define STAGE_SECT 64u
+_Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
+static struct player_cfg pcfg = {
+    .read = player_read, .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
+    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 1, .coreb_hz = 100000000u, .vol_db = 40, .log = plog,
+    .phase = pphase, .start_idle = 1,
+};
+static uint32_t s_player[1536] __attribute__((aligned(8)));
+static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
+
+static void resume_lookup(void);
+static int card_up(void)
+{
+    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); return -1; }
+    int e = sd_identify(&card, MSHC_SDMMC);
+    if (!e && card.is_sd && sd_set_width4(&card) == 0) {
+        sd_set_clock(&card, 25000000u);
+        if (sd_set_high_speed(&card) == 0) sd_set_clock(&card, 50000000u);
+    }
+    card.dma = 1;
+    if (e) { log_msg("SD IDENTIFY FAILED"); return -1; }
+    card_pio = card;
+    card_pio.dma = 0;
+    static struct part_sd0 m;
+    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&m, (const uint8_t *)sect, card.sectors)) {
+        log_msg("SD: NO VOLUME");
+        return -1;
+    }
+    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&bvol, dev_read, 0, m.start, m.sectors)) {
+        log_msg("SD: NO VOLUME");
+        return -1;
+    }
+    resume_lookup();
+    pcfg.part_start = m.start;
+    pcfg.part_sectors = m.sectors;
+    k_task_create(&t_player, &player_def);
+    return 0;
+}
+
+/* ---- settings: a RAM-only store (nothing is written to the flash) ------------------------------------------------ */
+#define ram_disk ((uint8_t *)CFG_BUF_AP30_PLAYER_RAMDISK_BASE)
+_Static_assert(CFG_BUF_AP30_PLAYER_RAMDISK_SIZE >= 16u * 512u, "settings disk");
+static int rrd(void *c, uint32_t lba, uint32_t n, void *b)
+{
+    (void)c;
+    for (uint32_t k = 0; k < n * 512u; k++) ((uint8_t *)b)[k] = ram_disk[lba * 512u + k];
+    return 0;
+}
+static int rwr(void *c, uint32_t lba, uint32_t n, const void *b)
+{
+    (void)c;
+    for (uint32_t k = 0; k < n * 512u; k++) ram_disk[lba * 512u + k] = ((const uint8_t *)b)[k];
+    return 0;
+}
+static const struct cfg_io io = { 0, rrd, rwr };
+#define store (*(struct cfg_store *)CFG_BUF_AP30_PLAYER_CFGSTORE_BASE)
+_Static_assert(CFG_BUF_AP30_PLAYER_CFGSTORE_SIZE >= sizeof(struct cfg_store), "settings store");
+static struct settings set;
+static uint32_t set_crit;
+static void set_lock(void *c) { (void)c; set_crit = port_crit_enter(); }
+static void set_unlock(void *c) { (void)c; port_crit_exit(set_crit); }
+
+/* ---- resume (backlog A-3): where the music was, kept through the settings' resume point ---------------------------- */
+/* The folder is named by the hash of its name (its first 14 characters, as the player keeps it), found again one level
+   below the card's root; the file by player_name_hash; the frame exactly. The store survives a reset in PMU-SRAM
+   (a crash, the watchdog) and, once the store is on the internal flash (M12b), a power-off. */
+static char resume_folder[FS_NAME_MAX + 1];
+static uint32_t folder_hash(const char *name)
+{
+    char b[15];
+    unsigned i = 0;
+    for (; name[i] && i < 14u; i++) b[i] = name[i];
+    b[i] = 0;
+    return player_name_hash(b);
+}
+static void resume_lookup(void)
+{
+    const struct set_values *v = &set.v;
+    pcfg.vol_db = v->volume >= 20u && v->volume <= 80u ? v->volume : 40;
+    if (!v->res_name || v->res_volume != 1u) return;            /* 1: the microSD */
+    struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* once, at boot: PMU-SRAM */
+    _Static_assert(CFG_BUF_AP30_PLAYER_RESUMEDIR_SIZE >= sizeof(struct fs_dir), "resume directory");
+    static struct fs_entry e;
+    struct fs_entry root = { .cluster = 0 };
+    int found = v->res_folder == folder_hash("");
+    if (!found && fs_opendir(&bvol, dp, &root) == 0)      /* before the browser serves anyone */
+        while (fs_readdir(dp, &e) > 0)
+            if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == v->res_folder) {
+                unsigned i = 0;
+                for (; e.name[i] && i < FS_NAME_MAX; i++) resume_folder[i] = e.name[i];
+                resume_folder[i] = 0;
+                found = 1;
+                break;
+            }
+    if (!found) { log_msg("RESUME: FOLDER GONE"); return; }
+    pcfg.folder = resume_folder;
+    pcfg.resume_hash = v->res_name;
+    pcfg.resume_frame = v->res_frame;
+    pcfg.resume_paused = !(v->res_flags & SET_RESUME_PLAYING);
+}
+/* every half second while something is (or was) playing: the place, the state, the volume */
+static void resume_track(uint32_t t)
+{
+    static int last_t = -1, last_paused = -1, last_vol = -1;
+    int tr = -1, n = 0;
+    uint32_t f = 0;
+    const struct player_track *trk = player_tracks(&n);
+    if (player_st.state != 1 || !player_head(&tr, &f) || tr < 0 || tr >= n) return;
+    const char *fo = player_st.folder[0] == '/' ? player_st.folder + 1 : player_st.folder;
+    int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
+    last_t = tr;
+    last_paused = player_st.paused;
+    settings_resume(&set, t, 1, folder_hash(fo), player_name_hash(trk[tr].name), f, !player_st.paused, event);
+    if (player_st.vol_db != last_vol) {
+        last_vol = player_st.vol_db;
+        if (set.v.volume != (uint8_t)player_st.vol_db) {
+            set.lock(set.lock_ctx);
+            set.v.volume = (uint8_t)player_st.vol_db;
+            set.unlock(set.lock_ctx);
+            settings_changed(&set, t);
+        }
+    }
+}
+
+/* ---- the servers ---------------------------------------------------------------------------------------------- */
+static struct appsrv srv, srv_brs;
+static struct dispapp dispa;
+static struct inapp ina;
+static struct plapp pla;
+#define bra (*(struct brapp *)CFG_BUF_AP30_PLAYER_BRAPP_BASE)   /* in PMU-SRAM (NOLOAD: brapp_init clears it) */
+_Static_assert(CFG_BUF_AP30_PLAYER_BRAPP_SIZE >= sizeof(struct brapp), "browser");
+static struct setapp seta;
+static struct sysapp sysa;
+static volatile uint32_t backlight_pct = 60, screen_off_s = 30;
+static volatile int policy_dirty;                /* the screen-off time changed: the base task applies it */
+static void sys_power_off(void *c);
+static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
+{
+    (void)c;
+    screen_off_s = off_s;
+    backlight_pct = bl;                          /* kept; the AP30's backlight is on / off (a GPIO) */
+    uint8_t b = (uint8_t)bl;
+    uint8_t o[2] = { (uint8_t)off_s, (uint8_t)(off_s >> 8) };
+    (void)settings_put_key(&set, SET_K_BACKLIGHT, &b, 1, now_ms());   /* each takes the settings lock itself */
+    (void)settings_put_key(&set, SET_K_SCREEN_OFF, o, 2, now_ms());
+    policy_dirty = 1;
+}
+static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir) { return brapp_folder(ctx, t, dir); }
+/* the playing (or paused) track's embedded picture, for the UI's cover (BRS_PIC) */
+static int playing_pic(void *ctx, struct brapp_pic *p)
+{
+    (void)ctx;
+    int t = -1, n = 0;
+    uint32_t f = 0;
+    const struct player_track *trk = player_tracks(&n);
+    if (!player_head(&t, &f) || t < 0 || t >= n || !trk[t].pic_kind || !trk[t].pic_len) return -1;
+    p->file = (struct fs_entry){ .attr = 0, .contiguous = trk[t].contiguous, .cluster = trk[t].cluster,
+                                 .size = trk[t].size };
+    p->off = trk[t].pic_off;
+    p->len = trk[t].pic_len;
+    p->kind = trk[t].pic_kind;
+    p->token = player_name_hash(trk[t].name);
+    return 0;
+}
+
+/* the stored EQ (settings key 0x0110) to the EQ service: at boot and after every change of the key */
+static void eq_apply(void)
+{
+    uint8_t blk[SET_VALUE_BYTES];
+    int n = settings_get_key(&set, SET_K_EQ, blk, sizeof blk);
+    (void)eq_set_block(blk, n > 0 ? (uint32_t)n : 0u);
+}
+static struct pm pm;
+static void set_changed(void *ctx, uint16_t key)
+{
+    (void)ctx;
+    if (key == SET_K_EQ) eq_apply();
+    if (key == SET_K_SCREEN_OFF) policy_dirty = 1;
+}
+
+/* ---- the app's life ----------------------------------------------------------------------------------------- */
+#define GUARD 64u
+#define ARENA ((uint8_t *)CFG_BUF_AP30_PLAYER_ARENA_BASE + GUARD)
+#define ARENA_SIZE (CFG_BUF_AP30_PLAYER_ARENA_SIZE - 2u * GUARD)
+/* the internal flash: the UI app is read from the resource store of the slot the loader booted (services/res) */
+#define IFLASH_DMA_CH 2u
+static struct sd_card iflash, iflash_pio;       /* the same card: DMA into SYSRAM, PIO elsewhere */
+static struct part_int0 ipm;                     /* the internal flash's slots and volumes */
+static struct res_store store_r;
+static int res_ok = RES_ENONE;
+static uint32_t slot_lba;
+static volatile uint32_t ifl_errs;
+/* the internal flash's only reader is its block server: the app's loads (base task) and the modules' (player task)
+   never overlap in the driver. DMAC1's reach into HIGHRAM0 is not established, so reads there go by PIO */
+static struct blk_srv iblk;
+static uint32_t s_iblk[256] __attribute__((aligned(8)));
+static int ifl_dev(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    (void)ctx;
+    struct sd_card *c = dma_dst(dst) ? &iflash : &iflash_pio;
+    return sd_read(c, lba, n, dst);
+}
+static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    (void)ctx;
+    if (blk_read(&iblk, lba, n, dst)) { ifl_errs++; return -1; }
+    return 0;
+}
+static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n)
+{
+    (void)ctx;
+    if (i >= NMODS || !mod_lba[i] || (offset | n) & 511u) return -1;
+    return ifl_read(0, mod_lba[i] + offset / 512u, n / 512u, dst);
+}
+
+static void iflash_up(void)
+{
+    struct line l;
+    if (sd_identify(&iflash, MSHC_EMMC)) { log_msg("INTERNAL FLASH: IDENTIFY FAILED"); return; }
+    if (sd_set_width4(&iflash) == 0) {
+        sd_set_clock(&iflash, 25000000u);
+        if (sd_set_high_speed(&iflash) == 0) sd_set_clock(&iflash, 50000000u);
+    }
+    iflash.dma = 1;
+    struct part_int0 *ip = &ipm;
+    static uint32_t idb[256] __attribute__((aligned(8)));     /* IDB copy 0's first two sectors */
+    if (sd_read(&iflash, 64, 2, idb) || !part_map_int0(ip, (const uint8_t *)idb, (const uint8_t *)idb + 512,
+                                                        iflash.sectors)) {
+        log_msg("INTERNAL FLASH: NO SLOT MAP");
+        return;
+    }
+    iflash_pio = iflash;
+    iflash_pio.dma = 0;
+    if (blk_srv_start(&iblk, s_iblk, 256, 12, ifl_dev, 0)) { log_msg("INTERNAL FLASH: NO BLOCK SERVER"); return; }
+    /* the slot the loader booted: PMU_SYS_REG3's low half (platform.md § Boot handoff) */
+    uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
+    slot_lba = mark == PMU_MARK_FW2 ? ip->fw2 : ip->fw1;
+    res_ok = res_open(&store_r, ifl_read, 0, slot_lba, sect);
+    for (unsigned i = 0; !res_ok && i < NMODS; i++) {
+        struct res_blob b;
+        if (res_find(&store_r, mod_res[i], &b, sect)) { log_msg("CODEC MODULE NOT IN THE SLOT"); continue; }
+        mods[i].size = b.size;
+        mod_lba[i] = b.lba;
+    }
+    l_init(&l); l_str(&l, mark == PMU_MARK_FW2 ? "BOOTED FW2" : mark == PMU_MARK_FW1 ? "BOOTED FW1" : "BOOT MARK ?");
+    l_str(&l, ", STORE "); if (res_ok) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-res_ok); }
+    else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }
+    log_line(&l);
+}
+static volatile int app_running;
+static uint32_t ends[3];                         /* the last three ends (ms), for the recovery rule */
+static uint32_t nends, starts;
+static volatile uint32_t load_us;
+
+static const char *death_name(uint8_t d)
+{
+    static const char *const n[] = { "-", "EXIT", "FAULT", "STACK", "KILLED", "SYSCALL" };
+    return d < 6u ? n[d] : "?";
+}
+
+static int start_app(void)
+{
+    k_time_t t0 = k_now();
+    struct res_blob b;
+    if (res_ok || res_find(&store_r, "ui.mapp", &b, sect)) { log_msg("UI APP: NOT IN THE SLOT"); return -1; }
+    int32_t got = res_load(&store_r, &b, ARENA, ARENA_SIZE);   /* straight into the arena: no other copy */
+    if (got < 0) { log_msg(got == RES_ESIZE ? "UI APP TOO BIG" : "UI APP: READ ERROR"); return -1; }
+    uint32_t len = (uint32_t)got;
+    struct app_image img;
+    int e = app_place(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img);
+    load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
+    struct line l; l_init(&l);
+    l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B READ + PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");
+    log_line(&l);
+    if (e != APP_LOAD_OK) { l_init(&l); l_str(&l, "UI APP REFUSED: "); l_str(&l, app_load_error(e)); log_line(&l); return -1; }
+    img.start->win_w = PANEL_W;
+    img.start->win_h = PANEL_H;
+    img.start->perms = img.h.perms;
+    struct k_task_def td = { .name = "app", .entry = (void (*)(void *))img.entry, .arg = img.start,
+                             .stack = img.stack, .stack_words = img.stack_words, .prio = 5 };
+    struct k_user_def u = { .region_base = img.region_base, .region_size = img.region_size, .owner = &t_base,
+                            .owner_bits = BIT_APP_END, .guard = GUARD };
+    inapp_clear(&ina);
+    if (!k_task_create_user(&t_app, &td, &u)) { log_msg("UI TASK CREATE FAILED"); return -1; }
+    uint32_t g = appsrv_grant(&srv, &t_app, img.h.perms) | appsrv_grant(&srv_brs, &t_app, img.h.perms);
+    appsrv_set_front(&srv, &t_app);
+    appsrv_set_front(&srv_brs, &t_app);
+    dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
+    brapp_reset(&bra);
+    sysapp_app(&sysa, img.h.id, MAPP_ID_LEN);
+    l_init(&l); l_str(&l, "UI APP STARTED, GRANTED "); l_hex(&l, g); log_line(&l);
+    app_running = 1;
+    starts++;
+    return 0;
+}
+
+/* the system's own screens (the lease is gone): the console font over the frame buffer */
+static void base_screen(const char *title, const char *why)
+{
+    disp_wait();
+    disp_fill(0, 0, DISP_W - 1, DISP_H - 1, 0);
+    disp_text(60, 90, title, 0xFFFFu, 0, 2);
+    disp_text(60, 120, why, 0xC618u, 0, 1);
+    disp_flush();
+    disp_wait();
+}
+
+static void recovery_screen(void)
+{
+    struct line l; l_init(&l);
+    l_str(&l, "BATTERY "); l_dec(&l, input_battery_mv()); l_str(&l, " MV  HOLD POWER: OFF");
+    base_screen("UI STOPPED", l.s);
+    for (uint32_t i = log_head > 8u ? log_head - 8u : 0, y = 150; i < log_head; i++, y += 9)
+        disp_text(50, (int)y, logbuf[i % LOG_N], 0x8410u, 0, 1);
+    disp_flush();
+}
+
+static void app_ended(void)
+{
+    app_running = 0;
+    k_cap_revoke_all(&t_app);
+    appsrv_set_front(&srv, 0);
+    appsrv_set_front(&srv_brs, 0);
+    dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, 0);
+    brapp_reset(&bra);
+    struct line l; l_init(&l);
+    l_str(&l, "UI APP END: "); l_str(&l, death_name(t_app.death));
+    if (t_app.death == K_DEATH_FAULT) { l_str(&l, " PC "); l_hex(&l, t_app.fault_pc); }
+    log_line(&l);
+    uint32_t t = now_ms();
+    ends[nends % 3u] = t;
+    nends++;
+    if (nends >= 3u && t - ends[nends % 3u] < 60000u) {     /* 3 ends within 60 s: stop trying */
+        log_msg("UI APP: 3 ENDS IN 60 S, RECOVERY");
+        recovery_screen();
+        return;
+    }
+    base_screen("UI RESTARTED", death_name(t_app.death));
+    k_sleep(600u * MS);
+    (void)start_app();
+}
+
+static void sys_power_off(void *c)
+{
+    (void)c;
+    log_msg("POWER OFF (APP)");
+    base_screen("POWER OFF", "");
+    k_sleep(300u * MS);
+    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
+    for (;;) k_sleep(1000u * MS);
+}
+
+/* ---- input to the app ----------------------------------------------------------------------------------------- */
+static uint8_t app_key(uint8_t k)
+{
+    switch (k) {
+    case KEY_UP: return APP_KEY_UP;
+    case KEY_DOWN: return APP_KEY_DOWN;
+    case KEY_LEFT: return APP_KEY_LEFT;
+    case KEY_RIGHT: return APP_KEY_RIGHT;
+    case KEY_A: return APP_KEY_A;
+    case KEY_B: return APP_KEY_B;
+    case KEY_SELECT: return APP_KEY_FN;
+    case KEY_START: return APP_KEY_PLAY;
+    default: return 0;
+    }
+}
+static uint8_t app_type(uint8_t t)
+{
+    return t == INPUT_PRESS ? APP_IN_PRESS : t == INPUT_LONG ? APP_IN_LONG : t == INPUT_REPEAT ? APP_IN_REPEAT
+                                                                                              : APP_IN_RELEASE;
+}
+
+/* ---- power: the screen, the clock, the battery (services/power) -------------------------------------------------- */
+static struct bat bat;
+static int usb_present(void) { return (GRF_REG(GRF_SOC_USB_STATUS) >> 1) & 1u; }
+static unsigned clk_level;
+static void set_clock(unsigned level)            /* T14's switch: core A's divider and APB, the PLL untouched */
+{
+    static const uint8_t divs[3] = { 1, 2, 4 }, apbs[3] = { 3, 2, 1 };
+    if (level == clk_level) return;
+    clk_level = level;
+    rk_dma_pause(SD_DMA_CH, 1);
+    rk_dma_pause(IFLASH_DMA_CH, 1);
+    (void)rk_clk_core_div(divs[level], apbs[level]);
+    rk_dma_pause(IFLASH_DMA_CH, 0);
+    rk_dma_pause(SD_DMA_CH, 0);
+    sys_hz = rk_clk_sys_hz();
+    input_set_core_hz(sys_hz);
+}
+static void h_backlight(int on) { gpio_write(BOARD_PIN_BACKLIGHT, on ? BOARD_BACKLIGHT_ACTIVE_HIGH : !BOARD_BACKLIGHT_ACTIVE_HIGH); }
+static void h_panel_sleep(int on) { disp_wait(); panel_sleep(on); }
+static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
+static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
+static void h_clock_low(int low) { set_clock(low && !usb_on ? 2u : 0u); }
+static void h_lowwake(int on) { input_set_lowwake(on || CFG_INPUT_LOWWAKE); }
+static void h_changed(int off) { log_msg(off ? "SCREEN OFF" : "SCREEN ON"); }
+static const struct pm_ops pm_ops = { h_backlight, h_panel_sleep, h_hold, h_clock_low, h_lowwake, h_changed };
+static void pm_policy_from_settings(void)
+{
+    struct pm_policy p = pm_policy_default;
+    p.off_after_ms = (uint32_t)set.v.screen_off_s * 1000u;   /* 0 = never */
+    pm_set_policy(&pm, &p);
+}
+/* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
+static void battery_off(const char *why) __attribute__((noreturn));
+static void battery_off(const char *why)
+{
+    log_msg(why);
+    if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
+    player_cmd(PLAYER_MUTE, 1);
+    if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+    k_sleep(300u * MS);
+    base_screen("BATTERY EMPTY", "");
+    k_sleep(1000u * MS);
+    gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    panel_sleep(1);
+    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
+    for (;;) k_sleep(1000u * MS);               /* still running: USB power or the Power key holds the supply */
+}
+
+/* keys the policy lets through while the screen is off go to the player, not to the (sleeping) UI */
+static void key_while_off(uint8_t key, uint8_t type)
+{
+    if (type != INPUT_PRESS) return;
+    if (key == KEY_START) player_cmd(PLAYER_PAUSE, 0);
+    if (key == KEY_RIGHT) player_cmd(PLAYER_NEXT, 0);
+    if (key == KEY_LEFT) player_cmd(PLAYER_PREV, 0);
+}
+
+/* ---- USB storage mode (phase 2; M13a's driver and class): the two volumes read-only, the music plays on --------- */
+/* With USB power the device starts; a computer then sees LUN 0, the internal user volume, and LUN 1, the microSD, as
+   read-only disks (writes fail as write-protected). The player and the browser read the same media meanwhile: two
+   readers, no writer, so nothing has to stop. The class state (two 8 KiB transfer buffers) and the two tasks' stacks
+   live in PMU-SRAM; reads into them go by PIO (dma_dst). The Rockchip vendor command reboots into loader USB mode. */
+#define BIT_USB       1u
+#define BIT_READ_REQ  1u                         /* to the reader */
+#define BIT_READ_DONE 4u                         /* to the USB task */
+#define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
+static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_AP30_PLAYER_MSC_BASE;
+#define msc (*mscp)
+_Static_assert(sizeof(struct usbmsc) <= CFG_BUF_AP30_PLAYER_MSC_SIZE, "msc buffer");
+static struct k_task t_usb, t_rd;
+static int lun_int(void *ctx, uint32_t lba, uint32_t n, void *buf)
+{
+    (void)ctx;
+    if (lba > ipm.user_end - ipm.user || n > ipm.user_end - ipm.user - lba) return -1;
+    return ifl_read(0, ipm.user + lba, n, buf);
+}
+static int lun_sd(void *ctx, uint32_t lba, uint32_t n, void *buf)
+{
+    (void)ctx;
+    return blk_read(&blk, lba, n, buf);
+}
+static struct usbmsc_lun luns[2] = {
+    { "AP30 INTERNAL", 0, 0, lun_int, 0 },
+    { "AP30 MICROSD", 0, 0, lun_sd, 0 },
+};
+static char serial[13];
+static void make_serial(void)                    /* 12 hex digits from the internal flash's CID (BOT 4.1.1) */
+{
+    uint32_t h = 0x811C9DC5u, g = 0x01000193u;
+    for (unsigned i = 0; i < 4u; i++)
+        for (unsigned b = 0; b < 4u; b++) {
+            uint8_t v = (uint8_t)(iflash.cid[i] >> (8u * b));
+            h = (h ^ v) * 0x01000193u;
+            g = (g ^ v) * 0x811C9DC5u;
+        }
+    static const char hx[] = "0123456789ABCDEF";
+    for (unsigned i = 0; i < 8u; i++) serial[i] = hx[(h >> (28u - 4u * i)) & 15u];
+    for (unsigned i = 0; i < 4u; i++) serial[8u + i] = hx[(g >> (12u - 4u * i)) & 15u];
+    serial[12] = 0;
+}
+static volatile struct { unsigned lun; uint32_t lba, n; void *buf; int err; } rq;
+static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
+{
+    rq.lun = lun; rq.lba = lba; rq.n = n; rq.buf = buf;
+    k_signal(&t_rd, BIT_READ_REQ);
+    return 0;
+}
+static const struct usbmsc_io usb_io = {
+    rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
+    rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
+    read_start, USBMSC_CHUNK * 512u,
+};
+static const struct usbd_ops usb_ops = {
+    usbmsc_reset, usbmsc_enum_done, usbmsc_setup, usbmsc_out, usbmsc_in_done, usbmsc_suspend,
+};
+static volatile int usb_pc;                      /* a computer configured the device */
+
+/* the reader fills one transfer buffer while the USB task sends the other (M13a U3) */
+static void rd_entry(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        uint32_t got = 0;
+        (void)k_wait(BIT_READ_REQ, SYS_FOREVER, &got);
+        struct usbmsc_lun *l = &luns[rq.lun & 1u];
+        rq.err = l->present ? l->read(l->ctx, rq.lba, rq.n, rq.buf) : -1;
+        k_signal(&t_usb, BIT_READ_DONE);
+    }
+}
+
+static void reboot_to_loader(void)
+{
+    log_msg("REBOOT TO LOADER: LEAVE THE CABLE IN");
+    if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
+    player_cmd(PLAYER_MUTE, 1);
+    k_sleep(400u * MS);                          /* the host has the CSW */
+    rk_usbd_stop();
+    gpio_write(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);   /* black screen: the cue, as stock */
+    k_sleep(50u * MS);
+    rk_reboot(PMU_MARK_LOADER_REQ);              /* clocks, resets and the PHY back to reset values first */
+}
+
+static void usb_entry(void *arg)
+{
+    (void)arg;
+    usbmsc_init(&msc, &usb_io, luns, 2, serial);
+    int vbus = 0;
+    uint32_t vbus_since = 0;
+    for (;;) {
+        uint32_t got = 0;
+        (void)k_wait(BIT_USB | BIT_READ_DONE, (usb_on ? (msc.retry ? 2u : 20u) : 200u) * MS, &got);
+        uint32_t t = now_ms();
+        if (got & BIT_USB) rk_usbd_service();
+        if (got & BIT_READ_DONE) usbmsc_read_done(&msc, rq.err);
+        if (usb_on) (void)usbmsc_retry(&msc);
+        if (msc.reboot_loader && msc.state == MSC_IDLE) reboot_to_loader();
+        int v = rk_usbd_vbus();
+        if (v != vbus) { vbus = v; vbus_since = t; }
+        if (vbus && !usb_on && t - vbus_since >= VBUS_STABLE_MS) {
+            usb_on = 1;                          /* first: no clock drop from here on */
+            set_clock(0);
+            rk_usbd_start(&usb_ops, &msc, &t_usb, BIT_USB);
+            log_msg("USB CONNECT");
+        } else if (!vbus && usb_on) {
+            rk_usbd_stop();
+            msc.config = 0;                      /* not usbmsc_reset(): the controller's clock is off now */
+            msc.state = MSC_OFF;
+            usb_on = 0;
+            log_msg("USB DISCONNECT");
+        }
+        usb_pc = usb_on && msc.config;
+    }
+}
+
+/* the USB tasks' stacks in PMU-SRAM (the data window is full; neither runs a hot loop) */
+#define USB_STACK_WORDS 256u
+_Static_assert(CFG_BUF_AP30_PLAYER_USBSTACKS_SIZE >= 2u * USB_STACK_WORDS * 4u, "USB stacks");
+static const struct k_task_def usb_def = { "usb", usb_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE,
+                                           USB_STACK_WORDS, 15 };
+static const struct k_task_def rd_def = { "usbrd", rd_entry, 0,
+                                          (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE + USB_STACK_WORDS,
+                                          USB_STACK_WORDS, 12 };
+
+/* ---- the base ------------------------------------------------------------------------------------------------- */
+static void base_entry(void *arg)
+{
+    (void)arg;
+    k_wd_register(k_self(), 2000u * MS);
+    rk_vop_init();
+    panel_init();
+    rk_vop_timing(1, 1, 1);
+    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
+    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
+    rk_dmac1_init();
+    disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
+    mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
+    mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
+    mshc_sleep_while_waiting(1);
+    bat_init(&bat, 0);
+    k_sleep(200u * MS);                          /* the input service's battery average fills */
+    if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present()))
+        battery_off("BATTERY TOO LOW TO START");
+    pm_init(&pm, &pm_ops, &pm_policy_default, now_ms());
+    pm_policy_from_settings();
+    eq_apply();
+    phase(0x10);
+    iflash_up();
+    int card_err = card_up();
+    luns[0].present = ipm.valid && ipm.user_end > ipm.user;
+    luns[0].blocks = luns[0].present ? ipm.user_end - ipm.user : 0u;
+    luns[1].present = !card_err;
+    luns[1].blocks = card_err ? 0u : card.sectors;
+    make_serial();
+    for (uint32_t i = 0; i < sizeof(struct usbmsc) / 4u; i++)       /* PMU-SRAM is not zeroed at boot */
+        ((volatile uint32_t *)mscp)[i] = 0;
+    k_task_create(&t_rd, &rd_def);
+    k_task_create(&t_usb, &usb_def);
+    brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, 0);
+    brapp_pictures(&bra, playing_pic, 0);
+    phase(0x11);
+    (void)start_app();
+    uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
+    for (;;) {
+        uint32_t got = 0;
+        (void)k_wait(BIT_INPUT | BIT_APP_END, 50u * MS, &got);
+        k_wd_checkin();
+        uint32_t t = now_ms();
+        if (got & BIT_APP_END) { app_ended(); chord_t0 = 0; continue; }
+        struct input_event e;
+        while (input_get(&e)) {
+            unsigned pk = e.key == INPUT_KEY_POWER ? PM_KEY_POWER : e.key;
+            int was_off = pm_is_off(&pm);
+            if (pm_key(&pm, pk, e.type, t) != PM_PASS) continue;   /* Power, a waking press, or held back */
+            if (was_off) { key_while_off(e.key, e.type); continue; }
+            uint8_t k = app_key(e.key);
+            if (app_running && k && !input_power_down())     /* the chord (Power + B) stays with the system */
+                inapp_push(&ina, k, app_type(e.type), 0, e.t_ms);
+        }
+        set.lock(set.lock_ctx);
+        wheel_mode = set.v.wheel;
+        set.unlock(set.lock_ctx);
+        int32_t w = input_wheel_take();
+        if (w && pm_wheel(&pm, w, t) == PM_PASS) {
+            if (wheel_mode && app_running && !pm_is_off(&pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
+            else player_cmd(PLAYER_VOLUME, (int)w);  /* volume mode: the system turns it, UI or not (§ 4) */
+        }
+        if (app_running) {                          /* the kill chord: Power + B held 1 s (§ 5.5) */
+            if (input_power_down() && input_key_down() == KEY_B) {
+                if (!chord_t0) chord_t0 = t ? t : 1u;
+                if (t - chord_t0 >= 1000u) {
+                    dispapp_revoke(&dispa);
+                    int r = k_task_kill(&t_app);
+                    struct line l; l_init(&l); l_str(&l, "KILL CHORD: "); l_str(&l, r == K_OK ? "STOPPED" : "REFUSED");
+                    log_line(&l);
+                    chord_t0 = 0;
+                }
+            } else chord_t0 = 0;
+        }
+        if (t - last_page >= 100u) {                /* the player's status page, at most every 100 ms */
+            plapp_update(&pla);
+            last_page = t;
+        }
+        if (policy_dirty) { policy_dirty = 0; pm_policy_from_settings(); }
+        pm_tick(&pm, t);
+        if (t - last_sys >= 500u) {
+            unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);
+            if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
+            if (be & BAT_EV_OFF) battery_off("BATTERY EMPTY: POWER OFF");
+            if (usb_pc) pm_activity(&pm, t);     /* a computer reading the disks keeps the screen on */
+            struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned,
+                                    (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
+                                    (uint8_t)!pm_is_off(&pm), t / 1000u };
+            sysapp_update(&sysa, &n);
+            resume_track(t);
+            (void)settings_poll(&set, t, 0);        /* RAM only here; takes the settings lock while it writes */
+            last_sys = t;
+        }
+    }
+}
+
+/* ---- start ----------------------------------------------------------------------------------------------------- */
+static uint32_t s_beat[128] __attribute__((aligned(8)));
+static uint32_t s_srv[640] __attribute__((aligned(8)));
+static uint32_t s_brs[768] __attribute__((aligned(8)));
+static uint32_t s_base[1024] __attribute__((aligned(8)));
+static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 128, 20 };
+static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, s_srv, 640, 14 };
+static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, 11 };
+static const struct k_task_def base_def = { "base", base_entry, 0, s_base, 1024, 10 };
+
+void rk_irq8_handler(void)
+{
+    record(0x10);
+    REG32(NVIC_ICER(0)) = 1u << 8;
+}
+
+void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
+{
+    (void)st;
+    REG32(SYST_CSR) = 0;
+    REG32(SCB_SHCSR) = 0;
+    for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
+        REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
+        REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
+    }
+    cpu_dsb();
+    cpu_isb();
+    cru_gate(CLK_PCLK_GPIO0, 0);
+    cru_gate(CLK_PCLK_GPIO1, 0);
+    cru_gate(CLK_PCLK_GPIO2, 0);
+    cru_reset(RST_GPIO0, 0);
+    cru_reset(RST_GPIO1, 0);
+    gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
+    gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
+    gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
+    GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
+    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
+    gpio_set_input(BOARD_PIN_CARD_DETECT);
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0C03u, 0u);
+    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
+    GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;
+    GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
+
+    if (persist->magic == PERSIST_MAGIC) {
+        prev_code = persist->code;
+        prev_phase = persist->phase;
+        boots = ++persist->boots;
+    } else {
+        prev_code = prev_phase = 0;
+        boots = persist->boots = 1;
+    }
+    persist->magic = PERSIST_MAGIC;
+    persist->code = 0;
+    persist->phase = 0;
+
+    rk_kport_time_init();
+    static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
+                                            .apb_log2 = 3 };
+    (void)rk_clk_set(&c200, 0);
+    sys_hz = rk_clk_sys_hz();
+    port_user_init();
+    k_init();
+    k_sys_log = app_log;
+
+    int fresh = cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH;   /* PMU-SRAM keeps it through a reset */
+    settings_load(&set, &store);
+    if (fresh)
+        set.v.theme = 2;                         /* the AP30 product's default: retro (D-029); a kept store keeps its own */
+    set.lock = set_lock;
+    set.unlock = set_unlock;
+    appsrv_init(&srv);
+    appsrv_init(&srv_brs);
+    dispapp_init(&dispa, &srv, APP_FB_COLUMNS_RTL, 0x30335041u /* "AP30" */, UI_TABLES_VERSION, &ui_tables_board);
+    inapp_init(&ina, &srv);
+    plapp_init(&pla, &srv, folder_of, &bra);
+    setapp_init(&seta, &srv, &set, now_ms, set_changed, 0);
+    sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
+
+    k_task_create(&t_beat, &beat_def);
+    k_task_create(&t_srv, &srv_def);
+    k_task_create(&t_brs, &brs_def);
+    k_task_create(&t_base, &base_def);
+    static const struct input_timing tm = INPUT_TIMING_DEFAULT;
+    input_init(sys_hz, 24, &tm, &t_base, BIT_INPUT);
+    REG8(NVIC_IPR_BYTE(8)) = 0x00u;
+    REG32(NVIC_ICPR(0)) = 1u << 8;
+    REG32(NVIC_ISER(0)) = 1u << 8;
+    rk_kport_wd_start(9u);
+    k_wd_kick_interval(500u * MS);
+    k_start();
+}
+
+/* a fault that is not a user task's own: record and reset */
+void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
+{
+    (void)frame; (void)exc_return;
+    record(0x20u | (ipsr & 15u));
+    cpu_system_reset();
+}
+
+void irq_unexpected(uint32_t ipsr)
+{
+    record(0x30u | ((ipsr - 16u) & 15u));
+    cpu_system_reset();
+}

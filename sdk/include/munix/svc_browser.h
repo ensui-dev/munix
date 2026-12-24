@@ -19,7 +19,13 @@ enum {
     BRS_READ = 4,       /* w1 = first, w2 = count, w3 = struct brs_item[], w4 = its size in bytes -> w1 = copied */
     BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes) -> w1 = depth, w2 = entries, w3 = folders,
                            w4 = entries left out (past BRS_MAX), w5 = the last file-system error (0: none) */
+    /* the playing track's embedded picture (its cover): a UI decodes it itself, reading its bytes here */
+    BRS_PIC = 6,        /* -> w1 = BRS_PIC_* (0: none), w2 = its length in bytes, w3 = a token that changes with the
+                           track (the file's name hash) */
+    BRS_PIC_READ = 7,   /* w1 = offset in the picture, w2 = buffer, w3 = bytes (<= BRS_PIC_CHUNK) -> w1 = copied */
 };
+enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
+#define BRS_PIC_CHUNK 512u
 #define BRS_MAX   256
 #define BRS_NAMEC 48
 enum { BRS_FILE = 0, BRS_FOLDER = 1 };

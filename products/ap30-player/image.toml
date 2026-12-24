@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The "AP30 player" preset (specs architecture.md § 6.6 step 4, D-033): the base, the UI app, the codec modules,
+# the EQ stage and the power manager. Phase 1 of the integrated alpha image (gate A-2).
+[product]
+name = "ap30-player"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk",
+              "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",
+              "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",
+              "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "coreb/modules/dsd",
+              "coreb/dsp/peq", "services/player", "services/eq",
+              "services/library", "boards/ap30/panel", "ui/console", "services/input", "services/storage",
+              "services/apps", "services/res", "services/display", "services/browser", "services/settings",
+              "services/cfgstore", "services/power", "ui/core",
+              "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
+              "services/appsrv/browser", "services/appsrv/settings", "services/appsrv/system",
+              "soc/rknanod/usb", "services/usb", "apps/ui", "products/ap30-player"]
+image = "AP30PLAY.IMG"
+# Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).
+mkimage_flags = "--storage-in mshc_"
+ui_tokens = "ui/theme/tokens.toml"
+
+# the UI app lives in the slot's resource store and is read from there at boot
+[[resource]]
+name = "ui.mapp"
+app = "ui"
+
+# the codec modules too: read on demand into core B's code slots, not linked into the base
+[[resource]]
+name = "wav.mmod"
+module = "wav"
+
+[[resource]]
+name = "flac.mmod"
+module = "flac"
+
+[[resource]]
+name = "mp3.mmod"
+module = "mp3"
+
+[[resource]]
+name = "dsd.mmod"
+module = "dsd"
+
+[image]
+data_limit = 0x03015000
+
+[options]
+"service-usb-msc.chunk_sectors" = 16            # two 8 KiB transfer buffers: the class state fits PMU-SRAM

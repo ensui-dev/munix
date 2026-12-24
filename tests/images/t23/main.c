@@ -43,6 +43,8 @@
 #include "munix/part.h"
 #include "munix/fs.h"
 #include "munix/blk.h"
+#include "munix/res.h"
+#include "rknanod/pmu.h"
 #include "munix/app_loader.h"
 #include "munix/rk_clk.h"
 #include "munix/rk_coreb.h"
@@ -116,7 +118,7 @@ static void beat_entry(void *arg)
 
 /* ---- the card, the player ----------------------------------------------------------------------------------------- */
 static struct sd_card card;
-static struct fs_vol vol, bvol;                  /* the base's view, the browser's own (its own FAT cache) */
+static struct fs_vol bvol;                       /* the browser's own (its own FAT cache) */
 static uint32_t sect[128] __attribute__((aligned(8)));
 static struct blk_srv blk;
 static uint32_t s_blk[256] __attribute__((aligned(8)));
@@ -134,7 +136,7 @@ static void pphase(uint32_t p) { phase(0x40u + p); }
 extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
     rk_mod_mp3_start[], rk_mod_mp3_end[];
 static const struct player_mod mods[3] = {
-    { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
+    { rk_mod_wav_start, rk_mod_wav_end, 0 }, { rk_mod_flac_start, rk_mod_flac_end, 0 }, { rk_mod_mp3_start, rk_mod_mp3_end, 0 },
 };
 #define STAGE_SECT 64u
 _Static_assert(CFG_BUF_T23_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
@@ -160,8 +162,7 @@ static int card_up(void)
         log_msg("SD: NO VOLUME");
         return -1;
     }
-    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&vol, dev_read, 0, m.start, m.sectors) ||
-        fs_mount(&bvol, dev_read, 0, m.start, m.sectors)) {
+    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&bvol, dev_read, 0, m.start, m.sectors)) {
         log_msg("SD: NO VOLUME");
         return -1;
     }
@@ -221,7 +222,45 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir) { 
 #define GUARD 64u
 #define ARENA ((uint8_t *)CFG_BUF_T23_ARENA_BASE + GUARD)
 #define ARENA_SIZE (CFG_BUF_T23_ARENA_SIZE - 2u * GUARD)
-extern const uint8_t rk_app_ui_start[], rk_app_ui_end[];
+/* the internal flash: the UI app is read from the resource store of the slot the loader booted (services/res) */
+#define IFLASH_DMA_CH 2u
+static struct sd_card iflash;
+static struct res_store store_r;
+static int res_ok = RES_ENONE;
+static uint32_t slot_lba;
+static volatile uint32_t ifl_errs;
+static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    (void)ctx;
+    if (sd_read(&iflash, lba, n, dst)) { ifl_errs++; return -1; }
+    return 0;
+}
+
+static void iflash_up(void)
+{
+    struct line l;
+    if (sd_identify(&iflash, MSHC_EMMC)) { log_msg("INTERNAL FLASH: IDENTIFY FAILED"); return; }
+    if (sd_set_width4(&iflash) == 0) {
+        sd_set_clock(&iflash, 25000000u);
+        if (sd_set_high_speed(&iflash) == 0) sd_set_clock(&iflash, 50000000u);
+    }
+    iflash.dma = 1;
+    static struct part_int0 pm;
+    static uint32_t idb[256] __attribute__((aligned(8)));     /* IDB copy 0's first two sectors */
+    if (sd_read(&iflash, 64, 2, idb) || !part_map_int0(&pm, (const uint8_t *)idb, (const uint8_t *)idb + 512,
+                                                        iflash.sectors)) {
+        log_msg("INTERNAL FLASH: NO SLOT MAP");
+        return;
+    }
+    /* the slot the loader booted: PMU_SYS_REG3's low half (platform.md § Boot handoff) */
+    uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
+    slot_lba = mark == PMU_MARK_FW2 ? pm.fw2 : pm.fw1;
+    res_ok = res_open(&store_r, ifl_read, 0, slot_lba, sect);
+    l_init(&l); l_str(&l, mark == PMU_MARK_FW2 ? "BOOTED FW2" : mark == PMU_MARK_FW1 ? "BOOTED FW1" : "BOOT MARK ?");
+    l_str(&l, ", STORE "); if (res_ok) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-res_ok); }
+    else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }
+    log_line(&l);
+}
 static volatile int app_running;
 static uint32_t ends[3];                         /* the last three ends (ms), for the recovery rule */
 static uint32_t nends, starts;
@@ -236,17 +275,17 @@ static const char *death_name(uint8_t d)
 
 static int start_app(void)
 {
-    uint32_t len = (uint32_t)(rk_app_ui_end - rk_app_ui_start);
     k_time_t t0 = k_now();
-    if (len > ARENA_SIZE) { log_msg("UI APP TOO BIG"); return -1; }
-    const uint32_t *s = (const uint32_t *)(const void *)rk_app_ui_start;
-    uint32_t *d = (uint32_t *)(void *)ARENA;
-    for (uint32_t i = 0; i < (len + 3u) / 4u; i++) d[i] = s[i];   /* the bundled copy (services.md § 9: later from the flash) */
+    struct res_blob b;
+    if (res_ok || res_find(&store_r, "ui.mapp", &b, sect)) { log_msg("UI APP: NOT IN THE SLOT"); return -1; }
+    int32_t got = res_load(&store_r, &b, ARENA, ARENA_SIZE);   /* straight into the arena: no other copy */
+    if (got < 0) { log_msg(got == RES_ESIZE ? "UI APP TOO BIG" : "UI APP: READ ERROR"); return -1; }
+    uint32_t len = (uint32_t)got;
     struct app_image img;
     int e = app_place(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img);
     load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
     struct line l; l_init(&l);
-    l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");
+    l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B READ + PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");
     log_line(&l);
     if (e != APP_LOAD_OK) { l_init(&l); l_str(&l, "UI APP REFUSED: "); l_str(&l, app_load_error(e)); log_line(&l); return -1; }
     img.start->win_w = PANEL_W;
@@ -368,10 +407,12 @@ static void base_entry(void *arg)
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     rk_dmac1_init();
     disp_init((uint16_t *)CFG_BUF_T23_FB_BASE, DISP_DMA_CH, 13);
-    mshc_use_dma((int)SD_DMA_CH);
+    mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
+    mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
     mshc_sleep_while_waiting(1);
     bat_init(&bat, 0);
     phase(0x10);
+    iflash_up();
     int card = card_up();
     brapp_init(&bra, &srv_brs, card ? 0 : &bvol, 0);
     phase(0x11);

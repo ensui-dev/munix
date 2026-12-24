@@ -100,7 +100,7 @@ build (sha256 a53cc318...). A power-down cuts the DAC supply, so the DAC comes b
 restored the B mute only after the output lines opened, and about 0.65 ms (31 frames) of tone got through. The image
 now writes the mute right after the DAC set-up, before any output. A rerun of the same script (B, power-down,
 power-up) gives no audible frame after the mute; the screen shows MUTED, PDN_DONE after 34 ms and the DAC NAK.
-Image sha256 08ff7ce45fbae8e026fac9ec5a486570e187f99d12092a6ef3f16a430b331c3b (2026-12-22: DMA channels keep their reset priorities (design review C7)) (2026-12-22: input low-wake by default (T12 passed)) (current build; R1 ran 95c71233..., before shared-driver changes that leave this image's behaviour as it was: docs/design_review.md).
+Image sha256 3d325b212c2c4a541f1aa02b2530a8be385a9ffa1c0ba30d6a7b0bc8be91815a (2026-12-24: memset, memcpy and memmove move words instead of bytes (soc/rknanod/src/libc.c, design review K5); the same bytes, fewer accesses; 2026-12-22: DMA channels keep their reset priorities (design review C7)) (2026-12-22: input low-wake by default (T12 passed)) (current build; R1 ran 95c71233..., before shared-driver changes that leave this image's behaviour as it was: docs/design_review.md).
 
 ## Runs
 R1, 2026-12-06, **partial** (image sha256 95c71233...): soak and power cycle pass, the rate-reading bound was missed by

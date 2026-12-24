@@ -40,7 +40,7 @@ import tomllib
 from dataclasses import dataclass, field
 
 LAYERS = ("hal", "kernel", "soc-driver", "device-driver", "board", "service",
-          "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "sdk")
+          "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "product", "sdk")
 
 
 class GenError(Exception):
@@ -131,7 +131,7 @@ class Config:
 LAYER_CLASS = {
     "hal": "kernel-side", "kernel": "kernel-side", "soc-driver": "kernel-side",
     "device-driver": "kernel-side", "board": "kernel-side", "service": "kernel-side",
-    "coreb-exec": "kernel-side", "app-runtime": "kernel-side", "test": "kernel-side",
+    "coreb-exec": "kernel-side", "app-runtime": "kernel-side", "test": "kernel-side", "product": "kernel-side",
     "codec-module": "module", "dsp-module": "module",
     "app": "app",
     "sdk": "sdk",

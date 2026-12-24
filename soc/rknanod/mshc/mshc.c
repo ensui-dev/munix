@@ -79,9 +79,10 @@
 #define XTAL_HZ 24000000u
 
 static uint32_t refused;
-static int dma_ch = -1;
+static int dma_ch[2] = { -1, -1 };              /* per controller: the two may read at once from two tasks */
 static uint8_t fifoth_changed[2];               /* FIFOTH holds a value other than mshc_init's */
-static struct rk_dma_lli dma_lli[10];       /* 256 sectors = 32768 words = 9 blocks of 4080 */
+#define MSHC_LLI 10u                            /* 256 sectors = 32768 words = 9 blocks of 4080 */
+static struct rk_dma_lli dma_lli[2][MSHC_LLI];
 static uint32_t cur_hz[2] = { 400000u, 400000u };
 static uint8_t cur_width[2] = { 1, 1 };
 
@@ -261,7 +262,8 @@ static int mshc_allowed(const struct mshc_cmd *c)
 
 uint32_t mshc_refused(void) { return refused; }
 
-void mshc_use_dma(int channel) { dma_ch = channel; }
+void mshc_use_dma(int channel) { dma_ch[0] = dma_ch[1] = channel; }
+void mshc_use_dma_for(unsigned id, int channel) { if (id < 2u) dma_ch[id] = channel; }
 
 /* design_review S2: while a DMA transfer runs, the calling task sleeps in 200 us steps instead of spinning, so
    other tasks get the CPU (a read of 16 KiB is about 0.8 ms of transfer plus up to ~1 ms of card access time) */
@@ -284,13 +286,13 @@ static int mshc_dma_start(unsigned id, void *buf, uint32_t words)
         .src = mshc_base(id) + R_FIFO, .request = id == MSHC_EMMC ? 13u : 12u,
         .width = RK_DMA_W32, .msize = burst_code,   /* = FIFOTH burst size and RX watermark + 1 */
     };
-    return rk_dma_p2m_start((unsigned)dma_ch, &p, buf, words, dma_lli, sizeof dma_lli / sizeof dma_lli[0]);
+    return rk_dma_p2m_start((unsigned)dma_ch[id], &p, buf, words, dma_lli[id], MSHC_LLI);
 }
 
 static void mshc_dma_stop(unsigned id)
 {
-    rk_dma_abort((unsigned)dma_ch);
-    (void)rk_dma_wait_poll((unsigned)dma_ch, 24u);
+    rk_dma_abort((unsigned)dma_ch[id]);
+    (void)rk_dma_wait_poll((unsigned)dma_ch[id], 24u);
     RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
 }
 
@@ -302,8 +304,8 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
     }
     if (c->blksz && (!c->buf || ((uintptr_t)c->buf & 3u) || !c->nblk || (c->blksz & 3u)))
         return MSHC_EPARAM;
-    int use_dma = c->dma && c->blksz && dma_ch >= 0 && ((uint32_t)c->blksz * c->nblk) % 64u == 0 &&
-                  (uint32_t)c->blksz * c->nblk / 4u <= RK_DMA_BLOCK_MAX * (sizeof dma_lli / sizeof dma_lli[0]);
+    int use_dma = c->dma && c->blksz && dma_ch[id] >= 0 && ((uint32_t)c->blksz * c->nblk) % 64u == 0 &&
+                  (uint32_t)c->blksz * c->nblk / 4u <= RK_DMA_BLOCK_MAX * MSHC_LLI;
 
     uint32_t w = C_START | C_HOLD | (c->idx & 0x3Fu);
     if (c->resp != MSHC_R_NONE)
@@ -384,7 +386,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
                 mshc_abort(id, multi);
                 return MSHC_EDATA;
             }
-            if ((st & I_DTO) && !rk_dma_busy((unsigned)dma_ch))
+            if ((st & I_DTO) && !rk_dma_busy((unsigned)dma_ch[id]))
                 break;
             dma_wait_step();
             if (port_now() > end) {
@@ -394,7 +396,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
                 return MSHC_ETIMEOUT;
             }
         }
-        int de = rk_dma_wait_poll((unsigned)dma_ch, 24000u);
+        int de = rk_dma_wait_poll((unsigned)dma_ch[id], 24000u);
         RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
         c->rintsts = RG(id, R_RINTSTS);
         if (multi)

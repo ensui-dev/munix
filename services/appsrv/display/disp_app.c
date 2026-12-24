@@ -39,6 +39,17 @@ void dispapp_revoke(struct dispapp *d)
     appsrv_signal(d->srv, APP_EV_LEASE);
 }
 
+void dispapp_hold(struct dispapp *d, int hold)
+{
+    if (hold) { d->held = 1; return; }
+    d->held = 0;
+    if (d->held_dirty) {
+        d->held_dirty = 0;
+        disp_touch_rect(0, 0, DISP_W - 1, DISP_H - 1);
+        disp_flush();
+    }
+}
+
 static int16_t lo16(uint32_t v) { return (int16_t)(v & 0xFFFFu); }
 static int16_t hi16(uint32_t v) { return (int16_t)(v >> 16); }
 
@@ -96,7 +107,8 @@ static int32_t window_call(struct dispapp *d, const struct appsrv_caller *c, k_m
         return SYS_EINVAL;
     }
     d->draws++;
-    disp_flush();
+    if (d->held) d->held_dirty = 1;
+    else disp_flush();
     return APP_OK;
 }
 
@@ -118,6 +130,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         if (c->task != d->holder) return SYS_ESTATE;
         uint32_t n = m->w[2];
         if (n > APP_FLUSH_RECTS) return SYS_EINVAL;
+        if (d->held) { d->held_dirty = 1; d->flushes++; return APP_OK; }
         if (!n) {
             disp_touch_rect(0, 0, DISP_W - 1, DISP_H - 1);
         } else {
