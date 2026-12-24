@@ -33,6 +33,11 @@ struct rk_usbd_info {                            /* register reads for the repor
     uint32_t snpsid, hwcfg[4], grxfsiz, gnptxfsiz, dieptxf[3], gnptxsts;   /* gnptxsts: right after the core reset */
     uint32_t resets, enums, setups, stalls, in_fail, multi;   /* counters (multi: multi-packet IN transfers) */
     uint8_t speed, address, connected, suspended;
+    /* with rk_usbd_timing(1), in TIMER ch1 ticks (24 MHz): (a) storing one full bulk-IN packet into the FIFO, from
+       before its first store to after its last; (b) from the last store of an IN transfer (one packet, or a
+       multi-packet chunk) to its XferCompl being taken (the task's service, or the handler for a chunk) */
+    uint32_t st_n, st_min, st_max, done_n, done_min, done_max;
+    uint64_t st_sum, done_sum;
 };
 
 int rk_usbd_vbus(void);                          /* GRF_SOC_USB_STATUS bit 1 */
@@ -49,6 +54,8 @@ void rk_usbd_stop(void);
 /* handle what the controller reported (call after the notification bit); unmasks IRQ 5 again */
 void rk_usbd_service(void);
 void rk_usbd_info(struct rk_usbd_info *i);
+/* the packet timers in rk_usbd_info (M13a R3): on resets them; off (the default) reads no timer */
+void rk_usbd_timing(int on);
 
 /* EP0 (in the setup callback): a control IN transfer of len bytes (sent in 64-byte packets, cut to the request's
    wLength by the caller), the status stage of a request without data, or a STALL */

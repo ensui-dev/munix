@@ -125,4 +125,4 @@ barely touches a tone that far above 105 Hz).
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 1d20a21a3d73c2b31e094ae3e7e6be59e65e30f664e814adf5b19c01e836fd68.
+Image sha256 adf55002c91e4540ae53c9741d7800138d57cae789bb68a82ae2e9106b7bd157.

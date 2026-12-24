@@ -24,6 +24,38 @@ static void *octx;
 static struct k_task *owner;
 static uint32_t owner_bit;
 static struct rk_usbd_info st;
+static uint8_t timing;
+static uint32_t t_last;                         /* the last store of the IN transfer in flight (low 32 bits), 0 = none */
+void rk_usbd_timing(int on)
+{
+    uint32_t k = port_crit_enter();
+    st.st_n = st.done_n = 0;
+    st.st_sum = st.done_sum = 0;
+    st.st_min = st.done_min = 0xFFFFFFFFu;
+    st.st_max = st.done_max = 0;
+    t_last = 0;
+    timing = on ? 1u : 0u;
+    port_crit_exit(k);
+}
+static void time_store(uint32_t t0, uint32_t t1, int full)
+{
+    if (full) {
+        uint32_t d = t1 - t0;
+        st.st_n++; st.st_sum += d;
+        if (d < st.st_min) st.st_min = d;
+        if (d > st.st_max) st.st_max = d;
+    }
+    t_last = t1 ? t1 : 1u;
+}
+static void time_done(void)
+{
+    if (!timing || !t_last) return;
+    uint32_t d = (uint32_t)port_now() - t_last;
+    t_last = 0;
+    st.done_n++; st.done_sum += d;
+    if (d < st.done_min) st.done_min = d;
+    if (d > st.done_max) st.done_max = d;
+}
 static unsigned skip;
 void rk_usbd_set_skip(unsigned bits) { skip = bits; }
 
@@ -255,8 +287,10 @@ static void tx_push(void)
         if (GNPTXSTS_FREE_WORDS(s) < words || !GNPTXSTS_FREE_QUEUE(s))
             break;
         volatile uint32_t *fifo = &USB_FIFO(tx.ep);
+        uint32_t t0 = timing ? (uint32_t)port_now() : 0u;
         for (uint32_t i = 0; i < words; i++)
             *fifo = tx.p[i];
+        if (timing) time_store(t0, (uint32_t)port_now(), n == mps);
         tx.p += words;
         tx.left -= n;
     }
@@ -289,6 +323,7 @@ static int tx_next_chunk(void)
     if (!(USB_REG(USB_DIEPINT(tx.ep)) & EPINT_XFERCOMPL))
         return 0;
     USB_REG(USB_DIEPINT(tx.ep)) = EPINT_XFERCOMPL;
+    time_done();
     tx.waiting = 0;
     tx_program(tx.rest < tx.chunk ? tx.rest : tx.chunk);
     tx_empty_irq(1);
@@ -346,8 +381,10 @@ static int write_packet_locked(unsigned ep, const uint8_t *p, unsigned len)
     volatile uint32_t *fifo = &USB_FIFO(ep);
     if (!((uintptr_t)p & 3u)) {                  /* aligned (every bulk buffer): one load per word */
         const uint32_t *w = (const uint32_t *)(const void *)p;
+        uint32_t t0 = timing && ep ? (uint32_t)port_now() : 0u;
         for (uint32_t i = 0; i < words; i++)
             *fifo = w[i];                        /* bytes past len in the last word are not sent */
+        if (timing && ep) time_store(t0, (uint32_t)port_now(), len == ep_mps[ep]);
         return 0;
     }
     for (unsigned i = 0; i < len; i += 4u) {     /* little-endian words, first byte in bits 7:0 */
@@ -618,6 +655,8 @@ void rk_usbd_service(void)
                     continue;
                 uint32_t i = USB_REG(USB_DIEPINT(n)) & USB_REG(USB_DIEPMSK);
                 USB_REG(USB_DIEPINT(n)) = i;
+                if ((i & EPINT_XFERCOMPL) && n)
+                    time_done();
                 if ((i & EPINT_XFERCOMPL) && tx.active && tx.waiting && n == tx.ep) {
                     tx.waiting = 0;                  /* a chunk, not the whole write (cleared above): carry on */
                     tx_program(tx.rest < tx.chunk ? tx.rest : tx.chunk);
