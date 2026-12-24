@@ -74,4 +74,7 @@ uint32_t jpeg_work_size(const struct jpeg_dec *d, const struct jpeg_info *in);
 int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, void *work,
                 uint32_t work_size, jpeg_row_fn row, void *wctx, struct jpeg_info *out);
 
+/* T22 part 8.5: the decoder's full 8 x 8 inverse DCT of one block (every row present), level-shifted and clamped */
+void jpeg_test_idct(const int32_t blk[64], uint8_t out[64]);
+
 #endif /* MUNIX_JPEG_H */

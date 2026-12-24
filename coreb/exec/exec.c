@@ -29,6 +29,7 @@
  * COREB_R_ECHO, _FAULT_TEST, _TEST_STORE, _NVIC, _LOAD.
  */
 #include <stdint.h>
+#include "config.h"
 #include "armv7m.h"
 #include "rknanod/grf.h"
 #include "rknanod/mailbox.h"
@@ -564,6 +565,11 @@ static void do_seek(uint32_t seq, uint32_t frame)
 }
 
 /* ---- commands ------------------------------------------------------------------------------- */
+#if CFG_COREB_EXEC_TIME_ROWS
+#define TB(n) uint32_t n(uint32_t a, uint32_t iters, uint32_t timer, uint32_t b)
+TB(tb_nop); TB(tb_smull); TB(tb_smlal); TB(tb_addw_lsl); TB(tb_addw); TB(tb_wb_ldr); TB(tb_ldr_wb); TB(tb_wb_nop);
+TB(tb_adds_dep); TB(tb_adds_ind);
+#endif
 uint32_t tl_ldr(uint32_t addr, uint32_t iters, uint32_t timer);
 uint32_t tl_str(uint32_t addr, uint32_t iters, uint32_t timer);
 uint32_t tl_nop(uint32_t addr, uint32_t iters, uint32_t timer);
@@ -734,6 +740,25 @@ static void handle(const struct coreb_rec *r)
     }
     case COREB_R_TIME: {
         uint32_t k = r->w[0], a = r->w[1], n = r->w[2];
+#if CFG_COREB_EXEC_TIME_ROWS
+        if (k >= COREB_TIME_SMULL && k < COREB_TIME_KINDS) {
+            static uint32_t (*const rows[])(uint32_t, uint32_t, uint32_t, uint32_t) = {
+                tb_smull, tb_smlal, tb_addw_lsl, tb_addw, tb_wb_ldr, tb_ldr_wb, tb_wb_nop, tb_adds_dep, tb_adds_ind };
+            uint32_t b = r->w[3];
+            int walk = k >= COREB_TIME_WB_LDR && k <= COREB_TIME_ADDS_DEP;   /* a walks 4 x n bytes */
+            int ok = n >= 8u && n <= 65536u && !(n & 7u) &&
+                     (!walk || (test_addr_ok(a) && test_addr_ok(a + 4u * n + 4u))) &&
+                     (k != COREB_TIME_ADDS_IND || test_addr_ok(a)) &&
+                     ((k != COREB_TIME_WB_LDR && k != COREB_TIME_LDR_WB) || test_addr_ok(b));
+            if (!ok)
+                break;
+            w[0] = rows[k - COREB_TIME_SMULL](a, n / 8u, COREB_TIME_TIMER, b);
+            w[1] = tb_nop(a, n / 8u, COREB_TIME_TIMER, b);
+            w[2] = CTRL->core_b_hz;
+            post(COREB_R_TIME, r->seq, w);
+            return;
+        }
+#endif
         int ok = (test_addr_ok(a) || a == COREB_TIME_UART_SCR || (a == COREB_TIME_TIMER && k == COREB_TIME_LDR)) &&
                  k <= COREB_TIME_STR && n >= 8u && n <= 65536u && !(n & 7u);
         if (!ok)

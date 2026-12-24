@@ -777,8 +777,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         elif core == "b":
             if not meta.get("ldscript"):
                 errors.append(f"{cname}: a core-B component needs an ldscript")
-            for key in ("irq", "pin", "dma", "buffer", "options"):
-                if c.get(key):
+            for key in ("irq", "pin", "dma", "buffer"):     # options are only defines in config.h, which
+                if c.get(key):                               # the core-B build includes too
                     errors.append(f"{cname}: [{key}] claims are not supported for core B yet")
             if meta.get("uses"):
                 errors.append(f"{cname}: board roles are not supported for core B yet")

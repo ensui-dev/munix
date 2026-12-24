@@ -88,6 +88,18 @@ enum {
    UART1's pclk first) */
 #define COREB_TIME_LDR      0u
 #define COREB_TIME_STR      1u      /* stores, then a DSB */
+/* with the executive's option time_rows (T22 part 8.6): w[1] = a, w[3] = b, against the NOP loop; a and b are the
+   operands, or for the load rows a = the start of a walk of 4 x w[2] bytes (and b = a fixed word) */
+#define COREB_TIME_SMULL    2u      /* smull r8, r9, a, b */
+#define COREB_TIME_SMLAL    3u      /* smlal r8, r9, a, b */
+#define COREB_TIME_ADDW_LSL 4u      /* add.w r8, r5, a, lsl #4 */
+#define COREB_TIME_ADDW     5u      /* add.w r8, r5, a */
+#define COREB_TIME_WB_LDR   6u      /* ldr r5, [a, #4]! ; ldr r3, [b] */
+#define COREB_TIME_LDR_WB   7u      /* ldr r3, [b] ; ldr r5, [a, #4]! */
+#define COREB_TIME_WB_NOP   8u      /* ldr r5, [a, #4]! ; nop */
+#define COREB_TIME_ADDS_DEP 9u      /* adds a, #4 ; ldr r5, [a] (the address just computed) */
+#define COREB_TIME_ADDS_IND 10u     /* adds b, #4 ; ldr r5, [a] */
+#define COREB_TIME_KINDS    11u
 #define COREB_TIME_TIMER    0x400E0028u     /* TIMER ch1 current value, low word */
 #define COREB_TIME_UART_SCR 0x400B001Cu
 
