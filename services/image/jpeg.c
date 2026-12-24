@@ -285,12 +285,14 @@ static void fit(const struct jpeg_dec *d, uint16_t max_w, uint16_t max_h, struct
     if (!max_w) max_w = 1;
     if (!max_h) max_h = 1;
     if (w > max_w || h > max_h) {
-        if (w * (uint64_t)max_h >= h * (uint64_t)max_w) {
+        /* every factor is 16-bit, so each product (with the rounding half) fits 32 bits exactly: 65535^2 + 32767 <
+           2^32; the hardware divide then, and no 64-bit division helper (an app links none) */
+        if (w * (uint32_t)max_h >= h * (uint32_t)max_w) {
             fw = max_w;
-            fh = (uint32_t)((h * (uint64_t)max_w + w / 2u) / w);
+            fh = (h * (uint32_t)max_w + w / 2u) / w;
         } else {
             fh = max_h;
-            fw = (uint32_t)((w * (uint64_t)max_h + h / 2u) / h);
+            fw = (w * (uint32_t)max_h + h / 2u) / h;
         }
         if (!fw) fw = 1;
         if (!fh) fh = 1;

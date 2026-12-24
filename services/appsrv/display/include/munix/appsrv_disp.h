@@ -18,6 +18,7 @@ struct dispapp {
     struct k_task *may_lease;                    /* the fullscreen front app, or NULL */
     struct k_task *holder;                       /* holds the lease, or NULL */
     uint32_t format, board_id;
+    uint8_t held, held_dirty;                    /* the screen is off: flushes are taken but not sent */
     struct app_display_page page;
     uint32_t draws, flushes;
 };
@@ -28,5 +29,8 @@ void dispapp_init(struct dispapp *d, struct appsrv *srv, uint32_t format, uint32
 void dispapp_window(struct dispapp *d, int x, int y, int w, int h, struct k_task *may_lease);
 /* the system takes the screen back: the lease ends and the app is told (APP_EV_LEASE) */
 void dispapp_revoke(struct dispapp *d);
+/* the screen goes off (1) or comes back (0; the power manager's display_hold): while held, an app's flushes return
+   at once and send nothing (the panel sleeps or is dark); on release the whole screen is sent once if any came */
+void dispapp_hold(struct dispapp *d, int hold);
 
 #endif

@@ -18,23 +18,54 @@ static const uint32_t K[64] = {
     0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
 };
 
-static uint32_t ror(uint32_t x, unsigned n) { return x >> n | x << (32u - n); }
+static inline uint32_t ror(uint32_t x, unsigned n) { return x >> n | x << (32u - n); }
+static inline uint32_t be32(const uint8_t *p)
+{
+    uint32_t v;
+    __builtin_memcpy(&v, p, 4);                 /* one load (the Cortex-M3 takes unaligned words) */
+    return __builtin_bswap32(v);                /* one REV */
+}
 
+/* The compression function (§ 6.2.2), laid out for a register machine (design review K5): the message schedule
+ * kept as 16 words, each replaced as it is expanded (§ 6.2.2 step 1 needs only W[t-16 .. t-1]); eight rounds per
+ * pass with the working variables renamed instead of shuffled; Ch and Maj in their three-operation forms, which are
+ * the same functions (g ^ (e & (f ^ g)), (a & b) | (c & (a | b))). Compiled for speed, the rest of the file for size. */
+#define S0(x) (ror(x, 2) ^ ror(x, 13) ^ ror(x, 22))
+#define S1(x) (ror(x, 6) ^ ror(x, 11) ^ ror(x, 25))
+#define s0(x) (ror(x, 7) ^ ror(x, 18) ^ ((x) >> 3))
+#define s1(x) (ror(x, 17) ^ ror(x, 19) ^ ((x) >> 10))
+#define CH(e, f, g) ((g) ^ ((e) & ((f) ^ (g))))
+#define MAJ(a, b, c) (((a) & (b)) | ((c) & ((a) | (b))))
+#define ROUND(a, b, c, d, e, f, g, h, k, wv)                                       \
+    do {                                                                            \
+        uint32_t t1_ = (h) + S1(e) + CH(e, f, g) + (k) + (wv);                      \
+        (d) += t1_;                                                                 \
+        (h) = t1_ + S0(a) + MAJ(a, b, c);                                           \
+    } while (0)
+
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O2")))
+#endif
 static void block(uint32_t h[8], const uint8_t *p)
 {
-    uint32_t w[64];
+    uint32_t w[16];
     for (unsigned t = 0; t < 16; t++)
-        w[t] = (uint32_t)p[4 * t] << 24 | (uint32_t)p[4 * t + 1] << 16 | (uint32_t)p[4 * t + 2] << 8 | p[4 * t + 3];
-    for (unsigned t = 16; t < 64; t++) {
-        uint32_t s0 = ror(w[t - 15], 7) ^ ror(w[t - 15], 18) ^ (w[t - 15] >> 3);
-        uint32_t s1 = ror(w[t - 2], 17) ^ ror(w[t - 2], 19) ^ (w[t - 2] >> 10);
-        w[t] = w[t - 16] + s0 + w[t - 7] + s1;
-    }
+        w[t] = be32(p + 4 * t);
     uint32_t a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7];
-    for (unsigned t = 0; t < 64; t++) {
-        uint32_t t1 = hh + (ror(e, 6) ^ ror(e, 11) ^ ror(e, 25)) + ((e & f) ^ (~e & g)) + K[t] + w[t];
-        uint32_t t2 = (ror(a, 2) ^ ror(a, 13) ^ ror(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    for (unsigned t = 0; t < 64; t += 8) {
+        if (t >= 16) {                          /* W[t .. t+7] from the 16 before them, in place */
+            for (unsigned i = t; i < t + 8; i++)
+                w[i & 15] += s1(w[(i - 2) & 15]) + w[(i - 7) & 15] + s0(w[(i - 15) & 15]);
+        }
+        const uint32_t *k = K + t, *x = w + (t & 15);
+        ROUND(a, b, c, d, e, f, g, hh, k[0], x[0]);
+        ROUND(hh, a, b, c, d, e, f, g, k[1], x[1]);
+        ROUND(g, hh, a, b, c, d, e, f, k[2], x[2]);
+        ROUND(f, g, hh, a, b, c, d, e, k[3], x[3]);
+        ROUND(e, f, g, hh, a, b, c, d, k[4], x[4]);
+        ROUND(d, e, f, g, hh, a, b, c, k[5], x[5]);
+        ROUND(c, d, e, f, g, hh, a, b, k[6], x[6]);
+        ROUND(b, c, d, e, f, g, hh, a, k[7], x[7]);
     }
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
 }

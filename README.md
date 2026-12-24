@@ -123,6 +123,8 @@ tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or 
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)
 tests/images/t13/   T13: the display service against direct drawing (free CPU, flush time, tearing)
 tests/images/t14/   T14: core A at 200 / 100 / 50 MHz while the music plays
+products/ap30-player/  the "AP30 player" preset: the base, the UI app, the codec modules, the EQ, the power manager
+                    (phase 1 of the integrated alpha image; docs/ap30-player.md)
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
 docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, m13a.md, t10.md, t11.md, t12.md, t13.md, t14.md;

@@ -198,7 +198,13 @@ static int coreb_start(void)
 
 /* the embedded modules; two slots, loaded on demand (architecture.md § 3.5) */
 #define MAXCAT 4
-struct catalog { const uint8_t *start, *end; uint32_t fmt[2]; struct rk_coreb_mod placed; };
+struct catalog {
+    const uint8_t *start, *end;                 /* embedded, or start NULL: read on demand (cfg->mod_read) */
+    uint32_t size, code;                        /* the container's bytes; its code image's */
+    uint32_t fmt[2];
+    char name[5];                               /* the first four characters of its name, for the log */
+    struct rk_coreb_mod placed;
+};
 static struct catalog cat[MAXCAT];
 static int ncat;
 static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
@@ -218,7 +224,19 @@ static int place_in(unsigned slot, int k)
         if (call(COREB_R_MODULE, w, &r) || r.w[1]) return -1;
         slot_owner[slot] = -1;
     }
-    int e = rk_coreb_module_place(slot, cat[k].start, (uint32_t)(cat[k].end - cat[k].start), &cat[k].placed);
+    const uint8_t *blob = cat[k].start;
+    uint32_t len = cat[k].size;
+    if (!blob) {
+        /* from the store: straight into the code slot it goes to, then placed where it lies (the placer checks the
+           CRC first, moves the code down to the slot's start and reads the relocations from behind it) */
+        uint32_t n = (len + 511u) & ~511u;
+        if (!cfg->mod_read || n > COREB_CODE_SIZE(slot)) return -30;
+        k_time_t t0 = k_now();
+        if (cfg->mod_read(cfg->mod_ctx, (unsigned)k, 0, (void *)(uintptr_t)COREB_CODE_SLOT(slot), n)) return -31;
+        player_st.mod_read_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
+        blob = (const uint8_t *)(uintptr_t)COREB_CODE_SLOT(slot);
+    }
+    int e = rk_coreb_module_place(slot, blob, len, &cat[k].placed);
     if (e) return e;
     w[1] = cat[k].placed.entry;
     w[2] = cat[k].placed.formats[0];
@@ -258,8 +276,21 @@ static int load_modules(void)
     for (int i = 0; i < ncat; i++) {            /* formats straight from each container header */
         cat[i].start = cfg->mods[i].start;
         cat[i].end = cfg->mods[i].end;
-        cat[i].fmt[0] = rd32(cat[i].start + 24);
-        cat[i].fmt[1] = rd32(cat[i].start + 28);
+        const uint8_t *h = cat[i].start;
+        if (h) {
+            cat[i].size = (uint32_t)(cat[i].end - cat[i].start);
+        } else {                                /* not embedded: its header from the first sector (start-up: the
+                                                   stage buffer is not streaming yet) */
+            cat[i].size = cfg->mods[i].size;
+            if (!cfg->mod_read || cat[i].size < 64u || cfg->mod_read(cfg->mod_ctx, (unsigned)i, 0, cfg->stage, 512))
+                return -40 - i;
+            h = cfg->stage;
+        }
+        cat[i].fmt[0] = rd32(h + 24);
+        cat[i].fmt[1] = rd32(h + 28);
+        cat[i].code = rd32(h + 32);
+        for (unsigned c = 0; c < 4u; c++) cat[i].name[c] = (char)h[12 + c];
+        cat[i].name[4] = 0;
     }
     int e = ncat > 0 ? place_in(0, 0) : -1;     /* the first two to start with; the others when a track needs them */
     return e || ncat < 2 ? e : place_in(1, 1);
@@ -370,6 +401,8 @@ static void read_tags(struct player_track *t)
     struct tags tg;
     t->title[0] = t->artist[0] = t->album[0] = 0;
     t->track_no = t->year = 0;
+    t->pic_kind = 0;
+    t->pic_off = t->pic_len = 0;
     tcache_grp = 0xFFFFFFFFu;
     if (fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)
         return;
@@ -379,6 +412,9 @@ static void read_tags(struct player_track *t)
         copy_field(t->album, tg.album);
         t->track_no = tg.track;
         t->year = tg.year;
+        t->pic_kind = tg.pic_kind;
+        t->pic_off = tg.pic_off;
+        t->pic_len = tg.pic_len;
         player_st.tag_files++;
     }
 }
@@ -1003,7 +1039,15 @@ void player_cmd(enum player_cmd c, int arg)
    the play head. */
 static void do_pause(void)
 {
-    if (!player_st.out_on) return;
+    if (!player_st.out_on) {                     /* nothing has played yet (start_idle, a paused resume): Play starts
+                                                    at the paused place; before, it did nothing until player_open */
+        if (player_st.paused && pause_t >= 0 && pause_t < ntrk) {
+            player_st.paused = 0;
+            jump(pause_t, pause_f);
+            log_msg("PLAY");
+        }
+        return;
+    }
     if (!player_st.paused) {
         int t; uint32_t f;
         play_poll();                             /* the frame playing right now, not 2 ms ago */
@@ -1268,8 +1312,8 @@ void player_task(void *arg)
         struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "MODULES ");
         if (e) l_dec(&l, (uint32_t)-e);
         else for (int i = 0; i < ncat; i++) {
-            l_str(&l, i ? ", " : ""); l_up(&l, (const char *)cat[i].start + 12, 4); l_str(&l, " ");
-            l_dec(&l, rd32(cat[i].start + 32) / 1024u); l_str(&l, "K");
+            l_str(&l, i ? ", " : ""); l_up(&l, cat[i].name, 4); l_str(&l, " ");
+            l_dec(&l, cat[i].code / 1024u); l_str(&l, "K");
         }
         log_line(&l);
     }
@@ -1298,6 +1342,14 @@ void player_task(void *arg)
         player_st.paused = 1;                    /* nothing plays until player_open (or Play) */
         pause_t = 0;
         pause_f = 0;
+    } else if (resume && cfg->resume_paused) {
+        /* it was paused: the same place, paused; Play starts there (do_pause) */
+        player_st.paused = 1;
+        pause_t = first;
+        pause_f = cfg->resume_frame;
+        player_st.resumed = 1;
+        struct line l; l_init(&l); l_str(&l, "RESUME PAUSED "); l_up(&l, trk[first].name, 24); l_str(&l, " @");
+        l_dec(&l, cfg->resume_frame); log_line(&l);
     } else if (ntrk && open_feed(first) == 0 && resume && cfg->resume_frame) {
         /* the resume point: the SEGMENT of the stream just opened seeks to the frame (as after a skip) */
         pending_seek_id = next_id;

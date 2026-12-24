@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The "AP30 player" preset's base (products/ap30-player/image.toml): T23's servers and app life, plus the EQ, the
+# power manager and the battery shutdown.
+[component]
+name = "ap30-player"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "panel",
+            "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
+            "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "mod-dsd", "dsp-peq", "eq", "disp", "browser", "settings", "cfgstore",
+            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
+            "appsrv-settings", "appsrv-system", "res", "usbd", "usb-msc"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# WDT pre-warning
+[[irq]]
+line = 8
+
+# USB OTG (the device driver's interrupt)
+[[irq]]
+line = 5
+
+[[buffer]]
+name = "ap30_player_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# rarely touched state kept out of SYSRAM0: the browser's folder list, the RAM-only settings store and its disk
+[[buffer]]
+name = "ap30_player_brapp"
+region = "PMUSRAM"
+base = 0x03090100
+size = 0x5800
+
+[[buffer]]
+name = "ap30_player_cfgstore"
+region = "PMUSRAM"
+base = 0x03095900
+size = 0x1200
+
+[[buffer]]
+name = "ap30_player_ramdisk"
+region = "PMUSRAM"
+base = 0x03096B00
+size = 0x2000
+
+# USB storage mode: the class state with its two 8 KiB transfer buffers, and the USB and reader tasks' stacks
+[[buffer]]
+name = "ap30_player_msc"
+region = "PMUSRAM"
+base = 0x03098B00
+size = 0x4400
+
+[[buffer]]
+name = "ap30_player_usbstacks"
+region = "PMUSRAM"
+base = 0x0309CF00
+size = 0x800
+
+# the root directory scan that finds the resume folder at boot
+[[buffer]]
+name = "ap30_player_resumedir"
+region = "PMUSRAM"
+base = 0x0309D700
+size = 0x1100
+
+# sector staging buffer for the player's stream feed (64 sectors)
+[[buffer]]
+name = "ap30_player_sectors"
+region = "SYSRAM0"
+base = 0x03015000
+size = 0x8000
+
+# the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
+[[buffer]]
+name = "ap30_player_fb"
+region = "SYSRAM0"
+base = 0x0301D000
+size = 0x22B00
+
+# the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
+[[buffer]]
+name = "ap30_player_arena"
+region = "SYSRAM0"
+base = 0x0303FB00
+size = 0x10500
+
+# core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
+[[buffer]]
+name = "ap30_player_code_a"
+region = "HIGHRAM0"
+base = 0x01005000
+size = 0xE000
+
+[[buffer]]
+name = "ap30_player_data_a"
+region = "HIGHRAM1"
+base = 0x01023000
+size = 0xC000
+
+[[buffer]]
+name = "ap30_player_code_b"
+region = "HIGHRAM0"
+base = 0x01013000
+size = 0xD000
+
+[[buffer]]
+name = "ap30_player_data_b"
+region = "HIGHRAM1"
+base = 0x0102F000
+size = 0xC000
+
+[[buffer]]
+name = "ap30_player_in_ring"
+region = "HIGHRAM1"
+base = 0x0103B000
+size = 0x10000
+
+[[buffer]]
+name = "ap30_player_pcm_ring"
+region = "HIGHRAM1"
+base = 0x0104B000
+size = 0x10000
+
+[[buffer]]
+name = "ap30_player_scratch"
+region = "HIGHRAM1"
+base = 0x0105B000
+size = 0x1000
+
+# the app arena (the app's region): the file is read here and laid out in place (services/apps); 160 KiB, below
+# the loader-owned area at 0x0304A000
+
+[[buffer]]
+name = "ap30_player_dsp_code"
+region = "HIGHRAM0"
+base = 0x01002000
+size = 0x3000
+
+[[buffer]]
+name = "ap30_player_dsp_data"
+region = "HIGHRAM1"
+base = 0x0105C000
+size = 0x4000

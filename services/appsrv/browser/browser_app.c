@@ -55,6 +55,47 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         m->w[1] = n;
         return APP_OK;
     }
+    case BRS_PIC: {                              /* the playing track's picture: noted for the reads that follow */
+        b->pic.kind = 0;
+        b->pic_nrun = 0;
+        b->pic_sect_lba = 0;
+        if (b->playing_pic && b->vol[0] && b->playing_pic(b->pic_ctx, &b->pic) == 0 && b->pic.kind) {
+            uint32_t total = 0;
+            if (fs_extents(b->vol[0], &b->pic.file, b->pic_run, 8, &b->pic_nrun, &total) && !b->pic_nrun)
+                b->pic.kind = 0;
+        } else {
+            b->pic.kind = 0;
+        }
+        m->w[1] = b->pic.kind;
+        m->w[2] = b->pic.kind ? b->pic.len : 0u;
+        m->w[3] = b->pic.kind ? b->pic.token : 0u;
+        return APP_OK;
+    }
+    case BRS_PIC_READ: {                         /* bytes of that picture: through one sector buffer */
+        uint32_t off = m->w[1], n = m->w[3];
+        if (n > BRS_PIC_CHUNK) return SYS_EINVAL;
+        if (n && !appsrv_range(c, m->w[2], n)) return SYS_EFAULT;
+        if (!b->pic.kind) return SYS_ESTATE;     /* BRS_PIC first */
+        if (off >= b->pic.len) { m->w[1] = 0; return APP_OK; }
+        if (n > b->pic.len - off) n = b->pic.len - off;
+        uint8_t *dst = (uint8_t *)(uintptr_t)m->w[2];
+        uint32_t done = 0;
+        while (done < n) {
+            uint32_t fo = b->pic.off + off + done, sec = fo / 512u, lba = 0;
+            for (uint32_t r = 0, acc = 0; r < b->pic_nrun; acc += b->pic_run[r].sectors, r++)
+                if (sec < acc + b->pic_run[r].sectors) { lba = b->pic_run[r].lba + (sec - acc); break; }
+            if (!lba) break;                     /* past the extents kept (a very fragmented file) */
+            if (lba != b->pic_sect_lba) {
+                if (b->vol[0]->read(b->vol[0]->ctx, lba, 1, b->pic_sect)) break;
+                b->pic_sect_lba = lba;
+            }
+            uint32_t at = fo % 512u, k = 512u - at < n - done ? 512u - at : n - done;
+            for (uint32_t i = 0; i < k; i++) dst[done + i] = b->pic_sect[at + i];
+            done += k;
+        }
+        m->w[1] = done;
+        return APP_OK;
+    }
     case BRS_INFO: {
         if (m->w[1]) {
             if (!appsrv_range(c, m->w[1], BRS_NAMEC)) return SYS_EFAULT;
@@ -83,7 +124,18 @@ void brapp_init(struct brapp *b, struct appsrv *srv, struct fs_vol *microsd, str
     b->br.depth = 0;
     b->vol[0] = microsd;
     b->vol[1] = internal;
+    b->playing_pic = 0;
+    b->pic_ctx = 0;
+    b->pic.kind = 0;
+    b->pic_nrun = 0;
+    b->pic_sect_lba = 0;
     appsrv_add(srv, APP_CAP_MUSIC, serve, b);
+}
+
+void brapp_pictures(struct brapp *b, int (*playing_pic)(void *ctx, struct brapp_pic *p), void *ctx)
+{
+    b->playing_pic = playing_pic;
+    b->pic_ctx = ctx;
 }
 
 void brapp_reset(struct brapp *b) { b->owner = 0; }

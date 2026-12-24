@@ -1,0 +1,102 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# The AP30 player (preset, phases 1 and 2)
+
+The "AP30 player" preset (specs architecture.md § 6.6, order of work step 4; D-031 to D-033) is the first product
+that is not a test image: `products/ap30-player`. It is the integrated alpha image (gate A-2) under construction,
+grown from T23 (the UI as an app), which stays the test of the app path.
+
+## What it has (phase 1)
+* **The base**, owning the hardware and the services, as T23: the player (WAV, FLAC, MP3 and DSD on core B), the
+  folder browser over the microSD, the settings, the system page, the display with the frame-buffer lease, the input,
+  all served to apps by `services/appsrv`. The base keeps Power, the volume wheel in volume mode and the kill chord
+  (Power + B held 1 s), and restarts the UI app with its kept state when it ends (3 ends in 60 s: the recovery
+  screen).
+* **The UI app** (`apps/ui`), read from the booted slot's resource store at boot (no benchmark run).
+* **The codec modules from the store too:** `wav.mmod`, `flac.mmod`, `mp3.mmod`, `dsd.mmod` are not linked into the
+  base. The player reads each container's header at start-up and the whole container on demand, straight into the
+  core-B code slot it goes to, where it is checked and placed in place (`player_cfg.mod_read`). The internal flash
+  has a block server of its own, so the app's loads and the modules' never meet in the driver; reads into HIGHRAM go
+  by PIO (DMAC1's reach into HIGHRAM0 is not established), reads into SYSRAM by DMA.
+* **The EQ:** the stage `PEQB` on core B with its core-A half (`services/eq`). The stored EQ setting (key 0x0110) is
+  applied at boot and whenever the key changes, so a UI only stores it (or sets it live with `PL_DSP_SET`).
+* **The power manager** (`services/power`, as T15):
+  * Power's short press switches the screen off and on;
+  * the screen goes off after the screen-off setting (30 s by default, `SYSI_POLICY` changes it);
+  * while off, the policy's keys reach the player directly (pocket control: play / pause, previous / next, the
+    wheel), the panel sleeps and core A drops to 50 MHz;
+  * the UI app draws nothing while the system page says the screen is off, and the display server holds its
+    flushes (`dispapp_hold`), so nothing is sent to a sleeping panel; on wake the app draws what changed.
+* **The battery:** the level on the system page, the low-battery warning in the log, power-off when the cell is
+  empty, no start below the boot threshold without USB.
+* **Resume (backlog A-3):** while something plays, the base keeps the settings' resume point current every half
+  second (the folder by the hash of its name, the file, the exact frame, playing or paused; written soon after a
+  track change or a pause) and the volume setting with it. At boot it finds the folder again one level below the
+  card's root and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
+  Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
+  through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
+* **Cover art (phase 3):** the UI app decodes the playing track's embedded picture itself (services/image's JPEG
+  decoder, compiled into the app), row by row straight into the cover box through `ui_cover_row`, masked or dithered
+  per theme. The base only hands out the picture's bytes: `BRS_PIC` (its kind, length and a token per track, from
+  the tag reader's note of where the picture is) and `BRS_PIC_READ` (512 bytes at a time) on the browser server,
+  whose task may block on the card. No whole picture is held anywhere: the app keeps the decoder's tables (8.4 KB)
+  and a 6 KB work buffer; the base gave up its own FAT volume (4 KB) and keeps 12 bytes per track.
+* **USB storage mode (phase 2,** M13a's driver and class**):** with USB power the device starts. A computer then sees
+  LUN 0 "AP30 INTERNAL" (the internal user volume) and LUN 1 "AP30 MICROSD" (the whole card), both **read-only**:
+  writes fail as write-protected. The player and the browser go on reading the same media: two readers, no writer,
+  so the music keeps playing. The system page reports `SYSI_USB_PC` once a computer has configured the device, and
+  `SYSI_USB_CHARGER` with only power; a computer reading keeps the screen on, and core A keeps its full clock while
+  USB is up. The Rockchip vendor command reboots into loader USB mode (alpha gate item 5). The class state (two
+  8 KiB transfer buffers) and the USB tasks' stacks live in PMU-SRAM; reads into memory that DMAC1 is not known to
+  reach (PMU-SRAM, HIGHRAM0) go by PIO.
+
+## Not yet
+* **Settings on the internal flash:** a RAM-only store here, nothing is written to the flash. The journaled store
+  (M12b) comes once M12b has passed on the device and you decide to write the flash.
+* **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does; card
+  swaps while USB is up are not followed yet (the microSD LUN is the card found at boot).
+* **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
+  through its first eight extents only.
+* **Resume** through a power-off (with the flash store), and from folders deeper than one level; an **EQ screen**
+  in the UI (the setting exists; no row in Settings yet).
+* **Memory:** data and bss use 68 096 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
+  taken from the app arena, which keeps 66 KB for a 41 KB app); PMU-SRAM holds the rarely used state and USB.
+
+## Emulator check (2026-12-24, ap30emu v0.1.2-5)
+A 16 s script:
+1. boot to the menu (2.5 s);
+2. Folders, the folder M8B, the first file: Now playing, 0:01 at 9 s;
+3. Power at 10 s: backlight off, the panel asleep;
+4. Play at 12 s with the screen off: the music pauses (the recorded tone ends at 12.0 s);
+5. Power at 14 s: the screen is back, already drawn in the new state (paused at 0:04).
+
+No emulator warnings.
+
+**The modules from the store (same day):** the base's code went from 177 508 to 121 708 bytes (56 KB of SYSRAM freed).
+A 75 s run through the M8b set (WAV, then MP3 and FLAC gapless, then a 48 kHz MP3): the recorded tone is the same as
+M8b's with the modules linked in (unbroken 0.6-60.6 s, the worst residual at the known A/B join). Reads from the
+flash: `wav.mmod` 0.21 ms and `flac.mmod` 0.45 ms at start-up, `mp3.mmod` (43 KB) 2.17 ms while the music plays.
+
+**USB storage (phase 2, same day):** ap30emu with the card and internal-flash images over USB/IP
+(`tools/usbip_msc.py`), the music playing from 7 s:
+* both LUNs: INQUIRY, READ CAPACITY (442 368 and 2 097 152 blocks), MODE SENSE write-protected, TEST UNIT READY;
+* 150 random READ(10)s of 1-256 blocks on both, equal to the images byte for byte (5.4 MiB);
+* WRITE(10) refused (DATA PROTECT), the medium unchanged; a READ past the end, an unknown command, an invalid CBW
+  and the Bulk-Only reset as M13a;
+* the recorded tone meanwhile the same as M8b's (unbroken 0.6-60.6 s);
+* the vendor command: answered, the device disconnects, the system resets with the loader marker 0x18AF.
+
+No emulator warnings. Code 129 960 bytes.
+
+**Resume (same day):** the resume frame in the settings, watched in ap30emu while a file plays: it moves every 0.5 s
+by 22 050 frames (44.1 kHz). The boot side (finding the folder again, starting paused or playing) waits for a reset
+to show it: the emulator has none to give from outside, the device has the watchdog and, with M12b, power-offs.
+
+**Cover art (phase 3, same day):** an MP3 with a 500 x 500 JPEG front cover (ID3v2 APIC, made with ffmpeg): Now
+playing shows it in the retro theme's palette, the title and artist from the tags, no emulator warnings. The app:
+31 KB of code, 24 KB of data, 6 KB of stack, in its 66 KB arena.
+
+## Build
+`SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
+
+Image sha256 3efe15939e04585e522bdfb1a927aacb26584a3df751fcf3bc8031820f49039f.
