@@ -13,7 +13,7 @@
 
 enum {
     K_BG = 1, K_STATUS, K_WIN, K_WORD, K_NB_SURF, K_NB_TIME, K_NB_ICON, K_NB_TITLE, K_NB_LINE, K_COVER,
-    K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_ROW0 = 64,
+    K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B, K_ROW0 = 64,
 };
 
 static struct ui_box bx(int x0, int y0, int x1, int y1)
@@ -315,7 +315,14 @@ void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int l
         n_cover(s, now, l + (t->retro ? ui_m.xs : 0), top, sz);
         int x = l + sz + ui_m.xl;
         y = top - 2;
-        y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
+        char t1[96], t2[96];
+        int below = ui_m.m + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->caption);
+        if (ui_scr_title2(u, x, r, y, below, top + sz - 10, now->title, t1, t2) == 2) {   /* UI backlog L-3 */
+            ui_scene_text(s, K_LINE0, x, y, t1, u->ty->heading, t->text, t->bg);
+            y += TEXT_H(u->ty->heading);
+            y += n_line(s, u, K_LINE0B, x, y, r, t2, u->ty->heading, t->text, 0) + ui_m.m;
+        } else
+            y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += n_line(s, u, K_LINE1, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
         y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
         n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);

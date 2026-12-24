@@ -48,5 +48,8 @@ void ui_scr_now_yt(const struct ui_now *now, char yt[32]);     /* "2021 · 1 / 1
 void ui_scr_now_aa(const struct ui_now *now, char aa[128]);    /* "artist · album" */
 /* s cased for the theme and fitted between x and r into out; returns the x it is drawn at */
 int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_font *f, int centred, char out[96]);
+/* Now playing (cover left): the title on two lines when it does not fit on one and room is left (rows below it of
+   `below` pixels up to `bottom`); 2 = split into l1 / l2 (l2 fitted, cut with an ellipsis), else 1 (UI backlog L-3) */
+int ui_scr_title2(struct ui *u, int x, int r, int y, int below, int bottom, const char *s, char l1[96], char l2[96]);
 
 #endif

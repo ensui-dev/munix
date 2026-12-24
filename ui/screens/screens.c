@@ -133,6 +133,34 @@ int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_f
     return centred ? x + (r - x - w) / 2 : x;
 }
 
+int ui_scr_title2(struct ui *u, int x, int r, int y, int below, int bottom, const char *s, char l1[96], char l2[96])
+{
+    const struct ui_font *f = u->ty->heading;
+    char up[96];
+    unsigned n = 0;
+    for (; s && s[n] && n + 1 < sizeof up; n++)
+        up[n] = u->t->retro && s[n] >= 'a' && s[n] <= 'z' ? (char)(s[n] - 32) : s[n];
+    up[n] = 0;
+    int w = r - x;
+    if (!n || ui_text_width(f, up) <= w || y + 2 * TEXT_H(f) + below > bottom)
+        return 1;
+    int cut = -1;                                /* the last space whose first part fits */
+    for (unsigned i = 1; i < n; i++) {
+        if (up[i] != ' ') continue;
+        char save = up[i];
+        up[i] = 0;
+        int fits = ui_text_width(f, up) <= w;
+        up[i] = save;
+        if (!fits) break;
+        cut = (int)i;
+    }
+    if (cut < 0) return 1;
+    for (int i = 0; i < cut; i++) l1[i] = up[i];
+    l1[cut] = 0;
+    (void)ui_text_fit(f, up + cut + 1, w, l2, 96);
+    return 2;
+}
+
 static int line(struct ui *u, int x, int y, int r, const char *s, const struct ui_font *f, uint16_t col, int centred)
 {
     char buf[96];
@@ -201,7 +229,14 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         cover(u, now, l + (t->retro ? ui_m.xs : 0), top, s);
         int x = l + s + ui_m.xl;
         y = top - 2;
-        y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
+        char t1[96], t2[96];
+        int below = ui_m.m + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->caption);
+        if (ui_scr_title2(u, x, r, y, below, top + s - 10, now->title, t1, t2) == 2) {
+            ui_text_bg(c, x, y, t1, u->ty->heading, t->text, t->bg);
+            y += TEXT_H(u->ty->heading);
+            y += line(u, x, y, r, t2, u->ty->heading, t->text, 0) + ui_m.m;
+        } else
+            y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += line(u, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
         y += line(u, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
         line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);

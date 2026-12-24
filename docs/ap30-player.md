@@ -141,4 +141,4 @@ UNIT ATTENTION 6/28/00, then READ CAPACITY 131 072 blocks and 60 random reads eq
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 957d0e6554297034c086106d1ea3ac1dd42d26ba27a61e7c58c7d6820004b1fa.
+Image sha256 789ad6d02e73a0612400a7a0788595518654b3dafb334aae3607796734171c52.
