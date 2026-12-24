@@ -231,6 +231,53 @@ int main(void)
         uint8_t small[4];
         CHECK(ui_eq_block(1, small, sizeof small) == 0 && ui_eq_block(UI_EQ_PRESETS, a, sizeof a) == 0);
     }
+    /* the band editor (UI backlog B-1): its block and back, through the store, and the screen */
+    {
+        const int8_t g[UI_EQ_NB] = { 3, 0, -2, 0, 5 };
+        uint8_t b[UI_EQ_BANDS_BLOCK_MAX];
+        unsigned n = ui_eq_bands_block(g, b, sizeof b);
+        CHECK(n == 4u + 3u * 9u && b[0] == 1 && b[1] == 3 && (int16_t)(b[2] | b[3] << 8) == -50);
+        struct ui_prefs q;
+        ui_prefs_defaults(&q);
+        ui_eq_from_block(b, n, &q);
+        CHECK(q.eq == UI_EQ_BANDS && memcmp(q.eq_g, g, sizeof g) == 0);
+        const int8_t z[UI_EQ_NB] = { 0 };
+        CHECK(ui_eq_bands_block(z, b, sizeof b) == 4u && b[0] == 0);   /* all flat: the EQ off */
+        ui_eq_from_block(b, 4u, &q);
+        CHECK(q.eq == 0);
+        /* through the base glue: the fields the store keeps, encoded as the store encodes them */
+        q = ui_prefs_from(&set.v);
+        q.eq = UI_EQ_BANDS;
+        memcpy(q.eq_g, g, sizeof g);
+        ui_prefs_keep(&set, &q, 0);
+        CHECK(set.v.eq_on == 1 && set.v.eq_n == 3 && set.v.eq_preamp_db10 == -50 && set.v.eq[2].gain_db10 == 50);
+        struct ui_prefs r = ui_prefs_from(&set.v);
+        CHECK(r.eq == UI_EQ_BANDS && memcmp(r.eq_g, g, sizeof g) == 0);
+        uint8_t kb[96];
+        int kn = settings_get_key(&set, SET_K_EQ, kb, sizeof kb);
+        n = ui_eq_bands_block(g, b, sizeof b);
+        CHECK(kn == (int)n && memcmp(kb, b, n) == 0);
+        /* a band the editor does not have: Custom */
+        set.v.eq[0].f0 = 61;
+        CHECK(ui_prefs_from(&set.v).eq == UI_EQ_CUSTOM);
+        /* the screen: Settings, the EQ bands row, a gain up, back */
+        struct ui_prefs pr = ui_prefs_from(&set.v);
+        ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
+        step();
+        for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
+        ev(UI_EV_OK, 0); step();                 /* Settings */
+        CHECK(sh.scr == UI_SCR_SETTINGS);
+        for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == 8);
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2 && sh.eqb && sh.sel[UI_SCR_SETTINGS] == 0);
+        ev(UI_EV_RIGHT, 0); step();              /* 60 Hz +1 dB: from Custom, the editor starts flat */
+        CHECK(sh.p.eq == UI_EQ_BANDS && sh.p.eq_g[0] == 1 && sh.p.eq_g[4] == 0 && set.v.eq_n == 1);
+        for (int i = 0; i < 20; i++) { ev(UI_EV_RIGHT, 0); step(); }
+        CHECK(sh.p.eq_g[0] == UI_EQ_GAIN_MAX);   /* held at the limit */
+        ev(UI_EV_BACK, 0);
+        CHECK(step() == 2 && !sh.eqb && sh.sel[UI_SCR_SETTINGS] == 8);
+    }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;
 }

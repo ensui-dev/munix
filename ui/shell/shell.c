@@ -89,6 +89,60 @@ unsigned ui_eq_block(unsigned i, uint8_t *out, unsigned max)
     }
     return len;
 }
+const struct ui_eq_band ui_eq_bands[UI_EQ_NB] = {    /* (gain_db10 unused: the editor's) */
+    { 1, 60, 0, 70 }, { 0, 250, 0, 100 }, { 0, 1000, 0, 100 }, { 0, 4000, 0, 100 }, { 2, 12000, 0, 70 },
+};
+static const char *const eqb_labels[UI_EQ_NB] = { "60 Hz", "250 Hz", "1 kHz", "4 kHz", "12 kHz" };
+
+unsigned ui_eq_bands_block(const int8_t g[UI_EQ_NB], uint8_t *out, unsigned max)
+{
+    unsigned n = 0;
+    int top = 0;
+    for (unsigned k = 0; k < UI_EQ_NB; k++) {
+        if (g[k]) n++;
+        if (g[k] > top) top = g[k];
+    }
+    unsigned len = 4u + 9u * n;
+    if (len > max) return 0;
+    out[0] = n ? 1u : 0u;
+    out[1] = (uint8_t)n;
+    le16(out + 2, (uint16_t)(int16_t)(-10 * top));
+    uint8_t *b = out + 4;
+    for (unsigned k = 0; k < UI_EQ_NB; k++) {
+        if (!g[k]) continue;
+        b[0] = ui_eq_bands[k].type;
+        le16(b + 1, ui_eq_bands[k].f0); le16(b + 3, 0);
+        le16(b + 5, (uint16_t)(int16_t)(10 * g[k]));
+        le16(b + 7, ui_eq_bands[k].q100);
+        b += 9;
+    }
+    return len;
+}
+
+static unsigned rd16(const uint8_t *p) { return p[0] | p[1] << 8; }
+void ui_eq_from_block(const uint8_t *blk, unsigned len, struct ui_prefs *p)
+{
+    for (unsigned k = 0; k < UI_EQ_NB; k++) p->eq_g[k] = 0;
+    p->eq = ui_eq_match(blk, len);
+    if (p->eq != UI_EQ_CUSTOM || len < 4u || len != 4u + 9u * blk[1]) return;
+    /* the band editor's form: every band one of its five, at a whole dB, the preamp minus the largest boost */
+    int top = 0;
+    int8_t g[UI_EQ_NB] = { 0 };
+    for (unsigned i = 0; i < blk[1]; i++) {
+        const uint8_t *b = blk + 4 + 9u * i;
+        int gain = (int16_t)rd16(b + 5), k = 0;
+        while (k < UI_EQ_NB && !(ui_eq_bands[k].type == b[0] && ui_eq_bands[k].f0 == rd16(b + 1) && !rd16(b + 3) &&
+                                 ui_eq_bands[k].q100 == rd16(b + 7)))
+            k++;
+        if (k == UI_EQ_NB || g[k] || !gain || gain % 10 || gain / 10 > UI_EQ_GAIN_MAX || gain / 10 < -UI_EQ_GAIN_MAX) return;
+        g[k] = (int8_t)(gain / 10);
+        if (g[k] > top) top = g[k];
+    }
+    if ((int16_t)rd16(blk + 2) != -10 * top) return;
+    for (unsigned k = 0; k < UI_EQ_NB; k++) p->eq_g[k] = g[k];
+    p->eq = UI_EQ_BANDS;
+}
+
 uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
 {
     if (len < 2u || !blk[0]) return 0;
@@ -103,7 +157,7 @@ uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
 }
 
 /* ---- settings screen ---- */
-#define NSET 9
+#define NSET 10
 static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
@@ -139,7 +193,8 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
         s = num;
         break;
     }
-    case 7: s = v->eq < UI_EQ_PRESETS ? ui_eq_presets[v->eq].name : "Custom"; break;
+    case 7: s = v->eq < UI_EQ_PRESETS ? ui_eq_presets[v->eq].name : v->eq == UI_EQ_BANDS ? "Bands" : "Custom"; break;
+    case 8: s = "Edit"; break;
     default: s = "MUNIX"; break;
     }
     unsigned k = 0;
@@ -148,7 +203,32 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
 }
 
 static const char *const set_labels[NSET] = { "Theme", "Font", "Row size", "Now playing", "Wheel", "Screen off",
-                                               "Backlight", "EQ", "About" };
+                                               "Backlight", "EQ", "EQ bands", "About" };
+
+/* the band editor's rows: a band's gain, "+3 dB" */
+static void eqb_value(const struct ui_shell *sh, int k, char *b, unsigned n)
+{
+    int g = vals(sh)->eq_g[k];
+    unsigned i = 0, a = (unsigned)(g < 0 ? -g : g);
+    if (n < 8u) { if (n) b[0] = 0; return; }
+    if (g) b[i++] = g > 0 ? '+' : '-';
+    if (a >= 10u) b[i++] = (char)('0' + a / 10u);
+    b[i++] = (char)('0' + a % 10u);
+    b[i++] = ' '; b[i++] = 'd'; b[i++] = 'B'; b[i] = 0;
+}
+static void eqb_step(struct ui_shell *sh, int k, int dir)
+{
+    struct ui_prefs *v = &sh->p;
+    if (v->eq != UI_EQ_BANDS)                    /* from a preset or other bands: the editor starts flat */
+        for (int i = 0; i < UI_EQ_NB; i++) v->eq_g[i] = 0;
+    int g = v->eq_g[k] + dir;
+    if (g > UI_EQ_GAIN_MAX) g = UI_EQ_GAIN_MAX;
+    if (g < -UI_EQ_GAIN_MAX) g = -UI_EQ_GAIN_MAX;
+    v->eq_g[k] = (int8_t)g;
+    v->eq = UI_EQ_BANDS;
+    if (sh->ops && sh->ops->apply)
+        sh->ops->apply(sh->ops->ctx, v);
+}
 
 /* the next value of setting i (dir +1 / -1); returns 1 when the whole screen must be redrawn */
 static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
@@ -183,7 +263,7 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
         v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)UI_BL_MIN ? 100 : b);
         break;
     }
-    case 7: {                                    /* Custom steps to the first or the last preset */
+    case 7: {                                    /* Bands or Custom step to the first or the last preset */
         int e = v->eq < UI_EQ_PRESETS ? (int)v->eq : dir > 0 ? -1 : 0;
         v->eq = (uint8_t)((e + UI_EQ_PRESETS + dir) % UI_EQ_PRESETS);
         break;
@@ -201,7 +281,7 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 static int list_total(struct ui_shell *sh)
 {
     if (sh->scr == UI_SCR_SETTINGS)
-        return NSET;
+        return sh->eqb ? UI_EQ_NB : NSET;
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
 
@@ -211,7 +291,10 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
 {
     for (int i = 0; i < n; i++) {
         int k = first + i;
-        if (sh->scr == UI_SCR_SETTINGS) {
+        if (sh->scr == UI_SCR_SETTINGS && sh->eqb) {
+            eqb_value(sh, k, val[i], sizeof val[i]);
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, eqb_labels[k], val[i] };
+        } else if (sh->scr == UI_SCR_SETTINGS) {
             setting_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == 1 && sh->u.t->retro), set_labels[k], val[i] };
         } else {
@@ -300,8 +383,27 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_BACK) {
             go(sh, sh->prev == UI_SCR_NOW ? UI_SCR_MENU : sh->prev);
         }
-    } else if (s == UI_SCR_SETTINGS) {
+    } else if (s == UI_SCR_SETTINGS && sh->eqb) {   /* the band editor: Left / Right (OK: up) set a band's gain */
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+            list_move(sh, ev == UI_EV_UP ? -1 : 1);
+        } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
+            eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
+            sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
+            sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
+        } else if (ev == UI_EV_BACK) {
+            sh->eqb = 0;
+            sh->sel[s] = sh->eqb_sel;
+            sh->first[s] = sh->eqb_first;
+            sh->dirty |= UI_DIRTY_ALL;
+        }
+    } else if (s == UI_SCR_SETTINGS) {
+        if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && sh->sel[s] == 8) {   /* EQ bands: the editor */
+            sh->eqb = 1;
+            sh->eqb_sel = sh->sel[s];
+            sh->eqb_first = sh->first[s];
+            sh->sel[s] = sh->first[s] = 0;
+            sh->dirty |= UI_DIRTY_ALL;
+        } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             list_move(sh, ev == UI_EV_UP ? -1 : 1);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (setting_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
@@ -342,7 +444,7 @@ static const char *title_of(struct ui_shell *sh)
 {
     switch (sh->scr) {
     case UI_SCR_FOLDERS: return sh->ops && sh->ops->folder_title ? sh->ops->folder_title(sh->ops->ctx) : "Folders";
-    case UI_SCR_SETTINGS: return "Settings";
+    case UI_SCR_SETTINGS: return sh->eqb ? "EQ bands" : "Settings";
     case UI_SCR_NOW: return "Now playing";
     default: return "MUNIX";
     }

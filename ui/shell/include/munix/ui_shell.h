@@ -39,16 +39,21 @@ struct ui_prefs {
     uint8_t wheel;                               /* 0 volume only, 1 volume + lists */
     uint8_t backlight;                           /* percent, UI_BL_MIN..100 */
     uint16_t screen_off_s;                       /* 0 = never */
-    uint8_t eq;                                  /* an EQ preset (ui_eq_presets), UI_EQ_CUSTOM = bands set otherwise */
+    uint8_t eq;                                  /* an EQ preset (ui_eq_presets), UI_EQ_BANDS = the band editor's
+                                                    gains below, UI_EQ_CUSTOM = bands set otherwise */
+    int8_t eq_g[5];                              /* the band editor's gains, dB (UI_EQ_GAIN_MAX): ui_eq_bands */
 };
 #define UI_BL_MIN 5u
 
-/* EQ presets (UI backlog B-1, first step: presets; editing bands comes later). The EQ's own form is the settings
+/* EQ presets and the band editor (UI backlog B-1). The EQ's own form is the settings
  * key's block (SETK_EQ = what PL_DSP_SET takes for the EQ: u8 on, u8 n, i16 preamp in 0.1 dB, n x {u8 type, u32 f0,
  * i16 gain in 0.1 dB, u16 Q x 100}, little-endian). Each preset's preamp is minus its largest boost, so a full-scale
  * signal cannot clip. */
 #define UI_EQ_PRESETS 5                          /* 0 = off */
 #define UI_EQ_CUSTOM 0xFFu
+#define UI_EQ_BANDS 0xFEu                        /* the band editor's five bands (UI backlog B-1) */
+#define UI_EQ_NB 5
+#define UI_EQ_GAIN_MAX 12                        /* dB, each way, 1 dB steps */
 #define UI_EQ_BLOCK_MAX (4u + 2u * 9u)           /* the presets' largest block (two bands) */
 struct ui_eq_band { uint8_t type; uint16_t f0; int16_t gain_db10; uint16_t q100; };   /* type: 0 peak, 1 / 2 shelf */
 struct ui_eq_preset { const char *name; uint8_t n; int16_t preamp_db10; struct ui_eq_band b[2]; };
@@ -57,6 +62,14 @@ extern const struct ui_eq_preset ui_eq_presets[UI_EQ_PRESETS];
 unsigned ui_eq_block(unsigned i, uint8_t *out, unsigned max);
 /* the preset a stored block is (len 0 or on = 0: off), else UI_EQ_CUSTOM */
 uint8_t ui_eq_match(const uint8_t *blk, unsigned len);
+/* the band editor: a graphic EQ of five fixed bands (low shelf, three peaks, high shelf); a band at 0 dB is left out
+   of the block (core B runs only the bands in use), the preamp is minus the largest boost */
+extern const struct ui_eq_band ui_eq_bands[UI_EQ_NB];
+#define UI_EQ_BANDS_BLOCK_MAX (4u + UI_EQ_NB * 9u)
+/* the gains as the settings block (4 bytes and on = 0 when all are 0) */
+unsigned ui_eq_bands_block(const int8_t g[UI_EQ_NB], uint8_t *out, unsigned max);
+/* a stored block as the shell's EQ: p->eq = a preset, UI_EQ_BANDS (p->eq_g filled) or UI_EQ_CUSTOM */
+void ui_eq_from_block(const uint8_t *blk, unsigned len, struct ui_prefs *p);
 /* the defaults of a fresh store (D-025, D-026): dark, smooth, normal rows, cover left, volume only, 60 %, 30 s */
 void ui_prefs_defaults(struct ui_prefs *p);
 
@@ -94,6 +107,7 @@ struct ui_shell {
     struct ui_now *now;
     int scr, prev;
     int sel[UI_SCRS], first[UI_SCRS];
+    int eqb, eqb_sel, eqb_first;                 /* Settings shows the EQ bands; the Settings row to go back to */
     uint32_t dirty;
     int row_a, row_b;
     uint32_t full, partial;                      /* draws, for the report */
