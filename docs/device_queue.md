@@ -5,7 +5,7 @@
 Everything that waits for the AP30, in the order to run it. The experiments of the [design review](design_review.md)
 (choices once taken from the stock firmware, now measured) are part of the M12a, M13a and T11 runs. Each image here is built, checked in the emulator and
 documented; its page has the full procedure, the pass criteria and what to photograph. This page is the checklist:
-what to prepare, the order, and the one routine that every run shares. Status: 2026-12-20.
+what to prepare, the order, and the one routine that every run shares. Status: 2026-12-24.
 
 ## Before the session
 * Tools as in [T0 § Before the session](t0.md): `rk` (the Rockusb client for loader mode), USB autosuspend off,
@@ -16,7 +16,8 @@ what to prepare, the order, and the one routine that every run shares. Status: 2
   (M8b also needs `flac` and `lame` on the computer to make its FLAC and MP3 test files), plus your own WAV / FLAC /
   MP3 files, a few hi-res ones.
 * Phone for photos (and a video for anything that changes too fast to photograph). Earphones (3.5 mm).
-* About 2.75 hours in total, most of it the two 30-minute soaks and M3b's 40-minute matrix.
+* The runs still open take about 4 hours in all (the alpha's, releases.md gate A-1), most of it the soaks and M3b's
+  matrix; each row below gives its own time.
 
 ## The routine for every image (FW1 only)
 The player's FW1 holds the firmware you use day to day (Aerogel at the time of writing); every test image overwrites
