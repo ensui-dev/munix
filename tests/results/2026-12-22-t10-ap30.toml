@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-# T10 R2 on an AP30: page 5 (H1-H10, core-A load / store / barrier costs), core B at 200 MHz (B-200 row), core B start-up split.
+# T10 R2 on an AP30: page 5 (H1-H10, core-A load / store / barrier costs), core B at 200 MHz (the core-B-at-200-MHz row), core B start-up split.
 
 [run]
 date = "2026-12-22"
@@ -34,7 +34,7 @@ label = "page 1 at 200 MHz (raw ticks / base), within 0.05 cycles of R1 on every
 raw_200mhz = "A 7873/734 B1 1350/735 B2 854/734 B3 1965/734 C1 14494/734 C2 16956/4179 D 22367/4179 E1 2214/745 E2 2333/734 E3 2214/734 E4 3196/745 F1 6394/735 F2 6016/745 F3 7366/735 F4 7009/734 G0 1598/1350 G1 7496/1350 G2 6027/1360 G3 12290/1350 G4 7862/1350"
 
 [[boot]]
-label = "B-200 row: core B at 200 MHz with the extra HIGHRAM response cycle (GRF_INTER_CON0 15:14), cycles per op"
+label = "Core B at 200 MHz row: core B at 200 MHz with the extra HIGHRAM response cycle (GRF_INTER_CON0 15:14), cycles per op"
 values = { G0 = 2.25, G1 = 10.40, G2 = 8.66 }
 raw = "G0 1350/735 G1 5357/734 G2 4503/734"
 
@@ -48,7 +48,7 @@ criterion = "page 5 filled in both sets, no ERR; page 1 repeats R1"
 pass = true
 
 [[check]]
-criterion = "the B-200 row and the start split filled for every clock; no reset (PREV 00)"
+criterion = "the core-B-at-200-MHz row and the start split filled for every clock; no reset (PREV 00)"
 pass = true
 
 [notes]
