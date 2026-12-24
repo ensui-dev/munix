@@ -10,8 +10,9 @@
  * in the same order (glyph bits by column there), so a glyph is written to consecutive memory.
  * Text is placed by the top of its line box: the baseline is y + font->ascent. Smooth fonts carry 4-bit coverage,
  * blended onto the pixels already there with one multiply per channel pair (ui_blend565); pixel fonts are 1 bit. Characters: ASCII and the UI's own
- * U+00B7 U+2026 U+2212 U+2013 (D-023), from UTF-8; anything else draws as '?'. Portable C, host-tested
- * (tools/tests/test_ui_text_host.py).
+ * U+00B7 U+2026 U+2212 U+2013 (D-023) built in, from UTF-8; any other character comes from the fallback the app
+ * installs (ui_font_set_ext: its font files, F-006), else it draws as a replacement box, as does each malformed
+ * byte. Portable C, host-tested (tools/tests/test_ui_text_host.py).
  */
 #ifndef MUNIX_UI_FONT_H
 #define MUNIX_UI_FONT_H
@@ -52,8 +53,50 @@ struct ui_canvas {
 void ui_canvas_rows(struct ui_canvas *c, uint16_t *px, int w, int h, int stride);
 /* a buffer whose screen columns are contiguous, right to left (the AP30 frame buffer): (x, y) at px[(w - 1 - x) * h + y] */
 void ui_canvas_columns_rtl(struct ui_canvas *c, uint16_t *px, int w, int h);
-/* glyph index of the next UTF-8 character at *s (advances *s); 0 at the end of the string */
+/* the next UTF-8 character at *s as a code point (advances *s); 0 at the end of the string. A malformed byte (a stray
+   continuation, a bad lead, a cut, overlong or surrogate sequence, past U+10FFFF) is one UI_CP_BAD, one byte long */
+#define UI_CP_BAD 0xFFFDu
+int ui_next_cp_any(const char **s, uint32_t *cp);
+__attribute__((always_inline)) static inline int ui_next_cp(const char **s, uint32_t *cp)   /* ASCII inline (D-030) */
+{
+    unsigned char c = (unsigned char)**s;
+    if (c < 0x80u) {
+        if (!c) return 0;
+        *cp = c;
+        (*s)++;
+        return 1;
+    }
+    return ui_next_cp_any(s, cp);
+}
+/* glyph index of the next character in the built-in set (advances *s), '?' for any other; 0 at the end */
 int ui_next_char(const char **s, unsigned *index);
+
+/* a character's glyph: f is the font whose line data it uses (the built-in one, or a fallback strike's), g its
+   glyph; g NULL: the replacement box (drawn as an outline of the digit box) */
+struct ui_gl { const struct ui_font *f; const struct ui_glyph *g; };
+/* the fallback for characters beyond the built-in set (one for the whole UI: the app's font cache). glyph(): 1 and
+   *as (a font descriptor of the strike: bpp, mask_bits, columns, bits) / *g (with g->off into as->bits) for code
+   point cp at font f's style and size; 0 if it has none. The pointers need to hold only until the next call. */
+struct ui_font_ext {
+    int (*glyph)(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
+                 const struct ui_glyph **g);
+    void *ctx;
+};
+void ui_font_set_ext(const struct ui_font_ext *ext);   /* NULL: none */
+struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp);
+__attribute__((always_inline)) static inline struct ui_gl ui_glyph_lookup(const struct ui_font *f, uint32_t cp)
+{
+    if (cp - 0x20u < 95u) { struct ui_gl g = { f, &f->glyph[cp - 0x20u] }; return g; }
+    return ui_glyph_lookup_any(f, cp);
+}
+/* its advance (the box: the digit's) */
+__attribute__((always_inline)) static inline int ui_gl_adv(const struct ui_font *f, struct ui_gl gl)
+{
+    return gl.g ? gl.g->adv : f->glyph['0' - 0x20].adv;
+}
+/* the replacement box's outline for a pen position and baseline */
+struct ui_box { int x0, y0, x1, y1; };           /* inclusive */
+struct ui_box ui_gl_box(const struct ui_font *f, int pen, int base);
 /* width of a string, px */
 int ui_text_width(const struct ui_font *f, const char *s);
 /* draw s with the top of its line at y; returns the advance */

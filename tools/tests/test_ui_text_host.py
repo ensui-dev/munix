@@ -44,7 +44,7 @@ def reference(font):
              ((20, 100), "HARBOUR AT DUSK", "pixel", 14, True, 0xFEEC),
              ((24, 104), "overlap", "smooth", 17, True, 0x4E7B),
              ((250, 205), "Ag", "pixel", 32, True, 0xFFFF),
-             ((100, 150), "caption 11 ? x", "smooth", 11, False, 0xC618),
+             ((100, 150), "caption 11 x", "smooth", 11, False, 0xC618),   # (the box: checked in test_ui_text.c)
              ((100, 170), "pixel 12b", "pixel", 12, True, 0xFFE0)]
     for (x, y), text, style, size, bold, col in cases:
         for ch in text:

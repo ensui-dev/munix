@@ -33,7 +33,7 @@ static void scene(struct ui_canvas *c)
     ui_text(c, 20, 100, "HARBOUR AT DUSK", &ui_font_pixel_14b, 0xFEEC);
     ui_text(c, 24, 104, "overlap", &ui_font_smooth_17b, 0x4E7B);
     ui_text(c, 250, 205, "Ag", &ui_font_pixel_32b, 0xFFFF);    /* clipped right and bottom */
-    ui_text(c, 100, 150, "caption 11 \xf0\x9f\x8e\xb5 x", &ui_font_smooth_11, 0xC618);   /* 4-byte char -> '?' */
+    ui_text(c, 100, 150, "caption 11 x", &ui_font_smooth_11, 0xC618);
     ui_text(c, 100, 170, "pixel 12b", &ui_font_pixel_12b, 0xFFE0);
 }
 
@@ -45,6 +45,22 @@ static void dump(struct ui_canvas *c, const char *name)
             printf("%04x", c->origin[x * c->xstep + y * c->ystep]);
         printf("\n");
     }
+}
+
+/* a fallback with one glyph (U+3042): a 3 x 3 ring in a 16-bit-mask pixel strike */
+static const uint16_t fb_mask[3] = { 0x7u, 0x5u, 0x7u };
+static const struct ui_glyph fb_g = { 9, 1, 3, 3, 3, 0 };
+static struct ui_font fb_font;
+static int fb_calls;
+static int fb_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
+                    const struct ui_glyph **g)
+{
+    (void)ctx; (void)f;
+    fb_calls++;
+    if (cp != 0x3042u) return 0;
+    *as = &fb_font;
+    *g = &fb_g;
+    return 1;
 }
 
 int main(void)
@@ -95,6 +111,60 @@ int main(void)
         seq[n++] = g;
     CHECK(n == 7 && seq[0] == 'A' - 32 && seq[1] == 95 && seq[2] == 96 && seq[3] == 97 && seq[4] == 98 &&
           seq[5] == '?' - 32 && seq[6] == '?' - 32);
+    /* code points: valid 1-4 byte characters; malformed bytes one UI_CP_BAD each (stray continuation, bad lead,
+       a cut sequence, overlong, a surrogate, past U+10FFFF) */
+    {
+        const char *q = "a\xc3\xa9\xe3\x81\x82\xf0\x9f\x8e\xb5" "\x80" "\xc0\xaf" "\xe3\x81" "x"
+                        "\xed\xa0\x80" "\xf4\x90\x80\x80" "z";
+        static const uint32_t want[] = { 'a', 0xE9, 0x3042, 0x1F3B5, UI_CP_BAD, UI_CP_BAD, UI_CP_BAD, UI_CP_BAD,
+                                         UI_CP_BAD, 'x', UI_CP_BAD, UI_CP_BAD, UI_CP_BAD, UI_CP_BAD, UI_CP_BAD,
+                                         UI_CP_BAD, UI_CP_BAD, 'z' };
+        uint32_t cp, got[32];
+        unsigned k = 0;
+        while (k < 32 && ui_next_cp(&q, &cp)) got[k++] = cp;
+        int same = k == sizeof want / sizeof want[0];
+        for (unsigned i = 0; same && i < k; i++) same = got[i] == want[i];
+        CHECK(same);
+    }
+    /* a character without a glyph: the replacement box, the digit's ink box as an outline */
+    {
+        struct ui_canvas bc;
+        static uint16_t px[64 * 32];
+        for (unsigned i = 0; i < 64u * 32u; i++) px[i] = 0;
+        ui_canvas_rows(&bc, px, 64, 32, 64);
+        const struct ui_font *bf = &ui_font_smooth_13;
+        int adv = ui_text(&bc, 4, 2, "\xe3\x81\x82", bf, 0xFFFF);
+        struct ui_box b = ui_gl_box(bf, 4, 2 + bf->ascent);
+        int ok = adv == bf->glyph['0' - 32].adv && b.x1 > b.x0 && b.y1 > b.y0;
+        for (int y = 0; ok && y < 32; y++)
+            for (int x = 0; ok && x < 64; x++) {
+                int edge = x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 &&
+                           (x == b.x0 || x == b.x1 || y == b.y0 || y == b.y1);
+                ok = (px[y * 64 + x] == 0xFFFF) == edge;
+            }
+        CHECK(ok);
+        CHECK(ui_text_width(bf, "\xe3\x81\x82\xff") == 2 * bf->glyph['0' - 32].adv);   /* a box each */
+        /* a fallback strike: the app's glyph instead of the box, drawn in the strike's own format */
+        fb_font = *bf;
+        fb_font.bpp = 1; fb_font.mask_bits = 16; fb_font.columns = 0; fb_font.bits.m16 = fb_mask;
+        static const struct ui_font_ext ext = { fb_glyph, 0 };
+        ui_font_set_ext(&ext);
+        for (unsigned i = 0; i < 64u * 32u; i++) px[i] = 0;
+        adv = ui_text(&bc, 4, 2, "\xe3\x81\x82", bf, 0xFFFF);
+        int base = 2 + bf->ascent, set = 0, right = 1;
+        for (int y = 0; y < 32; y++)
+            for (int x = 0; x < 64; x++) {
+                int in = x >= 5 && x <= 7 && y >= base - 3 && y <= base - 1;   /* dx 1, top 3, 3 x 3 */
+                int want = in && !(x == 6 && y == base - 2);                  /* the mask's hole */
+                set += px[y * 64 + x] == 0xFFFF;
+                if ((px[y * 64 + x] == 0xFFFF) != want) right = 0;
+            }
+        CHECK(adv == 9 && set == 8 && right && fb_calls > 0);
+        CHECK(ui_text_width(bf, "\xe3\x81\x82" "a") == 9 + bf->glyph['a' - 32].adv);
+        CHECK(ui_glyph_lookup(bf, 0x3043).g == 0);   /* the fallback has no glyph for it: the box */
+        ui_font_set_ext(0);
+        CHECK(ui_glyph_lookup(bf, 0x3042).g == 0);
+    }
     /* blend */
     CHECK(ui_blend565(0x1234, 0xFFFF, 0) == 0x1234 && ui_blend565(0x1234, 0xFFFF, 15) == 0xFFFF);
     CHECK(ui_blend565(0x0000, 0xFFFF, 8) == (uint16_t)((17u * 31u / 32u) << 11 | (17u * 63u / 32u) << 5 | (17u * 31u / 32u)));

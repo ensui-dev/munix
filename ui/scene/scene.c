@@ -97,13 +97,20 @@ static void grow(struct ui_box *b, int x0, int y0, int x1, int y1)
 
 #define NONE ((struct ui_box){ 1, 1, 0, 0 })     /* empty: x1 < x0 */
 
-static void glyph_ink(const struct ui_font *f, unsigned g, int pen, int y, struct ui_box *b)
+/* the ink of a character's glyph g at pen (the replacement box's outline for one without a glyph); its advance */
+static int glyph_ink(const struct ui_font *f, struct ui_gl g, int pen, int y, struct ui_box *b)
 {
-    const struct ui_glyph *gl = &f->glyph[g];
-    if (!gl->w) return;
-    int x0 = pen + gl->dx, y0 = y + f->ascent - gl->top;
-    if (b->x1 < b->x0) *b = (struct ui_box){ x0, y0, x0 + gl->w - 1, y0 + gl->h - 1 };
-    else grow(b, x0, y0, x0 + gl->w - 1, y0 + gl->h - 1);
+    int x0, y0, x1, y1;
+    if (!g.g) {
+        struct ui_box r = ui_gl_box(f, pen, y + f->ascent);
+        x0 = r.x0; y0 = r.y0; x1 = r.x1; y1 = r.y1;
+    } else {
+        if (!g.g->w) return g.g->adv;
+        x0 = pen + g.g->dx; y0 = y + f->ascent - g.g->top; x1 = x0 + g.g->w - 1; y1 = y0 + g.g->h - 1;
+    }
+    if (b->x1 < b->x0) *b = (struct ui_box){ x0, y0, x1, y1 };
+    else grow(b, x0, y0, x1, y1);
+    return ui_gl_adv(f, g);
 }
 
 void ui_scene_text(struct ui_scene *s, uint16_t key, int x, int y, const char *str, const struct ui_font *f,
@@ -111,12 +118,10 @@ void ui_scene_text(struct ui_scene *s, uint16_t key, int x, int y, const char *s
 {
     struct ui_box b = NONE;
     const char *p = str;
-    unsigned g;
+    uint32_t cp;
     int pen = x;
-    while (ui_next_char(&p, &g)) {
-        glyph_ink(f, g, pen, y, &b);
-        pen += f->glyph[g].adv;
-    }
+    while (ui_next_cp(&p, &cp))
+        pen += glyph_ink(f, ui_glyph_lookup(f, cp), pen, y, &b);
     struct txt *t = ui_scene_add(s, key, b, 0, paint_text, 0, sizeof(struct txt), &str, 1);
     if ((void *)t != (void *)sink)
         s->l[s->cur].node[s->l[s->cur].n - 1].flags |= UI_NODE_TEXT;
@@ -134,27 +139,27 @@ static int text_diff(const struct txt *a, const struct txt *b, struct ui_box out
 {
     if (a->f != b->f || a->col != b->col || a->bg != b->bg || a->y != b->y)
         return -1;
-    uint8_t ga[TXT_MAX], gb[TXT_MAX];
+    uint32_t ga[TXT_MAX], gb[TXT_MAX];           /* code points (a fallback glyph is the same for the same one) */
     int16_t xa[TXT_MAX], xb[TXT_MAX];
     int na = 0, nb = 0;
-    unsigned g;
+    uint32_t cp;
     const char *p = ui_scene_str(a, sizeof *a, 0);
-    for (int pen = a->x; ui_next_char(&p, &g); pen += a->f->glyph[g].adv) {
+    for (int pen = a->x; ui_next_cp(&p, &cp); pen += ui_gl_adv(a->f, ui_glyph_lookup(a->f, cp))) {
         if (na == TXT_MAX) return -1;
-        ga[na] = (uint8_t)g; xa[na++] = (int16_t)pen;
+        ga[na] = cp; xa[na++] = (int16_t)pen;
     }
     p = ui_scene_str(b, sizeof *b, 0);
-    for (int pen = b->x; ui_next_char(&p, &g); pen += b->f->glyph[g].adv) {
+    for (int pen = b->x; ui_next_cp(&p, &cp); pen += ui_gl_adv(b->f, ui_glyph_lookup(b->f, cp))) {
         if (nb == TXT_MAX) return -1;
-        gb[nb] = (uint8_t)g; xb[nb++] = (int16_t)pen;
+        gb[nb] = cp; xb[nb++] = (int16_t)pen;
     }
     int k = 0;
     while (k < na && k < nb && ga[k] == gb[k] && xa[k] == xb[k]) k++;
     int ia = na - 1, ib = nb - 1;
     while (ia >= k && ib >= k && ga[ia] == gb[ib] && xa[ia] == xb[ib]) { ia--; ib--; }
     struct ui_box d = NONE;
-    for (int i = k; i <= ia; i++) glyph_ink(a->f, ga[i], xa[i], a->y, &d);
-    for (int i = k; i <= ib; i++) glyph_ink(b->f, gb[i], xb[i], b->y, &d);
+    for (int i = k; i <= ia; i++) (void)glyph_ink(a->f, ui_glyph_lookup(a->f, ga[i]), xa[i], a->y, &d);
+    for (int i = k; i <= ib; i++) (void)glyph_ink(b->f, ui_glyph_lookup(b->f, gb[i]), xb[i], b->y, &d);
     if (d.x1 < d.x0) return 0;
     out[0] = d;
     return 1;
