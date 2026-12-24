@@ -19,7 +19,7 @@ D-025 to D-030.
 | # | Point | State |
 |---|---|---|
 | L-1 | Retro list values are in capitals, so units read "30 S" and "60 %" (the info line already keeps its case) | **built** 2026-12-24: a unit after a number keeps its case ("30 s", "2 min", "60 %"), other words stay in capitals |
-| L-2 | The retro status title is narrow between the corners: long folder names are cut early | open |
+| L-2 | The retro status title is narrow between the corners: long folder names are cut early | **built** 2026-12-24 (in part): a title too wide to centre uses the whole span between the icon and the battery, and the caption font when the title font still does not fit ("A RATHER LONG FO…" against "A RATHER LONG…"); the corners stay the limit |
 | L-3 | Now playing (cover left): the title takes one line; the drafts had up to two | **built** 2026-12-24: a title too long for one line goes on two, split at the last space that fits (the second cut with an ellipsis), when the artist, album and year rows still fit above the equalizer sprite |
 | L-4 | The modern main menu looks empty: four rows in the middle of the screen | idea |
 | L-5 | The status bar shows the pause icon when nothing is loaded; a "stopped" state would be clearer | **built** 2026-12-24: nothing loaded (`playing` < 0, the player STOPPED) shows no play / pause icon |
