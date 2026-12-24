@@ -167,7 +167,7 @@ reads "Remapped") and playback went on.
 
 **The backlight (same day):** the Backlight setting drives PWM0 channel 0 (GPIO2_A4 at 15 kHz, as stock; the duty
 is the off time, M4 DI-6): 5..100 % is an on-time of 10..100 % (100 % is the pin high as a GPIO, so the PWM's clock
-stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emulator read 0x00; reported):
+stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emulator read 0x00; fixed in ap30emu d529e8a):
 622 per mille at 60 % (the default), 811 at 80 %, 1000 at 100 %; 0 with the screen off by Power, 811 again on
 (the period counted again for the restored clock).
 
@@ -184,4 +184,4 @@ stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emu
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 e6ef9bd7bf881f829fc4a1dd131b0c28ce4e132846edfedf20ec52ff2990ecf7.
+Image sha256 52a03ec902308dc61d314590d5679f2c755f678606aa4369f6c659cfdd898642.
