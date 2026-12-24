@@ -48,6 +48,9 @@ void disp_touch_rect(int x0, int y0, int x1, int y1);
 /* send what was drawn since the last flush (asynchronous); disp_wait() returns when it is on the panel */
 void disp_flush(void);
 void disp_wait(void);
+/* keep two more words equal to the flushes asked for and the flushes finished (an app's display page: equal = no
+   flush running); NULL stops it */
+void disp_mirror(volatile uint32_t *req, volatile uint32_t *done);
 void disp_get_stats(struct disp_stats *s);
 
 #endif

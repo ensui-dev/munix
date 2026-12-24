@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* The player for apps. See munix/appsrv_player.h. */
+#include <stdint.h>
+#include "munix/appsrv_player.h"
+#include "munix/player.h"
+#include "munix/fs.h"
+
+_Static_assert((int)PL_C_NEXT == (int)PLAYER_NEXT && (int)PL_C_VOLUME == (int)PLAYER_VOLUME, "the app's commands are the player's");
+
+static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
+{
+    struct plapp *p = ctx;
+    switch (m->w[0]) {
+    case PL_STATUS:
+        m->w[1] = (uint32_t)(uintptr_t)&p->page;
+        m->w[2] = sizeof p->page;
+        m->w[3] = PL_STATUS_VERSION;
+        return APP_OK;
+    case PL_CMD:
+        if (m->w[1] < PL_C_NEXT || m->w[1] > PL_C_VOLUME) return SYS_EINVAL;
+        player_cmd((enum player_cmd)m->w[1], (int)m->w[2]);
+        return APP_OK;
+    case PL_OPEN: {
+        struct fs_entry dir;
+        if (!p->folder || !p->folder(p->folder_ctx, c->task, &dir)) return SYS_ESTATE;   /* no browser session */
+        player_open(&dir, m->w[1]);
+        return APP_OK;
+    }
+    case PL_DSP_INFO:
+    case PL_DSP_SET:
+        return SYS_ENOSYS;                       /* the DSP modules come with module ABI 1.4 */
+    default:
+        return SYS_EINVAL;
+    }
+}
+
+void plapp_init(struct plapp *p, struct appsrv *srv,
+                int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir), void *folder_ctx)
+{
+    uint8_t *b = (uint8_t *)p;
+    for (unsigned i = 0; i < sizeof *p; i++) b[i] = 0;
+    p->srv = srv;
+    p->folder = folder;
+    p->folder_ctx = folder_ctx;
+    p->page.size = (uint16_t)sizeof p->page;
+    p->page.version = PL_STATUS_VERSION;
+    appsrv_add(srv, APP_CAP_PLAYER, serve, p);
+}
+
+static uint32_t fnv(uint32_t h, const void *d, unsigned n)
+{
+    const uint8_t *b = d;
+    for (unsigned i = 0; i < n; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
+}
+static void scopy(char *d, const char *s, unsigned n)
+{
+    unsigned i = 0;
+    for (; s && s[i] && i + 1 < n; i++) d[i] = s[i];
+    for (; i < n; i++) d[i] = 0;
+}
+/* frames -> ms without a 64-bit division */
+static uint32_t ms_of(uint32_t frames, uint32_t rate)
+{
+    if (!rate) return 0;
+    return frames / rate * 1000u + frames % rate * 1000u / rate;
+}
+
+void plapp_update(struct plapp *p)
+{
+    struct pl_status *g = &p->page;
+    int n = 0, t = -1;
+    uint32_t f = 0;
+    const struct player_track *trk = player_tracks(&n);
+    int playing = player_head(&t, &f) && t >= 0 && t < n;
+    const struct player_track *cur = playing ? &trk[t] : 0;
+    uint8_t state = player_st.card_out ? PL_ST_CARD_OUT : player_st.paused ? PL_ST_PAUSED
+                  : playing ? PL_ST_PLAYING : PL_ST_STOPPED;
+    uint32_t skipped = 0;
+    for (int i = 0; i < n; i++) skipped += trk[i].bad != 0;
+    uint32_t ht = fnv(2166136261u, &t, sizeof t);
+    if (cur) ht = fnv(ht, cur->name, PLAYER_NAMEC);
+    uint32_t hg = cur ? fnv(fnv(fnv(2166136261u, cur->title, 32), cur->artist, 32), cur->album, 32) : 0u;
+    uint8_t st3[3] = { state, (uint8_t)player_st.repeat, (uint8_t)player_st.muted };
+    uint32_t hs = fnv(2166136261u, st3, 3);
+    uint32_t err[2] = { player_st.underruns, skipped };
+    uint32_t he = fnv(2166136261u, err, sizeof err);
+    uint8_t vol = (uint8_t)player_st.vol_db;
+    int news = ht != p->h_track || hg != p->h_tags || hs != p->h_state || he != p->h_err || vol != p->last_vol;
+
+    g->seq++;                                    /* odd: being written */
+    __asm volatile("" ::: "memory");
+    if (ht != p->h_track) g->c_track++;
+    if (hg != p->h_tags) g->c_tags++;
+    if (hs != p->h_state) g->c_state++;
+    if (he != p->h_err) g->c_err++;
+    if (vol != p->last_vol) g->c_vol++;
+    g->state = state;
+    g->repeat = (uint8_t)player_st.repeat;
+    g->muted = (uint8_t)player_st.muted;
+    g->vol_db = vol;
+    g->track = (uint16_t)(t < 0 ? 0 : t);
+    g->tracks = (uint16_t)n;
+    g->pos_ms = cur ? ms_of(f, cur->rate) : 0u;
+    g->len_ms = cur ? ms_of(cur->frames, cur->rate) : 0u;
+    g->fmt = cur ? cur->fmt : 0u;
+    g->rate = cur ? cur->rate : 0u;
+    g->bits = cur ? cur->bits : 0u;
+    g->channels = cur ? cur->ch : 0u;
+    scopy(g->title, cur ? cur->title : 0, sizeof g->title);
+    scopy(g->artist, cur ? cur->artist : 0, sizeof g->artist);
+    scopy(g->album, cur ? cur->album : 0, sizeof g->album);
+    scopy(g->file, cur ? cur->name : 0, sizeof g->file);
+    scopy(g->folder, player_st.folder, sizeof g->folder);
+    g->underruns = player_st.underruns;
+    g->skipped = skipped;
+    __asm volatile("" ::: "memory");
+    g->seq++;                                    /* even: whole */
+    p->h_track = ht; p->h_tags = hg; p->h_state = hs; p->h_err = he; p->last_vol = vol;
+    if (news) appsrv_signal(p->srv, APP_EV_PLAYER);
+}

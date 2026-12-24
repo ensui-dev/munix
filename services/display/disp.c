@@ -178,6 +178,18 @@ void disp_blit(int x, int y, int w, int h, const uint16_t *px)
 
 uint16_t *disp_fb(void) { return fb; }
 
+static volatile uint32_t *m_req, *m_done;       /* mirrors of the counters (an app's display page) */
+
+void disp_mirror(volatile uint32_t *req, volatile uint32_t *done)
+{
+    uint32_t c = port_crit_enter();
+    m_req = req;
+    m_done = done;
+    if (req) *req = req_seq;
+    if (done) *done = done_seq;
+    port_crit_exit(c);
+}
+
 void disp_flush(void)
 {
     uint32_t c = port_crit_enter();
@@ -185,8 +197,8 @@ void disp_flush(void)
         add_rect(pend, &npend, drawn[i]);
     ndrawn = 0;
     uint32_t seq = ++req_seq;
+    if (m_req) *m_req = seq;
     port_crit_exit(c);
-    (void)seq;
     k_signal(&t_disp, BIT_FLUSH);
 }
 
@@ -297,6 +309,7 @@ static void disp_entry(void *arg)
             if (us > st.max_us) st.max_us = us;
         }
         done_seq = seq;
+        if (m_done) *m_done = seq;
     }
 }
 

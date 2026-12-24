@@ -11,7 +11,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["player"]
 requires = ["kernel", "clk", "i2c", "dac", "i2s", "dmac", "fs", "coreb-ctl", "tags"]
-sources = ["player.c", "eqcoef.c"]
+sources = ["player.c"]
 include = ["include"]
 uses = ["dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power", "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
 

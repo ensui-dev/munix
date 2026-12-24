@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The system for apps (APP_CAP_SYSTEM, specs services.md § 8-9): status page, power-off, screen policy, kept state.
+[component]
+name = "appsrv-system"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-system"]
+requires = ["appsrv", "sdk-headers"]
+sources = ["system_app.c"]
+include = ["include"]

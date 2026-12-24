@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * What a MUNIX app sees at run time (app ABI 1.0; specs architecture.md § 5.2-5.5): the start block its main()
- * gets, the capability slots its permissions fill, and the two service protocols of v1 (display, input) with
- * inline wrappers over sys_ipc().
+ * What a MUNIX app sees at run time (app ABI 1.0-1.3; specs architecture.md § 5.2-5.5, services.md): the start block
+ * its main() gets, the capability slots its permissions fill, and the display and input protocols with inline
+ * wrappers over sys_ipc(). The other services (ABI 1.3) are in munix/svc_*.h.
  *
  * Every request is one SYS_CALL with a 6-word message; the reply's word 0 is the service's status (APP_OK or a
  * negative SYS_E* value). Pointers in a request must lie inside the app's own memory, or the service refuses them
@@ -31,8 +31,16 @@ struct app_start {
 
 #define APP_CAP_DISPLAY   0u
 #define APP_CAP_INPUT     1u
+#define APP_CAP_PLAYER    2u            /* ABI 1.3: munix/svc_player.h */
+#define APP_CAP_MUSIC     3u            /* munix/svc_browser.h */
+#define APP_CAP_SETTINGS  4u            /* munix/svc_settings.h */
+#define APP_CAP_SYSTEM    5u            /* munix/svc_system.h */
 #define APP_OK            0
-#define APP_EV_INPUT      0x1u          /* sys_wait() bit: input events are queued */
+/* sys_wait() bits: each says only "look" (read the status page), not what changed */
+#define APP_EV_INPUT      0x1u          /* input events are queued */
+#define APP_EV_LEASE      0x2u          /* ABI 1.3: the system took the screen back; lease again and redraw */
+#define APP_EV_PLAYER     0x4u          /* the player's track, state, tags or volume changed */
+#define APP_EV_SYSTEM     0x8u          /* battery, USB or screen state changed */
 
 /* ---- display (APP_CAP_DISPLAY) ---------------------------------------------------------------------- */
 /* coordinates are in the app's window: (0, 0) top left, win_w x win_h; drawing is clipped to it */
@@ -41,7 +49,25 @@ enum {
     APP_GFX_FILL = 2,                   /* w1 = x | y << 16, w2 = w | h << 16, w3 = RGB565 */
     APP_GFX_TEXT = 3,                   /* w1 = x | y << 16, w2 = fg | bg << 16, w3 = text, w4 = length, w5 = scale */
     APP_GFX_BLIT = 4,                   /* w1 = x | y << 16, w2 = w | h << 16, w3 = RGB565 pixels, row by row */
+    /* ABI 1.3, fullscreen apps: the frame-buffer lease (services.md § 3) */
+    APP_GFX_LEASE = 5,                  /* -> w1 = frame buffer, w2 = APP_FB_*, w3 = w | h << 16, w4 = board UI id,
+                                           w5 = the display page (struct app_display_page) */
+    APP_GFX_FLUSH = 6,                  /* w1 = struct app_rect[], w2 = count (<= 4; 0 = the whole screen) */
+    APP_GFX_SYNC = 7,                   /* returns once every queued flush is on the panel */
+    APP_GFX_RELEASE = 8,
 };
+#define APP_FB_ROWS        0u           /* pixel (x, y) at fb[y * w + x] */
+#define APP_FB_COLUMNS_RTL 1u           /* pixel (x, y) at fb[(w - 1 - x) * h + y] (the AP30) */
+#define APP_FLUSH_RECTS    4u
+struct app_rect { int16_t x0, y0, x1, y1; };     /* inclusive */
+/* the display page, read-only to the app */
+struct app_display_page {
+    uint16_t size, version;
+    volatile uint32_t flush_queued, flush_done;  /* equal: no flush is running, drawing needs no APP_GFX_SYNC */
+    uint32_t tables_id;                 /* the shared UI tables' id (0 = none offered) */
+    const void *tables;                 /* the base's one copy of the board's fonts and themes (ui/core) */
+};
+#define APP_DISPLAY_PAGE_VERSION 1u
 #define APP_RGB(r, g, b) ((uint16_t)((((r) & 0xF8u) << 8) | (((g) & 0xFCu) << 3) | ((b) >> 3)))
 #define APP_FONT_W 6                    /* text: 5 x 7 glyphs in a 6 x 8 cell, times scale */
 #define APP_FONT_H 8
@@ -103,11 +129,14 @@ static inline int32_t app_gfx_text_n(int x, int y, const char *s, uint32_t n, ui
 
 /* ---- input (APP_CAP_INPUT) ----------------------------------------------------------------------------- */
 /* stable key codes (not the board's): the system keeps Power, the wheel and the kill chord (Power + B) */
-enum { APP_KEY_UP = 1, APP_KEY_DOWN, APP_KEY_LEFT, APP_KEY_RIGHT, APP_KEY_A, APP_KEY_B, APP_KEY_FN, APP_KEY_PLAY };
-enum { APP_IN_PRESS = 1, APP_IN_LONG, APP_IN_REPEAT, APP_IN_RELEASE };
-enum { APP_IN_GET = 1 };                /* -> w1 = 1 and w2 = key, w3 = type, w4 = time (ms); or w1 = 0: none */
+enum { APP_KEY_UP = 1, APP_KEY_DOWN, APP_KEY_LEFT, APP_KEY_RIGHT, APP_KEY_A, APP_KEY_B, APP_KEY_FN, APP_KEY_PLAY,
+       APP_KEY_WHEEL };                /* ABI 1.3: the wheel, when its setting is scroll (services.md § 4) */
+enum { APP_IN_PRESS = 1, APP_IN_LONG, APP_IN_REPEAT, APP_IN_RELEASE,
+       APP_IN_TURN };                  /* APP_KEY_WHEEL turned: app_event.detents */
+enum { APP_IN_GET = 1 };                /* -> w1 = 1 and w2 = key, w3 = type, w4 = time (ms), w5 = detents; or w1 = 0 */
 
-struct app_event { uint8_t key, type; uint32_t t_ms; };
+struct app_event { uint8_t key, type; int16_t detents; uint32_t t_ms; };   /* detents (ABI 1.3, in what was
+                                                                          padding): APP_IN_TURN only, + = up */
 
 #if defined(__wasm__)
 SYS_WASM_IMPORT("input_get") int32_t app_input_get(struct app_event *e);   /* 1 = got one, 0 = none, < 0 error */
@@ -118,6 +147,7 @@ static inline int32_t app_input_get(struct app_event *e)
     sys_msg m = { { APP_IN_GET, 0, 0, 0, 0, 0 } };
     e->key = e->type = 0;
     e->t_ms = 0;
+    e->detents = 0;
     int32_t r = app_req(APP_CAP_INPUT, &m);
     if (r != APP_OK)
         return r;
@@ -126,7 +156,56 @@ static inline int32_t app_input_get(struct app_event *e)
     e->key = (uint8_t)m.w[2];
     e->type = (uint8_t)m.w[3];
     e->t_ms = m.w[4];
+    e->detents = (int16_t)m.w[5];
     return 1;
+}
+/* the lease (ABI 1.3): the frame buffer and its page; 0 = granted */
+struct app_lease { uint16_t *fb; uint32_t format; int w, h; uint32_t board_id; const struct app_display_page *page; };
+static inline int32_t app_gfx_lease(struct app_lease *l)
+{
+    sys_msg m = { { APP_GFX_LEASE, 0, 0, 0, 0, 0 } };
+    int32_t r = app_req(APP_CAP_DISPLAY, &m);
+    if (r == APP_OK) {
+        l->fb = (uint16_t *)(uintptr_t)m.w[1];
+        l->format = m.w[2];
+        l->w = (int)(m.w[3] & 0xFFFFu);
+        l->h = (int)(m.w[3] >> 16);
+        l->board_id = m.w[4];
+        l->page = (const struct app_display_page *)(uintptr_t)m.w[5];
+    }
+    return r;
+}
+static inline int32_t app_gfx_flush(const struct app_rect *r, unsigned n)
+{
+    sys_msg m = { { APP_GFX_FLUSH, (uint32_t)(uintptr_t)r, n, 0, 0, 0 } };
+    return app_req(APP_CAP_DISPLAY, &m);
+}
+/* before drawing: waits only if a flush is still running (one memory read otherwise) */
+static inline int32_t app_gfx_sync(const struct app_lease *l)
+{
+    if (l->page && l->page->flush_done == l->page->flush_queued)
+        return APP_OK;
+    sys_msg m = { { APP_GFX_SYNC, 0, 0, 0, 0, 0 } };
+    return app_req(APP_CAP_DISPLAY, &m);
+}
+static inline int32_t app_gfx_release(void)
+{
+    sys_msg m = { { APP_GFX_RELEASE, 0, 0, 0, 0, 0 } };
+    return app_req(APP_CAP_DISPLAY, &m);
+}
+/* a status page copied consistently: its first word is a sequence, odd while the service writes it (services.md
+   § 1); 1 = copied, 0 = it kept changing */
+static inline int app_page_read(const volatile void *page, void *out, uint32_t size)
+{
+    const volatile uint32_t *p = (const volatile uint32_t *)page;
+    uint32_t *o = (uint32_t *)out;
+    for (int tries = 0; tries < 8; tries++) {
+        uint32_t s0 = p[0];
+        if (s0 & 1u) { sys_yield(); continue; }
+        for (uint32_t i = 0; i < size / 4u; i++) o[i] = p[i];
+        if (p[0] == s0) return 1;
+    }
+    return 0;
 }
 #endif /* __wasm__ */
 /* wait up to ms (SYS_FOREVER) for input; 1 = events queued, 0 = timeout */

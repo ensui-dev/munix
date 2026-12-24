@@ -40,7 +40,7 @@ import tomllib
 from dataclasses import dataclass, field
 
 LAYERS = ("hal", "kernel", "soc-driver", "device-driver", "board", "service",
-          "coreb-exec", "app-runtime", "codec-module", "app", "test", "sdk")
+          "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "sdk")
 
 
 class GenError(Exception):
@@ -125,13 +125,14 @@ class Config:
 
 # Layer classes. Kernel side (D-012) = everything linked into the MUNIX image
 # plus the core-B executive. Test images link the SoC layer into a device
-# image, so they count as kernel side too. Codec modules are built and loaded
-# separately (own licence, D-003); apps are separate binaries on the MIT SDK.
+# image, so they count as kernel side too. Codec modules and DSP stages are
+# built and loaded separately (own licence, D-003); apps are separate binaries
+# on the MIT SDK.
 LAYER_CLASS = {
     "hal": "kernel-side", "kernel": "kernel-side", "soc-driver": "kernel-side",
     "device-driver": "kernel-side", "board": "kernel-side", "service": "kernel-side",
     "coreb-exec": "kernel-side", "app-runtime": "kernel-side", "test": "kernel-side",
-    "codec-module": "module",
+    "codec-module": "module", "dsp-module": "module",
     "app": "app",
     "sdk": "sdk",
 }
@@ -765,10 +766,10 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         core = meta.get("core", "a")
         if core not in ("a", "b"):
             errors.append(f"{cname}: core must be 'a' or 'b', not {core!r}")
-        elif (core == "b" and meta.get("layer") not in ("coreb-exec", "codec-module")) or \
-                (core != "b" and meta.get("layer") == "coreb-exec"):
-            errors.append(f"{cname}: core 'b' and layer 'coreb-exec' or 'codec-module' go together "
-                          "('coreb-exec' always runs on core B)")
+        elif (core == "b" and meta.get("layer") not in ("coreb-exec", "codec-module", "dsp-module")) or \
+                (core != "b" and meta.get("layer") in ("coreb-exec", "dsp-module")):
+            errors.append(f"{cname}: core 'b' and layer 'coreb-exec', 'codec-module' or 'dsp-module' go together "
+                          "('coreb-exec' and 'dsp-module' always run on core B)")
         elif core == "b":
             if not meta.get("ldscript"):
                 errors.append(f"{cname}: a core-B component needs an ldscript")
@@ -784,6 +785,13 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                     errors.append(f"{cname}: [module] name must be 1-11 characters a-z 0-9 _")
                 if not fmts or len(fmts) > 2 or any(len(str(f)) != 4 or not str(f).isascii() for f in fmts):
                     errors.append(f"{cname}: [module] formats must list one or two four-character codes")
+            if meta.get("layer") == "dsp-module":
+                mod = c.get("module") or {}
+                mname, sid = mod.get("name", ""), str(mod.get("id", ""))
+                if not re.fullmatch(r"[a-z][a-z0-9_]{0,10}", str(mname)):
+                    errors.append(f"{cname}: [module] name must be 1-11 characters a-z 0-9 _")
+                if not re.fullmatch(r"[A-Za-z0-9_]{4}", sid):
+                    errors.append(f"{cname}: [module] id must be four characters A-Z a-z 0-9 _")
         if meta.get("layer") == "app":
             errors.extend(check_app_manifest(c, cname))
         if not meta.get("licence"):
@@ -1063,13 +1071,14 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                      rel(meta["ldscript"]) if meta.get("ldscript") else "", " ".join(flags))
             (wasm_apps if app.get("vm") == "wasm" else apps).append(entry)
             continue
-        if meta.get("core", "a") == "b" and meta.get("layer") == "codec-module":
-            # a codec module: its own ELF and container (tools/mkmod.py), embedded by name
+        if meta.get("core", "a") == "b" and meta.get("layer") in ("codec-module", "dsp-module"):
+            # a codec module or DSP stage: its own ELF and container (tools/mkmod.py), embedded by name
             mod = c["module"]
             rel = lambda x: os.path.relpath(os.path.join(d, x), root)  # noqa: E731
+            dsp = meta["layer"] == "dsp-module"
             mods.append((mod["name"], [rel(x) for x in meta.get("sources", [])],
                          [rel(x) for x in meta.get("include", [])], rel(meta["ldscript"]),
-                         ",".join(mod["formats"])))
+                         mod["id"] if dsp else ",".join(mod["formats"]), "dsp" if dsp else "decoder"))
             continue
         if meta.get("core", "a") == "b":
             # core B: own ELF, own link script; own code only (no vendoring)
@@ -1121,11 +1130,12 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     out.append("GEN_COREB_INCS := " + " ".join(b_incs) + "\n")
     out.append("GEN_COREB_LD := " + " ".join(b_ld) + "\n")
     out.append("GEN_MODULES := " + " ".join(m[0] for m in mods) + "\n")
-    for name, msrcs, mincs, mld, mfmts in mods:
+    for name, msrcs, mincs, mld, mfmts, mtype in mods:
         out.append(f"GEN_MOD_{name}_SRCS := " + " ".join(msrcs) + "\n")
         out.append(f"GEN_MOD_{name}_INCS := " + " ".join(mincs) + "\n")
         out.append(f"GEN_MOD_{name}_LD := {mld}\n")
         out.append(f"GEN_MOD_{name}_FORMATS := {mfmts}\n")
+        out.append(f"GEN_MOD_{name}_TYPE := {mtype}\n")
     out.append("GEN_WASM_APPS := " + " ".join(a[0] for a in wasm_apps) + "\n")
     for name, asrcs, aincs, _ld, aflags in wasm_apps:
         out.append(f"GEN_WAPP_{name}_SRCS := " + " ".join(asrcs) + "\n")

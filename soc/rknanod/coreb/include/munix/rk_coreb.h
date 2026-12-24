@@ -68,9 +68,9 @@ void rk_coreb_release(void);
 extern volatile uint32_t rk_coreb_t_release;
 uint32_t rk_coreb_hw_status(void);
 
-/* A placed codec module (rk_coreb_module_place). */
+/* A placed codec module or DSP stage (rk_coreb_module_place, rk_coreb_dsp_place). */
 struct rk_coreb_mod {
-    uint32_t entry;                     /* address of its struct coreb_module: COREB_R_MODULE w[1] */
+    uint32_t entry;                     /* its struct coreb_module (COREB_R_MODULE w[1]) or coreb_dsp */
     uint32_t formats[2];
     uint32_t code_size, data_size;      /* data_size includes the bss */
     char name[13];
@@ -78,6 +78,11 @@ struct rk_coreb_mod {
 /* Check an .mmod container (coreb_module.h), copy it into code / data slot `slot`, zero the bss, relocate.
  * The executive must not be using the slot. 0, RK_COREB_EFORMAT, RK_COREB_ESIZE or RK_COREB_EVERIFY (CRC). */
 int rk_coreb_module_place(unsigned slot, const void *blob, uint32_t len, struct rk_coreb_mod *out);
+/* The same for a DSP stage (module ABI 1.4): its code at COREB_DSP_CODE + code_off, its data at COREB_DSP_DATA +
+ * data_off (both multiples of 8), within the DSP areas. out->entry is its struct coreb_dsp (COREB_R_DSP SET w[2]),
+ * out->formats[0] its id; code_size / data_size tell the caller where the next stage may go. The executive must not
+ * be running a stage placed there. */
+int rk_coreb_dsp_place(uint32_t code_off, uint32_t data_off, const void *blob, uint32_t len, struct rk_coreb_mod *out);
 
 static inline struct coreb_ctrl *rk_coreb_ctrl(void)
 {

@@ -31,6 +31,11 @@
 /* permissions (§ 5.4); each grants the capability slot of the same number (munix/app.h) */
 #define MAPP_P_DISPLAY    0x1u          /* draw into the app's window (or the panel, fullscreen) */
 #define MAPP_P_INPUT      0x2u          /* key and wheel events while in the foreground */
+/* ABI 1.3 (services.md § 2); PLAYER, SETTINGS and SYSTEM are granted to system apps only (bundled or signed) */
+#define MAPP_P_PLAYER     0x4u          /* audio.control: the player's commands, DSP chain and status page */
+#define MAPP_P_MUSIC      0x8u          /* fs.music.read: the folder browser over the music volumes */
+#define MAPP_P_SETTINGS   0x10u         /* settings.system: the system's settings keys */
+#define MAPP_P_SYSTEM     0x20u         /* power.control: battery, USB, power-off, screen policy, kept state */
 
 #define MAPP_STACK_MIN    1024u
 #define MAPP_ID_LEN       32u

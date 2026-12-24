@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The display for apps (APP_CAP_DISPLAY; munix/app.h, specs services.md § 3) over the display service: the window
+ * calls of ABI 1.0 (drawn into the frame buffer, clipped to the app's window, flushed), and for the fullscreen app
+ * the frame-buffer lease with its display page (the flush counters mirrored from the display, the shared UI tables).
+ * The system never draws over a live lease; dispapp_revoke takes the screen back (a crash, the kill chord, recovery).
+ */
+#ifndef MUNIX_APPSRV_DISP_H
+#define MUNIX_APPSRV_DISP_H
+
+#include "munix/appsrv.h"
+#include "munix/app.h"
+
+struct dispapp {
+    struct appsrv *srv;
+    int win_x, win_y, win_w, win_h;              /* the front app's window, in screen pixels */
+    struct k_task *may_lease;                    /* the fullscreen front app, or NULL */
+    struct k_task *holder;                       /* holds the lease, or NULL */
+    uint32_t format, board_id;
+    struct app_display_page page;
+    uint32_t draws, flushes;
+};
+
+void dispapp_init(struct dispapp *d, struct appsrv *srv, uint32_t format, uint32_t board_id, uint32_t tables_id,
+                  const void *tables);
+/* at each launch: the new front app's window, and whether it may lease (fullscreen) */
+void dispapp_window(struct dispapp *d, int x, int y, int w, int h, struct k_task *may_lease);
+/* the system takes the screen back: the lease ends and the app is told (APP_EV_LEASE) */
+void dispapp_revoke(struct dispapp *d);
+
+#endif

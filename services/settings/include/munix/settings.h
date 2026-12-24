@@ -72,6 +72,11 @@ struct settings {
     uint32_t fixed;                              /* fields set to their default at load */
     uint32_t writes, write_errors;
     int last_rc;
+    /* when apps reach the settings from another task (munix/appsrv_settings.h): held around every read and change of
+       v by the settings service; set after settings_load (which clears them); NULL = none */
+    void (*lock)(void *ctx);
+    void (*unlock)(void *ctx);
+    void *lock_ctx;
 };
 
 void settings_defaults(struct set_values *v);
@@ -87,5 +92,16 @@ void settings_resume(struct settings *s, uint32_t now_ms, uint8_t volume, uint32
 int settings_poll(struct settings *s, uint32_t now_ms, int busy);
 /* power-off / low battery: write anything pending now. Returns the store's result (CFG_OK when nothing pending) */
 int settings_flush(struct settings *s, uint32_t now_ms);
+
+/* one key as stored on disk (for apps: munix/svc_settings.h): its length, SET_EKEY for an unknown key, SET_ESIZE when
+   size is too small (SET_VALUE_BYTES always suffices) */
+#define SET_EKEY   (-2)
+#define SET_EINVAL (-3)
+#define SET_ESIZE  (-4)
+#define SET_VALUE_BYTES 96u                      /* the longest value: the EQ, 4 + 10 x 9 bytes */
+int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned size);
+/* one key from its stored bytes, checked as at load, then settings_changed; 0, SET_EKEY (unknown, or the resume point,
+   which only the player writes), SET_EINVAL (out of range: nothing changed) */
+int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms);
 
 #endif

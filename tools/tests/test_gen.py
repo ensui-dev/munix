@@ -262,6 +262,30 @@ class CoreB(unittest.TestCase):
         self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=("WAV",))])))
         self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=())])))
 
+    def dsp_comp(self, name="peq", sid="PEQB"):
+        c = comp("dsp-" + name, provides=["dsp-" + name])
+        c["component"].update(layer="dsp-module", core="b", ldscript="../dsp.ld", sources=["s.c"],
+                              licence="GPL-2.0-only")
+        c["module"] = {"name": name, "id": sid}
+        return c
+
+    def test_dsp_stage_gets_its_own_build(self):
+        cfg = self.resolve([self.exec_comp(), self.dsp_comp(), comp("a", requires=["coreb-exec", "dsp-peq"])])
+        mk = gen.emit_sources_mk(cfg, ["coreb/exec", "coreb/dsp/peq", "tests/a"], ".")
+        self.assertIn("GEN_MODULES := peq\n", mk)
+        self.assertIn("GEN_MOD_peq_SRCS := coreb/dsp/peq/s.c\n", mk)
+        self.assertIn("GEN_MOD_peq_LD := coreb/dsp/dsp.ld\n", mk)
+        self.assertIn("GEN_MOD_peq_FORMATS := PEQB\n", mk)
+        self.assertIn("GEN_MOD_peq_TYPE := dsp\n", mk)
+        self.assertNotIn("s.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
+
+    def test_dsp_stage_manifest_checked(self):
+        self.assertTrue(any("[module] id" in e for e in self.errors([self.dsp_comp(sid="PEQ ")])))
+        self.assertTrue(any("[module] name" in e for e in self.errors([self.dsp_comp(name="Peq")])))
+        c = self.dsp_comp()
+        c["component"]["core"] = "a"
+        self.assertTrue(any("go together" in e for e in self.errors([c])))
+
     def app_comp(self, **app):
         c = comp("app-x")
         c["component"].update(layer="app", licence="MIT", ldscript="../../sdk/app.ld", sources=["x.c"])
@@ -335,7 +359,7 @@ class RealManifests(unittest.TestCase):
             os.path.join(ROOT, "tests/images/m3/image.toml"), ROOT)
         cfg = gen.resolve(soc, board, comps, product)
         mk = gen.emit_sources_mk(cfg, dirs, ROOT)
-        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/peq.c coreb/exec/hifi.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
+        self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/hifi.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
         self.assertIn("soc/rknanod/coreb/exec_blob.S", mk)
 
 

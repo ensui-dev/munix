@@ -201,8 +201,9 @@ static struct catalog cat[MAXCAT];
 static int ncat;
 static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
 static uint32_t playing_fmt;                    /* format of the stream core B decodes now (from its SEGMENT) */
-static volatile int eq_dirty;                   /* the EQ settings changed: send them to core B */
-static int eq_off_heavy;                        /* core B decodes DSD: no time left for the EQ (design review A5) */
+static volatile int dsp_dirty;                  /* a stage's settings changed: send its parameters to core B */
+static int dsp_heavy;                           /* core B decodes DSD: little time left (design review A5) */
+static uint8_t dsp_ok;                          /* bit per placed stage */
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -688,7 +689,7 @@ static int dac_start(void)
     return 0;
 }
 
-static void eq_send(uint32_t fs);
+static void dsp_send(uint32_t fs);
 
 /* (re)start the output at rate index ri and tell core B where the DMA starts */
 static int output_at(unsigned ri)
@@ -735,7 +736,7 @@ static int output_at(unsigned ri)
         l_dec(&l, s->rc_on_us / 1000u); log_line(&l);
     }
     meas_last = port_now();                      /* the start-up waits are not a stall of the loop */
-    eq_send(rates[ri].fs);                       /* the EQ for this rate, before core B goes on */
+    dsp_send(rates[ri].fs);                      /* the DSP stages for this rate, before core B goes on */
     play_poll();
     uint32_t w[6] = { s->played, 0, 0, 0, 0, 0 };
     if (send(COREB_R_GO, w)) return -3;
@@ -822,9 +823,9 @@ static void handle_event(const struct coreb_rec *r)
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
         playing_fmt = trk[t].fmt;
-        {   /* DSD takes most of core B (DSD64 about 80 % at 100 MHz): the EQ stays off while it is decoded */
+        {   /* DSD takes most of core B (DSD64 about 80 % at 100 MHz): the stages are told (the EQ stays off) */
             int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
-            if (heavy != eq_off_heavy) { eq_off_heavy = heavy; eq_dirty = 1; }
+            if (heavy != dsp_heavy) { dsp_heavy = heavy; dsp_dirty = 1; }
         }
         trk[t].frames = r->w[3];
         trk[t].rate = COREB_SEG_RATE(r->w[5]);
@@ -889,72 +890,47 @@ static void jump(int t, uint32_t frame)
     unmute_at_seg = 1;
 }
 
-/* ---- the EQ (M12a) -------------------------------------------------------------------------------- */
-static struct eq_band eq_cfg[PEQ_BANDS];
-static unsigned eq_n;
-static int16_t eq_pre;
+/* ---- DSP stages (module ABI 1.4; services.md § 10) ---------------------------------------------------- */
+void player_dsp_changed(void) { dsp_dirty = 1; }
 
-void player_eq(const struct eq_band *bands, unsigned n, int16_t preamp_db10)
+/* place every stage, packed into the DSP areas in order, and register it with the executive */
+static void dsp_place(void)
 {
-    if (n > PEQ_BANDS) n = PEQ_BANDS;
-    uint32_t k = port_crit_enter();
-    for (unsigned i = 0; i < n; i++) eq_cfg[i] = bands[i];
-    eq_n = n;
-    eq_pre = preamp_db10 > 0 ? 0 : preamp_db10;
-    eq_dirty = 1;
-    port_crit_exit(k);
-}
-
-/* Core B's time for the EQ: at most EQ_BUDGET_PCT of its clock. A biquad costs about EQ_CYCLES per sample and channel
- * (five 64-bit multiply-accumulates: measured in ap30emu, M12a; to be calibrated by the device runs, T10). With more
- * bands than that at the current rate, the bands with the smallest gain are left out (player_st.eq_skipped). */
-#define EQ_BUDGET_PCT 25u
-#define EQ_CYCLES 48u
-static unsigned eq_max_bands(uint32_t fs)
-{
-    if (eq_off_heavy)
-        return 0;
-    uint64_t per_band = (uint64_t)EQ_CYCLES * 2u * fs;
-    uint64_t m = per_band ? ((uint64_t)player_st.coreb_hz * EQ_BUDGET_PCT / 100u) / per_band : 0u;
-    return m > PEQ_BANDS ? PEQ_BANDS : (unsigned)m;
-}
-
-/* the coefficients for output rate fs to core B: each band, then the count and the preamp */
-static void eq_send(uint32_t fs)
-{
-    struct coreb_rec x;
-    struct eq_band b[PEQ_BANDS];
-    uint32_t k = port_crit_enter();
-    unsigned n = eq_n;
-    int16_t pre = eq_pre;
-    for (unsigned i = 0; i < n; i++) b[i] = eq_cfg[i];
-    eq_dirty = 0;
-    port_crit_exit(k);
-    uint32_t used = 0, skipped = 0;
-    /* over the budget: drop the smallest gains (selection by repeated minimum; n <= 10) */
-    unsigned keep = eq_max_bands(fs);
-    uint8_t drop[PEQ_BANDS] = { 0 };
-    for (unsigned d = n > keep ? n - keep : 0u; d; d--) {
-        int best = -1;
-        for (unsigned i = 0; i < n; i++) {
-            int g = b[i].gain_db10 < 0 ? -b[i].gain_db10 : b[i].gain_db10;
-            int gb = best < 0 ? 0 : (b[best].gain_db10 < 0 ? -b[best].gain_db10 : b[best].gain_db10);
-            if (!drop[i] && (best < 0 || g < gb)) best = (int)i;
-        }
-        drop[best] = 1;
-    }
+    uint32_t co = 0, dof = 0;
+    unsigned n = cfg->dsp ? (cfg->ndsp < COREB_DSP_STAGES ? cfg->ndsp : COREB_DSP_STAGES) : 0u;
     for (unsigned i = 0; i < n; i++) {
-        struct peq_coef c;
-        if (drop[i] || eq_coef(&b[i], fs, &c)) { skipped++; continue; }
-        uint32_t w[6] = { used, (uint32_t)c.b0, (uint32_t)c.b1, (uint32_t)c.b2, (uint32_t)c.a1, (uint32_t)c.a2 };
-        if (call(COREB_R_EQ, w, &x) || x.w[0]) { player_st.eq_errors++; continue; }
-        used++;
+        const struct player_dsp *d = cfg->dsp[i];
+        struct rk_coreb_mod m;
+        struct coreb_rec r;
+        int e = rk_coreb_dsp_place(co, dof, d->start, (uint32_t)(d->end - d->start), &m);
+        uint32_t w[6] = { COREB_DSP_SET, i, m.entry, 0, 0, 0 };
+        if (!e && (call(COREB_R_DSP, w, &r) || r.w[0])) e = -10 - (int)r.w[0];
+        struct line l; l_init(&l); l_str(&l, "DSP "); l_dec(&l, i);
+        if (e) { l_str(&l, " FAILED "); l_dec(&l, (uint32_t)-e); player_st.dsp_errors++; log_line(&l); continue; }
+        l_str(&l, " "); l_up(&l, m.name, 12); l_str(&l, " CODE "); l_dec(&l, m.code_size); l_str(&l, " DATA ");
+        l_dec(&l, m.data_size); log_line(&l);
+        co += (m.code_size + 7u) & ~7u;
+        dof += (m.data_size + 7u) & ~7u;
+        dsp_ok |= (uint8_t)(1u << i);
+        player_st.dsp_stages++;
     }
-    uint32_t w[6] = { COREB_EQ_CTL, used, (uint32_t)(used || pre ? eq_preamp(pre) : PEQ_ONE), 0, 0, 0 };
-    if (call(COREB_R_EQ, w, &x) || x.w[0]) player_st.eq_errors++;
-    player_st.eq_bands = used;
-    player_st.eq_skipped = skipped;
-    player_st.eq_sends++;
+}
+
+/* every stage's parameters for output rate fs: each core-A half writes its block straight into the executive's
+ * parameter area, which is free again once the reply has come */
+static void dsp_send(uint32_t fs)
+{
+    dsp_dirty = 0;
+    struct player_dsp_env env = { fs, player_st.coreb_hz, dsp_heavy };
+    for (unsigned i = 0; i < COREB_DSP_STAGES; i++) {
+        if (!(dsp_ok & (1u << i)) || !cfg->dsp[i]->params) continue;
+        int len = cfg->dsp[i]->params(&env, (void *)(uintptr_t)COREB_DSP_PARAM, COREB_DSP_PARAM_MAX);
+        if (len < 0) continue;
+        struct coreb_rec r;
+        uint32_t w[6] = { COREB_DSP_CONFIG, i, (uint32_t)len, fs, 2, 0 };
+        if (call(COREB_R_DSP, w, &r) || r.w[0] || (int32_t)r.w[1] < 0) player_st.dsp_errors++;
+        player_st.dsp_sends++;
+    }
 }
 
 /* ---- commands ----------------------------------------------------------------------------------- */
@@ -1258,6 +1234,7 @@ void player_task(void *arg)
     phase(0x10);
     int e = coreb_start();
     if (!e) e = load_modules();
+    if (!e) dsp_place();
     {
         struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "MODULES ");
         if (e) l_dec(&l, (uint32_t)-e);
@@ -1351,8 +1328,8 @@ void player_task(void *arg)
         }
         if (!s->card_out)
             commands();
-        if (eq_dirty && s->out_on)
-            eq_send(s->out_fs);
+        if (dsp_dirty && s->out_on)
+            dsp_send(s->out_fs);
         k_sleep(2u * MS);
     }
 }

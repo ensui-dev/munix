@@ -72,3 +72,15 @@ name = "t14_scratch"
 region = "HIGHRAM1"
 base = 0x0105B000
 size = 0x1000
+
+[[buffer]]
+name = "t14_dsp_code"
+region = "HIGHRAM0"
+base = 0x01002000
+size = 0x3000
+
+[[buffer]]
+name = "t14_dsp_data"
+region = "HIGHRAM1"
+base = 0x0105C000
+size = 0x4000

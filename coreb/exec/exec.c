@@ -12,7 +12,9 @@
  * Audio engine: core A loads codec modules into the slots (COREB_R_MODULE),
  * queues streams (COREB_R_OPEN) whose bytes it writes into the input ring, and
  * plays the PCM ring with DMAC1. The executive opens each stream with the
- * module for its format, decodes it in chunks into the PCM ring (24 of 32 bits,
+ * module for its format, decodes it in chunks, runs the DSP stages core A has
+ * placed (COREB_R_DSP; none = the samples pass untouched) and packs them into
+ * the PCM ring (24 of 32 bits,
  * MSB-aligned, stereo), and reports each stream's start (COREB_E_SEGMENT) and
  * end (COREB_E_END). A stream at the rate already playing follows the previous
  * one directly (gapless); a new rate stops the writer (COREB_E_FORMAT) until
@@ -31,7 +33,6 @@
 #include "rknanod/grf.h"
 #include "rknanod/mailbox.h"
 #include "munix/coreb_proto.h"
-#include "munix/peq.h"
 #include "munix/coreb_module.h"
 
 #define CTRL ((struct coreb_ctrl *)COREB_CTRL_ADDR)
@@ -39,7 +40,7 @@
 #define IRQ_DATA MBOX_IRQ(COREB_DB_DATA)
 #define PCM ((volatile uint32_t *)COREB_PCM_RING)
 #define IN ((const volatile uint8_t *)COREB_IN_RING)
-#define SCRATCH ((int32_t *)0x0105B000u)        /* COREB_PCM_CHUNK stereo frames, in the DSP / spare area */
+#define SCRATCH ((int32_t *)COREB_SCRATCH)      /* COREB_PCM_CHUNK stereo frames */
 
 /* the data paths (input copy, PCM packing) are compiled for speed; the rest of the executive for size */
 #if defined(__GNUC__) && !defined(__clang__)
@@ -49,7 +50,6 @@
 #endif
 
 extern uint32_t __bss_start[], __bss_end[];
-static struct peq eq;                           /* the EQ (munix/peq.h); off until core A sends bands */
 
 void exec_reset(void);
 void exec_main(void);
@@ -128,6 +128,18 @@ static uint32_t time_us(void)
 struct stream { uint32_t id, fmt, start, length, fpos0; };
 struct slot { const struct coreb_module *m; uint32_t fmt[2]; };
 static struct slot slots[COREB_SLOTS];
+
+/* DSP stages (module ABI 1.4), run in stage order; `on` = configured and not an identity */
+struct stage { const struct coreb_dsp *d; uint8_t on; };
+static struct stage stages[COREB_DSP_STAGES];
+static uint32_t dsp_on;                         /* bit per running stage: 0 = the samples go straight to the ring */
+
+static void dsp_reset(void)
+{
+    for (unsigned i = 0; i < COREB_DSP_STAGES; i++)
+        if (stages[i].d)
+            stages[i].d->reset();
+}
 
 #define QN 4u
 static struct stream q[QN];
@@ -465,9 +477,11 @@ static void decode_step(void)
     if (n > 0) {
         if ((uint32_t)n > COREB_PCM_CHUNK)
             n = COREB_PCM_CHUNK;                /* a module never returns more; if it does, keep the ring sane */
-        if (peq_active(&eq)) {
+        if (dsp_on) {
             uint32_t t1 = time_us();
-            peq_run(&eq, SCRATCH, (uint32_t)n, info.channels);
+            for (unsigned i = 0; i < COREB_DSP_STAGES; i++)
+                if (stages[i].on)
+                    stages[i].d->run(SCRATCH, (uint32_t)n, info.channels);
             CTRL->dsp_us_sum += time_us() - t1;
         }
         pcm_put(SCRATCH, (uint32_t)n, info.channels);
@@ -513,7 +527,7 @@ static void do_flush(uint32_t seq)
     est = E_IDLE;
     if (out_rate)
         pcm_flush();
-    peq_reset(&eq);                             /* the dropped audio's tail must not ring into the next */
+    dsp_reset();                                /* the dropped audio's tail must not ring into the next */
     uint32_t w[6] = { CTRL->in_rd, CTRL->pcm_wr, 0, 0, 0, 0 };
     post(COREB_R_FLUSH, seq, w);
 }
@@ -541,7 +555,7 @@ static void do_seek(uint32_t seq, uint32_t frame)
     seg_frame = actual;
     if (out_rate)
         pcm_flush_lead(COREB_PCM_LEAD_MAX);
-    peq_reset(&eq);
+    dsp_reset();
     w[0] = bp;
     w[1] = actual;
     w[2] = CTRL->in_rd;
@@ -590,6 +604,52 @@ static void handle_module(const struct coreb_rec *r)
         }
     }
     post(COREB_R_MODULE, r->seq, w);
+}
+
+static void handle_dsp(const struct coreb_rec *r)
+{
+    uint32_t w[6] = { 0 };
+    uint32_t k = r->w[1];
+    if (k >= COREB_DSP_STAGES) {
+        w[0] = COREB_DSP_EARG;
+    } else if (r->w[0] == COREB_DSP_SET) {
+        uint32_t a = r->w[2];
+        const struct coreb_dsp *d = (const struct coreb_dsp *)(uintptr_t)a;
+        if (!a) {
+            stages[k].d = 0;
+            stages[k].on = 0;
+        } else if ((a & 3u) || a < COREB_DSP_CODE || a + sizeof *d > COREB_DSP_CODE + COREB_DSP_CODE_SIZE) {
+            w[0] = COREB_DSP_EADDR;
+        } else if (d->magic != COREB_DSP_MAGIC || (d->abi >> 16) != (COREB_MOD_ABI >> 16) || !d->configure ||
+                   !d->run || !d->reset) {
+            w[0] = COREB_DSP_EMAGIC;
+        } else {
+            stages[k].d = d;
+            stages[k].on = 0;                   /* runs once configured */
+            d->reset();
+            w[1] = d->id;
+        }
+    } else if (r->w[0] == COREB_DSP_CONFIG) {
+        if (!stages[k].d) {
+            w[0] = COREB_DSP_EEMPTY;
+        } else if (r->w[2] > COREB_DSP_PARAM_MAX || r->w[4] < 1u || r->w[4] > 2u) {
+            w[0] = COREB_DSP_EARG;
+        } else {
+            int c = stages[k].d->configure((const void *)(uintptr_t)COREB_DSP_PARAM, r->w[2], r->w[3], r->w[4]);
+            if (c == 0)
+                stages[k].on = 1;
+            else if (c == COREB_DSP_IDENTITY)
+                stages[k].on = 0;
+            w[1] = (uint32_t)c;
+        }
+    } else {
+        w[0] = COREB_DSP_EARG;
+    }
+    dsp_on = 0;
+    for (unsigned i = 0; i < COREB_DSP_STAGES; i++)
+        if (stages[i].on)
+            dsp_on |= 1u << i;
+    post(COREB_R_DSP, r->seq, w);
 }
 
 static void handle(const struct coreb_rec *r)
@@ -693,19 +753,8 @@ static void handle(const struct coreb_rec *r)
         q[qh % QN] = (struct stream){ r->w[0], r->w[1], r->w[2], r->w[3], r->w[4] };
         qh++;
         return;                                 /* no reply: the stream's events follow */
-    case COREB_R_EQ:
-        if (r->w[0] < PEQ_BANDS) {
-            eq.c[r->w[0]] = (struct peq_coef){ (int32_t)r->w[1], (int32_t)r->w[2], (int32_t)r->w[3], (int32_t)r->w[4],
-                                               (int32_t)r->w[5] };
-            w[0] = 0;
-        } else if (r->w[0] == COREB_EQ_CTL && r->w[1] <= PEQ_BANDS) {
-            eq.nbands = r->w[1];
-            eq.pre = (int32_t)r->w[2];
-            w[0] = 0;
-        } else {
-            w[0] = 1;
-        }
-        post(COREB_R_EQ, r->seq, w);
+    case COREB_R_DSP:
+        handle_dsp(r);
         return;
     case COREB_R_SKIP:
         if (est == E_WAIT_GO && cur_valid) {
@@ -804,7 +853,6 @@ void __attribute__((noreturn, used)) exec_main(void)
     REG32(NVIC_ICPR(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
     REG32(NVIC_ISER(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
 
-    peq_init(&eq);
     c->t_ready = REG32(COREB_TIME_TIMER);
     c->state = COREB_ST_READY;
     uint32_t w[6] = { COREB_ABI, c->probe_cpuid, c->probe_mpu_type, c->probe_ictr,

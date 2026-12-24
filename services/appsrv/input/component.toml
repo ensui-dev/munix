@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Keys and the wheel for the front app (APP_CAP_INPUT, specs services.md § 4): the queue the system fills.
+[component]
+name = "appsrv-input"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-input"]
+requires = ["appsrv", "sdk-headers"]
+sources = ["input_app.c"]
+include = ["include"]

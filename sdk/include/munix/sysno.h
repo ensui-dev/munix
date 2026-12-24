@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * MUNIX syscall numbers, app ABI 1.2 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
+ * MUNIX syscall numbers, app ABI 1.3 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
  * Stable: numbers are only ever appended, never reused. Calling convention (ARMv7-M): SVC #0, the number in r12,
  * arguments in r0-r3, results in r0 (status or value) and r1.
  */
 #ifndef MUNIX_SYSNO_H
 #define MUNIX_SYSNO_H
 
-#define SYS_ABI_VERSION 0x00010002u     /* major.minor = 1.2 (1.2: the start block's launch data, munix/app.h) */
+#define SYS_ABI_VERSION 0x00010003u     /* major.minor = 1.3 (1.3: badges, the frame-buffer lease, the service
+                                           capabilities of munix/svc_*.h; 1.2: the start block's launch data) */
 
 enum {
     SYS_ABI = 0,        /* -> r0 = SYS_ABI_VERSION */
@@ -25,6 +26,10 @@ enum {
 };
 
 #define SYS_FOREVER     0xFFFFFFFFu
+/* ABI 1.3: a request's word 0 = the request number in bits 0-23; bits 24-31 are the kernel's: it writes there the
+   badge of the capability the call went through, so an app leaves them 0 (whatever it writes is overwritten) */
+#define SYS_REQ_MASK    0x00FFFFFFu
+#define SYS_REQ_BADGE(w0) ((uint32_t)(w0) >> 24)
 #define SYS_MSG_WORDS   6u
 #define SYS_CAPS        8u              /* capability slots per task */
 

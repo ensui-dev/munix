@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Host harness for the EQ (coreb/exec/peq.c, services/player/eqcoef.c), driven by tools/tests/test_peq_host.py:
+ * Host harness for the EQ (coreb/dsp/peq: the filter and its DSP stage; services/eq: eqcoef and the parameter
+ * builder), driven by tools/tests/test_peq_host.py:
  *   test_peq coef TYPE F0 GAIN10 Q100 FS          the five Q3.28 coefficients (or "err")
  *   test_peq gain FS FREQ PRE10 [TYPE F0 GAIN10 Q100]...   steady-state gain in dB of a sine at FREQ through the EQ
  *   test_peq bypass                                 random samples through an inactive EQ: "same" if untouched
  *   test_peq stress                                 full-scale square waves through +12 dB bands: max |output|
+ *   test_peq stage                                  the stage through its struct coreb_dsp against peq_run, presets
+ *                                                   built by eq_params: "same", then the configure() results
+ *   test_peq budget FS HZ HEAVY PRE10 [TYPE F0 GAIN10 Q100]...   eq_params: bands sent, left out, length, preamp
  */
 #include <math.h>
 #include <stdio.h>
@@ -13,8 +17,32 @@
 #include <string.h>
 #include "munix/peq.h"
 #include "munix/eqcoef.h"
+#include "munix/eq.h"
 
 static struct peq q;
+
+/* what services/eq needs from the kernel and the player */
+uint32_t port_crit_enter(void) { return 0; }
+void port_crit_exit(uint32_t k) { (void)k; }
+static int changed;
+void player_dsp_changed(void) { changed++; }
+extern const struct coreb_dsp coreb_dsp_entry;
+
+static uint32_t rnd_state = 12345u;
+static int32_t rnd(void)
+{
+    rnd_state = rnd_state * 1664525u + 1013904223u;
+    return (int32_t)rnd_state;
+}
+
+static int bands_from(char **argv, int argc, int at, struct eq_band *b)
+{
+    int n = 0;
+    for (int i = at; i + 3 < argc && n < (int)PEQ_BANDS; i += 4, n++)
+        b[n] = (struct eq_band){ (uint8_t)atoi(argv[i]), (uint32_t)atoi(argv[i + 1]), (int16_t)atoi(argv[i + 2]),
+                                 (uint16_t)atoi(argv[i + 3]) };
+    return n;
+}
 
 int main(int argc, char **argv)
 {
@@ -91,6 +119,77 @@ int main(int argc, char **argv)
             }
         }
         printf("max %lld\n", (long long)mx);
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "stage")) {
+        /* each preset: configure the stage from eq_params and a plain struct peq from the same block, run both over the
+           same random stereo blocks of varying length (with a reset between presets), compare every sample */
+        static const struct eq_band p1[] = { { EQ_PEAK, 441, 60, 100 } };
+        static const struct eq_band p2[] = { { EQ_LOWSHELF, 120, 60, 70 }, { EQ_HIGHSHELF, 8000, 40, 70 } };
+        static const struct eq_band p3[] = { { EQ_LOWSHELF, 32, 40, 70 }, { EQ_PEAK, 64, 30, 100 }, { EQ_PEAK, 125, 20, 100 },
+                                             { EQ_PEAK, 250, -20, 100 }, { EQ_PEAK, 500, -30, 100 }, { EQ_PEAK, 1000, 10, 100 },
+                                             { EQ_PEAK, 2000, 20, 100 }, { EQ_PEAK, 4000, 30, 100 }, { EQ_PEAK, 8000, -20, 100 },
+                                             { EQ_HIGHSHELF, 16000, 120, 70 } };
+        struct { const struct eq_band *b; unsigned n; int16_t pre; } ps[] = { { p1, 1, 0 }, { p2, 2, -60 }, { p3, 10, -60 },
+                                                                              { 0, 0, 0 }, { 0, 0, -30 } };
+        const struct coreb_dsp *d = &coreb_dsp_entry;
+        if (d->magic != COREB_DSP_MAGIC || d->abi != COREB_MOD_ABI || d->id != PEQ_ID) { printf("entry\n"); return 1; }
+        static int32_t a[2 * 4096], b[2 * 4096];
+        struct peq_params pp;
+        struct player_dsp_env env = { 48000u, 200000000u, 0 };      /* budget for all ten bands */
+        int res[12], nres = 0, same = 1;
+        d->reset();
+        peq_init(&q);
+        for (unsigned k = 0; k < sizeof ps / sizeof ps[0]; k++) {
+            eq_set(ps[k].b, ps[k].n, ps[k].pre);
+            int len = eq_params(&env, &pp, sizeof pp);
+            res[nres++] = d->configure(&pp, (uint32_t)len, env.fs, 2);
+            q.nbands = pp.nbands;
+            q.pre = pp.pre;
+            for (unsigned i = 0; i < pp.nbands; i++) q.c[i] = pp.c[i];
+            for (unsigned blk = 0; blk < 24; blk++) {
+                uint32_t n = 1u + (uint32_t)(rnd() & 0x7FFFFFFF) % 4096u;
+                for (uint32_t i = 0; i < 2u * n; i++) a[i] = b[i] = rnd() >> (blk & 3u);   /* up to full scale */
+                if (res[nres - 1] == 0) d->run(a, n, 2);    /* the executive skips an identity */
+                peq_run(&q, b, n, 2);
+                if (memcmp(a, b, 8u * n)) same = 0;
+            }
+            if (k == 1) { d->reset(); peq_reset(&q); }
+        }
+        /* mono blocks through the last real preset */
+        eq_set(p2, 2, -60);
+        int len = eq_params(&env, &pp, sizeof pp);
+        res[nres++] = d->configure(&pp, (uint32_t)len, env.fs, 1);
+        q.nbands = pp.nbands; q.pre = pp.pre;
+        for (unsigned i = 0; i < pp.nbands; i++) q.c[i] = pp.c[i];
+        for (unsigned blk = 0; blk < 8; blk++) {
+            uint32_t n = 1u + (uint32_t)(rnd() & 0x7FFFFFFF) % 4096u;
+            for (uint32_t i = 0; i < n; i++) a[i] = b[i] = rnd();
+            d->run(a, n, 1);
+            peq_run(&q, b, n, 1);
+            if (memcmp(a, b, 4u * n)) same = 0;
+        }
+        /* refusals: a short block, a wrong length, too many bands; the stage keeps its parameters */
+        pp.nbands = 2;
+        res[nres++] = d->configure(&pp, 4, env.fs, 2);
+        res[nres++] = d->configure(&pp, PEQ_PARAMS_LEN(2) + 4u, env.fs, 2);
+        pp.nbands = PEQ_BANDS + 1u;
+        res[nres++] = d->configure(&pp, PEQ_PARAMS_LEN(PEQ_BANDS + 1u), env.fs, 2);
+        printf("%s", same ? "same" : "differ");
+        for (int i = 0; i < nres; i++) printf(" %d", res[i]);
+        printf(" changed %d\n", changed);
+        return 0;
+    }
+    if (argc >= 6 && !strcmp(argv[1], "budget")) {
+        struct eq_band bb[PEQ_BANDS];
+        int n = bands_from(argv, argc, 6, bb);
+        eq_set(bb, (unsigned)n, (int16_t)atoi(argv[5]));
+        struct player_dsp_env env = { (uint32_t)atoi(argv[2]), (uint32_t)atoi(argv[3]), atoi(argv[4]) };
+        struct peq_params pp;
+        int len = eq_params(&env, &pp, sizeof pp);
+        printf("%u %u %d %d", eq_st.bands, eq_st.skipped, len, pp.pre);
+        for (unsigned i = 0; i < pp.nbands; i++) printf(" %d", pp.c[i].b0);
+        printf(" small %d\n", eq_params(&env, &pp, sizeof pp - 1u));
         return 0;
     }
     return 2;

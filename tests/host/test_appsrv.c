@@ -1,0 +1,363 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * services/appsrv and its six services on the host (tools/tests/test_appsrv_host.py), under ASan + UBSan. The kernel
+ * calls, the display and the player are fakes that record what they are asked; the browser, the file system (a FAT32
+ * image, argv[1]) and the settings are the real ones. Checked: grants by permission with badges, dispatch by badge,
+ * the front-app rule, pointer checks against the caller's region, the lease and its flushes, the input queue with
+ * wheel detents, the browser session and PL_OPEN of its folder, the player's status page (sequence word, change
+ * counters, events only for news), settings by key, the system page and the kept state.
+ */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "munix/appsrv.h"
+#include "munix/appsrv_disp.h"
+#include "munix/appsrv_input.h"
+#include "munix/appsrv_player.h"
+#include "munix/appsrv_browser.h"
+#include "munix/appsrv_settings.h"
+#include "munix/appsrv_system.h"
+#include "munix/svc_browser.h"
+#include "munix/svc_settings.h"
+#include "munix/disp.h"
+#include "munix/player.h"
+#include "munix/port.h"
+#include "munix/ksys.h"
+#include "munix/coreb_module.h"
+
+static int fails, checks;
+#define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+/* ---- fake kernel ---- */
+static struct k_task app, other, sys;           /* two user tasks and a privileged one */
+static uint8_t region[8192] __attribute__((aligned(8)));
+static struct { struct k_task *t; unsigned cap; struct k_endpoint *ep; uint8_t badge; } grants[16];
+static int ngrants;
+static uint32_t signalled;
+void k_ep_init(struct k_endpoint *ep) { memset(ep, 0, sizeof *ep); }
+int k_cap_grant_badge(struct k_task *t, unsigned cap, struct k_endpoint *ep, uint8_t badge)
+{
+    grants[ngrants].t = t; grants[ngrants].cap = cap; grants[ngrants].ep = ep; grants[ngrants].badge = badge;
+    ngrants++;
+    return K_OK;
+}
+void k_signal(struct k_task *t, uint32_t bits) { if (t == &app) signalled |= bits; }
+int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)
+{
+    (void)t;
+    uintptr_t a = (uintptr_t)region;
+    return p >= a && n <= sizeof region && p - a <= sizeof region - n;
+}
+int k_recv(struct k_endpoint *ep, k_msg_t *m, uint32_t *tok) { (void)ep; (void)m; (void)tok; return K_EINVAL; }
+int k_reply(uint32_t tok, const k_msg_t *m) { (void)tok; (void)m; return K_OK; }
+struct k_task *k_caller(uint32_t tok) { (void)tok; return 0; }
+uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)   /* app_page_read's yield */
+{
+    (void)nr; (void)a0; (void)a1; (void)a2; (void)a3;
+    return 0;
+}
+uint32_t port_crit_enter(void) { return 0; }
+void port_crit_exit(uint32_t s) { (void)s; }
+
+/* ---- fake display ---- */
+static uint16_t fb[DISP_W * DISP_H];
+static int fills, texts, blits, touches, flushes, waits;
+static int last_fill[4], last_touch[4];
+static volatile uint32_t *mir_req, *mir_done;
+void disp_fill(int x0, int y0, int x1, int y1, uint16_t c) { (void)c; fills++; last_fill[0] = x0; last_fill[1] = y0; last_fill[2] = x1; last_fill[3] = y1; }
+int disp_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int scale) { (void)x; (void)y; (void)s; (void)fg; (void)bg; (void)scale; texts++; return 0; }
+void disp_blit(int x, int y, int w, int h, const uint16_t *px) { (void)x; (void)y; (void)w; (void)h; (void)px; blits++; }
+void disp_touch_rect(int x0, int y0, int x1, int y1) { touches++; last_touch[0] = x0; last_touch[1] = y0; last_touch[2] = x1; last_touch[3] = y1; }
+void disp_flush(void) { flushes++; if (mir_req) (*mir_req)++; }
+void disp_wait(void) { waits++; if (mir_done && mir_req) *mir_done = *mir_req; }
+uint16_t *disp_fb(void) { return fb; }
+void disp_mirror(volatile uint32_t *req, volatile uint32_t *done) { mir_req = req; mir_done = done; }
+
+/* ---- fake player ---- */
+struct player_stats player_st;
+static struct player_track trk[3];
+static int ntrk, head_t = -1, cmds, last_cmd, last_arg, opens;
+static uint32_t head_f, open_cluster, open_hash;
+void player_cmd(enum player_cmd c, int arg) { cmds++; last_cmd = (int)c; last_arg = arg; }
+int player_head(int *t, uint32_t *f) { *t = head_t; *f = head_f; return head_t >= 0; }
+const struct player_track *player_tracks(int *n) { *n = ntrk; return trk; }
+void player_open(const struct fs_entry *d, uint32_t h) { opens++; open_cluster = d->cluster; open_hash = h; }
+
+/* ---- the card: a FAT32 image ---- */
+static FILE *img;
+static int rd(void *ctx, uint32_t lba, uint32_t n, void *buf)
+{
+    (void)ctx;
+    if (fseek(img, (long)lba * 512L, SEEK_SET)) return -1;
+    return fread(buf, 512, n, img) == n ? 0 : -1;
+}
+
+/* ---- settings in RAM ---- */
+static uint8_t disk[16 * 512];
+static int srd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }
+static int swr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; memcpy(disk + lba * 512u, b, n * 512u); return 0; }
+static const struct cfg_io sio = { 0, srd, swr };
+static int locks;
+static void lk(void *c) { (void)c; locks++; }
+static void ulk(void *c) { (void)c; locks--; }
+static uint32_t now_ms(void) { return 5000; }
+static uint16_t changed_key;
+static void changed(void *c, uint16_t k) { (void)c; changed_key = k; }
+
+static int powered_off;
+static uint32_t pol_off, pol_bl;
+static void power_off(void *c) { (void)c; powered_off++; }
+static void policy(void *c, uint32_t s, uint32_t b) { (void)c; pol_off = s; pol_bl = b; }
+
+static struct appsrv srv, srv_io;               /* the quick services; the browser in its own */
+static struct dispapp dsp;
+static struct inapp inp;
+static struct plapp pla;
+static struct brapp bra;
+static struct setapp sta;
+static struct sysapp sya;
+static struct fs_vol vol;
+static struct cfg_store store;
+static struct settings set;
+
+/* a request through capability slot cap, as the kernel stamps it */
+static int32_t call(struct appsrv *s, struct k_task *t, unsigned cap, k_msg_t *m)
+{
+    m->w[0] = (m->w[0] & SYS_REQ_MASK) | (cap + 1u) << 24;
+    struct appsrv_caller c = { s, t, 1 };
+    int32_t r = appsrv_dispatch(s, &c, m);
+    return r;
+}
+static k_msg_t msg(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f)
+{
+    k_msg_t m = { { a, b, c, d, e, f } };
+    return m;
+}
+static int brs_folder(void *ctx, const struct k_task *t, struct fs_entry *d) { return brapp_folder(ctx, t, d); }
+
+int main(int argc, char **argv)
+{
+    if (argc < 2 || !(img = fopen(argv[1], "rb"))) return 2;
+    fseek(img, 0, SEEK_END);
+    uint32_t sectors = (uint32_t)(ftell(img) / 512);
+    CHECK(fs_mount(&vol, rd, 0, 0, sectors) == 0);
+    app.flags = other.flags = K_TASK_USER;
+
+    appsrv_init(&srv);
+    appsrv_init(&srv_io);
+    dispapp_init(&dsp, &srv, APP_FB_COLUMNS_RTL, 0x30415041u, 7, (const void *)&vol);
+    inapp_init(&inp, &srv);
+    brapp_init(&bra, &srv_io, &vol, 0);
+    plapp_init(&pla, &srv, brs_folder, &bra);
+    CHECK(cfg_open(&store, &sio, 0, 8, 2) == CFG_FRESH);
+    settings_load(&set, &store);
+    set.lock = lk; set.unlock = ulk;
+    setapp_init(&sta, &srv, &set, now_ms, changed, 0);
+    sysapp_init(&sya, &srv, power_off, policy, 0);
+
+    /* grants: what the server serves and the app may use, each slot with its badge */
+    uint32_t got = appsrv_grant(&srv, &app, MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_PLAYER | MAPP_P_MUSIC);
+    CHECK(got == (MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_PLAYER));     /* the browser is the other server's */
+    CHECK(appsrv_grant(&srv_io, &app, MAPP_P_MUSIC) == MAPP_P_MUSIC);
+    int badges_ok = 1;
+    for (int i = 0; i < ngrants; i++) badges_ok &= grants[i].badge == grants[i].cap + 1u;
+    CHECK(ngrants == 4 && badges_ok && grants[3].ep == &srv_io.ep);
+
+    /* dispatch: by badge; the badge is gone from w0 when the service sees it */
+    k_msg_t m = msg(APP_GFX_INFO, 0, 0, 0, 0, 0);
+    struct appsrv_caller c0 = { &srv, &app, 1 };
+    CHECK(appsrv_dispatch(&srv, &c0, &m) == SYS_ENOSYS);              /* no badge */
+    m = msg(1, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, 7, &m) == SYS_ENOSYS);                      /* a slot nobody serves */
+    CHECK(call(&srv_io, &app, APP_CAP_DISPLAY, &m) == SYS_ENOSYS);     /* served by the other server only */
+
+    /* display: the front app only; window calls clipped */
+    m = msg(APP_GFX_INFO, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_ESTATE);        /* not the front app yet */
+    appsrv_set_front(&srv, &app);
+    dispapp_window(&dsp, 0, 20, DISP_W, DISP_H - 20, 0);
+    m = msg(APP_GFX_INFO, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && m.w[1] == DISP_W && m.w[2] == DISP_H - 20u);
+    CHECK(call(&srv, &other, APP_CAP_DISPLAY, &m) == SYS_ESTATE);
+    m = msg(APP_GFX_FILL, (uint32_t)(-10 & 0xFFFF) | 5u << 16, 50u | 400u << 16, 0xF800, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && last_fill[0] == 0 && last_fill[1] == 25 &&
+          last_fill[2] == 39 && last_fill[3] == DISP_H - 1 && flushes == 1);
+    memcpy(region, "HELLO", 5);
+    m = msg(APP_GFX_TEXT, 4u | 4u << 16, 0xFFFF, (uint32_t)(uintptr_t)region, 5, 1);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && texts == 1);
+    m = msg(APP_GFX_TEXT, 4u | 4u << 16, 0xFFFF, (uint32_t)(uintptr_t)fb, 5, 1);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_EFAULT);       /* not the app's memory */
+    m = msg(APP_GFX_BLIT, 0, 4u | 3u << 16, (uint32_t)(uintptr_t)region, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && blits == 3);
+    /* the lease: the fullscreen app only */
+    m = msg(APP_GFX_LEASE, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_ESTATE);
+    dispapp_window(&dsp, 0, 0, DISP_W, DISP_H, &app);
+    m = msg(APP_GFX_LEASE, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && m.w[1] == (uint32_t)(uintptr_t)fb &&
+          m.w[2] == APP_FB_COLUMNS_RTL && m.w[3] == (DISP_W | (uint32_t)DISP_H << 16) && m.w[4] == 0x30415041u);
+    const struct app_display_page *pg = (const struct app_display_page *)(uintptr_t)m.w[5];
+    CHECK(pg == &dsp.page && pg->tables_id == 7 && pg->tables == (const void *)&vol && pg->size == sizeof *pg);
+    struct app_rect *rr = (struct app_rect *)(void *)(region + 64);
+    rr[0] = (struct app_rect){ 10, 20, 30, 40 };
+    rr[1] = (struct app_rect){ -5, 230, 400, 300 };
+    int t0 = touches, f0 = flushes;
+    m = msg(APP_GFX_FLUSH, (uint32_t)(uintptr_t)rr, 2, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && touches == t0 + 2 && flushes == f0 + 1 &&
+          last_touch[0] == 0 && last_touch[1] == 230 && last_touch[2] == DISP_W - 1 && last_touch[3] == DISP_H - 1);
+    CHECK(pg->flush_queued != pg->flush_done);                         /* a flush is running */
+    m = msg(APP_GFX_FLUSH, (uint32_t)(uintptr_t)rr, 5, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_EINVAL);
+    m = msg(APP_GFX_FLUSH, (uint32_t)(uintptr_t)(region + sizeof region - 8), 2, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_EFAULT);
+    m = msg(APP_GFX_SYNC, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && waits == 1 && pg->flush_queued == pg->flush_done);
+    signalled = 0;
+    dispapp_revoke(&dsp);                                              /* the system takes the screen back */
+    m = msg(APP_GFX_FLUSH, 0, 0, 0, 0, 0);
+    CHECK(signalled == APP_EV_LEASE && call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_ESTATE);
+
+    /* input: in order, with the wheel's detents; the front app only */
+    signalled = 0;
+    inapp_push(&inp, APP_KEY_DOWN, APP_IN_PRESS, 0, 100);
+    inapp_push(&inp, APP_KEY_WHEEL, APP_IN_TURN, -3, 120);
+    CHECK(signalled == APP_EV_INPUT && inapp_age(&inp, 1100) == 1000);
+    m = msg(APP_IN_GET, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK && m.w[1] == 1 && m.w[2] == APP_KEY_DOWN && m.w[4] == 100);
+    m = msg(APP_IN_GET, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK && m.w[2] == APP_KEY_WHEEL && (int32_t)m.w[5] == -3);
+    m = msg(APP_IN_GET, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK && m.w[1] == 0);
+    CHECK(call(&srv, &other, APP_CAP_INPUT, &m) == SYS_ESTATE);
+    for (int i = 0; i < 40; i++) inapp_push(&inp, APP_KEY_A, APP_IN_PRESS, 0, 200);
+    CHECK(inp.dropped == 8);
+    inapp_clear(&inp);
+
+    /* browser: a session per app, opened at a volume's root */
+    m = msg(BRS_READ, 0, 1, (uint32_t)(uintptr_t)region, 60, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == SYS_ESTATE);      /* no session yet */
+    m = msg(BRS_ROOT, 1, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == SYS_EINVAL);      /* no internal volume here */
+    m = msg(BRS_ROOT, 0, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 3 && m.w[2] == 1);
+    struct brs_item *it = (struct brs_item *)(void *)region;
+    m = msg(BRS_READ, 0, 10, (uint32_t)(uintptr_t)region, 10 * sizeof *it, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 3);
+    CHECK(strcmp(it[0].name, "Ambient") == 0 && it[0].kind == BRS_FOLDER && it[1].kind == BRS_FILE &&
+          strcmp(it[1].name, "A song.flac") == 0 && it[1].hash == br_name_hash("A song.flac"));
+    m = msg(BRS_READ, 0, 10, (uint32_t)(uintptr_t)(region + sizeof region - 100), 600, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == SYS_EFAULT);
+    CHECK(call(&srv_io, &other, APP_CAP_MUSIC, &m) == SYS_ESTATE);    /* the session is the app's */
+    m = msg(BRS_ENTER, 1, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 0);        /* a file: not entered */
+    m = msg(BRS_ENTER, 0, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && m.w[2] == 2);
+    char *title = (char *)region + 1024;
+    m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && strcmp(title, "Ambient") == 0);
+
+    /* player: PL_OPEN plays the caller's browser folder */
+    m = msg(PL_OPEN, 1234, 0, 0, 0, 0);
+    CHECK(call(&srv, &other, APP_CAP_PLAYER, &m) == SYS_ESTATE && opens == 0);
+    struct fs_entry here;
+    CHECK(brapp_folder(&bra, &app, &here));
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && opens == 1 && open_hash == 1234 &&
+          open_cluster == here.cluster && here.cluster != 0);
+    m = msg(PL_CMD, PL_C_VOLUME, (uint32_t)-2, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && last_cmd == PLAYER_VOLUME && last_arg == -2);
+    m = msg(PL_CMD, 99, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EINVAL);
+    m = msg(PL_DSP_SET, PL_DSP_EQ, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ENOSYS);
+    /* the status page: whole between updates, counters move only with news, events only for news */
+    m = msg(PL_STATUS, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[3] == PL_STATUS_VERSION &&
+          m.w[2] == sizeof(struct pl_status));
+    const struct pl_status *ps = (const struct pl_status *)(uintptr_t)m.w[1];
+    ntrk = 2;
+    strcpy(trk[0].name, "01 a.flac"); trk[0].rate = 44100; trk[0].frames = 44100u * 200u; trk[0].fmt = FMT_FLAC;
+    strcpy(trk[0].title, "Morning"); trk[0].bits = 16; trk[0].ch = 2;
+    strcpy(trk[1].name, "02 b.flac"); trk[1].bad = 1;
+    head_t = 0; head_f = 44100u * 61u + 22050u;
+    player_st.vol_db = 40;
+    signalled = 0;
+    plapp_update(&pla);
+    CHECK((ps->seq & 1u) == 0 && ps->seq == 2 && ps->state == PL_ST_PLAYING && ps->pos_ms == 61500 &&
+          ps->len_ms == 200000 && ps->tracks == 2 && ps->skipped == 1 && strcmp(ps->title, "Morning") == 0 &&
+          strcmp(ps->file, "01 a.flac") == 0 && ps->rate == 44100 && ps->fmt == FMT_FLAC);
+    CHECK(signalled == APP_EV_PLAYER);
+    uint16_t ct = ps->c_track, cg = ps->c_tags;
+    signalled = 0;
+    head_f += 44100u;                                                  /* a second later: the position only */
+    plapp_update(&pla);
+    CHECK(signalled == 0 && ps->pos_ms == 62500 && ps->c_track == ct);
+    strcpy(trk[0].artist, "The Lanterns");                             /* the tags arrive */
+    plapp_update(&pla);
+    CHECK(signalled == APP_EV_PLAYER && ps->c_tags == (uint16_t)(cg + 1u) && ps->c_track == ct);
+    signalled = 0;
+    player_st.paused = 1;
+    plapp_update(&pla);
+    CHECK(signalled == APP_EV_PLAYER && ps->state == PL_ST_PAUSED);
+    struct pl_status copy;
+    CHECK(app_page_read(ps, &copy, sizeof copy) && copy.pos_ms == ps->pos_ms);
+
+    /* settings by key: the system's keys only, checked, applied, the lock held */
+    appsrv_grant(&srv, &app, MAPP_P_SETTINGS | MAPP_P_SYSTEM);
+    uint8_t *v = region + 2048;
+    m = msg(SET_GET, SET_K_VOLUME, (uint32_t)(uintptr_t)v, 4, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && m.w[1] == 1 && v[0] == 40 && locks == 0);
+    v[0] = 61;
+    m = msg(SET_PUT, SET_K_VOLUME, (uint32_t)(uintptr_t)v, 1, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && set.v.volume == 61 && changed_key == SET_K_VOLUME &&
+          set.user_dirty && locks == 0);
+    v[0] = 5;
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == SYS_EINVAL && set.v.volume == 61);
+    m = msg(SET_GET, 0x5000, (uint32_t)(uintptr_t)v, 4, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == SYS_EINVAL);      /* not a system key */
+    m = msg(SET_GET, 0x0777, (uint32_t)(uintptr_t)v, 4, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && m.w[1] == 0);        /* unknown here: unset */
+    m = msg(SET_GET, SET_K_SCREEN_OFF, (uint32_t)(uintptr_t)fb, 4, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == SYS_EFAULT);
+
+    /* system: the page, the callbacks, the kept state per app id */
+    m = msg(SYSI_STATUS, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[3] == SYSI_STATUS_VERSION);
+    const struct sys_status *ss = (const struct sys_status *)(uintptr_t)m.w[1];
+    signalled = 0;
+    struct sysapp_now sn = { 3900, 76, 0, 0, SYSI_USB_NONE, 1, 10 };
+    sysapp_update(&sya, &sn);
+    CHECK(signalled == APP_EV_SYSTEM && ss->battery_pct == 76 && ss->c_battery == 1 && (ss->seq & 1u) == 0);
+    signalled = 0;
+    sn.uptime_s = 11;
+    sysapp_update(&sya, &sn);
+    CHECK(signalled == 0 && ss->uptime_s == 11);
+    m = msg(SYSI_POLICY, 60, 80, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
+    m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    sysapp_app(&sya, "org.munix.ui", 12);
+    memcpy(region + 3000, "screen=2", 8);
+    m = msg(SYSI_STATE_SAVE, (uint32_t)(uintptr_t)(region + 3000), 8, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK);
+    m = msg(SYSI_STATE_SAVE, (uint32_t)(uintptr_t)region, 257, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    sysapp_app(&sya, "org.munix.ui", 12);                             /* restarted: offered again */
+    m = msg(SYSI_STATE_LOAD, (uint32_t)(uintptr_t)(region + 3100), 64, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 8 && memcmp(region + 3100, "screen=2", 8) == 0);
+    sysapp_app(&sya, "org.example.game", 16);                         /* another app: nothing, and dropped */
+    m = msg(SYSI_STATE_LOAD, (uint32_t)(uintptr_t)(region + 3100), 64, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 0);
+    m = msg(SYSI_POWER_OFF, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && powered_off == 1);
+
+    /* a privileged task of the system calls with the badge it sets itself, and passes every region check */
+    m = msg(APP_GFX_INFO | (APP_CAP_DISPLAY + 1u) << 24, 0, 0, 0, 0, 0);
+    struct appsrv_caller cs = { &srv, &sys, 1 };
+    CHECK(appsrv_dispatch(&srv, &cs, &m) == APP_OK);
+    CHECK(srv.refused > 0 && srv.calls > srv.refused);
+
+    fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
+    return fails ? 1 : 0;
+}

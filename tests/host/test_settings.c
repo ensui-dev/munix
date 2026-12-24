@@ -131,6 +131,28 @@ int main(void)
     reopen();
     CHECK(s.v.volume == 33 && s.v.res_name == 3 && s.v.res_frame == 7);
 
+    /* by key, for apps (munix/svc_settings.h): the stored bytes, checked as at load */
+    st.rdonly = 0;
+    uint8_t kb[SET_VALUE_BYTES];
+    CHECK(settings_get_key(&s, SET_K_VOLUME, kb, sizeof kb) == 1 && kb[0] == 33);
+    CHECK(settings_get_key(&s, SET_K_SCREEN_OFF, kb, 1) == SET_ESIZE);
+    CHECK(settings_get_key(&s, 0x0999, kb, sizeof kb) == SET_EKEY);
+    uint8_t v8 = 55;
+    CHECK(settings_put_key(&s, SET_K_VOLUME, &v8, 1, 800000) == 0 && s.v.volume == 55 && s.user_dirty);
+    v8 = 200;                                    /* out of range: refused, unchanged */
+    CHECK(settings_put_key(&s, SET_K_VOLUME, &v8, 1, 800000) == SET_EINVAL && s.v.volume == 55);
+    CHECK(settings_put_key(&s, SET_K_VOLUME, kb, 2, 800000) == SET_EINVAL);
+    CHECK(settings_put_key(&s, SET_K_RESUME, kb, 14, 800000) == SET_EKEY);   /* the player's */
+    uint8_t eq[4 + 9] = { 1, 1, 0xF6, 0xFF, 0, 0xE8, 0x03, 0, 0, 0x1E, 0, 0x46, 0 };   /* on, 1 band, -1.0 dB */
+    CHECK(settings_put_key(&s, SET_K_EQ, eq, sizeof eq, 800000) == 0 && s.v.eq_n == 1 && s.v.eq[0].f0 == 1000u &&
+          s.v.eq[0].gain_db10 == 30 && s.v.eq_preamp_db10 == -10);
+    CHECK(settings_get_key(&s, SET_K_EQ, kb, sizeof kb) == (int)sizeof eq && memcmp(kb, eq, sizeof eq) == 0);
+    eq[9] = 0xFF; eq[10] = 0x7F;                 /* +3276.7 dB: refused */
+    CHECK(settings_put_key(&s, SET_K_EQ, eq, sizeof eq, 800000) == SET_EINVAL && s.v.eq[0].gain_db10 == 30);
+    CHECK(settings_poll(&s, 900000, 0) == 1);
+    reopen();
+    CHECK(s.v.volume == 55 && s.v.eq_n == 1 && s.v.eq[0].gain_db10 == 30);
+
     /* a read-only store: nothing tried */
     st.rdonly = 1;
     w0 = nwrites;

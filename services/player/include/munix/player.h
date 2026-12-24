@@ -17,7 +17,6 @@
 
 #include <stdint.h>
 #include "munix/kernel.h"
-#include "munix/eqcoef.h"
 
 #define PLAYER_MAXTRK 64
 #define PLAYER_NAMEC  40
@@ -34,6 +33,20 @@ struct player_track {
 
 struct player_mod { const uint8_t *start, *end; };  /* an embedded .mmod */
 
+/* A DSP stage on core B (module ABI 1.4; specs services.md § 10): its container and its core-A half, which turns the
+ * stage's settings into the parameter block core B runs. The player places the stages at start-up, in this order,
+ * and asks for new parameters on every new output rate and after player_dsp_changed(). */
+struct player_dsp_env {
+    uint32_t fs;                                /* the output rate */
+    uint32_t coreb_hz;                          /* core B's clock */
+    int heavy;                                  /* 1: core B decodes DSD and has little time left (design review A5) */
+};
+struct player_dsp {
+    const uint8_t *start, *end;                 /* the stage's .mmod */
+    /* the parameter block for env into out (max bytes): its length, or < 0 = leave the stage as it is */
+    int (*params)(const struct player_dsp_env *env, void *out, uint32_t max);
+};
+
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
     uint32_t part_start, part_sectors;          /* the volume on the card */
@@ -42,6 +55,9 @@ struct player_cfg {
     const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
     const struct player_mod *mods;              /* up to 4; loaded into the two core-B slots on demand */
     unsigned nmods;
+    const struct player_dsp *const *dsp;        /* DSP stages (up to COREB_DSP_STAGES), run in this order; may be
+                                                   NULL: none, the decoded samples go to the output untouched */
+    unsigned ndsp;
     uint32_t coreb_hz;                          /* core-B clock to ask for (100 MHz with a 200 MHz system) */
     uint32_t accel_mode;                        /* COREB_ACC_CPU (0) / _HIFI / _VERIFY: FLAC on HIFIACC (design_review A3) */
     int vol_db;                                 /* starting attenuation, 20..80 dB */
@@ -71,10 +87,9 @@ void player_cmd(enum player_cmd c, int arg);
 /* the track and frame at the play head; 0 = nothing playing */
 int player_head(int *track, uint32_t *frame);
 const struct player_track *player_tracks(int *n);
-/* the EQ (M12a; core B, munix/peq.h): up to PEQ_BANDS bands and a preamp in 0.1 dB (<= 0); n = 0 and preamp 0 turn
-   it off (bit-perfect). Taken within a few ms while playing; recomputed for every new output rate (a band at or above
-   half the new rate is left out, player_st.eq_skipped) */
-void player_eq(const struct eq_band *bands, unsigned n, int16_t preamp_db10);
+/* a DSP stage's settings changed (its core-A half calls this): every stage's parameters are rebuilt and sent to core
+   B within a poll while the output runs (at once at the next output start otherwise) */
+void player_dsp_changed(void);
 /* play another folder (its fs_entry: cluster, size, contiguous; name for the log) from the track whose name has
    this hash (player_name_hash), else from its first track. Taken by the player task within its next poll: the
    playing streams are stopped, the folder scanned, the track opened. */
@@ -100,7 +115,7 @@ struct player_stats {
     volatile uint32_t meas_fs_x100, meas_min_x100, meas_max_x100;
     volatile uint32_t reclocks, rc_off_us, rc_pdn_us, rc_start_us, rc_on_us, rc_total_us, rc_max_us;
     volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;
-    volatile uint32_t eq_bands, eq_skipped, eq_sends, eq_errors;    /* bands running on core B, left out, ... */
+    volatile uint32_t dsp_stages, dsp_sends, dsp_errors;            /* stages placed, parameter sends, failures */
     volatile uint32_t scan_ms, tag_files, tag_sectors;              /* the folder scan with its tag reads */
 };
 extern struct player_stats player_st;

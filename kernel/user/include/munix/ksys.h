@@ -18,6 +18,12 @@ uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint3
 
 /* grant endpoint ep in capability slot `cap` of user task t (NULL revokes); before or while it runs */
 int k_cap_grant(struct k_task *t, unsigned cap, struct k_endpoint *ep);
+/* the same with a badge (1..255): every request through this slot arrives with the badge in bits 24-31 of word 0
+   (SYS_REQ_BADGE), stamped by the kernel over whatever the app wrote there. One server endpoint can then serve
+   several services and still know which capability each request came through (as seL4's badged endpoints). */
+int k_cap_grant_badge(struct k_task *t, unsigned cap, struct k_endpoint *ep, uint8_t badge);
+/* SYS_CALL's lookup: the endpoint of t's slot `cap` (NULL: none or revoked), with the slot's badge stamped into m */
+struct k_endpoint *k_cap_stamp(const struct k_task *t, unsigned cap, k_msg_t *m);
 void k_cap_revoke_all(struct k_task *t);
 
 /* 1 if [p, p + n) lies inside t's region */

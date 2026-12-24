@@ -63,6 +63,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 20 | **T19** | the UI shell: navigation, settings and partial redraws with the real keys and wheel, over a fake library | 10 min | nothing | [t19.md](t19.md): **R1 pass 2026-12-23** (works well; polish points in [ui_backlog.md](ui_backlog.md)) |
 | 21 | **T20** | the Bluetooth module, listen only: what it sends after power-up at four rates (for ap30emu's module model; D-022) | 2 min | nothing | [t20.md](t20.md) |
 | 22 | **T21** | the UI scene against hand-written partial redraws: draw and flush times per kind of step on the device's CPU and panel (calibrates the flush cost model) | 2 min | nothing | [t21.md](t21.md) |
+| 23 | **T22** (planned, not built) | emulator calibration for ap30emu: the DMACs as the loader leaves them, code-bank contention (K rows), card read latency by pattern with the CID, a USB cable pull, a peripheral with its clock gated, CS43198 PDN_DONE without serial clocks and its ramp per rate, the PLL lock, one DAC I2C write; part W (flash busy time, writes MUNIX's own area) only after M12b and the user's go-ahead | ~10 min | a card; earphones out | [t22.md](t22.md) (not built yet) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.

@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The system for apps (APP_CAP_SYSTEM; munix/svc_system.h, specs services.md § 8-9): the status page the system
+ * rewrites (sysapp_update) with battery, USB and screen state, the power-off and screen-policy requests (handed to
+ * the system's callbacks), and the kept state: up to SYSI_STATE_MAX bytes an app leaves for its next start (the UI
+ * app restarted after a crash lands where it was). The state is kept per app id, one app at a time, in RAM.
+ */
+#ifndef MUNIX_APPSRV_SYSTEM_H
+#define MUNIX_APPSRV_SYSTEM_H
+
+#include "munix/appsrv.h"
+#include "munix/svc_system.h"
+
+struct sysapp_now { uint16_t battery_mv; uint8_t battery_pct, charging, low, usb, screen_on; uint32_t uptime_s; };
+
+struct sysapp {
+    struct appsrv *srv;
+    struct sys_status page;
+    struct sysapp_now last;
+    void (*power_off)(void *ctx);
+    void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct);
+    void *ctx;
+    uint32_t app_id;                             /* hash of the running app's id (sysapp_app) */
+    uint32_t kept_id;
+    uint16_t kept_len;
+    uint8_t kept[SYSI_STATE_MAX];
+};
+
+void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *ctx),
+                 void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct), void *ctx);
+/* the launcher: the app now running (its MAPP id); its kept state is offered to it, any other's is dropped */
+void sysapp_app(struct sysapp *a, const char *id, unsigned idlen);
+void sysapp_update(struct sysapp *a, const struct sysapp_now *now);
+
+#endif

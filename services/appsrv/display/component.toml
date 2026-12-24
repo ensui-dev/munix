@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The display for apps (APP_CAP_DISPLAY, specs services.md § 3): window calls and the frame-buffer lease with its display page.
+[component]
+name = "appsrv-display"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-display"]
+requires = ["appsrv", "disp", "sdk-headers"]
+sources = ["disp_app.c"]
+include = ["include"]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""Build a core-B codec module container (.mmod) from a module ELF.
+"""Build a core-B module container (.mmod) from a module ELF: a codec module or (module ABI 1.4) a DSP stage.
 
 The ELF is linked by coreb/modules/module.ld (code + rodata at 0, data + bss at 0x40000000) with --emit-relocs,
 so its relocation sections are kept. Container (coreb/include/munix/coreb_module.h):
@@ -14,7 +14,11 @@ relative relocations need nothing as long as they stay inside one image; one tha
 back) cannot work once the images are placed apart, so it is an error, as is every other relocation type
 (MOVW / MOVT absolute pairs, TLS, ...). The tool names the section and symbol that caused it.
 
+A DSP stage (--type dsp, linked by coreb/dsp/dsp.ld) has the same container with type MMOD_TYPE_DSP, its id as the
+only format, struct coreb_dsp at coreb_dsp_entry and the DSP areas' sizes as limits.
+
 Usage: mkmod.py MODULE.elf --name wav --formats WAVE[,....] -o wav.mmod
+       mkmod.py STAGE.elf --type dsp --name peq --formats PEQB -o peq.mmod
 """
 import argparse
 import struct
@@ -24,11 +28,16 @@ import zlib
 MMOD_MAGIC = 0x444F4D4D
 MMOD_VERSION = 1
 MMOD_TYPE_DECODER = 1
-COREB_MOD_ABI = 0x00010003
+MMOD_TYPE_DSP = 2
+COREB_MOD_ABI = 0x00010004
 COREB_MOD_MAGIC = 0x4D42444D
+COREB_DSP_MAGIC = 0x5053444D
 DATA_LINK = 0x40000000
 REL_IN_DATA, REL_TO_DATA = 0x80000000, 0x40000000
 CODE_MAX, DATA_MAX = 0xD000, 0xC000         # the smaller code slot (52 KiB) and a data slot (48 KiB)
+DSP_CODE_MAX, DSP_DATA_MAX = 0x3000, 0x3C00 # the DSP code and data areas (all stages together)
+KINDS = {"decoder": (MMOD_TYPE_DECODER, "coreb_module_entry", COREB_MOD_MAGIC, "COREB_MOD_MAGIC", CODE_MAX, DATA_MAX),
+         "dsp": (MMOD_TYPE_DSP, "coreb_dsp_entry", COREB_DSP_MAGIC, "COREB_DSP_MAGIC", DSP_CODE_MAX, DSP_DATA_MAX)}
 
 SHT_SYMTAB, SHT_REL, SHT_RELA, SHT_NOBITS = 2, 9, 4, 8
 SHF_ALLOC = 0x2
@@ -81,7 +90,12 @@ def read_elf(blob: bytes):
     return secs, syms
 
 
-def build(blob: bytes, name: str, formats: list, stack_need: int = 0) -> bytes:
+def build(blob: bytes, name: str, formats: list, stack_need: int = 0, kind: str = "decoder") -> bytes:
+    if kind not in KINDS:
+        raise ModError(f"unknown module type {kind!r}")
+    mtype, entry_sym, entry_magic, magic_name, code_max, data_max = KINDS[kind]
+    if kind == "dsp" and len(formats) != 1:
+        raise ModError("a DSP stage has exactly one id")
     secs, syms = read_elf(blob)
     by_name = {s["name"]: s for s in secs}
     for s in secs:
@@ -101,8 +115,8 @@ def build(blob: bytes, name: str, formats: list, stack_need: int = 0) -> bytes:
         raise ModError(".bss must follow .data")
     code = bytearray(text["data"])
     dimg = bytearray(data_bytes)
-    if len(code) > CODE_MAX or data_size + bss_size > DATA_MAX:
-        raise ModError(f"too big: code {len(code)} / {CODE_MAX}, data + bss {data_size + bss_size} / {DATA_MAX}")
+    if len(code) > code_max or data_size + bss_size > data_max:
+        raise ModError(f"too big: code {len(code)} / {code_max}, data + bss {data_size + bss_size} / {data_max}")
 
     def image_of_shndx(shndx):
         if shndx == text["index"]:
@@ -151,12 +165,14 @@ def build(blob: bytes, name: str, formats: list, stack_need: int = 0) -> bytes:
             elif v > len(code) + 1:
                 raise ModError(f"code pointer {v:#x} outside the code image ({what})")
             rels.append((REL_IN_DATA if where == "data" else 0) | (REL_TO_DATA if to == "data" else 0) | off)
-    entry = [s for s in syms if s["name"] == "coreb_module_entry"]
+    entry = [s for s in syms if s["name"] == entry_sym]
     if not entry or image_of_shndx(entry[0]["shndx"]) != "code":
-        raise ModError("no coreb_module_entry in .text")
+        raise ModError(f"no {entry_sym} in .text")
     eoff = entry[0]["value"]
-    if struct.unpack_from("<I", code, eoff)[0] != COREB_MOD_MAGIC:
-        raise ModError("coreb_module_entry does not start with COREB_MOD_MAGIC")
+    if struct.unpack_from("<I", code, eoff)[0] != entry_magic:
+        raise ModError(f"{entry_sym} does not start with {magic_name}")
+    if kind == "dsp" and struct.unpack_from("<I", code, eoff + 8)[0] != fourcc(formats[0]):
+        raise ModError(f"the stage's id is not {formats[0]!r}")
     abi = struct.unpack_from("<I", code, eoff + 4)[0]       # the ABI the module was compiled against
     if abi >> 16 != COREB_MOD_ABI >> 16:
         raise ModError(f"module ABI {abi >> 16}.{abi & 0xFFFF}: this tool builds major {COREB_MOD_ABI >> 16}")
@@ -166,7 +182,7 @@ def build(blob: bytes, name: str, formats: list, stack_need: int = 0) -> bytes:
         dimg.append(0)
     fmts = [fourcc(f) for f in formats][:2] + [0, 0]
     body = bytes(code) + bytes(dimg) + b"".join(struct.pack("<I", r) for r in sorted(rels))
-    hdr = struct.pack("<IHHI12s2I8I", MMOD_MAGIC, MMOD_VERSION, MMOD_TYPE_DECODER, abi,
+    hdr = struct.pack("<IHHI12s2I8I", MMOD_MAGIC, MMOD_VERSION, mtype, abi,
                       name.encode()[:12], fmts[0], fmts[1], len(code), len(dimg), bss_size, stack_need, eoff,
                       len(rels), zlib.crc32(body) & 0xFFFFFFFF, 0)
     assert len(hdr) == 64
@@ -177,14 +193,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="ELF -> MUNIX core-B module container")
     ap.add_argument("elf")
     ap.add_argument("--name", required=True)
-    ap.add_argument("--formats", required=True, help="comma-separated four-character codes")
+    ap.add_argument("--formats", required=True, help="comma-separated four-character codes (a DSP stage: its id)")
+    ap.add_argument("--type", default="decoder", choices=sorted(KINDS), help="codec module (default) or DSP stage")
     ap.add_argument("--stack", type=int, default=0, help="executive stack bytes a call may use")
     ap.add_argument("-o", "--out", required=True)
     a = ap.parse_args(argv)
     with open(a.elf, "rb") as f:
         blob = f.read()
     try:
-        out = build(blob, a.name, a.formats.split(","), a.stack)
+        out = build(blob, a.name, a.formats.split(","), a.stack, a.type)
     except ModError as e:
         print(f"mkmod: {a.elf}: {e}", file=sys.stderr)
         return 1

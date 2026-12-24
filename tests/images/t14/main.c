@@ -36,6 +36,7 @@
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
 #include "munix/player.h"
+#include "munix/eq.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -116,8 +117,10 @@ extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], 
 static const struct player_mod mods[3] = {
     { rk_mod_wav_start, rk_mod_wav_end }, { rk_mod_flac_start, rk_mod_flac_end }, { rk_mod_mp3_start, rk_mod_mp3_end },
 };
+static const struct player_dsp *const dsp[1] = { &eq_stage };   /* the EQ (services/eq, coreb/dsp/peq) */
 static struct player_cfg pcfg = {
     .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 3,
+    .dsp = dsp, .ndsp = 1,
     .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = phase,
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
@@ -229,7 +232,7 @@ static __attribute__((unused)) void apply_preset(unsigned k)   /* T14: presets o
 {
     preset = k % NPRESETS;
     const struct preset *p = &presets[preset];
-    player_eq(p->b, p->n, p->pre);
+    eq_set(p->b, p->n, p->pre);
     struct line l; l_init(&l); l_str(&l, "EQ: "); l_str(&l, p->name); log_line(&l);
 }
 
@@ -292,8 +295,8 @@ static void draw_page_rows(void)
             ui_dsp_pct = (esum - ui_dsp_last) / ((now - ui_t_last) * 10u);
             ui_dec_last = dsum; ui_dsp_last = esum; ui_t_last = now;
         }
-        l_init(&l); l_str(&l, "EQ "); l_str(&l, presets[preset].name); l_str(&l, " BANDS "); l_dec(&l, P->eq_bands, 1);
-        if (P->eq_skipped) { l_str(&l, "-"); l_dec(&l, P->eq_skipped, 1); }
+        l_init(&l); l_str(&l, "EQ "); l_str(&l, presets[preset].name); l_str(&l, " BANDS "); l_dec(&l, eq_st.bands, 1);
+        if (eq_st.skipped) { l_str(&l, "-"); l_dec(&l, eq_st.skipped, 1); }
         l_str(&l, " CORE B EQ "); l_dec(&l, ui_dsp_pct, 1); l_str(&l, "%"); row(&l, preset ? YELLOW : WHITE);
         l_init(&l); l_str(&l, "CORE B DECODE "); l_dec(&l, ui_load_pct, 1); l_str(&l, "% MAX ");
         l_dec(&l, P->coreb_ok ? CB->dec_us_max : 0u, 1); l_str(&l, "US WAITS "); l_dec(&l, P->coreb_ok ? CB->in_waits : 0u, 1);

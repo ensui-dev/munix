@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player for apps (APP_CAP_PLAYER, specs services.md § 5): commands, PL_OPEN, the status page.
+[component]
+name = "appsrv-player"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-player"]
+requires = ["appsrv", "player", "fs", "sdk-headers"]
+sources = ["player_app.c"]
+include = ["include"]

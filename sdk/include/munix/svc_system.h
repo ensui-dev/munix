@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: MIT */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The system service for apps (app ABI 1.3, permission MAPP_P_SYSTEM, capability APP_CAP_SYSTEM; specs services.md
+ * § 8): battery, USB and screen state on a status page, the power-off path, the screen policy, and a small state blob
+ * the base keeps across the app's restarts (the UI app's screen and selection after a crash).
+ */
+#ifndef MUNIX_SVC_SYSTEM_H
+#define MUNIX_SVC_SYSTEM_H
+
+#include <stdint.h>
+#include "munix/app.h"
+
+enum {
+    SYSI_STATUS = 1,    /* -> w1 = status page, w2 = its size, w3 = SYSI_STATUS_VERSION */
+    SYSI_POWER_OFF = 2, /* settings flushed, the player's resume point saved, then off */
+    SYSI_POLICY = 3,    /* w1 = screen off after (s, 0 = never), w2 = backlight (0-100 %): applied and saved */
+    SYSI_STATE_SAVE = 4,/* w1 = data, w2 = length (<= SYSI_STATE_MAX): kept in RAM for this app id's next start */
+    SYSI_STATE_LOAD = 5,/* w1 = buffer, w2 = its size -> w1 = the length kept (0: none) */
+};
+#define SYSI_STATE_MAX 256u
+enum { SYSI_USB_NONE = 0, SYSI_USB_CHARGER, SYSI_USB_PC };
+#define SYSI_STATUS_VERSION 1u
+struct sys_status {
+    volatile uint32_t seq;              /* odd while the system writes the page */
+    uint16_t size, version;
+    uint16_t c_battery, c_usb, c_screen, c_low;   /* change counters */
+    uint16_t battery_mv;
+    uint8_t battery_pct, charging, low, usb, screen_on, pad;
+    uint32_t uptime_s;
+};
+
+#if !defined(__wasm__)
+static inline const volatile struct sys_status *sysi_status_page(void)
+{
+    sys_msg m = { { SYSI_STATUS, 0, 0, 0, 0, 0 } };
+    if (app_req(APP_CAP_SYSTEM, &m) != APP_OK || m.w[3] != SYSI_STATUS_VERSION)
+        return 0;
+    return (const volatile struct sys_status *)(uintptr_t)m.w[1];
+}
+static inline int32_t sysi_state_save(const void *d, uint32_t len)
+{
+    sys_msg m = { { SYSI_STATE_SAVE, (uint32_t)(uintptr_t)d, len, 0, 0, 0 } };
+    return app_req(APP_CAP_SYSTEM, &m);
+}
+static inline int32_t sysi_state_load(void *buf, uint32_t size)
+{
+    sys_msg m = { { SYSI_STATE_LOAD, (uint32_t)(uintptr_t)buf, size, 0, 0, 0 } };
+    int32_t r = app_req(APP_CAP_SYSTEM, &m);
+    return r != APP_OK ? r : (int32_t)m.w[1];
+}
+#endif
+#endif
