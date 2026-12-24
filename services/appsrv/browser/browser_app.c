@@ -14,9 +14,20 @@ static void counts(const struct browser *br, k_msg_t *m, int at)
     m->w[at + 1] = (uint32_t)br->folders;
 }
 
+static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t *m);
 static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct brapp *b = ctx;
+    b->busy = 1;
+    __asm volatile("" ::: "memory");
+    int32_t r = serve_one(b, c, m);
+    __asm volatile("" ::: "memory");
+    b->busy = 0;
+    return r;
+}
+
+static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t *m)
+{
     struct browser *br = &b->br;
     if (m->w[0] == BRS_ROOT) {
         uint32_t v = m->w[1];
@@ -141,6 +152,17 @@ void brapp_pictures(struct brapp *b, int (*playing_pic)(void *ctx, struct brapp_
 }
 
 void brapp_reset(struct brapp *b) { b->owner = 0; }
+
+void brapp_volume(struct brapp *b, unsigned v, struct fs_vol *vol)
+{
+    if (v > 1u) return;
+    uint32_t k = port_crit_enter();
+    b->vol[v] = vol;
+    if (b->cur == v) b->owner = 0;
+    port_crit_exit(k);
+}
+
+int brapp_busy(const struct brapp *b) { return b->busy; }
 
 int brapp_folder(struct brapp *b, const struct k_task *t, struct fs_entry *dir)
 {

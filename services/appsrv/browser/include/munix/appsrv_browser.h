@@ -18,6 +18,7 @@ struct brapp {
     struct browser br;
     struct k_task *owner;                        /* the session's app, or NULL */
     uint32_t cur;                                /* the session's volume (BRS_ROOT's w1) */
+    volatile uint8_t busy;                       /* a request is being served (its task may be reading a volume) */
     struct fs_vol *vol[2];                       /* 0 the microSD, 1 the internal user volume (NULL: absent) */
     int (*playing_pic)(void *ctx, struct brapp_pic *p);   /* BRS_PIC (NULL: no pictures); 0 = filled */
     void *pic_ctx;
@@ -30,6 +31,11 @@ struct brapp {
 void brapp_init(struct brapp *b, struct appsrv *srv, struct fs_vol *microsd, struct fs_vol *internal);
 /* the session ends (its app ended, a card was swapped) */
 void brapp_reset(struct brapp *b);
+/* a volume gone (vol NULL: a card pulled) or back (remounted): sets it and ends the session, so the app's next
+   request is refused until it opens the root again (BRS_ROOT). Before remounting a volume the browser reads, take it
+   away here and wait until brapp_busy() is 0: a request already running may still be reading it. */
+void brapp_volume(struct brapp *b, unsigned v, struct fs_vol *vol);
+int brapp_busy(const struct brapp *b);
 /* pictures of the playing track for BRS_PIC / BRS_PIC_READ, read from the microSD volume */
 void brapp_pictures(struct brapp *b, int (*playing_pic)(void *ctx, struct brapp_pic *p), void *ctx);
 /* the folder t's session lists, for player_open; 0 = t has no session */

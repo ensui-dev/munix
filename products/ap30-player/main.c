@@ -127,9 +127,35 @@ static uint32_t sect[128] __attribute__((aligned(8)));
 static struct blk_srv blk;
 static uint32_t s_blk[256] __attribute__((aligned(8)));
 static volatile uint32_t read_errs;
+/* Card swaps: every card access runs in the block server's task (browser, player, USB alike), so the card is
+ * identified again there too, by a request of n = 0 at CARD_REINIT (card_reinit). While the card is out (or not
+ * identified) reads fail at once instead of timing out in the driver. */
+#define CARD_REINIT 0xFFFFFFFFu
+static volatile uint8_t card_ok;                 /* identified, with a partition map */
+static struct part_sd0 card_map;
+static int card_in_slot(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
+static int card_reinit(void)                     /* the block server's task only */
+{
+    card_ok = 0;
+    if (!card_in_slot()) return -1;
+    int e = sd_identify(&card, MSHC_SDMMC);
+    if (!e && card.is_sd && sd_set_width4(&card) == 0) {
+        sd_set_clock(&card, 25000000u);
+        if (sd_set_high_speed(&card) == 0) sd_set_clock(&card, 50000000u);
+    }
+    card.dma = 1;
+    if (e) return -1;
+    card_pio = card;
+    card_pio.dma = 0;
+    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&card_map, (const uint8_t *)sect, card.sectors)) return -1;
+    card_ok = 1;
+    return 0;
+}
 static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
+    if (lba == CARD_REINIT && !n) return card_reinit();
+    if (!card_ok || !card_in_slot()) return -1;
     return sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
 }
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
@@ -160,30 +186,21 @@ static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
 
 static void resume_lookup(void);
+static int card_attach(uint32_t *start, uint32_t *sectors);
+static int card_present(void) { return card_in_slot(); }
+static volatile uint8_t player_up;
+/* the card at boot, or the first card after a boot without one (base task): the player starts on it */
 static int card_up(void)
 {
-    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); return -1; }
-    int e = sd_identify(&card, MSHC_SDMMC);
-    if (!e && card.is_sd && sd_set_width4(&card) == 0) {
-        sd_set_clock(&card, 25000000u);
-        if (sd_set_high_speed(&card) == 0) sd_set_clock(&card, 50000000u);
-    }
-    card.dma = 1;
-    if (e) { log_msg("SD IDENTIFY FAILED"); return -1; }
-    card_pio = card;
-    card_pio.dma = 0;
-    static struct part_sd0 m;
-    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&m, (const uint8_t *)sect, card.sectors)) {
-        log_msg("SD: NO VOLUME");
-        return -1;
-    }
-    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&bvol, dev_read, 0, m.start, m.sectors)) {
-        log_msg("SD: NO VOLUME");
-        return -1;
-    }
+    if (!card_in_slot()) { log_msg("NO MICROSD CARD"); return -1; }
+    if (blk_read(&blk, CARD_REINIT, 0, sect)) { log_msg("SD: NO VOLUME"); return -1; }
+    if (fs_mount(&bvol, dev_read, 0, card_map.start, card_map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
     resume_lookup();
-    pcfg.part_start = m.start;
-    pcfg.part_sectors = m.sectors;
+    pcfg.part_start = card_map.start;
+    pcfg.part_sectors = card_map.sectors;
+    pcfg.card_present = card_present;
+    pcfg.card_attach = card_attach;
+    player_up = 1;
     k_task_create(&t_player, &player_def);
     return 0;
 }
@@ -312,6 +329,80 @@ static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
     (void)settings_put_key(&set, SET_K_SCREEN_OFF, o, 2, now_ms());
     policy_dirty = 1;
 }
+/* ---- card swaps: the browser, the player and USB follow the card ---------------------------------------------- */
+static volatile uint8_t card_changed;            /* to the USB task: the microSD LUN changed */
+static int card_seen;                            /* the slot as the base task last saw it */
+/* the browser's volume on the card now (or gone): taken from the browser, its requests drained, remounted */
+static int browser_remount(void)
+{
+    brapp_volume(&bra, 0, 0);
+    while (brapp_busy(&bra)) k_sleep(5u * MS);
+    if (!card_ok || fs_mount(&bvol, dev_read, 0, card_map.start, card_map.sectors)) return -1;
+    return 0;
+}
+/* the playing folder's path walked again on the volume (bvol, not yet the browser's again): the player's folder */
+static void folder_again(void)
+{
+    struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;
+    static struct fs_entry e;
+    struct fs_entry at = { .cluster = 0 };
+    for (unsigned k = 0; k < play_depth; k++) {
+        int found = 0;
+        if (fs_opendir(&bvol, dp, &at) == 0)
+            while (fs_readdir(dp, &e) > 0)
+                if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == play_path[k]) { found = 1; break; }
+        if (!found) { play_depth = 0; pcfg.folder_dir = 0; pcfg.folder = "MUSIC"; return; }
+        at = e;
+    }
+    if (!play_depth) { pcfg.folder_dir = 0; pcfg.folder = ""; return; }   /* the root */
+    unsigned i = 0;
+    for (; at.name[i] && i < FS_NAME_MAX; i++) resume_folder[i] = at.name[i];
+    resume_folder[i] = 0;
+    resume_dir = at;
+    pcfg.folder = resume_folder;
+    pcfg.folder_dir = &resume_dir;
+}
+/* the player's card_attach (its task, once the card has settled): identify, remount the browser's view, find the
+   folder again, tell USB; then the player mounts its own view and rescans */
+static int card_attach(uint32_t *start, uint32_t *sectors)
+{
+    int e = blk_read(&blk, CARD_REINIT, 0, sect) || browser_remount();
+    if (!e) folder_again();
+    if (card_ok && !e) brapp_volume(&bra, 0, &bvol);
+    card_changed = 1;
+    log_msg(e ? "MICROSD IN: NO VOLUME" : "MICROSD IN");
+    if (e) return -1;
+    *start = card_map.start;
+    *sectors = card_map.sectors;
+    return 0;
+}
+/* the base task, every pass: a card pulled is gone for everyone at once; a card put in with the player running is
+   the player's to attach (card_attach), without one the base attaches it and starts the player */
+static void card_watch(uint32_t t)
+{
+    static uint32_t since;
+    int in = card_in_slot();
+    if (in != card_seen) {
+        card_seen = in;
+        since = t;
+        if (!in) {
+            card_ok = 0;
+            brapp_volume(&bra, 0, 0);
+            card_changed = 1;
+            log_msg("MICROSD OUT");
+        }
+        return;
+    }
+    if (in && !player_up && t - since >= 500u && since) {
+        since = 0;
+        if (card_up() == 0) {
+            brapp_volume(&bra, 0, &bvol);
+            card_changed = 1;
+            log_msg("MICROSD IN");
+        }
+    }
+}
+
 /* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
 static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
 {
@@ -702,6 +793,12 @@ static void usb_entry(void *arg)
         uint32_t t = now_ms();
         if (got & BIT_USB) rk_usbd_service();
         if (got & BIT_READ_DONE) usbmsc_read_done(&msc, rq.err);
+        if (card_changed) {                      /* a card swap: LUN 1 follows (UNIT ATTENTION, medium changed) */
+            card_changed = 0;
+            luns[1].present = card_ok;
+            luns[1].blocks = card_ok ? card.sectors : 0u;
+            if (usb_on) usbmsc_media_changed(&msc, 1);
+        }
         if (usb_on) (void)usbmsc_retry(&msc);
         if (msc.reboot_loader && msc.state == MSC_IDLE) reboot_to_loader();
         int v = rk_usbd_vbus();
@@ -755,11 +852,13 @@ static void base_entry(void *arg)
     eq_apply();
     phase(0x10);
     iflash_up();
+    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     luns[0].present = ipm.valid && ipm.user_end > ipm.user;
     luns[0].blocks = luns[0].present ? ipm.user_end - ipm.user : 0u;
     luns[1].present = !card_err;
     luns[1].blocks = card_err ? 0u : card.sectors;
+    card_seen = card_in_slot();
     make_serial();
     for (uint32_t i = 0; i < sizeof(struct usbmsc) / 4u; i++)       /* PMU-SRAM is not zeroed at boot */
         ((volatile uint32_t *)mscp)[i] = 0;
@@ -775,6 +874,7 @@ static void base_entry(void *arg)
         (void)k_wait(BIT_INPUT | BIT_APP_END, 50u * MS, &got);
         k_wd_checkin();
         uint32_t t = now_ms();
+        card_watch(t);
         if (got & BIT_APP_END) { app_ended(); chord_t0 = 0; continue; }
         struct input_event e;
         while (input_get(&e)) {
