@@ -25,6 +25,17 @@ static struct k_task *owner;
 static uint32_t owner_bit;
 static struct rk_usbd_info st;
 static uint8_t timing;
+static volatile uint8_t pull_on;
+#define TIMER1_LOW (*(volatile uint32_t *)0x400E0028u)   /* TIMER ch1 current value, low word (TRM ch18) */
+void rk_usbd_pull_watch(int on)
+{
+    uint32_t k = port_crit_enter();
+    st.pull_sof = st.pull_susp = st.pull_sesend = 0;
+    pull_on = on ? 1u : 0u;
+    uint32_t m = USB_REG(USB_GINTMSK);
+    USB_REG(USB_GINTMSK) = on ? (m | GINT_SOF | GINT_OTGINT) : (m & ~(GINT_SOF | GINT_OTGINT));
+    port_crit_exit(k);
+}
 static uint32_t t_last;                         /* the last store of the IN transfer in flight (low 32 bits), 0 = none */
 void rk_usbd_timing(int on)
 {
@@ -244,11 +255,25 @@ void rk_usbd_stop(void)
 
 void rk_irq5_handler(void)
 {
+    if (pull_on) {                               /* T22 part 4: stamped here, the task not woken for them */
+        uint32_t s = USB_REG(USB_GINTSTS), now = TIMER1_LOW;
+        if (s & GINT_SOF) {
+            USB_REG(USB_GINTSTS) = GINT_SOF;
+            st.pull_sof = now ? now : 1u;
+            st.pull_susp = st.pull_sesend = 0;   /* the events after the last SOF */
+        }
+        if ((s & GINT_USBSUSP) && !st.pull_susp) st.pull_susp = now ? now : 1u;
+        if (s & GINT_OTGINT) {
+            uint32_t o = USB_REG(USB_GOTGINT);
+            USB_REG(USB_GOTGINT) = o;            /* write 1 to clear */
+            if ((o & GOTGINT_SESENDDET) && !st.pull_sesend) st.pull_sesend = now ? now : 1u;
+        }
+    }
     if (tx.active && tx.waiting)
         tx_next_chunk();
     if (tx.active)
         tx_push();                               /* the FIFO-empty interrupt: refill here, no task wake-up */
-    uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~GINT_NPTXFEMP;
+    uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~(GINT_NPTXFEMP | GINT_SOF | GINT_OTGINT);
     if (g == GINT_IEP && tx.dedicated) {         /* dedicated mode: an IEP that is only the TxFEmp level is ours */
         uint32_t d = USB_REG(USB_DAINT) & USB_REG(USB_DAINTMSK) & 0xFFFFu;
         uint32_t own = tx.active ? 1u << tx.ep : 0u;
@@ -608,7 +633,7 @@ static void rx_status(void)
 void rk_usbd_service(void)
 {
     for (unsigned guard = 0; guard < 64u; guard++) {
-        uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~GINT_NPTXFEMP;   /* the handler's */
+        uint32_t g = USB_REG(USB_GINTSTS) & USB_REG(USB_GINTMSK) & ~(GINT_NPTXFEMP | GINT_SOF | GINT_OTGINT);
         if (!g)
             break;
         if (g & GINT_ERLYSUSP)
