@@ -362,8 +362,33 @@ def font_name(style, size, bold):
 def board_fb_columns(board):
     """1 when the board's frame buffer stores screen columns contiguously (board.toml display.fb = "columns-rtl")"""
     import tomllib
-    disp = tomllib.load(open(board, "rb")).get("board", {}).get("display", {})
+    with open(board, "rb") as fh:
+        disp = tomllib.load(fh).get("board", {}).get("display", {})
     return 1 if disp.get("fb", "rows") == "columns-rtl" else 0
+
+
+def glyph_lines(g, bb, bpp, columns, mask_bytes):
+    """a glyph's line data in the draw loop's format (font_c; tools/fontfile.py for the font files): per line along
+    the major axis, a mask (1 bpp) or first / length / 4-bit coverage (4 bpp)"""
+    x0, y0, x1, y1 = bb
+    data = bytearray()
+    for m in (range(x0, x1) if columns else range(y0, y1)):
+        line = [g[m, j] for j in range(y0, y1)] if columns else [g[i, m] for i in range(x0, x1)]
+        if bpp == 1:
+            v = 0
+            for k, px in enumerate(line):
+                if px >= 128:
+                    v |= 1 << k
+            data += v.to_bytes(mask_bytes, "little")
+        else:
+            nib = [px // 17 for px in line]
+            nz = [k for k, a in enumerate(nib) if a]
+            first, n = (nz[0], nz[-1] - nz[0] + 1) if nz else (0, 0)
+            data += bytes((first, n))
+            span = nib[first:first + n]
+            for k in range(0, n, 2):
+                data.append(span[k] << 4 | (span[k + 1] if k + 1 < n else 0))
+    return bytes(data)
 
 
 def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None):
@@ -404,22 +429,7 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
             off = len(data) // mask_bytes
         else:
             off = len(data)
-        for m in (range(x0, x1) if columns else range(y0, y1)):
-            line = [g[m, j] for j in range(y0, y1)] if columns else [g[i, m] for i in range(x0, x1)]
-            if bpp == 1:
-                v = 0
-                for k, px in enumerate(line):
-                    if px >= 128:
-                        v |= 1 << k
-                data += v.to_bytes(mask_bytes, "little")
-            else:
-                nib = [px // 17 for px in line]
-                nz = [k for k, a in enumerate(nib) if a]
-                first, n = (nz[0], nz[-1] - nz[0] + 1) if nz else (0, 0)
-                data += bytes((first, n))
-                span = nib[first:first + n]
-                for k in range(0, n, 2):
-                    data.append(span[k] << 4 | (span[k + 1] if k + 1 < n else 0))
+        data += glyph_lines(g, bb, bpp, columns, mask_bytes)
         # dx: ink column relative to the pen; top: rows above the baseline row of the first ink row
         glyphs.append((adv, x0 - 1, base - y0, x1 - x0, y1 - y0, off))
     if max((gl[5] for gl in glyphs), default=0) > 0xFFFF:

@@ -78,6 +78,13 @@ int ui_next_char(const char **s, unsigned *index)
 static const struct ui_font_ext *font_ext;
 void ui_font_set_ext(const struct ui_font_ext *ext) { font_ext = ext; }
 
+void ui_text_prefetch(const struct ui_font *f, const char *s)
+{
+    if (!font_ext || !font_ext->prefetch) return;
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (*p >= 0x80u) { font_ext->prefetch(font_ext->ctx, f, s); return; }
+}
+
 struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp)
 {
     int i = builtin_index(cp);
@@ -115,6 +122,7 @@ int ui_text_width(const struct ui_font *f, const char *s)
 {
     int w = 0;
     uint32_t cp;
+    ui_text_prefetch(f, s);
     while (ui_next_cp(&s, &cp))
         w += ui_gl_adv(f, ui_glyph_lookup(f, cp));
     return w;
@@ -227,6 +235,7 @@ static int text(struct ui_canvas *c, int x, int y, const char *s, const struct u
     glyph_fn *fn = f->columns && c->ystep == 1 ? glyph_cols1 : !f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
     int x0 = x, base = y + f->ascent;
     uint32_t cp;
+    ui_text_prefetch(f, s);
     while (ui_next_cp(&s, &cp)) {
         struct ui_gl gl = ui_glyph_lookup(f, cp);
         if (!gl.g) {                             /* the replacement box */

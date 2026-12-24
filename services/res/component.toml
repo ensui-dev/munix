@@ -9,5 +9,5 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["res"]
-sources = ["res.c"]
+sources = ["res.c", "fontfile.c"]
 include = ["include"]

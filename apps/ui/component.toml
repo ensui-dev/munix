@@ -10,7 +10,7 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_app.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/screens/screens.c",
+sources = ["ui_app.c", "glyph_cache.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/screens/screens.c",
            "../../ui/scene/scene.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
            "../../services/image/jpeg.c",
            "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
@@ -23,6 +23,6 @@ file = "ui"
 name = "UI"
 id = "org.munix.ui"
 version = "1.0.0"
-perms = ["display", "input", "player", "music", "settings", "system"]
+perms = ["display", "input", "player", "music", "settings", "system", "font"]
 fullscreen = true
 stack = 6144

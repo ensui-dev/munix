@@ -1,0 +1,130 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* apps/ui/glyph_cache.c on the host (built with GC_HOST): test_glyph_cache FONTFILE COLUMNS < lines of UTF-8 text.
+   Each line is drawn twice in each of two built-in fonts (pixel 14, smooth 13): through a fallback that reads every
+   glyph from the file (the reference), then through the cache; the pictures must be equal. Prints the counters. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "munix/fontfile.h"
+#include "munix/svc_font.h"
+#include "glyph_cache.h"
+#include "munix/ui_fonts_gen.h"
+
+static FILE *fh;
+static int rd(void *c, uint32_t n, uint8_t *b)
+{
+    (void)c;
+    if (fseek(fh, (long)n * 512L, SEEK_SET)) return -1;
+    size_t got = fread(b, 1, 512, fh);
+    for (size_t i = got; i < 512; i++) b[i] = 0;
+    return got ? 0 : -1;
+}
+static struct fontfile ff;
+static struct ff_sector cache[4];
+static uint32_t gen = 7;
+
+/* the service, as font_app.c answers */
+static int32_t io_info(uint32_t s, uint32_t w[5])
+{
+    w[3] = gen;
+    if (s >= ff.nstrikes) { w[0] = 0; return 0; }
+    const struct ff_strike *st = &ff.strike[s];
+    w[0] = 1;
+    w[1] = st->size | (uint32_t)st->bpp << 8 | (uint32_t)st->style << 16;
+    w[2] = st->ascent | (uint32_t)st->descent << 8 | (uint32_t)st->line_h << 16;
+    return 0;
+}
+static int requests;
+static int32_t io_glyphs(uint32_t s, const uint32_t *cps, uint32_t n, void *out, uint32_t size, uint32_t *bytes,
+                         uint32_t *done)
+{
+    requests++;
+    uint32_t used = 0, k = 0;
+    for (; k < n; k++) {
+        int r = ff_glyph(&ff, s, cps[k], (uint8_t *)out + used, size - used);
+        if (r < 0) return -3;
+        if (r == 0) break;
+        used += (uint32_t)r;
+    }
+    *bytes = used;
+    *done = k;
+    return 0;
+}
+static const struct gc_io io = { io_info, io_glyphs };
+
+/* the reference: every glyph read anew from the file */
+static uint8_t ref_buf[1024] __attribute__((aligned(4)));
+static struct ui_font ref_font;
+static struct ui_glyph ref_g;
+static int ref_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
+                     const struct ui_glyph **g)
+{
+    (void)ctx;
+    /* as the cache: a strike of the font's own style, else the closest of the other (Unifont for a smooth font when
+       the file has no Noto) */
+    int s = ff_find(&ff, f->bpp == 1 ? FF_PIXEL : FF_SMOOTH, f->size);
+    if (s < 0) s = ff_find(&ff, f->bpp == 1 ? FF_SMOOTH : FF_PIXEL, f->size);
+    if (s < 0) return 0;
+    int r = ff_glyph(&ff, (unsigned)s, cp, ref_buf, sizeof ref_buf);
+    const struct ff_glyph_hdr *h = (const struct ff_glyph_hdr *)(const void *)ref_buf;
+    if (r <= 0 || (h->flags & FF_MISSING)) return 0;
+    ref_font = (struct ui_font){ ff.strike[s].size, ff.strike[s].bpp, ff.strike[s].ascent, ff.strike[s].descent,
+                                 ff.strike[s].line_h, f->columns, (uint8_t)h->mask_bits, 0, { .b = ref_buf } };
+    unsigned off = 16;
+    ref_g = (struct ui_glyph){ h->adv, h->dx, h->top, h->w, h->h,
+                               (uint16_t)(h->bpp == 1 ? off / (h->mask_bits == 32 ? 4u : 2u) : off) };
+    *as = &ref_font;
+    *g = &ref_g;
+    return 1;
+}
+static const struct ui_font_ext ref_ext = { ref_glyph, 0, 0 };
+
+#define W 296
+#define H 40
+static uint16_t a[W * H], b[W * H];
+static struct gc gcache;
+
+int main(int argc, char **argv)
+{
+    if (argc < 3 || !(fh = fopen(argv[1], "rb"))) return 2;
+    int columns = atoi(argv[2]);
+    fseek(fh, 0, SEEK_END);
+    uint32_t sectors = (uint32_t)((ftell(fh) + 511) / 512);
+    if (ff_open(&ff, rd, 0, sectors, cache, 4)) { printf("open failed\n"); return 1; }
+    static uint8_t ring[5120] __attribute__((aligned(4)));
+    if (gc_init(&gcache, &io, ring, sizeof ring)) { printf("gc_init failed\n"); return 1; }
+    const struct ui_font *fonts[2] = { &ui_font_pixel_14, &ui_font_smooth_13 };
+    struct ui_canvas ca, cb;
+    if (columns) { ui_canvas_columns_rtl(&ca, a, W, H); ui_canvas_columns_rtl(&cb, b, W, H); }
+    else { ui_canvas_rows(&ca, a, W, H, W); ui_canvas_rows(&cb, b, W, H, W); }
+    char line[512];
+    int lines = 0, bad = 0;
+    while (fgets(line, sizeof line, stdin)) {
+        line[strcspn(line, "\n")] = 0;
+        for (int k = 0; k < 2; k++) {
+            memset(a, 0, sizeof a);
+            memset(b, 0, sizeof b);
+            ui_font_set_ext(&ref_ext);
+            int wa = ui_text(&ca, 2, 4, line, fonts[k], 0xFFFF);
+            ui_font_set_ext(gc_ext(&gcache));
+            int wb = ui_text(&cb, 2, 4, line, fonts[k], 0xFFFF);
+            if (wa != wb || memcmp(a, b, sizeof a)) { bad++; if (bad < 4) printf("differs: line %d font %d\n", lines, k); }
+        }
+        lines++;
+    }
+    printf("lines %d bad %d hits %u misses %u fetches %u evicted %u requests %d\n", lines, bad, gcache.hits,
+           gcache.misses, gcache.fetches, gcache.evicted, requests);
+    /* a new font set: the cache starts over */
+    uint32_t h0 = gcache.hits;
+    gen++;
+    int changed = gc_check(&gcache);
+    ui_font_set_ext(gc_ext(&gcache));
+    memset(b, 0, sizeof b);
+    unsigned m0 = gcache.misses, f0 = gcache.fetches;
+    (void)ui_text(&cb, 2, 4, "\xe3\x81\x82", fonts[0], 0xFFFF);   /* あ: fetched again (prefetch) */
+    printf("changed %d refetched %d unchanged %d\n", changed, gcache.fetches > f0 || gcache.misses > m0,
+           gc_check(&gcache) == 0);
+    (void)h0;
+    return bad ? 1 : 0;
+}

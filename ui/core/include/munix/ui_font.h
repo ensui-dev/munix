@@ -81,7 +81,12 @@ struct ui_font_ext {
     int (*glyph)(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
                  const struct ui_glyph **g);
     void *ctx;
+    /* (may be NULL) a string about to be measured or drawn in font f that has characters beyond ASCII: fetch the
+       glyphs it lacks at once (one request for the string instead of one per character) */
+    void (*prefetch)(void *ctx, const struct ui_font *f, const char *s);
 };
+/* the prefetch for s, if the fallback has one and s has a byte beyond ASCII (ui/core and ui/scene call it) */
+void ui_text_prefetch(const struct ui_font *f, const char *s);
 void ui_font_set_ext(const struct ui_font_ext *ext);   /* NULL: none */
 struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp);
 __attribute__((always_inline)) static inline struct ui_gl ui_glyph_lookup(const struct ui_font *f, uint32_t cp)
