@@ -42,8 +42,9 @@ typedef void (*ui_paint_fn)(struct ui *u, const void *arg);
    count, or -1 for "both whole boxes" */
 typedef int (*ui_diff_fn)(struct ui *u, const void *old_arg, const void *new_arg, struct ui_box out[2]);
 
-struct ui_node {
-    struct ui_box box;
+struct ui_sbox { int16_t x0, y0, x1, y1; };     /* a node's box, inclusive: 8 bytes instead of 16 (UI backlog C-5) */
+struct ui_node {                                 /* 28 bytes on the M3 */
+    struct ui_sbox box;
     uint32_t hash;
     ui_paint_fn paint;
     ui_diff_fn diff;
