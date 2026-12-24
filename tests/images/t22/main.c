@@ -795,7 +795,12 @@ static void draw_page(void)
     static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "CORE B", "CARD", "CARD RAW",
                                                  "DAC", "PLL", "GATED CLK", "LOG" };
     struct line l;
-    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    /* no flicker (design review D5): the whole panel is cleared only when the page changes; otherwise the rows
+       (padded to the full width, always at the same heights) draw over themselves and only what is below the
+       last row is cleared */
+    static int drawn = -1;
+    if (page != drawn) panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
+    drawn = page;
     row_y = 4;
     l_init(&l); l_str(&l, "T22 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
     l_str(&l, "/11 FN: PAGE"); row(&l, YELLOW);
@@ -816,6 +821,7 @@ static void draw_page(void)
             l_init(&l); l_str(&l, logbuf[i % LOG_N]); row(&l, WHITE);
         }
     }
+    if (row_y < PANEL_H) panel_fill(0, row_y, PANEL_W - 1, PANEL_H - 1, BLACK);
 }
 
 static void ui_entry(void *arg)
