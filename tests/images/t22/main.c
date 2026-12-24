@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * T22, step 1: calibration probes for ap30emu (docs/t22.md). Writes nothing to any storage.
+ * T22: calibration probes for ap30emu (docs/t22.md). Writes nothing to any storage; reads the card (part 3).
  *   Page 1, part 1: the DMACs as the boot loader leaves them, read twice 100 ms apart before anything touches them
  *     (only a controller whose clock is on and which is out of reset is read).
  *   Page 2, part 2: the K rows, loads and stores against SYSRAM1 (the code bank) and SYSRAM0.
@@ -11,7 +11,8 @@
  *     inverse DCT on a fixed block in SYSRAM0, timed alone.
  *   Page 5, part 8.6: core B's rows (SMULL / SMLAL by operand size, a shifted operand, loads with writeback, an
  *     address computed just before), the data in SYSRAM0, outside core B's code bank.
- *   Page 6: the log (raw ticks).
+ *   Pages 6 and 7, part 3: card read latency by pattern with the card's CID, every command's own time (read only).
+ *   Page 8: the log (raw ticks).
  * Every row runs at 48 MHz (as booted) and at 200 MHz, best of 3, in cycles per operation (T10's shape).
  */
 #include <stdint.h>
@@ -36,6 +37,8 @@
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
 #include "munix/jpeg.h"
+#include "munix/rk_dmac.h"
+#include "card.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -506,6 +509,9 @@ static void main_entry(void *arg)
     run_set(1);
     timing_state = 3;
     phase(0x80);
+    rk_dmac1_init();                             /* first use of a DMAC in this image: after part 1 and the rows */
+    card_run(1u);
+    phase(0x90);
     for (;;)
         k_sleep(1000u * MS);
 }
@@ -599,21 +605,74 @@ static void draw_rows(int pg)
     row_s(timing_state == 3 ? "DONE: PHOTOGRAPH THIS PAGE" : "RUNNING", timing_state == 3 ? GREEN : YELLOW);
 }
 
-#define NPAGES 6
+static void draw_card(int raw)
+{
+    static const char *const pn[CARD_PATTERNS] = { "A CMD17 SEQ", "B SEQ + 1MIB", "C 1MIB APART", "D SAME SECT",
+                                                   "E CMD18 SEQ" };
+    const struct card_res *r = &card_res;
+    struct line l;
+    if (r->state < 2) {
+        row_s(r->state == 0 ? "PART 3: AFTER THE TIMING SETS" : r->state == 1 ? "PART 3: READING..." :
+              r->state == -1 ? "PART 3: NO CARD" : r->state == -2 ? "PART 3: THE CARD DOES NOT ANSWER" :
+              "PART 3: CARD TOO SMALL", r->state < 0 ? RED : YELLOW);
+        return;
+    }
+    l_init(&l); l_str(&l, "CID MID "); l_hex(&l, r->mid, 2); l_str(&l, " OID "); l_hex(&l, r->oid, 4);
+    l_str(&l, " PNM "); l_str(&l, r->pnm); row(&l, CYAN);
+    l_init(&l); l_dec(&l, r->sectors / 2048u, 1); l_str(&l, " MIB, "); l_dec(&l, r->clk_hz / 1000000u, 1);
+    l_str(&l, " MHZ X"); l_dec(&l, r->width, 1); l_str(&l, r->hs ? " HS" : ""); l_str(&l, ", BASE ");
+    l_dec(&l, r->base, 1); row(&l, GREY);
+    if (!raw) {
+        row_s("US: MIN P10 P50 P90 MAX MEAN", CYAN);
+        for (int k = 0; k < CARD_PATTERNS; k++) {
+            const struct card_pat *p = &r->pat[k];
+            l_init(&l); l_str(&l, pn[k]); l_to(&l, 13);
+            const uint16_t v[6] = { p->min, p->p10, p->p50, p->p90, p->max, p->mean };
+            for (int j = 0; j < 6; j++) { l_dec(&l, v[j], 1); l_str(&l, " "); }
+            if (p->err) { l_str(&l, "ERR "); l_dec(&l, (uint32_t)-p->err, 1); }
+            row(&l, p->err ? RED : WHITE);
+        }
+        l_init(&l); l_str(&l, "B FAR READS MEAN "); l_dec(&l, r->pat[1].far_mean, 1); l_str(&l, " MAX ");
+        l_dec(&l, r->pat[1].far_max, 1); row(&l, WHITE);
+        for (int k = 0; k < 2; k++) {
+            row_s(k ? "B MEAN BY LBA MOD 16 (0-7, 8-15):" : "A MEAN BY LBA MOD 16 (0-7, 8-15):", CYAN);
+            for (int h = 0; h < 2; h++) {
+                l_init(&l);
+                for (int o = 8 * h; o < 8 * h + 8; o++) { l_dec(&l, r->pat[k].off_mean[o], 1); l_str(&l, " "); }
+                row(&l, WHITE);
+            }
+        }
+        return;
+    }
+    /* every command's own time: A's and B's first 64, then C's first 24 (us; the log keeps nothing more) */
+    static const int show[3] = { 64, 64, 24 };
+    for (int k = 0; k < 3; k++) {
+        l_init(&l); l_str(&l, pn[k]); l_str(&l, ", EACH COMMAND US:"); row(&l, CYAN);
+        for (int i = 0; i < show[k]; i += 8) {
+            l_init(&l);
+            for (int j = i; j < i + 8 && j < show[k]; j++) { l_dec(&l, r->pat[k].us[j], 4); l_str(&l, " "); }
+            row(&l, WHITE);
+        }
+    }
+}
+
+#define NPAGES 8
 static int page;
 static void draw_page(void)
 {
-    static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "CORE B", "LOG" };
+    static const char *const names[NPAGES] = { "DMAC ENTRY", "K ROWS", "IRQ + DIV", "MIX + VOP", "CORE B", "CARD", "CARD RAW",
+                                                 "LOG" };
     struct line l;
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
     l_init(&l); l_str(&l, "T22 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
-    l_str(&l, "/6  FN: PAGE"); row(&l, YELLOW);
+    l_str(&l, "/8  FN: PAGE"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " CLK "); l_dec(&l, rk_clk_sys_hz() / 1000000u, 1);
     l_str(&l, " MHZ"); row(&l, prev_code ? RED : GREEN);
     if (page == 0) draw_dma();
     else if (page < 5) draw_rows(page + 1);
+    else if (page < 7) draw_card(page == 6);
     else {
         row_s("LOG:", CYAN);
         uint32_t nlog = log_head < LOG_N ? log_head : LOG_N;
@@ -689,6 +748,8 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x003Cu, 0u);
     GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x0300u, 0u);
     GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x0300u, 0u);
+    gpio_set_input(BOARD_PIN_CARD_DETECT);       /* the card's pins as T11 */
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
 
     if (persist->magic == PERSIST_MAGIC) {
         prev_code = persist->code;

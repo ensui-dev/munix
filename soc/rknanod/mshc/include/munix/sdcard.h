@@ -39,6 +39,8 @@ int sd_set_high_speed(struct sd_card *c);
 uint32_t sd_set_clock(struct sd_card *c, uint32_t hz);
 /* read n sectors from physical sector lba (CMD17 / CMD18 with auto CMD12) into buf (4-byte aligned) */
 int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf);
+/* the same with CMD18 (and auto CMD12) even for one sector (T22 part 3 times CMD18 against CMD17) */
+int sd_read_multi(struct sd_card *c, uint32_t lba, uint32_t n, void *buf);
 #if MSHC_WRITES
 /* write n (1..MSHC_WRITE_MAX) sectors at physical sector lba from buf (4-byte aligned); the controller's write
    guard decides first. OK only when the card reports no error and is back in the transfer state (CMD13). */
