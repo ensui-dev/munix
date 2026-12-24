@@ -36,6 +36,7 @@
 #define MAPP_P_MUSIC      0x8u          /* fs.music.read: the folder browser over the music volumes */
 #define MAPP_P_SETTINGS   0x10u         /* settings.system: the system's settings keys */
 #define MAPP_P_SYSTEM     0x20u         /* power.control: battery, USB, power-off, screen policy, kept state */
+#define MAPP_P_FONT       0x40u         /* fonts.read: glyphs from the system's font files (any app; F-006) */
 
 #define MAPP_STACK_MIN    1024u
 #define MAPP_ID_LEN       32u

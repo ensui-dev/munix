@@ -35,6 +35,7 @@ struct app_start {
 #define APP_CAP_MUSIC     3u            /* munix/svc_browser.h */
 #define APP_CAP_SETTINGS  4u            /* munix/svc_settings.h */
 #define APP_CAP_SYSTEM    5u            /* munix/svc_system.h */
+#define APP_CAP_FONT      6u            /* munix/svc_font.h (2026-12-24, F-006) */
 #define APP_OK            0
 /* sys_wait() bits: each says only "look" (read the status page), not what changed */
 #define APP_EV_INPUT      0x1u          /* input events are queued */

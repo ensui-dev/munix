@@ -276,7 +276,7 @@ def check_unit_compat(components) -> list:
     return errors
 
 
-APP_PERMS = ("display", "input", "player", "music", "settings", "system")   # munix/mapp.h MAPP_P_*
+APP_PERMS = ("display", "input", "player", "music", "settings", "system", "font")   # munix/mapp.h MAPP_P_*
 
 
 def check_app_manifest(c: dict, cname: str) -> list:
