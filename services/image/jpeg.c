@@ -331,11 +331,14 @@ int jpeg_info(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, u
 }
 
 /* ---- entropy decoding -------------------------------------------------------------------------------------- */
-static HOT void fill(struct jpeg_dec *d)
+/* the bit buffer topped up to more than 24 bits; the common byte (in the buffer, not 0xFF) inline */
+static inline __attribute__((always_inline)) void fill(struct jpeg_dec *d)
 {
     while (d->nbits <= 24) {
         int b = 0;
-        if (!d->marker) {
+        if (!d->marker && d->in_pos < d->in_len && d->in[d->in_pos] != 0xFFu) {
+            b = d->in[d->in_pos++];
+        } else if (!d->marker) {
             b = byte_in(d);
             if (b < 0) {
                 d->marker = -1;                 /* the input ended: zeros from here */
@@ -358,7 +361,7 @@ static HOT void fill(struct jpeg_dec *d)
     }
 }
 
-static HOT int huff(struct jpeg_dec *d, const struct jpeg_huff *t)
+static inline __attribute__((always_inline)) int huff(struct jpeg_dec *d, const struct jpeg_huff *t)
 {
     fill(d);
     uint32_t f = t->fast[d->bits >> 24];
@@ -382,7 +385,7 @@ static HOT int huff(struct jpeg_dec *d, const struct jpeg_huff *t)
     return -1;                                  /* no such code */
 }
 
-static int32_t receive_extend(struct jpeg_dec *d, int s)
+static inline __attribute__((always_inline)) int32_t receive_extend(struct jpeg_dec *d, int s)
 {
     if (!s)
         return 0;
