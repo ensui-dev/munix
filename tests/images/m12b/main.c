@@ -18,7 +18,7 @@
  * Store files: services/cfgstore; specs storage.md § Writes and the settings store.
  */
 #include <stdint.h>
-#include <string.h>
+/* no <string.h> (freestanding): __builtin_memcmp calls the image's own (soc/rknanod/src/libc.c) */
 #include "armv7m.h"
 #include "config.h"
 #include "rknanod/memmap.h"
@@ -197,7 +197,7 @@ static void test_entry(void *arg)
                 for (int i = 0; i < 128; i++) probe[i] = 0x4D554E58u;   /* "MUNX" */
                 guard_rc = sd_write(&card, below, 1, probe);
                 if (sd_read(&card, below, 1, sec) == 0)
-                    same = memcmp(before, sec, 512) == 0;
+                    same = __builtin_memcmp(before, sec, 512) == 0;
             }
             guard_same = same;
         } else if (c == KEY_LEFT) {

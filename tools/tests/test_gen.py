@@ -160,6 +160,24 @@ class GenChecks(unittest.TestCase):
                                                "size": 0x8000}])])
         self.assertEqual(cfg.buffers[0].base, 0x03088000)
 
+    def test_resources(self):
+        app = comp("app-x")
+        app["component"].update(layer="app", licence="MIT", ldscript="../../sdk/app.ld", sources=["x.c"])
+        app["app"] = {"file": "x", "name": "X", "id": "org.munix.x", "perms": ["display"]}
+        p = copy.deepcopy(PRODUCT)
+        p["resource"] = [{"name": "x.mapp", "app": "x"}]
+        cfg = self.resolve([app], product=p)
+        mk = gen.emit_sources_mk(cfg, ["apps/x"], ".")
+        self.assertIn("GEN_RES_APPS := x.mapp:x\n", mk)
+        self.assertIn("GEN_RES_MODS := \n", mk)
+        for bad, needle in (([{"name": "y.mapp", "app": "y"}], "no app 'y'"),
+                            ([{"name": "m", "module": "wav"}], "no module 'wav'"),
+                            ([{"name": "a b", "app": "x"}], "resource name"),
+                            ([{"name": "x", "app": "x"}, {"name": "x", "app": "x"}], "unique"),
+                            ([{"name": "z"}], "exactly one of app or module")):
+            p["resource"] = bad
+            self.assertGenError([app], needle, product=p)
+
     def test_image_data_limit_override_into_loader_area(self):
         p = copy.deepcopy(PRODUCT)
         p["image"] = {"data_limit": 0x0304C000}

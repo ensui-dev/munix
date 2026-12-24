@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /* Settings service: typed fields over the settings store, and when to write them. See munix/settings.h. */
+#include <stddef.h>
 #include <stdint.h>
-#include <string.h>
+/* no <string.h>: a freestanding build has no C library headers; the compiler's builtins inline or call the image's own
+   memcpy / memmove / memcmp / memset (soc/rknanod/src/libc.c) */
 #include "munix/settings.h"
 
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
@@ -16,7 +18,7 @@ static void wr32(uint8_t *p, uint32_t v) { wr16(p, v); wr16(p + 2, v >> 16); }
 
 void settings_defaults(struct set_values *v)
 {
-    memset(v, 0, sizeof *v);
+    __builtin_memset(v, 0, sizeof *v);
     v->volume = 40;                              /* dB attenuation: a moderate start */
     v->theme = 0;                                /* dark (D-025) */
     v->wheel = 0;                                /* volume only (D-025) */
@@ -62,7 +64,7 @@ static int field_encode(const struct set_values *cv, uint16_t key, uint8_t *b)
     switch (key) {
     case SET_K_SCREEN_OFF: wr16(b, v->screen_off_s); return 2;
     case SET_K_KEYMAP:
-        memcpy(b, v->keymap, (size_t)v->nkeymap * 2u);
+        __builtin_memcpy(b, v->keymap, (size_t)v->nkeymap * 2u);
         return (int)v->nkeymap * 2;
     case SET_K_EQ: {
         unsigned ne = v->eq_n <= SET_EQ_BANDS ? v->eq_n : SET_EQ_BANDS;
@@ -111,7 +113,7 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
                  b[2 * i] != b[2 * i + 1];
         if (!ok) return -1;
         v->nkeymap = (uint8_t)(n / 2);
-        memcpy(v->keymap, b, (size_t)n);
+        __builtin_memcpy(v->keymap, b, (size_t)n);
         return 1;
     }
     case SET_K_EQ: {
@@ -146,7 +148,7 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
 
 void settings_load(struct settings *s, struct cfg_store *store)
 {
-    memset(s, 0, sizeof *s);
+    __builtin_memset(s, 0, sizeof *s);
     s->store = store;
     s->quiet_ms = 3000;
     s->min_gap_ms = 2000;
@@ -192,7 +194,7 @@ int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned
     unlock((struct settings *)s);
     if (n < 0) return SET_EKEY;
     if ((unsigned)n > size) return SET_ESIZE;
-    memcpy(buf, b, (size_t)n);
+    __builtin_memcpy(buf, b, (size_t)n);
     return n;
 }
 

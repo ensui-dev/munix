@@ -13,7 +13,8 @@ import mkimage as mk  # noqa: E402
 DATE = datetime.date(2026, 11, 23)
 
 
-def sample(code=None, data=None, data_pa=mk.VECTORS, code_pa=mk.STAGE3_BASE, bss_pa=None, bss_sz=0x100):
+def sample(code=None, data=None, data_pa=mk.VECTORS, code_pa=mk.STAGE3_BASE, bss_pa=None, bss_sz=0x100,
+           resources=None):
     if data is None:
         data = struct.pack("<II", 0x03004000, mk.STAGE3_BASE | 1) + bytes(0xE0)
     if code is None:
@@ -21,7 +22,7 @@ def sample(code=None, data=None, data_pa=mk.VECTORS, code_pa=mk.STAGE3_BASE, bss
     if bss_pa is None:
         bss_pa = data_pa + len(data)
     st = mk.make_stage3(code_pa, code, data_pa, data, bss_pa, bss_sz)
-    return mk.build_image(st, date=DATE)
+    return mk.build_image(st, date=DATE, resources=resources)
 
 
 class Crc(unittest.TestCase):
@@ -62,6 +63,53 @@ class Layout(unittest.TestCase):
     def test_verify_ok(self):
         errs, _ = mk.verify(sample())
         self.assertEqual(errs, [])
+
+
+class ResourceStore(unittest.TestCase):
+    RES = [("ui.mapp", bytes(range(256)) * 7 + b"tail"), ("empty", b""), ("x", b"\x5a")]
+
+    def store(self, img):
+        n, off0, ln0, off, ln = struct.unpack_from("<IIIII", img, mk.group_offset("unk"))
+        return n, (off0, ln0), off, ln
+
+    def test_layout(self):
+        img = sample(resources=self.RES)
+        n, first, off, ln = self.store(img)
+        self.assertEqual((n, first), (2, (0, 0)))                # entry 0 as in stock images
+        s_off, s_len = struct.unpack_from("<II", img, 0x6C)
+        self.assertEqual(off % 512, 0)
+        self.assertGreaterEqual(off, s_off + s_len)
+        size = struct.unpack_from("<I", img, 0x1F4)[0]
+        self.assertLessEqual(off + ln, size)                       # inside the slot's copied part, before the copy
+        magic, ver, cnt, tot = struct.unpack_from("<IHHI", img, off)
+        self.assertEqual((magic, ver, cnt, tot), (0x5345524D, 1, 3, ln))
+        for k, (name, data) in enumerate(self.RES):
+            nm, o, sz, crc = struct.unpack_from("<16sIII", img, off + 32 + 32 * k)
+            self.assertEqual(nm.rstrip(b"\0").decode(), name)
+            self.assertEqual(o % 512, 0)
+            self.assertEqual(img[off + o:off + o + sz], data)
+            self.assertEqual(crc, mk.crc32_ieee(data))
+        errs, info = mk.verify(img)
+        self.assertEqual(errs, [])
+        self.assertTrue(any("resource ui.mapp" in i for i in info))
+
+    def test_without_resources_unchanged(self):
+        self.assertEqual(sample(), sample(resources=[]))           # images without a store stay byte-identical
+
+    def test_corrupt_blob_found(self):
+        img = bytearray(sample(resources=self.RES))
+        _, _, off, _ = self.store(img)
+        o = struct.unpack_from("<I", img, off + 32 + 16)[0]
+        img[off + o + 3] ^= 1
+        size = struct.unpack_from("<I", img, 0x1F4)[0]
+        img[-4:] = struct.pack("<I", mk.rkcrc32(bytes(img[:-4])))
+        self.assertTrue(any("CRC mismatch" in e for e in mk.verify(bytes(img))[0]))
+        self.assertEqual(size % 0x2000, 0)
+
+    def test_bad_names(self):
+        for bad in ([("a" * 16, b"")], [("a b", b"")], [("x", b""), ("x", b"1")]):
+            with self.assertRaises(ValueError):
+                sample(resources=bad)
 
 
 class VerifyRejects(unittest.TestCase):

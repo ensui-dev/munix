@@ -934,6 +934,23 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         if used > m["size"]:
             errors.append(f"region {rname}: buffers use {used:#x} of {m['size']:#x}")
 
+    # ---- the resource store (mkimage --res; specs architecture.md § 8.1): built apps and modules by name
+    app_files = {c["app"]["file"] for c in components if c.get("component", {}).get("layer") == "app" and "app" in c}
+    mod_names = {c["module"]["name"] for c in components
+                 if c.get("component", {}).get("layer") in ("codec-module", "dsp-module") and "module" in c}
+    seen = set()
+    for r in product.get("resource", []):
+        name = str(r.get("name", ""))
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) or name in seen:
+            errors.append(f"product: resource name {name!r} must be 1-15 characters A-Z a-z 0-9 _ . - and unique")
+        seen.add(name)
+        kinds = [k for k in ("app", "module") if k in r]
+        if len(kinds) != 1:
+            errors.append(f"product: resource {name!r} names exactly one of app or module")
+        elif "app" in r and r["app"] not in app_files:
+            errors.append(f"product: resource {name!r}: no app {r['app']!r} in this product")
+        elif "module" in r and r["module"] not in mod_names:
+            errors.append(f"product: resource {name!r}: no module {r['module']!r} in this product")
     if errors:
         raise GenError(errors)
     return Config(product=product, soc=soc, board=board, components=components,
@@ -1128,6 +1145,9 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     out.append("GEN_INCS := " + " ".join(incs) + "\n")
     out.append(f"GEN_IMAGE := {cfg.product['product'].get('image', 'IMAGE.IMG')}\n")
     out.append(f"GEN_MKIMAGE_FLAGS := {cfg.product['product'].get('mkimage_flags', '')}\n")
+    res = cfg.product.get("resource", [])
+    out.append("GEN_RES_APPS := " + " ".join(f"{r['name']}:{r['app']}" for r in res if "app" in r) + "\n")
+    out.append("GEN_RES_MODS := " + " ".join(f"{r['name']}:{r['module']}" for r in res if "module" in r) + "\n")
     out.append("GEN_VENDOR_STAMPS := " + " ".join(stamps) + "\n")
     out.append("GEN_GENERATED := " + " ".join(generated) + "\n")
     out.append("GEN_COREB_SRCS := " + " ".join(b_srcs) + "\n")

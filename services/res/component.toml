@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The resource store reader (specs architecture.md § 8.1): blobs mkimage puts into the firmware slot after the code,
+# read from the slot the loader booted (apps, later modules and fonts), so they cost no SRAM until loaded.
+[component]
+name = "res"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["res"]
+sources = ["res.c"]
+include = ["include"]

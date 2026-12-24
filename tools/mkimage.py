@@ -13,6 +13,11 @@ https://ap30.ensui.dev/formats/ and the boot loader notes there):
   stage[3] blob        u32 base, u32 count, count x 8 x u32 records
                        {code_va, code_pa, code_sz, data_va, data_pa, data_sz,
                         bss_pa, bss_sz}, *_va = base + offset in the blob
+  resource store       (optional, MUNIX's own; specs architecture.md § 8.1) at the next 512-byte boundary:
+                       u32 magic "MRES", u16 version 1, u16 count, u32 size, 20 bytes 0, then count entries of
+                       {char name[16], u32 offset, u32 size, u32 crc32, u32 0}, then the blobs, each at a 512-byte
+                       boundary (offsets from the store's start); the header's "unk" group entry 1 gives the store's
+                       {offset, size} in the image. The loader does not read it; the kernel reads it from the slot
   zeros to the next 8 KiB boundary = header.size
   header copy (0x200)  must equal the header byte for byte (the loader checks)
   zeros to (size + 0x104000) & ~0xFFFFF
@@ -22,7 +27,7 @@ https://ap30.ensui.dev/formats/ and the boot loader notes there):
 The loader copies records 0..2 (code, data, zeroed bss) and boots through the
 vector table at the start of section 0 data (0x03004000).
 
-  mkimage.py build --elf t0.elf --out T0.IMG [--forbid-storage]
+  mkimage.py build --elf t0.elf --out T0.IMG [--forbid-storage] [--res NAME=FILE]...
   mkimage.py info T0.IMG [--forbid-storage]
 """
 from __future__ import annotations
@@ -56,6 +61,10 @@ SLOT_SIZE = 0x1C00000
 # minimum amount of memory even for a zero size (unverified behaviour).
 EMPTY_SCRATCH = 0x03040000
 STORAGE_MMIO = (0x60020000, 0x60040000)   # SDMMC and eMMC controllers
+RES_MAGIC = 0x5345524D                    # "MRES"
+RES_VERSION = 1
+RES_HEAD, RES_ENTRY, RES_NAME = 32, 32, 16    # a 32-byte head: no entry straddles a sector
+SECTOR = 512
 
 
 def group_offset(name: str) -> int:
@@ -275,7 +284,7 @@ def bcd(v: int) -> int:
 
 
 def make_header(stage3_len: int, size: int, date: datetime.date, version=(0, 0, 1),
-                vendor="MUNIX", model="MUNIX image") -> bytes:
+                vendor="MUNIX", model="MUNIX image", res=None) -> bytes:
     h = bytearray(HEADER_SIZE)
     struct.pack_into("<HBB", h, 0, bcd(date.year), bcd(date.day), bcd(date.month))
     struct.pack_into("<HHH", h, 4, *(bcd(v) for v in version))
@@ -288,6 +297,9 @@ def make_header(stage3_len: int, size: int, date: datetime.date, version=(0, 0, 
         struct.pack_into("<II", h, so + 4 + 8 * i, HEADER_SIZE, 0)
     struct.pack_into("<II", h, so + 4 + 8 * 3, HEADER_SIZE, stage3_len)
     struct.pack_into("<I", h, group_offset("unk"), 1)      # one (0, 0) entry, as in stock images
+    if res:                                                 # entry 1: the resource store (offset, size)
+        struct.pack_into("<III", h, group_offset("unk"), 2, 0, 0)
+        struct.pack_into("<II", h, group_offset("unk") + 4 + 8, *res)
     struct.pack_into("<I", h, OFF_SIZE, size)
     h[OFF_MAGIC:OFF_MAGIC + 8] = MAGIC
     return bytes(h)
@@ -310,18 +322,48 @@ def make_stage3(code_pa, code, data_pa, data, bss_pa, bss_sz) -> bytes:
     return bytes(blob)
 
 
-def build_image(stage3: bytes, date=None, **hdr) -> bytes:
+def make_store(resources) -> bytes:
+    """the resource store for [(name, bytes)]: head, entries, blobs at 512-byte boundaries"""
+    names = [n for n, _ in resources]
+    if len(set(names)) != len(names):
+        raise ValueError("resource names must be unique")
+    for n in names:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", n):
+            raise ValueError(f"resource name {n!r}: 1-15 characters A-Z a-z 0-9 _ . -")
+    off = (RES_HEAD + RES_ENTRY * len(resources) + SECTOR - 1) & ~(SECTOR - 1)
+    entries, blobs = b"", b""
+    for n, data in resources:
+        entries += struct.pack("<16sIIII", n.encode(), off + len(blobs), len(data), crc32_ieee(data), 0)
+        blobs += data + bytes(-len(data) % SECTOR)
+    store = bytearray(off) + blobs
+    struct.pack_into("<IHHII", store, 0, RES_MAGIC, RES_VERSION, len(resources), len(store), 0)
+    store[RES_HEAD:RES_HEAD + len(entries)] = entries
+    return bytes(store)
+
+
+def crc32_ieee(data: bytes) -> int:
+    import zlib
+    return zlib.crc32(data) & 0xFFFFFFFF
+
+
+def build_image(stage3: bytes, date=None, resources=None, **hdr) -> bytes:
     if date is None:
         sde = os.environ.get("SOURCE_DATE_EPOCH")
         date = (datetime.datetime.fromtimestamp(int(sde), datetime.timezone.utc).date()
                 if sde else datetime.date.today())
     end = HEADER_SIZE + len(stage3)
+    store = make_store(resources) if resources else b""
+    res_off = (end + SECTOR - 1) & ~(SECTOR - 1)
+    if store:
+        end = res_off + len(store)
     size = (end + COPY_ALIGN - 1) & ~(COPY_ALIGN - 1)
     total = (size + 0x104000) & ~0xFFFFF
-    header = make_header(len(stage3), size, date, **hdr)
+    header = make_header(len(stage3), size, date, res=(res_off, len(store)) if store else None, **hdr)
     img = bytearray(total)
     img[0:HEADER_SIZE] = header
-    img[HEADER_SIZE:end] = stage3
+    img[HEADER_SIZE:HEADER_SIZE + len(stage3)] = stage3
+    if store:
+        img[res_off:res_off + len(store)] = store
     img[size:size + HEADER_SIZE] = header
     return bytes(img) + struct.pack("<I", rkcrc32(img))
 
@@ -375,6 +417,28 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
     if s_off < HEADER_SIZE or s_off + s_len > size:
         errs.append("stage[3] outside [header end, header.size)")
         return errs, info
+    uo = group_offset("unk")
+    if struct.unpack_from("<I", hdr, uo)[0] >= 2:          # the resource store (unk entry 1)
+        r_off, r_len = struct.unpack_from("<II", hdr, uo + 12)
+        if r_len:
+            if r_off % SECTOR or r_off < s_off + s_len or r_off + r_len > size:
+                errs.append(f"resource store {r_off:#x}+{r_len:#x} not sector-aligned after stage[3] and before "
+                            "header.size")
+            else:
+                st_r = img[r_off:r_off + r_len]
+                magic, ver, cnt, tot, _z = struct.unpack_from("<IHHII", st_r, 0)
+                if magic != RES_MAGIC or ver != RES_VERSION or tot != r_len or RES_HEAD + RES_ENTRY * cnt > r_len:
+                    errs.append("resource store: bad head")
+                else:
+                    for k in range(cnt):
+                        nm, o, n, crc, _z = struct.unpack_from("<16sIIII", st_r, RES_HEAD + RES_ENTRY * k)
+                        name = nm.rstrip(b"\0").decode(errors="replace")
+                        if o % SECTOR or o + n > r_len:
+                            errs.append(f"resource {name}: {o:#x}+{n:#x} outside the store or not sector-aligned")
+                        elif crc32_ieee(st_r[o:o + n]) != crc:
+                            errs.append(f"resource {name}: CRC mismatch")
+                        else:
+                            info.append(f"resource {name}: {n} bytes at store +{o:#x} (image {r_off + o:#x})")
     st = img[s_off:s_off + s_len]
     if len(st) < 8:
         errs.append("stage[3] too short")
@@ -487,7 +551,16 @@ def cmd_build(a):
     stage3 = make_stage3(cb, cd, db, dd, bb, bsz)
     date = datetime.date.fromisoformat(a.date) if a.date else None
     version = tuple(int(x) for x in a.version.split("."))
-    img = build_image(stage3, date=date, version=version, vendor=a.vendor, model=a.model)
+    resources = []
+    for spec in a.res or []:
+        name, _, path = spec.partition("=")
+        with open(path, "rb") as f:
+            resources.append((name, f.read()))
+    try:
+        img = build_image(stage3, date=date, resources=resources, version=version, vendor=a.vendor, model=a.model)
+    except ValueError as e:
+        print(f"mkimage: error: {e}", file=sys.stderr)
+        return 1
     emb = read_elf_embedded(elf)
     errs, info = verify(img, a.forbid_storage, without(read_elf_data_ranges(elf), emb), a.storage_in,
                         read_elf_functions(elf))
@@ -534,6 +607,8 @@ def main(argv=None):
     b.add_argument("--version", default="0.0.1")
     b.add_argument("--vendor", default="MUNIX")
     b.add_argument("--model", default="MUNIX image")
+    b.add_argument("--res", action="append", metavar="NAME=FILE",
+                   help="a blob for the resource store (repeatable; specs architecture.md § 8.1)")
     b.add_argument("--forbid-storage", action="store_true",
                    help="fail if section 0 code contains an SD/eMMC controller address")
     b.add_argument("--storage-in", metavar="PREFIX",
