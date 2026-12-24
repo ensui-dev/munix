@@ -23,7 +23,7 @@
 
 #define W 296
 #define H 240
-static uint16_t fa[W * H], fb[W * H], fr[W * H], before[W * H];
+static uint16_t fa[W * H], fb[W * H], fr[W * H], before[W * H], fc[W * H];
 static uint8_t inset[62];
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -61,9 +61,9 @@ static struct cfg_store st;
 static struct settings set;
 static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, 0); }
 
-static struct ui_canvas ca, cb, cr;
+static struct ui_canvas ca, cb, cr, cc;
 static struct ui_shell sh;
-static struct ui_scene scene;
+static struct ui_scene scene, scene_c;           /* scene_c: the same, on a canvas of the AP30's column order */
 static const struct ui_scene_cost ap30 = UI_SCENE_COST_AP30;
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
@@ -84,10 +84,11 @@ static double now_s(void)
     return (double)t.tv_sec + (double)t.tv_nsec * 1e-9;
 }
 
+static int moves;                                        /* steps the scene moved pixels instead of repainting */
 static uint64_t frames = 0xCBF29CE484222325ull;          /* FNV-1a of every frame drawn by the scene */
 static void step(int kind)
 {
-    struct ui_shell sb = sh, ref = sh;
+    struct ui_shell sb = sh, ref = sh, sc = sh;
     sb.c = &cb; sb.u.c = &cb;
     ref.c = &cr; ref.u.c = &cr;
     ref.dirty = UI_DIRTY_ALL;
@@ -97,7 +98,19 @@ static void step(int kind)
     memcpy(before, fb, sizeof fb);
     ui_shell_draw_scene(&sb, &scene);
     double t2 = now_s();
+    moves += scene.scroll_dy != 0;
     ui_shell_draw(&ref);
+                                                 /* the column-order canvas (the AP30 frame buffer's layout): the
+                                                    scroll's moves per column */
+    sc.c = &cc; sc.u.c = &cc;
+    ui_shell_draw_scene(&sc, &scene_c);
+    int col_same = 1;
+    for (int y = 0; y < H && col_same; y++)
+        for (int x = 0; x < W; x++)
+            if (fc[(W - 1 - x) * H + y] != fr[y * W + x]) { col_same = 0; break; }
+    CHECK(col_same);
+    if (!col_same && fails < 3) fprintf(stderr, "  column canvas differs: step %llu, kind %d, screen %d\n",
+                                         (unsigned long long)m[kind].steps, kind, sh.scr);
     m[kind].steps++;
     m[kind].a_t += t1 - t0;
     m[kind].b_t += t2 - t1;
@@ -155,6 +168,11 @@ static void script(void)
     ev(UI_EV_OK, 0); step(SCREEN);                /* into a folder of 20 */
     for (int i = 0; i < 14; i++) { ev(UI_EV_DOWN, 0); step(NAV); }   /* moves, then scrolls */
     for (int i = 0; i < 4; i++) { ev(UI_EV_UP, 0); step(NAV); }
+    for (int i = 0; i < 12; i++) { ev(UI_EV_DOWN, 0); step(NAV); }   /* scrolls to the end and wraps to the top */
+    for (int i = 0; i < 6; i++) { ev(UI_EV_UP, 0); step(NAV); }      /* wraps to the end, scrolls up */
+    if (sh.p.wheel)                              /* the wheel: several rows a step, both ways */
+        for (int k = 0; k < 8; k++) { ev(UI_EV_WHEEL, k & 4 ? 3 : -2); step(NAV); }
+    ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); step(NAV);   /* three moves in one draw */
     ticks(10);
     now.battery = now.battery > 10 ? now.battery - 1 : 90;
     ev(UI_EV_BATTERY, 0); step(STATE);
@@ -209,18 +227,21 @@ int main(void)
     ui_canvas_rows(&ca, fa, W, H, W);
     ui_canvas_rows(&cb, fb, W, H, W);
     ui_canvas_rows(&cr, fr, W, H, W);
+    ui_canvas_columns_rtl(&cc, fc, W, H);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
                            0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     ui_scene_init(&scene, &ap30);
+    ui_scene_init(&scene_c, &ap30);
     static const unsigned themes[4] = { 2, 3, 0, 1 };     /* retro (the AP30 default), retro lcd, dark, light */
     for (int p = 0; p < 4; p++) {
         set.v.theme = (uint8_t)themes[p];
         set.v.font = p == 2;                              /* dark in the pixel font, light smooth */
         set.v.np_layout = 0;
         set.v.density = (uint8_t)(p % 3);
+        set.v.wheel = (uint8_t)(p & 1);          /* the wheel scrolls lists in two of the four passes */
         script();
     }
     printf("%-20s %6s %10s %8s %10s %8s %10s %9s %9s\n", "kind", "steps", "hand px", "hand us", "scene px",
@@ -233,6 +254,8 @@ int main(void)
     }
     printf("(per step; px sent and flush us by the AP30 model; * host CPU time, for the ratio only)\n");
     printf("scene memory: %zu bytes\n", sizeof scene);
+    printf("scroll moves: %d\n", moves);
+    CHECK(moves >= 40);                          /* the scrolls above moved their rows (UI backlog C-1) */
     printf("frames %016llx\n", (unsigned long long)frames);
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;

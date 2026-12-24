@@ -121,13 +121,17 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
 }
 
 /* ---- lists ---- */
-struct a_row { struct ui_box box; struct ui_lgeom g; int i, n, sel, y0, rh; uint8_t icon, enabled, boxed, has_value; };
+/* a row: its position first (UI_NODE_MOVES: the hash leaves it out), then only what its pixels depend on besides
+   where it is: selected, and whether it draws its divider (not the last row, the row below not selected) */
+struct a_row { int32_t i; struct ui_box box; struct ui_lgeom g; int y0, rh; uint8_t on, div, icon, enabled, boxed,
+               has_value; };
 static void p_row(struct ui *u, const void *a)
 {
     const struct a_row *r = a;
     struct ui_item it = { r->icon, r->enabled, ui_scene_str(a, sizeof *r, 0),
                           r->has_value ? ui_scene_str(a, sizeof *r, 1) : 0 };
-    ui_list_row(u, &it, r->i, r->n, r->sel, r->y0, r->rh, r->boxed ? &r->box : 0, &r->g);
+    int i = (int)r->i, sel = r->on ? i : -1, n = r->on || r->div ? i + 2 : i + 1;   /* the same on and divider */
+    ui_list_row(u, &it, i, n, sel, r->y0, r->rh, r->boxed ? &r->box : 0, &r->g);
 }
 
 struct a_sbar { struct ui_box box; struct ui_lgeom g; int n, y0, rh, first, total; uint8_t boxed; };
@@ -142,15 +146,32 @@ static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
 {
     struct ui_lgeom g;
     ui_list_geom(u, n, y0, rh, box, total, &g);   /* once per list */
+    /* rows are keyed by their item, so after a scroll a row that only moved is the same node: the scene moves its
+       pixels instead of repainting it (UI backlog C-1). The offset: where the first or the last item was. */
+    if (n > 1) {
+        struct ui_box a = ui_list_row_box(u, 0, y0, rh, box), pb, last = ui_list_row_box(u, n - 1, y0, rh, box);
+        a.y1 = last.y1;
+        int dy = 0;
+        if (ui_scene_prev_box(s, (uint16_t)(K_ROW0 + (first & 63)), &pb) && pb.x0 == a.x0 && pb.x1 == a.x1 &&
+            pb.y1 - pb.y0 == rh - 1)
+            dy = a.y0 - pb.y0;
+        else if (ui_scene_prev_box(s, (uint16_t)(K_ROW0 + ((first + n - 1) & 63)), &pb) && pb.x0 == a.x0 &&
+                 pb.x1 == a.x1 && pb.y1 - pb.y0 == rh - 1)
+            dy = last.y0 - pb.y0;
+        if (dy % rh == 0) ui_scene_scroll(s, a, dy);
+    }
     for (int i = 0; i < n; i++) {
-        /* a row shows only whether it is selected and whether the row below is (its divider): the selection
-           elsewhere changes nothing in it, so it is not in its arguments */
-        int on = i == sel, rsel = on ? i : i + 1 == sel ? i + 1 : -1;
+        /* a row shows only whether it is selected and whether it draws its divider: the selection elsewhere
+           changes nothing in it, so it is not in its arguments. A selected row of the modern themes follows the
+           panel's rounded edge at its height (ui_span), so it does not move: it is repainted. */
+        int on = i == sel, div = !u->t->retro && i < n - 1 && !on && i + 1 != sel;   /* (retro: no dividers) */
         const char *str[2] = { it[i].label, it[i].value };
-        struct a_row *r = ui_scene_add(s, (uint16_t)(K_ROW0 + i), ui_list_row_box(u, i, y0, rh, box),
-                                       UI_NODE_OPAQUE, p_row, 0, sizeof *r, str, it[i].value ? 2 : 1);
+        unsigned fl = UI_NODE_OPAQUE | (on && !u->t->retro ? 0u : UI_NODE_MOVES);
+        struct a_row *r = ui_scene_add(s, (uint16_t)(K_ROW0 + ((first + i) & 63)), ui_list_row_box(u, i, y0, rh, box),
+                                       fl, p_row, 0, sizeof *r, str, it[i].value ? 2 : 1);
+        if (!r) continue;
         if (box) r->box = *box;
-        r->g = g; r->i = i; r->n = n; r->sel = rsel; r->y0 = y0; r->rh = rh;
+        r->g = g; r->i = i; r->on = (uint8_t)on; r->div = (uint8_t)div; r->y0 = y0; r->rh = rh;
         r->icon = it[i].icon; r->enabled = it[i].enabled; r->boxed = box != 0; r->has_value = it[i].value != 0;
     }
     struct ui_box b;

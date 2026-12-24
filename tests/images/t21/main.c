@@ -92,8 +92,8 @@ static struct settings set;
 static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, (uint32_t)(port_now() / MS)); }
 
 /* ---- the benchmark ---- */
-enum { NAV, TICK, STATE, SCREEN, KINDS };
-static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
+enum { NAV, TICK, STATE, SCREEN, SCROLL, KINDS };   /* SCROLL: a move that scrolled the list (UI backlog C-1) */
+static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN", "SCROLL" };
 struct acc { uint32_t n, draw_us, draw_max, flush_us, px; };
 static struct acc acc[2][KINDS];
 static struct ui_shell sh;
@@ -125,6 +125,13 @@ static void step(int kind)
     }
 }
 static void ev(enum ui_ev e) { ui_shell_event(&sh, e, 0, 1000); }
+/* a move: a scroll when the list's first row changed */
+static void nav(enum ui_ev e)
+{
+    int f = sh.first[sh.scr];
+    ev(e);
+    step(sh.first[sh.scr] != f ? SCROLL : NAV);
+}
 static void ticks(int n) { for (int i = 0; i < n; i++) { now.elapsed++; ev(UI_EV_TICK); step(TICK); } }
 
 static void script(void)
@@ -137,13 +144,13 @@ static void script(void)
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0 };
     step(SCREEN);
-    for (int i = 0; i < 3; i++) { ev(i & 1 ? UI_EV_UP : UI_EV_DOWN); step(NAV); }
+    for (int i = 0; i < 3; i++) nav(i & 1 ? UI_EV_UP : UI_EV_DOWN);
     ticks(5);
     ev(UI_EV_OK); step(SCREEN);
-    ev(UI_EV_DOWN); step(NAV);
+    nav(UI_EV_DOWN);
     ev(UI_EV_OK); step(SCREEN);
-    for (int i = 0; i < 14; i++) { ev(UI_EV_DOWN); step(NAV); }
-    for (int i = 0; i < 4; i++) { ev(UI_EV_UP); step(NAV); }
+    for (int i = 0; i < 14; i++) nav(UI_EV_DOWN);
+    for (int i = 0; i < 4; i++) nav(UI_EV_UP);
     ticks(10);
     now.battery--; ev(UI_EV_BATTERY); step(STATE);
     ev(UI_EV_PLAY); ev(UI_EV_STATE); step(STATE);

@@ -56,7 +56,7 @@ D-025 to D-030.
 ## Cost (D-030)
 | # | Point | State |
 |---|---|---|
-| C-1 | A list scroll redraws and sends the whole list; moving the rows in the frame buffer and drawing only the new one would cut it | open |
+| C-1 | A list scroll redraws and sends the whole list; moving the rows in the frame buffer and drawing only the new one would cut it | **Built** 2026-12-24 (drawing; the sending stays): the scene moves the list's pixels (`ui_scene_scroll`) and the rows with them (rows keyed by their item, `UI_NODE_MOVES`), and repaints only what changed: the row that comes in, the one that loses the selection, the scrollbar. T21 (ap30emu): a scroll's draw 3323 → 2489 µs, the same 46 704 px sent; a move without scrolling 1331 → 1229 µs (retro rows no longer carry a divider flag they do not draw). The sending cannot shrink: the panel is driven in landscape (MADCTL MV), so a controller scroll would move columns, and its data sheet is not available |
 | C-2 | A cover takes ~55 ms (the JPEG decoder); decode once per track (in place), or make the decoder faster | open |
 | C-3 | Smooth text is ~8 µs a character in ap30emu; device figures come from T17 | open |
 | C-4 | The scene (ui/scene, T21) wins 48 % on a playback second, 34 % on state changes, 10 % on navigation, and loses 5 % on a screen change: skip builders whose inputs did not change (status-page change counters), for navigation's and screen changes' CPU | open |
