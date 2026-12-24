@@ -27,10 +27,30 @@ static inline uint8_t ui_eq_of(const struct set_values *v)
     return UI_EQ_CUSTOM;
 }
 
+/* the store's EQ fields as the settings block (the form the shell decodes) */
+static inline unsigned ui_eq_block_of(const struct set_values *v, uint8_t b[4u + SET_EQ_BANDS * 9u])
+{
+    unsigned n = v->eq_n <= SET_EQ_BANDS ? v->eq_n : SET_EQ_BANDS;
+    b[0] = v->eq_on; b[1] = (uint8_t)n;
+    b[2] = (uint8_t)v->eq_preamp_db10; b[3] = (uint8_t)((uint16_t)v->eq_preamp_db10 >> 8);
+    for (unsigned i = 0; i < n; i++) {
+        uint8_t *q = b + 4 + 9u * i;
+        q[0] = v->eq[i].type;
+        q[1] = (uint8_t)v->eq[i].f0; q[2] = (uint8_t)(v->eq[i].f0 >> 8); q[3] = (uint8_t)(v->eq[i].f0 >> 16);
+        q[4] = (uint8_t)(v->eq[i].f0 >> 24);
+        q[5] = (uint8_t)v->eq[i].gain_db10; q[6] = (uint8_t)((uint16_t)v->eq[i].gain_db10 >> 8);
+        q[7] = (uint8_t)v->eq[i].q100; q[8] = (uint8_t)(v->eq[i].q100 >> 8);
+    }
+    return 4u + 9u * n;
+}
+
 static inline struct ui_prefs ui_prefs_from(const struct set_values *v)
 {
-    return (struct ui_prefs){ v->theme, v->font, v->density, v->np_layout, v->wheel, v->backlight, v->screen_off_s,
-                              ui_eq_of(v) };
+    struct ui_prefs p = { v->theme, v->font, v->density, v->np_layout, v->wheel, v->backlight, v->screen_off_s, 0,
+                          { 0 } };
+    uint8_t b[4u + SET_EQ_BANDS * 9u];
+    ui_eq_from_block(b, ui_eq_block_of(v, b), &p);
+    return p;
 }
 
 /* the shell's changed preferences into the store's values; starts its quiet time */
@@ -43,7 +63,19 @@ static inline void ui_prefs_keep(struct settings *s, const struct ui_prefs *p, u
     s->v.wheel = p->wheel;
     s->v.backlight = p->backlight;
     s->v.screen_off_s = p->screen_off_s;
-    if (p->eq < UI_EQ_PRESETS && p->eq != ui_eq_of(&s->v)) {   /* a preset chosen: its bands (Custom stays as is) */
+    if (p->eq == UI_EQ_BANDS) {                  /* the band editor's gains: its bands at a whole dB, 0 dB left out */
+        int top = 0;
+        unsigned n = 0;
+        for (unsigned k = 0; k < UI_EQ_NB; k++) {
+            if (!p->eq_g[k]) continue;
+            if (p->eq_g[k] > top) top = p->eq_g[k];
+            s->v.eq[n++] = (struct set_band){ ui_eq_bands[k].type, ui_eq_bands[k].f0, (int16_t)(10 * p->eq_g[k]),
+                                              ui_eq_bands[k].q100 };
+        }
+        s->v.eq_on = n ? 1u : 0u;
+        s->v.eq_n = (uint8_t)n;
+        s->v.eq_preamp_db10 = (int16_t)(-10 * top);
+    } else if (p->eq < UI_EQ_PRESETS && p->eq != ui_eq_of(&s->v)) {   /* a preset chosen (Custom stays as is) */
         const struct ui_eq_preset *e = &ui_eq_presets[p->eq];
         s->v.eq_on = e->n ? 1u : 0u;
         s->v.eq_n = e->n;
