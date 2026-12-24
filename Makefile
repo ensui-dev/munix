@@ -20,7 +20,11 @@ SIZE    := $(CROSS)size
 PYTHON  ?= python3 -I
 
 ARCHFLAGS := -mcpu=cortex-m3 -mthumb
-CFLAGS    := $(ARCHFLAGS) -Os -g -std=c11 -ffreestanding -nostdlib -fno-common \
+# Freestanding and without any C library's headers: only the compiler's own (stddef.h, stdint.h, stdbool.h, ...).
+# A toolchain that ships newlib would otherwise let <string.h> through here and fail on one that does not (the CI
+# runner's); memcpy and friends come from soc/rknanod/src/libc.c, reached through __builtin_*.
+CC_INCLUDE := $(shell $(CC) -print-file-name=include)
+CFLAGS    := $(ARCHFLAGS) -Os -g -std=c11 -ffreestanding -nostdlib -nostdinc -isystem $(CC_INCLUDE) -fno-common \
              -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
              -Wno-unused-parameter
 ASFLAGS   := $(ARCHFLAGS) -g
@@ -181,8 +185,17 @@ $(ELF): $(OBJS) $(GEN)/image.ld tools/linkcheck.py
 	$(SIZE) $@
 	$(OBJDUMP) -d $@ > $(BUILD)/$(NAME).lst
 
-$(IMAGE): $(ELF) tools/mkimage.py
-	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS)
+# The resource store (specs architecture.md § 8.1): built apps and modules the product lists ([[resource]] in its
+# image.toml), as NAME:FILE pairs from gen.py, read by the kernel from its own slot instead of being linked in.
+res_name = $(word 1,$(subst :, ,$(1)))
+res_file = $(word 2,$(subst :, ,$(1)))
+RES_FILES = $(foreach r,$(GEN_RES_APPS),$(APP_DIR)/$(call res_file,$(r)).mapp) \
+            $(foreach r,$(GEN_RES_MODS),$(MOD_DIR)/$(call res_file,$(r)).mmod)
+RES_ARGS = $(foreach r,$(GEN_RES_APPS),--res $(call res_name,$(r))=$(APP_DIR)/$(call res_file,$(r)).mapp) \
+           $(foreach r,$(GEN_RES_MODS),--res $(call res_name,$(r))=$(MOD_DIR)/$(call res_file,$(r)).mmod)
+
+$(IMAGE): $(ELF) tools/mkimage.py $(RES_FILES)
+	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(RES_ARGS)
 	$(PYTHON) tools/mkimage.py info $@ --elf $< $(GEN_MKIMAGE_FLAGS)
 	sha256sum $@ | tee $@.sha256
 

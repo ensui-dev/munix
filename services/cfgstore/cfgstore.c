@@ -2,7 +2,8 @@
 /* Copyright (c) the MUNIX contributors */
 /* Settings store: a ring of checksummed slots. See munix/cfgstore.h. */
 #include <stdint.h>
-#include <string.h>
+/* no <string.h>: a freestanding build has no C library headers; the compiler's builtins inline or call the image's own
+   memcpy / memmove / memcmp / memset (soc/rknanod/src/libc.c) */
 #include "munix/cfgstore.h"
 
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
@@ -71,7 +72,7 @@ int cfg_open(struct cfg_store *s, const struct cfg_io *io, uint32_t base, uint32
     if (!io || !io->read || !io->write || nslots < 2u || slot_sectors < 1u || slot_sectors > CFG_SLOT_MAX ||
         base + nslots * slot_sectors < base)
         return CFG_EPARAM;
-    memset(s, 0, sizeof *s);
+    __builtin_memset(s, 0, sizeof *s);
     s->io = *io;
     s->base = base;
     s->nslots = nslots;
@@ -99,7 +100,7 @@ int cfg_open(struct cfg_store *s, const struct cfg_io *io, uint32_t base, uint32
         if (ver == CFG_VERSION) {
             const uint8_t *b = (const uint8_t *)s->slot;
             s->len = (uint16_t)rd16(b + 6);
-            memcpy(s->image, b + CFG_HDR, s->len);
+            __builtin_memcpy(s->image, b + CFG_HDR, s->len);
         }
     }
     s->good = nslots;
@@ -153,7 +154,7 @@ int cfg_get(const struct cfg_store *s, uint16_t key, void *out, uint16_t max)
         return CFG_ENOENT;
     uint32_t l = rd16(s->image + o + 2);
     if (out)
-        memcpy(out, s->image + o + 4u, l < max ? l : max);
+        __builtin_memcpy(out, s->image + o + 4u, l < max ? l : max);
     return (int)l;
 }
 
@@ -169,7 +170,7 @@ int cfg_del(struct cfg_store *s, uint16_t key)
     if (!key || !find(s, key, &o))
         return CFG_ENOENT;
     uint32_t n = 4u + rd16(s->image + o + 2);
-    memmove(s->image + o, s->image + o + n, s->len - o - n);
+    __builtin_memmove(s->image + o, s->image + o + n, s->len - o - n);
     s->len = (uint16_t)(s->len - n);
     s->dirty = 1;
     return CFG_OK;
@@ -182,7 +183,7 @@ int cfg_set(struct cfg_store *s, uint16_t key, const void *val, uint16_t len)
     uint32_t o;
     if (find(s, key, &o)) {
         uint32_t old = rd16(s->image + o + 2);
-        if (old == len && (len == 0 || memcmp(s->image + o + 4u, val, len) == 0))
+        if (old == len && (len == 0 || __builtin_memcmp(s->image + o + 4u, val, len) == 0))
             return CFG_OK;                       /* unchanged: no write needed */
         if (s->len - old + len > cap(s))
             return CFG_ENOSPC;
@@ -194,7 +195,7 @@ int cfg_set(struct cfg_store *s, uint16_t key, const void *val, uint16_t len)
     wr16(p, key);
     wr16(p + 2, len);
     if (len)
-        memcpy(p + 4, val, len);
+        __builtin_memcpy(p + 4, val, len);
     s->len = (uint16_t)(s->len + 4u + len);
     s->dirty = 1;
     return CFG_OK;
@@ -211,12 +212,12 @@ int cfg_set_u32(struct cfg_store *s, uint16_t key, uint32_t v)
 static void build(struct cfg_store *s, uint32_t seq)
 {
     uint8_t *b = (uint8_t *)s->slot;
-    memset(b, 0, s->slot_sectors * 512u);
+    __builtin_memset(b, 0, s->slot_sectors * 512u);
     wr32(b, CFG_MAGIC);
     wr16(b + 4, CFG_VERSION);
     wr16(b + 6, s->len);
     wr32(b + 8, seq);
-    memcpy(b + CFG_HDR, s->image, s->len);
+    __builtin_memcpy(b + CFG_HDR, s->image, s->len);
     uint32_t crc = cfg_crc32(b, 12u, 0);
     wr32(b + 12, cfg_crc32(b + CFG_HDR, s->len, crc));
 }
@@ -247,7 +248,7 @@ int cfg_commit(struct cfg_store *s)
         uint32_t rseq, rver;
         if (s->io.read(s->io.ctx, lba, s->slot_sectors, s->slot) || !slot_valid(s, &rseq, &rver) ||
             rseq != seq || rver != CFG_VERSION || rd16((const uint8_t *)s->slot + 6) != s->len ||
-            memcmp((const uint8_t *)s->slot + CFG_HDR, s->image, s->len) != 0) {
+            __builtin_memcmp((const uint8_t *)s->slot + CFG_HDR, s->image, s->len) != 0) {
             err = CFG_EVERIFY;
             s->verify_retries++;
             continue;
