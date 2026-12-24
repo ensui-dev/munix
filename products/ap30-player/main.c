@@ -506,7 +506,9 @@ struct font_buf {
 #define fbuf (*(struct font_buf *)CFG_BUF_AP30_PLAYER_FONT_BASE)
 _Static_assert(CFG_BUF_AP30_PLAYER_FONT_SIZE >= sizeof(struct font_buf), "font buffer");
 static uint32_t font_next;                       /* extents used */
-static int font_vol = -1;                        /* the volume it is on: 0 the microSD, 1 internal, -1 none */
+static volatile int font_vol = -1;               /* the volume it is on: 0 the microSD, 1 internal, -1 none */
+static volatile uint32_t font_card_gen;          /* + 1 at each card-out: a lookup on the card that saw an older value
+                                                    does not hand its file over (a pull during the lookup) */
 /* sector n of the file: through its extents, read by its volume's block server */
 static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst);
 static int font_read(void *ctx, uint32_t n, uint8_t *buf)
@@ -528,6 +530,7 @@ static int name_is(const char *a, const char *b)  /* without case (ASCII) */
 /* the first .mfnt in /MUNIX/FONTS of volume v: opened and given to the font service (1), else 0 */
 static int font_try(struct fs_vol *fv, int v)
 {
+    uint32_t gen = font_card_gen;
     struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* (only before the browser serves, or
                                                                                  in its task) */
     static struct fs_entry e;
@@ -553,7 +556,14 @@ static int font_try(struct fs_vol *fv, int v)
             font_vol = -1;
             continue;
         }
-        fontapp_set(&fnta, &fbuf.ff);
+        /* handed over only if the card is the one looked at: either this runs before font_card_out's critical
+           section (which then takes it back) or it sees the new generation and gives up */
+        uint32_t k = port_crit_enter();
+        int ok = v == 1 || (card_ok && font_card_gen == gen);
+        if (ok) fontapp_set(&fnta, &fbuf.ff);
+        else font_vol = -1;
+        port_crit_exit(k);
+        if (!ok) return 0;
         log_msg(v ? "FONTS: INTERNAL" : "FONTS: MICROSD");
         return 1;
     }
@@ -568,10 +578,13 @@ static void font_find(void *ctx)
 /* the card is gone: its font file with it (the service no longer reading it) */
 static void font_card_out(void)
 {
-    if (font_vol != 0) return;
-    fontapp_set(&fnta, 0);
-    while (fontapp_busy(&fnta)) k_sleep(5u * MS);
-    font_vol = -1;
+    uint32_t k = port_crit_enter();
+    font_card_gen++;                             /* a lookup on the card still running gives up */
+    int was_card = font_vol == 0;
+    if (was_card) fontapp_set(&fnta, 0);
+    port_crit_exit(k);
+    while (fontapp_busy(&fnta)) k_sleep(5u * MS);   /* (a request or a lookup in the browser's task) */
+    if (was_card) font_vol = -1;
 }
 
 /* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
