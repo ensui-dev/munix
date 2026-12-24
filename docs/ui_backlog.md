@@ -32,6 +32,7 @@ D-025 to D-030.
 | F-1 | Pixel 12 / 14 px regular: some curves still uneven (beyond the hand-fixed g j & @) | open |
 | F-2 | Letter-pair spacing and descender lengths, judged on the real screen | open |
 | F-3 | Symbols & @ % $ at the smooth sizes | open |
+| F-4 | The pixel font's text looks cropped at the top (seen on the device, 2026-12-24): the square pen grows up from each stroke and the glyph bitmap had no row for it above the cap height, so every capital lost its top row (one row where the other strokes have two) | **built** 2026-12-24: the bitmaps get the pen's headroom and the font's ascent rises to its tallest glyph (one pixel taller text in the retro themes); the 32 px word-mark font cuts the descender of ( ) \| to fit its 32-bit lines |
 
 ## Behaviour
 | # | Point | State |

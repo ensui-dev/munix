@@ -47,7 +47,7 @@ struct res_blob {
 /* the store of the image in the slot at slot_lba (its header sector); sect = a 512-byte buffer (DMA-capable if the
    reader needs it), used only during the call */
 int res_open(struct res_store *s, res_read_fn read, void *ctx, uint32_t slot_lba, void *sect);
-/* 0 if buf (b->size bytes, as res_load read them) has the blob's CRC-32 (a byte table: ~5 cycles a byte),
+/* 0 if buf (b->size bytes, as res_load read them) has the blob's CRC-32 (a byte table, ~11 cycles a byte),
    RES_ECRC if not */
 int res_verify(const struct res_blob *b, const void *buf);
 /* the blob called name (NUL-terminated, < RES_NAMEC bytes) */

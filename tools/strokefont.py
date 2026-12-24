@@ -232,6 +232,10 @@ class Font:
             img = _smooth(self.paths(g["strokes"]), s, base, adv + 2, h, w)
         else:
             pw = max(1, round(w)) + (1 if bold and round(w) <= round(self.weight["regular"] * s) else 0)
+            # the square pen grows up from each stroke, so a stroke at the cap height needs pw - 1 rows above it:
+            # without them the top row of every capital was cut (one row where the other strokes have pw)
+            base += pw - 1
+            h += pw - 1
             img = _pixel(g["strokes"], s, base, adv + 2 + pw, h, pw)
             bb = img.getbbox()                          # at least one empty column after the ink
             if bb and ch != " ":
@@ -362,7 +366,7 @@ def board_fb_columns(board):
     return 1 if disp.get("fb", "rows") == "columns-rtl" else 0
 
 
-def font_c(name, entries, bpp, columns, size, base, desc, hgt, label):
+def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None):
     """one ui_font in C from rendered glyphs: entries = [(label, adv, Gray)], images with the pen at column 1 and the
     baseline at row `base`. Returns (header line, C text). The formats are chosen for the draw loop on a Cortex-M3
     (D-030), per glyph, along the board's major axis (columns when the frame buffer keeps screen columns contiguous):
@@ -371,15 +375,25 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label):
        pixels a byte (high nibble first), each line starting on a byte."""
     glyphs, data = [], bytearray()
     minor_max = 0
-    for _, adv, g in entries:
+
+    def box(g):
+        """the ink box; a 1-bpp line longer than a 32-bit mask is cut at its far end (the descender of ( ) | in the
+        32 px word-mark font, which shows only capitals)"""
         bb = g.getbbox()
+        if bb and bpp == 1:
+            x0, y0, x1, y1 = bb
+            if columns and y1 - y0 > 32:
+                bb = (x0, y0, x1, y0 + 32)
+            elif not columns and x1 - x0 > 32:
+                bb = (x0, y0, x0 + 32, y1)
+        return bb
+    for _, adv, g in entries:
+        bb = box(g)
         if bb:
             minor_max = max(minor_max, (bb[3] - bb[1]) if columns else (bb[2] - bb[0]))
-    if bpp == 1 and minor_max > 32:
-        raise SystemExit(f"{name}: a glyph line of {minor_max} px does not fit a 32-bit mask")
     mask_bytes = 2 if minor_max <= 16 else 4
     for _, adv, g in entries:
-        bb = g.getbbox()
+        bb = box(g)
         if bb is None:
             glyphs.append((adv, 0, 0, 0, 0, 0))
             continue
@@ -426,7 +440,9 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label):
         c.append(f"    {{ {adv}, {dx}, {top}, {w}, {hh}, {off} }},  /* {lab} */\n")
     c.append("};\n")
     mb = mask_bytes * 8 if bpp == 1 else 0
-    c.append(f"const struct ui_font {name} = {{ {size}, {bpp}, {base}, {desc}, {hgt}, {columns}, {mb}, "
+    # the ascent the layout uses: the font's own, raised to the tallest glyph's top so no ink lies above the text box
+    asc = max([ascent if ascent is not None else base] + [gl[2] for gl in glyphs if gl[4]])
+    c.append(f"const struct ui_font {name} = {{ {size}, {bpp}, {asc}, {desc}, {hgt}, {columns}, {mb}, "
              f"{name}_glyphs, {{ .{'m' + str(mb) if bpp == 1 else 'b'} = {name}_bits }} }};\n")
     nbytes = len(data)
     return f"extern const struct ui_font {name};    /* {label}, {nbytes} bytes of glyphs */\n", "".join(c)
@@ -445,12 +461,13 @@ def cgen(src, tokens, columns=0):
         name = font_name(style, size, bold)
         s, base, hgt = f.metrics(size)
         entries = []
+        gbase = base
         for ch in CHARS:
-            adv, g, _ = f.glyph(ch, size, style, bold)
+            adv, g, gbase = f.glyph(ch, size, style, bold)
             lab = f"U+{ord(ch):04X}" if ord(ch) > 0x7E else repr(ch).replace("*/", "* /")
             entries.append((lab, adv, g))
-        hl, cl = font_c(name, entries, 4 if style == "smooth" else 1, columns, size, base, round(f.descent * s), hgt,
-                        f"{style} {size} px{' bold' if bold else ''}")
+        hl, cl = font_c(name, entries, 4 if style == "smooth" else 1, columns, size, gbase, round(f.descent * s), hgt,
+                        f"{style} {size} px{' bold' if bold else ''}", ascent=base)
         h.append(hl)
         c.append(cl)
     h.append("\n#endif\n")
