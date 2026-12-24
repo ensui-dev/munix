@@ -6,10 +6,11 @@ board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
               "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk",
               "boards/ap30/panel", "ui/console", "services/input",
-              "coreb/exec", "soc/rknanod/coreb", "services/image", "tests/images/t22"]
+              "coreb/exec", "soc/rknanod/coreb", "services/image", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "tests/images/t22"]
 image = "T22.IMG"
-# No SD/eMMC access at all (step 1: the CPU and DMA parts).
-mkimage_flags = "--forbid-storage"
+# Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver), for part 3's card reads.
+mkimage_flags = "--storage-in mshc_"
 
 # core B's arithmetic and pipeline rows (part 8.6)
 [options]

@@ -10,10 +10,10 @@ layer = "test"
 origin = "own"
 licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk",
-            "coreb-ctl", "jpeg"]
-sources = ["main.c", "timing.S"]
+            "coreb-ctl", "jpeg", "dmac", "sdcard"]
+sources = ["main.c", "timing.S", "card.c"]
 include = ["."]
-uses = ["powerhold", "backlight", "bt_power"]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 
 # A->B control doorbell (core B's replies)
 [[irq]]
