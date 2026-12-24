@@ -38,6 +38,9 @@ struct rk_usbd_info {                            /* register reads for the repor
        multi-packet chunk) to its XferCompl being taken (the task's service, or the handler for a chunk) */
     uint32_t st_n, st_min, st_max, done_n, done_min, done_max;
     uint64_t st_sum, done_sum;
+    /* with rk_usbd_pull_watch(1) (T22 part 4, in M13a): TIMER ch1 ticks (low word, 24 MHz, counting down) of the last
+       SOF, and of the first USBSUSP and SESENDDET after it (or since the arming, without a SOF); 0 = not seen */
+    uint32_t pull_sof, pull_susp, pull_sesend;
 };
 
 int rk_usbd_vbus(void);                          /* GRF_SOC_USB_STATUS bit 1 */
@@ -56,6 +59,9 @@ void rk_usbd_service(void);
 void rk_usbd_info(struct rk_usbd_info *i);
 /* the packet timers in rk_usbd_info (M13a R3): on resets them; off (the default) reads no timer */
 void rk_usbd_timing(int on);
+/* a cable pull's events (T22 part 4): on enables the SOF and OTG interrupts (8000 a second at high speed, in the
+   handler only) and clears the stamps; the caller times VBUS itself (no interrupt for it) */
+void rk_usbd_pull_watch(int on);
 
 /* EP0 (in the setup callback): a control IN transfer of len bytes (sent in 64-byte packets, cut to the request's
    wLength by the caller), the status stage of a request without data, or a STALL */

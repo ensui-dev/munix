@@ -225,6 +225,10 @@ static void rd_entry(void *arg)
     }
 }
 
+/* T22 part 4, a cable pull: Down arms it; the driver stamps the last SOF, USBSUSP and SESENDDET, this task VBUS
+   falling (polled every 1 ms while armed: no interrupt for it) */
+static volatile int pull_armed;
+static volatile uint32_t pull_vbus;              /* TIMER ch1 low word when VBUS read 0, 0 = not yet */
 static void usb_entry(void *arg)
 {
     (void)arg;
@@ -236,7 +240,7 @@ static void usb_entry(void *arg)
     uint32_t vbus_since = 0;
     for (;;) {
         uint32_t got = 0;
-        (void)k_wait(BIT_USB | BIT_READ_DONE | BIT_CARD_DONE, (msc.retry ? 2u : 20u) * MS, &got);
+        (void)k_wait(BIT_USB | BIT_READ_DONE | BIT_CARD_DONE, (pull_armed ? 1u : msc.retry ? 2u : 20u) * MS, &got);
         uint32_t t = now_ms();
         if (got & BIT_USB)
             rk_usbd_service();
@@ -253,6 +257,10 @@ static void usb_entry(void *arg)
             reboot_to_loader();
 
         int v = rk_usbd_vbus();
+        if (pull_armed && !v && vbus && !pull_vbus) {
+            uint32_t now = REG32(0x400E0028u);   /* TIMER ch1 low word */
+            pull_vbus = now ? now : 1u;
+        }
         if (v != vbus) {
             /* the bounce, measured (design_review U5): the line sampled every 1 ms for 300 ms, edges counted */
             unsigned edges = 0, last = 0;
@@ -370,6 +378,23 @@ static void draw(void)
     l_dec(&l, u.done_n ? (uint32_t)(u.done_sum / u.done_n / 24u) : 0u, 1); l_str(&l, "/"); l_dec(&l, u.done_max / 24u, 1);
     l_str(&l, " US");
     row(&l, CYAN);
+    /* T22 part 4: the times after the last SOF (TIMER ch1 counts down), in microseconds; - = not seen. Without a
+       SOF (no host frames seen) they count from the earliest of the three, marked "1ST" */
+    l_init(&l); l_str(&l, pull_armed ? "PULL: " : "DOWN ARMS PULL: ");
+    {
+        const uint32_t ev[3] = { u.pull_susp, u.pull_sesend, pull_vbus };
+        static const char *const nm[3] = { "SUSP ", " SESEND ", " VBUS " };
+        uint32_t ref = u.pull_sof;
+        if (!ref)                                /* the earliest = the largest down-counter value seen (no wrap here) */
+            for (int k = 0; k < 3; k++) if (ev[k] && ev[k] > ref) ref = ev[k];
+        for (int k = 0; k < 3; k++) {
+            l_str(&l, nm[k]);
+            if (!ref || !ev[k]) l_str(&l, "-");
+            else l_dec(&l, (ref - ev[k]) / 24u, 1);
+        }
+        l_str(&l, u.pull_sof ? " US" : " US (1ST)");
+    }
+    row(&l, pull_armed ? YELLOW : GREY);
     l_init(&l); l_str(&l, "SNPSID "); l_hex(&l, u.snpsid, 8); l_str(&l, " RXF "); l_hex(&l, u.grxfsiz, 8); l_str(&l, " NPTXSTS "); l_hex(&l, u.gnptxsts, 8);
     row(&l, GREY);
     l_init(&l); l_str(&l, "NPTXF "); l_hex(&l, u.gnptxfsiz, 8); l_str(&l, " TXF1-3 "); l_hex(&l, u.dieptxf[0], 8);
@@ -403,6 +428,7 @@ static void ui_entry(void *arg)
             if (e.type != INPUT_PRESS) continue;
             if (e.key == KEY_A) mode_serial = !mode_serial;
             if (e.key == KEY_UP) { mode_single = !mode_single; rk_usbd_timing(1); }   /* the timers per mode */
+            if (e.key == KEY_DOWN) { pull_vbus = 0; pull_armed = !pull_armed; rk_usbd_pull_watch(pull_armed); }
             if (e.key == KEY_B) mode_skip = !mode_skip;          /* used at the next connect (re-plug) */
         }
         draw();

@@ -33,6 +33,9 @@
 #define   GINT_RXFLVL            (1u << 4)
 #define   GINT_NPTXFEMP          (1u << 5)       /* shared-FIFO mode: the non-periodic TX FIFO empty (level per
                                                     GAHBCFG.NPTxFEmpLvl) and a request-queue slot free [TRM RK3128 ch26] */
+#define   GINT_OTGINT            (1u << 2)       /* GOTGINT has an event */
+#define   GINT_SOF               (1u << 3)       /* start of (micro)frame */
+#define   GOTGINT_SESENDDET      (1u << 2)       /* session end: VBUS fell below the session-valid level */
 #define   GINT_ERLYSUSP          (1u << 10)
 #define   GINT_USBSUSP           (1u << 11)
 #define   GINT_USBRST            (1u << 12)
