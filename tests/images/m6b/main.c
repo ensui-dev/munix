@@ -210,7 +210,8 @@ static void list_and_read(unsigned i, uint32_t start, uint32_t sectors)
     L->spc = v->spc;
     L->clusters = v->clusters;
     for (int k = 0; k < 12; k++) L->label[k] = v->label[k];
-    struct fs_dir d;
+    static struct fs_dir d;                     /* (static, as the entries: 4 KiB each with the 8-sector directory
+                                                   window, more than the test task's stack holds) */
     static struct fs_entry e, big, firstdir;
     big.size = 0;
     firstdir.cluster = 0;
@@ -237,7 +238,7 @@ static void list_and_read(unsigned i, uint32_t start, uint32_t sectors)
     }
     if (r < 0) { L->err = r; return; }
     if (!big.size && firstdir.cluster) {         /* only folders in the root: look one level down */
-        struct fs_dir d2;
+        static struct fs_dir d2;
         if (fs_opendir(v, &d2, &firstdir) == 0) {
             while (fs_readdir(&d2, &e) == 1)
                 if (!(e.attr & FS_ATTR_DIR) && e.size > big.size && e.size <= 64u * 1024u * 1024u)
