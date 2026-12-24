@@ -61,8 +61,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   swaps while USB is up are not followed yet (the microSD LUN is the card found at boot).
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
-* **Resume** through a power-off (with the flash store), and from folders deeper than one level; an **EQ screen**
-  in the UI (the setting exists; no row in Settings yet).
+* **Resume** through a power-off (with the flash store), and from folders deeper than one level; **EQ bands**
+  edited on the screen (the presets are in Settings).
 * **Memory:** data and bss use 67 548 of their 69 632 bytes (the window grew by 4 KB for the flash's block server,
   taken from the app arena, which keeps 66 KB for a 41 KB app; the player's track list for 256 tracks is 12.7 KB);
   PMU-SRAM holds the rarely used state and USB.
@@ -115,7 +115,14 @@ name: from the browser (Up wraps to it) it plays, "200 / 200", with the name cut
 bit-identical audio against the previous build (39 s, only the DAC's unmute ramp in the first 52 ms differs in
 phase, at most 0.0007 full scale), and the cover-art frame is pixel-identical.
 
+**EQ presets (same day):** Settings has an EQ row: Off, Bass (low shelf +6 dB at 105 Hz), Treble (high shelf +4 dB
+from 6 kHz), Vocal (low shelf -2 dB at 150 Hz, +3 dB at 2.5 kHz), Loudness (+5 dB at 100 Hz, +3 dB from 10 kHz),
+each with a preamp of minus its largest boost; "Custom" when the stored EQ is none of them. The UI app stores the
+preset as the EQ key's block and the base applies it when the key changes. In ap30emu, the first M8B track (a test
+tone) playing, Off to Bass: the level falls from -66.04 to -72.02 dBFS at the switch (the -6 dB preamp; the shelf
+barely touches a tone that far above 105 Hz).
+
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 9bfe0472223383cf1b36b9c650408f908e769f9c86dbcc9dff5150f97c88bd61.
+Image sha256 1d20a21a3d73c2b31e094ae3e7e6be59e65e30f664e814adf5b19c01e836fd68.

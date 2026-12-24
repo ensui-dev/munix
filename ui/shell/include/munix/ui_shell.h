@@ -39,8 +39,24 @@ struct ui_prefs {
     uint8_t wheel;                               /* 0 volume only, 1 volume + lists */
     uint8_t backlight;                           /* percent, UI_BL_MIN..100 */
     uint16_t screen_off_s;                       /* 0 = never */
+    uint8_t eq;                                  /* an EQ preset (ui_eq_presets), UI_EQ_CUSTOM = bands set otherwise */
 };
 #define UI_BL_MIN 5u
+
+/* EQ presets (UI backlog B-1, first step: presets; editing bands comes later). The EQ's own form is the settings
+ * key's block (SETK_EQ = what PL_DSP_SET takes for the EQ: u8 on, u8 n, i16 preamp in 0.1 dB, n x {u8 type, u32 f0,
+ * i16 gain in 0.1 dB, u16 Q x 100}, little-endian). Each preset's preamp is minus its largest boost, so a full-scale
+ * signal cannot clip. */
+#define UI_EQ_PRESETS 5                          /* 0 = off */
+#define UI_EQ_CUSTOM 0xFFu
+#define UI_EQ_BLOCK_MAX (4u + 2u * 9u)           /* the presets' largest block (two bands) */
+struct ui_eq_band { uint8_t type; uint16_t f0; int16_t gain_db10; uint16_t q100; };   /* type: 0 peak, 1 / 2 shelf */
+struct ui_eq_preset { const char *name; uint8_t n; int16_t preamp_db10; struct ui_eq_band b[2]; };
+extern const struct ui_eq_preset ui_eq_presets[UI_EQ_PRESETS];
+/* preset i as the settings block: its length (4 for off: on = 0, no bands), 0 if i is no preset or max too small */
+unsigned ui_eq_block(unsigned i, uint8_t *out, unsigned max);
+/* the preset a stored block is (len 0 or on = 0: off), else UI_EQ_CUSTOM */
+uint8_t ui_eq_match(const uint8_t *blk, unsigned len);
 /* the defaults of a fresh store (D-025, D-026): dark, smooth, normal rows, cover left, volume only, 60 %, 30 s */
 void ui_prefs_defaults(struct ui_prefs *p);
 

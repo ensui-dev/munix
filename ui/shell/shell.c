@@ -25,7 +25,7 @@ static int theme_index(unsigned v)
 
 void ui_prefs_defaults(struct ui_prefs *p)
 {
-    *p = (struct ui_prefs){ .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 0, .backlight = 60,
+    *p = (struct ui_prefs){ .eq = 0, .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 0, .backlight = 60,
                             .screen_off_s = 30 };
 }
 
@@ -61,8 +61,49 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p)
     sh->dirty = UI_DIRTY_ALL;
 }
 
+/* ---- EQ presets ---- */
+const struct ui_eq_preset ui_eq_presets[UI_EQ_PRESETS] = {
+    { "Off", 0, 0, { { 0 } } },
+    { "Bass", 1, -60, { { 1, 105, 60, 70 } } },                                /* low shelf +6 dB at 105 Hz */
+    { "Treble", 1, -40, { { 2, 6000, 40, 70 } } },                             /* high shelf +4 dB from 6 kHz */
+    { "Vocal", 2, -30, { { 1, 150, -20, 70 }, { 0, 2500, 30, 100 } } },        /* less low end, +3 dB at 2.5 kHz */
+    { "Loudness", 2, -50, { { 1, 100, 50, 70 }, { 2, 10000, 30, 70 } } },      /* both ends up, for low volumes */
+};
+
+static void le16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+unsigned ui_eq_block(unsigned i, uint8_t *out, unsigned max)
+{
+    if (i >= UI_EQ_PRESETS) return 0;
+    const struct ui_eq_preset *e = &ui_eq_presets[i];
+    unsigned len = 4u + 9u * e->n;
+    if (len > max) return 0;
+    out[0] = e->n ? 1u : 0u;
+    out[1] = e->n;
+    le16(out + 2, (uint16_t)e->preamp_db10);
+    for (unsigned k = 0; k < e->n; k++) {
+        uint8_t *b = out + 4 + 9u * k;
+        b[0] = e->b[k].type;
+        le16(b + 1, e->b[k].f0); le16(b + 3, 0);                               /* u32 f0 */
+        le16(b + 5, (uint16_t)e->b[k].gain_db10);
+        le16(b + 7, e->b[k].q100);
+    }
+    return len;
+}
+uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
+{
+    if (len < 2u || !blk[0]) return 0;
+    uint8_t mine[UI_EQ_BLOCK_MAX];
+    for (unsigned i = 1; i < UI_EQ_PRESETS; i++) {
+        unsigned n = ui_eq_block(i, mine, sizeof mine), k = 0;
+        if (n != len) continue;
+        while (k < n && mine[k] == blk[k]) k++;
+        if (k == n) return (uint8_t)i;
+    }
+    return UI_EQ_CUSTOM;
+}
+
 /* ---- settings screen ---- */
-#define NSET 8
+#define NSET 9
 static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
@@ -98,6 +139,7 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
         s = num;
         break;
     }
+    case 7: s = v->eq < UI_EQ_PRESETS ? ui_eq_presets[v->eq].name : "Custom"; break;
     default: s = "MUNIX"; break;
     }
     unsigned k = 0;
@@ -106,7 +148,7 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
 }
 
 static const char *const set_labels[NSET] = { "Theme", "Font", "Row size", "Now playing", "Wheel", "Screen off",
-                                               "Backlight", "About" };
+                                               "Backlight", "EQ", "About" };
 
 /* the next value of setting i (dir +1 / -1); returns 1 when the whole screen must be redrawn */
 static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
@@ -139,6 +181,11 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
     case 6: {
         int b = v->backlight + dir * 20;
         v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)UI_BL_MIN ? 100 : b);
+        break;
+    }
+    case 7: {                                    /* Custom steps to the first or the last preset */
+        int e = v->eq < UI_EQ_PRESETS ? (int)v->eq : dir > 0 ? -1 : 0;
+        v->eq = (uint8_t)((e + UI_EQ_PRESETS + dir) % UI_EQ_PRESETS);
         break;
     }
     default: return 0;
