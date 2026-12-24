@@ -73,6 +73,55 @@ class StorageHost(unittest.TestCase):
         frag = [l for l in out.splitlines() if "fragmented.bin" in l][0]
         self.assertTrue(frag.endswith(" 21"), frag)                    # gap 1: every cluster its own run
 
+    # UTF-8 names (feature F-006's file-system part): Japanese, an emoji (a UTF-16 surrogate pair; in exFAT one
+    # placed across two name records), and a name longer than 255 bytes in UTF-8, cut at a character
+    UTF8_NAMES = ["日本語の曲.flac", "emoji 🎵 song.mp3", "abcdefghijklmn🎵x.wav", "長" * 100 + ".flac"]
+
+    @staticmethod
+    def cut255(name):
+        b = name.encode("utf-8")[:255]
+        while True:
+            try:
+                return b.decode("utf-8")
+            except UnicodeDecodeError:
+                b = b[:-1]
+
+    def utf8_check(self, out):
+        names = set()
+        for line in out.splitlines():
+            if line.startswith("F /"):
+                names.add(line[3:].rsplit(" ", 3)[0])
+        for n in self.UTF8_NAMES:
+            self.assertIn(self.cut255(n), names, out)
+        self.assertNotIn("?", "".join(names))
+
+    @unittest.skipUnless(shutil.which("mkfs.fat"), "no mkfs.fat")
+    def test_utf8_names_fat32(self):
+        img = os.path.join(self.tmp, "utf8f.img")
+        f = fsimage.Fat32(img, 80000)
+        for i, n in enumerate(self.UTF8_NAMES):
+            f.add_file(f.root, n, fsimage.data(40 + i, 100))
+        f.finish()
+        rc, out = self.run_tool(img, "0")
+        self.assertEqual(rc, 0, out)
+        self.utf8_check(out)
+
+    def test_utf8_names_exfat(self):
+        x = fsimage.ExFat(40000)
+        root = []
+        for i, n in enumerate(self.UTF8_NAMES):
+            blob = fsimage.data(50 + i, 100)
+            cs = x.alloc(1, chain=False)
+            x.put(cs, blob)
+            root.append(fsimage._file_set(n, 0x20, cs[0], len(blob), True))
+        x.finish(root)
+        img = os.path.join(self.tmp, "utf8x.img")
+        with open(img, "wb") as fh:
+            fh.write(x.img)
+        rc, out = self.run_tool(img, "0")
+        self.assertEqual(rc, 0, out)
+        self.utf8_check(out)
+
     @unittest.skipUnless(shutil.which("mkfs.fat"), "no mkfs.fat")
     def test_fat_window(self):
         """FS_FAT_WINDOW: the same files, far fewer reads for a long chain; a window cut short at the FAT's end"""

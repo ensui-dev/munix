@@ -1,0 +1,30 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# Who owns what
+
+MUNIX is worked on in three areas. Each area changes only its own paths; a change in another area's path is asked
+of that area. Since 2026-12-24.
+
+| Area | Paths |
+|---|---|
+| **Base** | `kernel/`, `arch/`, `soc/`, `boards/`, `drivers/`, `coreb/exec/`, `coreb/include/` (the core-B runtime), `sdk/` (the app and module ABI headers), `products/`, `tools/` (except the UI's generators below), `Makefile`, `.github/`, `services/storage/`, `services/usb/`, `services/power/`, `services/input/`, `services/display/`, `services/appsrv/`, `services/apps/`, `services/cfgstore/`, `services/settings/`, `apps/` (except `apps/ui/`); docs `releases.md`, `device_queue.md`, `design_review.md`, `building.md`, `bugs.md` (the file; each area writes its own entries), `owners.md`, `README.md`, `CONTRIBUTING.md` |
+| **UI** | `ui/` (core, scene, scenes, screens, shell, theme, fonts, console), `apps/ui/`, `services/res/`, the generators `tools/strokefont.py`, `tools/uitheme.py`, `tools/fontfile.py`, `docs/ui_backlog.md`; text drawing and the font files (feature F-006) |
+| **Media** | `services/player/`, `services/library/` (the tag readers, the folder pager, the library index), `services/browser/`, `services/image/`, `services/eq/`, `coreb/dsp/`, `coreb/modules/` (decoders and DSP stages); large folders and the library index (F-005), the Opus decoder (F-007), the picture decoder |
+
+**Interfaces stay with the base:** `sdk/include/` (the app ABI and the service requests), the service structs
+other areas link against (`services/*/include/` of base paths), the core-B module ABI. A change there is asked of
+the base. The UTF-8 file names (`services/storage/fs.c`) are the base's: names are UTF-8, NUL-terminated, at most
+255 bytes, whole characters (`fs_utf8_fit` cuts a copy at a character boundary).
+
+**Shared files** (more than one area writes them; read them again just before writing, change only your own rows or
+sections, keep the edit small):
+* `docs/bugs.md`: each area appends its own bugs (numbers `M-NNN`: the highest + 1, taken just before appending);
+* `docs/device_queue.md`: each area adds and updates its own tests' rows; the base orders the queue;
+* test pages `docs/m*.md`, `docs/t*.md` and `tests/images/<name>/`: the area whose feature the test checks; for an
+  existing page, the area that last ran it unless the base hands it over;
+* `README.md`, `CONTRIBUTING.md`: the base; the other areas send it text.
+
+Test images by area today: the base keeps the M and T test images it built (kernel, drivers, storage, USB, power,
+input, display, apps, app loader); `t16` (pictures), `m8a`, `m8b`, `m12a` (playback, EQ) go to media; `t17`-`t21`, `t23`
+(fonts, screens, shell, scene, the UI as an app) go to UI. The AP30 player product (`products/ap30-player/`) is the
+base's; its UI app and its player configuration are asked of UI and media.
