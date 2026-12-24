@@ -200,7 +200,8 @@ class JpegHost(unittest.TestCase):
             self.decode(q, rnd.choice((240, 32, 7)), seed=i)
 
     def test_fast_idct_is_exact(self):
-        """the even/odd 8-point transform gives the direct sums' result to the bit"""
+        """the even/odd 8-, 4- and 2-point transforms (and the n x n coefficients kept at the reduced scales) give
+        the direct sums' result to the bit, at every scale"""
         exe = os.path.join(self.tmp.name, "test_jpeg_direct")
         subprocess.run([CC, "-std=c11", "-O1", "-DJPEG_DIRECT_IDCT", "-Iservices/image/include", "-Iservices/image",
                         "services/image/jpeg.c", "tests/host/test_jpeg.c", "-o", exe], cwd=ROOT, check=True)
@@ -211,10 +212,13 @@ class JpegHost(unittest.TestCase):
                 im.convert("L").save(p, quality=q)
             else:
                 im.save(p, quality=q, subsampling=ss)
-            a = subprocess.run([self.exe, p, "4000", "4000", p + ".f"], capture_output=True, env=ENV)
-            b = subprocess.run([exe, p, "4000", "4000", p + ".d"], capture_output=True)
-            self.assertEqual((a.returncode, b.returncode), (0, 0))
-            self.assertEqual(open(p + ".f", "rb").read(), open(p + ".d", "rb").read())
+            for box in (4000, max(w, h) // 2, max(w, h) // 4, max(w, h) // 8):   # scales 1, 2, 4, 8
+                if box < 1:
+                    continue
+                a = subprocess.run([self.exe, p, str(box), str(box), p + ".f"], capture_output=True, env=ENV)
+                b = subprocess.run([exe, p, str(box), str(box), p + ".d"], capture_output=True)
+                self.assertEqual((a.returncode, b.returncode), (0, 0), box)
+                self.assertEqual(open(p + ".f", "rb").read(), open(p + ".d", "rb").read(), box)
 
     def test_tables_up_to_date(self):
         r = subprocess.run(["python3", "-I", "tools/jpegtab.py", "--check"], cwd=ROOT, capture_output=True, text=True)

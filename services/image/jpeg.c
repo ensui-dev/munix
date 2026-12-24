@@ -398,8 +398,10 @@ static int32_t clamp16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -327
 
 /* one 8x8 block into blk[] (natural order, dequantised), which must hold zeros on entry (the caller clears the rows
    it used: no 64-word clear per block); *rows gets a bit per coefficient row (vertical frequency) holding a nonzero
-   coefficient, so the inverse DCT skips the empty ones */
-static HOT int block(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows)
+   coefficient, so the inverse DCT skips the empty ones. Only the lowest n x n coefficients are kept (the ones an
+   N-point inverse DCT reads, N = n): the others are decoded past (their bits read), never dequantised or stored. */
+static inline __attribute__((always_inline)) int block_n(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows,
+                                                          unsigned n)
 {
     const uint16_t *q = d->q[d->c[ci].tq];
     *rows = 0xFFu;                              /* on an error: the caller clears everything */
@@ -426,14 +428,28 @@ static HOT int block(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows
         k += r;
         if (k > 63)
             return JPEG_EFORMAT;
-        int32_t v = clamp16(receive_extend(d, s) * (int32_t)q[k]);
-        blk[zz[k]] = v;
-        if (v) rm |= 1u << (zz[k] >> 3);
+        int32_t e = receive_extend(d, s);
+        unsigned z = zz[k];
+        if ((z & 7u) >= n || (z >> 3) >= n)
+            continue;                           /* outside what the inverse DCT reads */
+        int32_t v = clamp16(e * (int32_t)q[k]);
+        blk[z] = v;
+        if (v) rm |= 1u << (z >> 3);
     }
     *rows = rm;
     if (d->zero_fed > 4096u)
         return d->marker < 0 ? JPEG_EIO : JPEG_EFORMAT;   /* far past the data's end or a stray marker: stop */
     return JPEG_OK;
+}
+/* two copies: the full size (n = 8: the region test folds away) and the reduced ones */
+static HOT int block8(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows) { return block_n(d, ci, blk, rows, 8u); }
+static HOT int block_small(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows, unsigned n)
+{
+    return block_n(d, ci, blk, rows, n);
+}
+static inline int block(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows, unsigned n)
+{
+    return n == 8u ? block8(d, ci, blk, rows) : block_small(d, ci, blk, rows, n);
 }
 
 /* N x N inverse DCT of the lowest N x N coefficients into out (stride), level shift and clamp. Rows of coefficients
@@ -444,6 +460,16 @@ static HOT int block(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows
    the even sums the same again between x and 3 - x. 24 multiplies instead of 64; integer sums, so the result is
    the same as the direct sum to the bit. */
 #define T8(x, u) ((int32_t)jpeg_t8[x][u])
+#define T4(x, u) ((int32_t)jpeg_t4[x][u])
+/* the same for 4 points (T4[3-x][u] = (-1)^u T4[x][u], exactly in the table too): 8 multiplies instead of 16 */
+static inline void idct4(const int32_t *in, unsigned s, int32_t o[4])
+{
+    int32_t f0 = in[0], f1 = in[s], f2 = in[2 * s], f3 = in[3 * s];
+    int32_t e0 = T4(0, 0) * f0 + T4(0, 2) * f2, e1 = T4(1, 0) * f0 + T4(1, 2) * f2;
+    int32_t d0 = T4(0, 1) * f1 + T4(0, 3) * f3, d1 = T4(1, 1) * f1 + T4(1, 3) * f3;
+    o[0] = e0 + d0; o[3] = e0 - d0;
+    o[1] = e1 + d1; o[2] = e1 - d1;
+}
 static inline void idct8(const int32_t *in, unsigned s, int32_t o[8])
 {
     int32_t f0 = in[0], f1 = in[s], f2 = in[2 * s], f3 = in[3 * s], f4 = in[4 * s], f5 = in[5 * s], f6 = in[6 * s],
@@ -494,6 +520,37 @@ static HOT void idct(const int32_t blk[64], unsigned rows, unsigned n, uint8_t *
                 int32_t p = ((o[y] + (1 << (JPEG_TQ - 1))) >> JPEG_TQ) + 128;
                 out[y * stride + x] = (uint8_t)(p < 0 ? 0 : p > 255 ? 255 : p);
             }
+        }
+        return;
+    }
+    if (n == 4) {                               /* (scale 1/2: the common cover size) */
+        for (unsigned v = 0; v < 4; v++) {
+            int32_t o[4];
+            if (!(rows >> v & 1u)) { tmp[v][0] = tmp[v][1] = tmp[v][2] = tmp[v][3] = 0; continue; }
+            idct4(blk + v * 8, 1, o);
+            for (unsigned x = 0; x < 4; x++) tmp[v][x] = (o[x] + (1 << (JPEG_TQ - 1))) >> JPEG_TQ;
+        }
+        for (unsigned x = 0; x < 4; x++) {
+            int32_t o[4];
+            idct4(&tmp[0][x], 8, o);
+            for (unsigned y = 0; y < 4; y++) {
+                int32_t p = ((o[y] + (1 << (JPEG_TQ - 1))) >> JPEG_TQ) + 128;
+                out[y * stride + x] = (uint8_t)(p < 0 ? 0 : p > 255 ? 255 : p);
+            }
+        }
+        return;
+    }
+    if (n == 2) {                               /* (scale 1/4): T2[1][u] = (-1)^u T2[0][u] */
+        const int32_t a = jpeg_t2[0][0], b = jpeg_t2[0][1], h = 1 << (JPEG_TQ - 1);
+        int32_t r0a = 0, r0b = 0, r1a = 0, r1b = 0;
+        if (rows & 1u) { int32_t e = a * blk[0], d = b * blk[1]; r0a = (e + d + h) >> JPEG_TQ; r0b = (e - d + h) >> JPEG_TQ; }
+        if (rows & 2u) { int32_t e = a * blk[8], d = b * blk[9]; r1a = (e + d + h) >> JPEG_TQ; r1b = (e - d + h) >> JPEG_TQ; }
+        int32_t c[2][2] = { { r0a, r0b }, { r1a, r1b } };
+        for (unsigned x = 0; x < 2; x++) {
+            int32_t e = a * c[0][x], d = b * c[1][x];
+            int32_t p0 = ((e + d + h) >> JPEG_TQ) + 128, p1 = ((e - d + h) >> JPEG_TQ) + 128;
+            out[x] = (uint8_t)(p0 < 0 ? 0 : p0 > 255 ? 255 : p0);
+            out[stride + x] = (uint8_t)(p1 < 0 ? 0 : p1 > 255 ? 255 : p1);
         }
         return;
     }
@@ -601,13 +658,14 @@ int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w,
                 for (unsigned by = 0; by < d->c[i].v; by++)
                     for (unsigned bx = 0; bx < d->c[i].h; bx++) {
                         unsigned rows;
-                        if ((e = block(d, (int)i, blk, &rows)) != 0)
+                        if ((e = block(d, (int)i, blk, &rows, n)) != 0)
                             return e;
                         idct(blk, rows, n, plane[i] + by * n * pw[i] + (mx * d->c[i].h + bx) * n, pw[i]);
-                        for (unsigned v = 0; v < 8u; v++)
-                            if (rows >> v & 1u) {       /* back to zeros for the next block */
+                        for (unsigned v = 0; v < n; v++)
+                            if (rows >> v & 1u) {       /* back to zeros for the next block (its n x n only) */
                                 int32_t *r = blk + v * 8u;
-                                r[0] = 0; r[1] = 0; r[2] = 0; r[3] = 0; r[4] = 0; r[5] = 0; r[6] = 0; r[7] = 0;
+                                if (n == 8u) { r[0] = 0; r[1] = 0; r[2] = 0; r[3] = 0; r[4] = 0; r[5] = 0; r[6] = 0; r[7] = 0; }
+                                else for (unsigned u = 0; u < n; u++) r[u] = 0;
                             }
                     }
         }
