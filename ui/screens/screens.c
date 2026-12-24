@@ -150,6 +150,15 @@ int ui_scr_now_progress_y(struct ui *u, int layout)
     return top - ui_m.s + ui_m.cover_b + ui_m.l + TEXT_H(u->ty->heading) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s;
 }
 
+/* v in decimal, up to five digits (a folder holds up to 256 tracks) */
+static unsigned put_num(char *d, unsigned n, unsigned v)
+{
+    unsigned p = 10000u;
+    while (p > 1u && p > v) p /= 10u;
+    for (; p; p /= 10u) d[n++] = (char)('0' + v / p % 10u);
+    return n;
+}
+
 void ui_scr_now_yt(const struct ui_now *now, char yt[32])
 {
     unsigned n = 0;
@@ -158,12 +167,10 @@ void ui_scr_now_yt(const struct ui_now *now, char yt[32])
     }
     if (now->track) {
         if (n) { yt[n++] = ' '; yt[n++] = (char)0xC2; yt[n++] = (char)0xB7; yt[n++] = ' '; }
-        if (now->track >= 10u) yt[n++] = (char)('0' + now->track / 10u % 10u);
-        yt[n++] = (char)('0' + now->track % 10u);
+        n = put_num(yt, n, now->track);
         if (now->tracks) {
             yt[n++] = ' '; yt[n++] = '/'; yt[n++] = ' ';
-            if (now->tracks >= 10u) yt[n++] = (char)('0' + now->tracks / 10u % 10u);
-            yt[n++] = (char)('0' + now->tracks % 10u);
+            n = put_num(yt, n, now->tracks);
         }
     }
     yt[n] = 0;

@@ -61,7 +61,9 @@ struct fs_vol {
     uint32_t data_lba;                           /* cluster 2 */
     uint32_t clusters;                           /* data clusters */
     uint32_t root;                               /* root directory cluster */
-    char label[12];
+    char label[12];                              /* the volume's name, ASCII, no trailing spaces ("": none); from
+                                                    the boot sector at mount, then from the root's label entry
+                                                    when the root is read (FAT32: renames update only that one) */
     uint32_t fat_cached;                         /* first FAT sector in fat_buf, 0xFFFFFFFF = none */
     uint32_t fat_buf[128u * FS_FAT_WINDOW];      /* FS_FAT_WINDOW sectors (fewer at the FAT's end) */
 };
@@ -82,6 +84,7 @@ struct fs_dir {
     uint8_t contiguous;
     uint32_t left;                               /* contiguous: clusters left after the current one */
     uint8_t end;
+    uint8_t root;                                /* the root directory: its label entry sets v->label */
     uint32_t buf_lba, buf_n;                     /* the sectors in buf: buf_lba .. buf_lba + buf_n - 1 */
     uint32_t buf[128u * FS_DIR_WINDOW];
 };
@@ -91,7 +94,8 @@ struct fs_extent { uint32_t lba, sectors; };
 int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors);
 /* cluster 0 = the root directory; contiguous / size for an exFAT NoFatChain directory (from its entry) */
 int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir);
-/* 1 = an entry, 0 = end, < 0 = error. Skips deleted entries, '.' / '..' and volume labels. */
+/* 1 = an entry, 0 = end, < 0 = error. Skips deleted entries, '.' / '..' and volume labels (the root's sets
+   v->label). */
 int fs_readdir(struct fs_dir *d, struct fs_entry *e);
 /* the file's cluster runs as device sectors (coalesced); *n = runs written; FS_ENOSPC if max was too small
    (then *n = max and *total = the runs needed) */

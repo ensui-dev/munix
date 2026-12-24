@@ -17,7 +17,8 @@ enum {
     BRS_ENTER = 2,      /* w1 = entry -> w1 = 1 entered, 0 a file; w2 = entries, w3 = folders */
     BRS_UP = 3,         /* -> w1 = 1 up, 0 at the root; w2 = entries, w3 = folders */
     BRS_READ = 4,       /* w1 = first, w2 = count, w3 = struct brs_item[], w4 = its size in bytes -> w1 = copied */
-    BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes) -> w1 = depth, w2 = entries, w3 = folders,
+    BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes: the folder's name; at the root the volume's name, or
+                           "microSD" / "Internal" without one) -> w1 = depth, w2 = entries, w3 = folders,
                            w4 = entries left out (past BRS_MAX), w5 = the last file-system error (0: none) */
     /* the playing track's embedded picture (its cover): a UI decodes it itself, reading its bytes here */
     BRS_PIC = 6,        /* -> w1 = BRS_PIC_* (0: none), w2 = its length in bytes, w3 = a token that changes with the

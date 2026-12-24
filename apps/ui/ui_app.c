@@ -217,6 +217,9 @@ static struct brs_item win[WIN];
 static int win_first = -1, win_n;
 static int entries;
 static char ftitle_s[BRS_NAMEC];
+#define PATH_MAX_DEPTH 8                         /* the browser's levels below the root */
+static uint32_t path[PATH_MAX_DEPTH];            /* the folders entered from the root, by name hash (kept, A-4) */
+static int path_n;                               /* > PATH_MAX_DEPTH: deeper than kept */
 
 static void folder_info(void)
 {
@@ -257,7 +260,12 @@ static int f_open(void *c, int i)
     uint32_t hash = b->hash;
     sys_msg m;
     if (brs_call(BRS_ENTER, (uint32_t)i, 0, 0, 0, &m) != APP_OK) return 0;
-    if (m.w[1]) { folder_info(); return 1; }
+    if (m.w[1]) {
+        if (path_n < PATH_MAX_DEPTH) path[path_n] = hash;
+        path_n++;
+        folder_info();
+        return 1;
+    }
     return pl_open(hash) == APP_OK ? 2 : 0;
 }
 static int f_up(void *c)
@@ -265,7 +273,26 @@ static int f_up(void *c)
     (void)c;
     sys_msg m;
     if (brs_call(BRS_UP, 0, 0, 0, 0, &m) != APP_OK || !m.w[1]) return 0;
+    if (path_n) path_n--;
     folder_info();
+    return 1;
+}
+
+/* the kept folder entered again from the root, level by level: 1 = all of it (a folder gone or renamed stops there) */
+static int path_enter(int n)
+{
+    sys_msg m;
+    for (int k = 0; k < n; k++) {
+        int i = 0, found = -1;
+        for (const struct brs_item *b; found < 0 && (b = item_at(i)) && b->kind == BRS_FOLDER; i++)
+            if (b->hash == path[k]) found = i;   /* folders come first */
+        if (found < 0 || brs_call(BRS_ENTER, (uint32_t)found, 0, 0, 0, &m) != APP_OK || !m.w[1]) {
+            path_n = k;
+            return 0;
+        }
+        folder_info();
+    }
+    path_n = n;
     return 1;
 }
 
@@ -286,10 +313,28 @@ static void fourcc_name(char *d, uint32_t f)
                     f == 0x46445344u || f == 0x49445344u ? "DSD" : "";
     scpy(d, 8, s);
 }
+/* a track without tags: its file name without its playable extension (.wav .flac .mp3 .dsf .dff), case kept (A-6) */
+static void file_title(char *d, int n, const char *f)
+{
+    static const char ext[5][6] = { ".WAV", ".FLAC", ".MP3", ".DSF", ".DFF" };
+    int len = 0;
+    while (f[len]) len++;
+    for (int e = 0; e < 5; e++) {
+        int el = 0;
+        while (ext[e][el]) el++;
+        if (len <= el) continue;
+        int i = 0;
+        while (i < el && (f[len - el + i] & ~0x20) == (ext[e][i] & ~0x20)) i++;
+        if (i == el) { len -= el; break; }
+    }
+    int k = 0;
+    for (; k < len && k < n - 1; k++) d[k] = f[k];
+    d[k] = 0;
+}
 static void now_from_page(void)
 {
     if (pl.title[0]) scpy(n_title, sizeof n_title, pl.title);
-    else scpy(n_title, sizeof n_title, pl.file);
+    else file_title(n_title, sizeof n_title, pl.file);
     scpy(n_artist, sizeof n_artist, pl.artist);
     scpy(n_album, sizeof n_album, pl.album);
     struct buf b = { { 0 }, 0 };
@@ -403,13 +448,20 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 static const struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep };
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
-#define STATE_MAGIC 0x31534955u                  /* "UIS1" */
-struct kept_state { uint32_t magic; uint8_t scr, pad[3]; int16_t sel[UI_SCRS], first[UI_SCRS]; };
+#define STATE_MAGIC 0x32534955u                  /* "UIS2": with the folder path */
+struct kept_state {
+    uint32_t magic;
+    uint8_t scr, depth, pad[2];                  /* depth: path entries kept, 0xFF = deeper than kept */
+    int16_t sel[UI_SCRS], first[UI_SCRS];
+    uint32_t path[PATH_MAX_DEPTH];
+};
 static struct kept_state last_saved;
 static void state_save(void)
 {
-    struct kept_state k = { STATE_MAGIC, (uint8_t)sh.scr, { 0 }, { 0 }, { 0 } };
+    struct kept_state k = { STATE_MAGIC, (uint8_t)sh.scr, (uint8_t)(path_n > PATH_MAX_DEPTH ? 0xFF : path_n), { 0 },
+                            { 0 }, { 0 }, { 0 } };
     for (int i = 0; i < UI_SCRS; i++) { k.sel[i] = (int16_t)sh.sel[i]; k.first[i] = (int16_t)sh.first[i]; }
+    for (int i = 0; i < PATH_MAX_DEPTH && i < path_n; i++) k.path[i] = path[i];
     const uint8_t *a = (const uint8_t *)&k, *b = (const uint8_t *)&last_saved;
     unsigned i = 0;
     while (i < sizeof k && a[i] == b[i]) i++;
@@ -421,10 +473,18 @@ static void state_load(void)
 {
     struct kept_state k;
     if (sysi_state_load(&k, sizeof k) != (int32_t)sizeof k || k.magic != STATE_MAGIC) return;
-    /* the folder screen starts again at the browser's root: only the menu and the settings keep their place */
-    if (k.scr == UI_SCR_MENU || k.scr == UI_SCR_SETTINGS || k.scr == UI_SCR_NOW) sh.scr = k.scr;
+    /* the folder screen keeps its folder and place when the whole path is found again (and was kept: deeper than
+       PATH_MAX_DEPTH starts at the root); otherwise it starts at the deepest folder found, at its top */
+    int whole = k.depth <= PATH_MAX_DEPTH;
+    if (whole) {
+        for (int i = 0; i < k.depth; i++) path[i] = k.path[i];
+        whole = path_enter(k.depth);
+    }
+    if (k.scr < UI_SCRS) sh.scr = k.scr;
     for (int i = 0; i < UI_SCRS; i++)
-        if (i != UI_SCR_FOLDERS) { sh.sel[i] = k.sel[i]; sh.first[i] = k.first[i]; }
+        if (i != UI_SCR_FOLDERS || whole) { sh.sel[i] = k.sel[i]; sh.first[i] = k.first[i]; }
+    if (sh.sel[UI_SCR_FOLDERS] >= entries || sh.first[UI_SCR_FOLDERS] > sh.sel[UI_SCR_FOLDERS])   /* the folder changed */
+        sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
     sh.dirty = UI_DIRTY_ALL;
     last_saved = k;
     logs("UI: STATE RESTORED");

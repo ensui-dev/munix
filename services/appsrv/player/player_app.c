@@ -86,18 +86,18 @@ static uint32_t ms_of(uint32_t frames, uint32_t rate)
 void plapp_update(struct plapp *p)
 {
     struct pl_status *g = &p->page;
-    int n = 0, t = -1;
+    int n = player_count(), t = -1;
     uint32_t f = 0;
-    const struct player_track *trk = player_tracks(&n);
-    int playing = player_head(&t, &f) && t >= 0 && t < n;
-    const struct player_track *cur = playing ? &trk[t] : 0;
+    static struct player_track one;              /* 200 bytes: off the caller's stack */
+    int playing = player_head(&t, &f) && t >= 0 && player_track(t, &one) == 0;
+    const struct player_track *cur = playing ? &one : 0;
     uint8_t state = player_st.card_out ? PL_ST_CARD_OUT : player_st.paused ? PL_ST_PAUSED
                   : playing ? PL_ST_PLAYING : PL_ST_STOPPED;
-    uint32_t skipped = 0;
-    for (int i = 0; i < n; i++) skipped += trk[i].bad != 0;
+    uint32_t skipped = player_st.bad_tracks;
     uint32_t ht = fnv(2166136261u, &t, sizeof t);
     if (cur) ht = fnv(ht, cur->name, PLAYER_NAMEC);
     uint32_t hg = cur ? fnv(fnv(fnv(2166136261u, cur->title, 32), cur->artist, 32), cur->album, 32) : 0u;
+    if (cur) { uint32_t pk[2] = { cur->tags, cur->pic_len }; hg = fnv(hg, pk, sizeof pk); }   /* tags read later */
     uint8_t st3[3] = { state, (uint8_t)player_st.repeat, (uint8_t)player_st.muted };
     uint32_t hs = fnv(2166136261u, st3, 3);
     uint32_t err[2] = { player_st.underruns, skipped };

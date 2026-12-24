@@ -46,5 +46,6 @@ int main(int argc, char **argv)
     walk();
     if (br_up(&br) != 0 || br_enter(&br, -1) != -1 || br_enter(&br, br.n) != -1) { printf("EDGE FAILED\n"); return 1; }
     printf("END %s\n", br_title(&br));
+    printf("LABEL %s\n", vol.label);            /* read from the root's label entry during the walk */
     return 0;
 }

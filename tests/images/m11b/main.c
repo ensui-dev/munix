@@ -55,6 +55,17 @@
 #include "munix/player.h"
 #include "munix/kguard.h"
 
+/* track i as the player copies it out (a ring of four: a few in one expression stay valid) */
+static const struct player_track *trk_at(int i)
+{
+    static struct player_track b[4];
+    static unsigned k;
+    struct player_track *p = &b[k++ & 3u];
+    if (player_track(i, p)) *p = (struct player_track){ .name = { 0 } };
+    return p;
+}
+
+
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
 #define BIT_APP_END 2u
@@ -546,10 +557,10 @@ static void save_resume(void)
 {
     int t, n;
     uint32_t f;
-    const struct player_track *trk = player_tracks(&n);
+    n = player_count();
     if (player_st.state != 1 || player_st.paused || !player_head(&t, &f) || t < 0 || t >= n)
         return;
-    uint32_t h = player_name_hash(trk[t].name);
+    uint32_t h = trk_at(t)->hash;
     persist->r_magic = 0;
     persist->r_hash = h;
     persist->r_frame = f;
@@ -800,12 +811,12 @@ static void music_line(void)
     struct line l;
     int t = -1, n = 0;
     uint32_t f = 0;
-    const struct player_track *trk = player_tracks(&n);
+    n = player_count();
     l_init(&l);
     if (player_st.state < 0) l_str(&l, "MUSIC: PLAYER FAILED (LOG)");
-    else if (player_head(&t, &f) && t >= 0 && trk[t].rate) {
+    else if (player_head(&t, &f) && t >= 0 && trk_at(t)->rate) {
         l_str(&l, player_st.paused ? "PAUSED " : "PLAYING "); l_dec(&l, (uint32_t)t + 1u, 1); l_str(&l, "/");
-        l_dec(&l, (uint32_t)n, 1); l_str(&l, " "); l_mmss(&l, f / trk[t].rate); l_str(&l, " "); l_up(&l, trk[t].name, 24);
+        l_dec(&l, (uint32_t)n, 1); l_str(&l, " "); l_mmss(&l, f / trk_at(t)->rate); l_str(&l, " "); l_up(&l, trk_at(t)->name, 24);
     } else l_str(&l, n ? "MUSIC: STARTING" : "MUSIC: NO FILES IN /MUSIC");
     row(&l, player_st.paused ? YELLOW : GREEN, BLACK);
     l_init(&l); l_str(&l, "-"); l_dec(&l, (uint32_t)player_st.vol_db, 1); l_str(&l, " DB  UNDERRUNS ");

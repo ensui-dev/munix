@@ -300,8 +300,51 @@ static int load_modules(void)
 static struct fs_vol vol;
 static struct fs_dir dir;
 static struct fs_entry ent;
-static struct player_track trk[PLAYER_MAXTRK];
 static volatile int ntrk;
+
+/* The tracks (UI backlog A-2): a 16-byte entry each for the whole folder, the names in one pool, and the details
+ * (tags, stream facts) of the few tracks in use in NDETAIL slots, read when a track opens or becomes the paused one.
+ * 256 tracks for 12.7 KB where 64 full records took 11.5 KB: 4 KB + the 8 KB pool + 0.5 KB. The tags are no longer read
+ * for every file at the scan (a 256-file folder would take about 500 card reads), only for the ones played. */
+#define NTRK CFG_PLAYER_TRACKS                   /* the image's option player.tracks: 256 by default (the browser's
+                                                    BR_MAX) */
+#define POOL CFG_PLAYER_NAMES                    /* player.names: 8192 by default, 32 bytes a name on average for
+                                                    256 tracks, 204 names at the 40-byte cap. Past either, the
+                                                    files later in the directory are left out (player_st.left_out),
+                                                    as the browser leaves out entries past its 256 */
+#define NDETAIL 4
+struct tk { uint32_t cluster, size, hash; uint16_t name; uint8_t fw, flags; };   /* fw: format index | why << 3 */
+enum { TK_CONTIG = 1, TK_BAD = 2 };
+static struct tk tk[NTRK];
+static char pool[POOL];
+_Static_assert(POOL <= 65536 && NTRK >= 1, "player.names must fit a 16-bit offset");
+static uint32_t pool_n;
+static const uint32_t fmts[6] = { 0, FMT_WAV, FMT_FLAC, FMT_MP3, FMT_DSF, FMT_DFF };
+static const char *whys[32];                    /* [0] = none; the reasons met so far */
+static unsigned nwhy = 1;
+struct detail {
+    int t1;                                     /* the track + 1, 0 = free (so the slots start in bss) */
+    uint32_t used;                              /* for the least recently used */
+    uint32_t rate, frames;
+    uint8_t ch, bits, tags, pic_kind;
+    uint16_t track_no, year;
+    uint32_t pic_off, pic_len;
+    char title[32], artist[32], album[32];
+};
+static struct detail det[NDETAIL];
+static volatile uint32_t det_seq, det_clock;    /* det_seq odd while the player task writes a slot */
+
+static const char *tk_name(int t) { return pool + tk[t].name; }
+static uint32_t tk_fmt(int t) { return fmts[tk[t].fw & 7u]; }
+static int tk_bad(int t) { return (tk[t].flags & TK_BAD) != 0; }
+static void det_begin(void) { det_seq++; __asm volatile("" ::: "memory"); }
+static void det_end(void) { __asm volatile("" ::: "memory"); det_seq++; }
+static struct detail *det_find(int t)
+{
+    for (int i = 0; i < NDETAIL; i++)
+        if (det[i].t1 == t + 1) return &det[i];
+    return 0;
+}
 
 static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
@@ -394,30 +437,43 @@ static void copy_field(char *dst, const char *src)
     dst[n] = 0;
 }
 
-static void read_tags(struct player_track *t)
+/* track t's details, read now if no slot has them (the least recently used slot is taken): the player task only */
+static struct detail *dt(int t)
 {
-    struct fs_entry e = { .cluster = t->cluster, .size = t->size, .contiguous = t->contiguous };
+    static struct detail none;
+    if (t < 0 || t >= ntrk) return &none;       /* an event of a stream from before a rescan */
+    struct detail *d = det_find(t);
+    if (d) { d->used = ++det_clock; return d; }
+    d = &det[0];
+    for (int i = 1; i < NDETAIL; i++)
+        if (det[i].used < d->used) d = &det[i];
+    static struct tags tg;                      /* 3 x 128 bytes: off the task's stack */
+    struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
     uint32_t total = 0;
-    struct tags tg;
-    t->title[0] = t->artist[0] = t->album[0] = 0;
-    t->track_no = t->year = 0;
-    t->pic_kind = 0;
-    t->pic_off = t->pic_len = 0;
+    int ok = 0;
+    tcache = cfg->stage;                        /* free between feed steps: each one reads and copies at once */
+    tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
     tcache_grp = 0xFFFFFFFFu;
-    if (fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)
-        return;
-    if (tags_read(tag_read, 0, t->size, &tg)) {
-        copy_field(t->title, tg.title);
-        copy_field(t->artist, tg.artist);
-        copy_field(t->album, tg.album);
-        t->track_no = tg.track;
-        t->year = tg.year;
-        t->pic_kind = tg.pic_kind;
-        t->pic_off = tg.pic_off;
-        t->pic_len = tg.pic_len;
+    if (!(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns))
+        ok = tags_read(tag_read, 0, tk[t].size, &tg);
+    det_begin();
+    *d = (struct detail){ .t1 = t + 1, .used = ++det_clock, .tags = 1 };
+    if (ok) {
+        copy_field(d->title, tg.title);
+        copy_field(d->artist, tg.artist);
+        copy_field(d->album, tg.album);
+        d->track_no = tg.track;
+        d->year = tg.year;
+        d->pic_kind = tg.pic_kind;
+        d->pic_off = tg.pic_off;
+        d->pic_len = tg.pic_len;
         player_st.tag_files++;
     }
+    det_end();
+    return d;
 }
+static uint32_t rate_of(int t) { struct detail *d = det_find(t); return d ? d->rate : 0u; }
+static uint32_t frames_of(int t) { struct detail *d = det_find(t); return d ? d->frames : 0u; }
 
 /* the tracks of one folder (dir: its entry, cluster 0 = the root), sorted by name; label = its name for the log */
 static void scan_dir(const struct fs_entry *d, const char *label)
@@ -429,29 +485,34 @@ static void scan_dir(const struct fs_entry *d, const char *label)
     if (fs_opendir(&vol, &dir, d))
         return;
     int n = 0;
-    while (n < PLAYER_MAXTRK && fs_readdir(&dir, &ent) > 0) {
-        if ((ent.attr & FS_ATTR_DIR) || !format_of(ent.name) || !ent.size || ent.size > 0xFFFFFFF0u)
+    pool_n = 0;
+    player_st.left_out = player_st.bad_tracks = 0;
+    det_begin();
+    for (int i = 0; i < NDETAIL; i++) det[i] = (struct detail){ .t1 = 0 };
+    det_end();
+    while (fs_readdir(&dir, &ent) > 0) {
+        uint32_t f = format_of(ent.name);
+        if ((ent.attr & FS_ATTR_DIR) || !f || !ent.size || ent.size > 0xFFFFFFF0u)
             continue;
-        int k = n;
-        while (k > 0 && name_cmp(trk[k - 1].name, ent.name) > 0) { trk[k] = trk[k - 1]; k--; }
-        struct player_track *t = &trk[k];
         int j = 0;
-        for (; ent.name[j] && j < PLAYER_NAMEC - 1; j++) t->name[j] = ent.name[j];
-        t->name[j] = 0;
-        t->cluster = ent.cluster;
-        t->size = (uint32_t)ent.size;
-        t->contiguous = ent.contiguous;
-        t->fmt = format_of(ent.name);
-        t->bad = 0;
-        t->why = 0;
-        t->rate = t->frames = 0;
+        while (ent.name[j] && j < PLAYER_NAMEC - 1) j++;
+        if (n == NTRK || pool_n + (uint32_t)j + 1u > POOL) { player_st.left_out++; continue; }
+        /* binary insertion by name (the names as kept, cut at PLAYER_NAMEC - 1) */
+        int lo = 0, hi = n;
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            if (name_cmp(tk_name(mid), ent.name) > 0) hi = mid; else lo = mid + 1;
+        }
+        for (int k = n; k > lo; k--) tk[k] = tk[k - 1];
+        unsigned fi = 1;
+        while (fmts[fi] != f) fi++;
+        tk[lo] = (struct tk){ (uint32_t)ent.cluster, (uint32_t)ent.size, player_name_hash(ent.name), (uint16_t)pool_n,
+                              (uint8_t)fi, (uint8_t)(ent.contiguous ? TK_CONTIG : 0) };
+        for (int k = 0; k < j; k++) pool[pool_n++] = ent.name[k];
+        pool[pool_n++] = 0;
         n++;
     }
     ntrk = n;
-    tcache = cfg->stage;
-    tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
-    for (int i = 0; i < n; i++)
-        read_tags(&trk[i]);
 }
 
 static void scan(void)
@@ -473,10 +534,44 @@ uint32_t player_name_hash(const char *name)
     return h ? h : 1u;                          /* 0 means "no resume point" */
 }
 
-const struct player_track *player_tracks(int *n)
+int player_count(void) { return ntrk; }
+
+int player_track(int i, struct player_track *o)
 {
-    *n = ntrk;
-    return trk;
+    if (i < 0 || i >= ntrk) return -1;
+    const char *nm = tk_name(i);
+    int k = 0;
+    for (; nm[k] && k < PLAYER_NAMEC - 1; k++) o->name[k] = nm[k];
+    o->name[k] = 0;
+    o->cluster = tk[i].cluster;
+    o->size = tk[i].size;
+    o->hash = tk[i].hash;
+    o->fmt = fmts[tk[i].fw & 7u];
+    o->contiguous = tk[i].flags & TK_CONTIG;
+    o->bad = tk_bad(i);
+    o->why = whys[tk[i].fw >> 3];
+    for (int tries = 0; tries < 4; tries++) {   /* the slot as one piece: retried if the player task rewrote it */
+        uint32_t s0 = det_seq;
+        __asm volatile("" ::: "memory");
+        if (s0 & 1u) continue;
+        struct detail d = { .t1 = 0 };
+        for (int j = 0; j < NDETAIL; j++)
+            if (det[j].t1 == i + 1) d = det[j];
+        __asm volatile("" ::: "memory");
+        if (det_seq != s0) continue;
+        o->tags = d.tags;
+        o->rate = d.rate; o->frames = d.frames; o->ch = d.ch; o->bits = d.bits;
+        o->track_no = d.track_no; o->year = d.year;
+        o->pic_kind = d.pic_kind; o->pic_off = d.pic_off; o->pic_len = d.pic_len;
+        for (int j = 0; j < 32; j++) { o->title[j] = d.title[j]; o->artist[j] = d.artist[j]; o->album[j] = d.album[j]; }
+        return 0;
+    }
+    o->tags = 0;                                /* not known now: no details */
+    o->rate = o->frames = 0; o->ch = o->bits = 0;
+    o->track_no = o->year = 0;
+    o->pic_kind = 0; o->pic_off = o->pic_len = 0;
+    o->title[0] = o->artist[0] = o->album[0] = 0;
+    return 0;
 }
 
 /* ---- the stream feed (core A side of the input ring) -------------------------------------------------- */
@@ -509,16 +604,21 @@ static void mark_bad(int t, const char *why)
         fd.active = 0;
         return;
     }
-    trk[t].bad = 1;
-    trk[t].why = why;
-    struct line l; l_init(&l); l_str(&l, "SKIP "); l_up(&l, trk[t].name, 24); l_str(&l, ": "); l_str(&l, why); log_line(&l);
+    unsigned w = 1;
+    while (w < nwhy && whys[w] != why) w++;
+    if (w == nwhy && nwhy < 32u) whys[nwhy++] = why;
+    if (w == 32u) w = 0;
+    if (!tk_bad(t)) player_st.bad_tracks++;
+    tk[t].flags |= TK_BAD;
+    tk[t].fw = (uint8_t)((tk[t].fw & 7u) | w << 3);
+    struct line l; l_init(&l); l_str(&l, "SKIP "); l_up(&l, tk_name(t), 24); l_str(&l, ": "); l_str(&l, why); log_line(&l);
 }
 
 static int next_from(int t, int dir_)
 {
     for (int k = 1; k <= ntrk; k++) {
         int j = ((t + dir_ * k) % ntrk + ntrk) % ntrk;
-        if (!trk[j].bad) return j;
+        if (!tk_bad(j)) return j;
     }
     return -1;
 }
@@ -526,18 +626,19 @@ static int next_from(int t, int dir_)
 /* open track t as a new stream: its bytes follow in the input ring */
 static int open_feed(int t)
 {
-    if (ensure_module(trk[t].fmt)) { mark_bad(t, "NO DECODER"); return -1; }
-    struct fs_entry e = { .cluster = trk[t].cluster, .size = trk[t].size, .contiguous = trk[t].contiguous };
+    if (ensure_module(tk_fmt(t))) { mark_bad(t, "NO DECODER"); return -1; }
+    struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
     uint32_t total = 0;
     int r = fs_extents(&vol, &e, runs, MAXRUNS, &nruns, &total);
     if (r) { mark_bad(t, r == FS_ENOSPC ? "TOO FRAGMENTED" : "CLUSTER CHAIN"); return -1; }
     uint32_t id = ++next_id;
     id_track[id % 16u] = t;
-    uint32_t w[6] = { id, trk[t].fmt, in_wr, trk[t].size, 0, 0 };
+    uint32_t w[6] = { id, tk_fmt(t), in_wr, tk[t].size, 0, 0 };
     if (send(COREB_R_OPEN, w)) return -1;
-    fd = (struct feed){ 1, t, id, 0, trk[t].size };
+    fd = (struct feed){ 1, t, id, 0, tk[t].size };
     opens_ahead++;
-    struct line l; l_init(&l); l_str(&l, "OPEN "); l_dec(&l, id); l_str(&l, " "); l_up(&l, trk[t].name, 30); log_line(&l);
+    struct line l; l_init(&l); l_str(&l, "OPEN "); l_dec(&l, id); l_str(&l, " "); l_up(&l, tk_name(t), 30); log_line(&l);
+    (void)dt(t);                                /* its tags, after the open: core B starts on the stream meanwhile */
     return 0;
 }
 
@@ -554,7 +655,7 @@ static int feed_step(void)
         if (opens_ahead)
             return 0;
         fd.active = 0;
-        int nt = player_st.repeat && !trk[fd.t].bad ? fd.t : next_from(fd.t, 1);
+        int nt = player_st.repeat && !tk_bad(fd.t) ? fd.t : next_from(fd.t, 1);
         if (nt >= 0) (void)open_feed(nt);
         return 1;
     }
@@ -825,7 +926,8 @@ int player_head(int *t, uint32_t *frame)
         if ((int32_t)(played - seg[i].at) >= 0) {
             *t = seg[i].t;
             *frame = seg[i].frame0 + (played - seg[i].at);
-            if (trk[*t].frames && *frame > trk[*t].frames) *frame = trk[*t].frames;
+            uint32_t fr = frames_of(*t);
+            if (fr && *frame > fr) *frame = fr;
             return 1;
         }
     return 0;
@@ -842,9 +944,12 @@ static void handle_event(const struct coreb_rec *r)
     int t = id_track[r->w[0] % 16u];
     switch (r->type) {
     case COREB_E_FORMAT: {
-        trk[t].rate = r->w[1];
-        trk[t].ch = (uint8_t)r->w[2];
-        trk[t].bits = (uint8_t)r->w[3];
+        struct detail *d = dt(t);
+        det_begin();
+        d->rate = r->w[1];
+        d->ch = (uint8_t)r->w[2];
+        d->bits = (uint8_t)r->w[3];
+        det_end();
         int ri = rate_index(r->w[1]);
         if (ri < 0) {
             /* not a rate the output can run at: core B ends just that stream; the queued audio plays on */
@@ -861,15 +966,20 @@ static void handle_event(const struct coreb_rec *r)
     case COREB_E_SEGMENT:
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
-        playing_fmt = trk[t].fmt;
+        playing_fmt = tk_fmt(t);
         {   /* DSD takes most of core B (DSD64 about 80 % at 100 MHz): the stages are told (the EQ stays off) */
             int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
             if (heavy != dsp_heavy) { dsp_heavy = heavy; dsp_dirty = 1; }
         }
-        trk[t].frames = r->w[3];
-        trk[t].rate = COREB_SEG_RATE(r->w[5]);
-        trk[t].ch = (uint8_t)COREB_SEG_CH(r->w[5]);
-        trk[t].bits = (uint8_t)COREB_SEG_BITS(r->w[5]);
+        {
+            struct detail *d = dt(t);
+            det_begin();
+            d->frames = r->w[3];
+            d->rate = COREB_SEG_RATE(r->w[5]);
+            d->ch = (uint8_t)COREB_SEG_CH(r->w[5]);
+            d->bits = (uint8_t)COREB_SEG_BITS(r->w[5]);
+            det_end();
+        }
         push_seg(r->w[1], r->w[0], r->w[2]);
         if (pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0) {
             uint32_t w[6] = { pending_seek_frame, 0, 0, 0, 0, 0 };
@@ -877,7 +987,7 @@ static void handle_event(const struct coreb_rec *r)
             pending_seek_frame = 0;
             if (player_st.out_on) play_poll();
             if (call(COREB_R_SEEK, w, &x) == 0 && !x.w[3]) {
-                fd = (struct feed){ 1, t, r->w[0], x.w[0], trk[t].size };
+                fd = (struct feed){ 1, t, r->w[0], x.w[0], tk[t].size };
                 in_wr = x.w[2];                  /* = core B's input position after the flush */
                 CB->in_wr = in_wr;
             }
@@ -885,7 +995,7 @@ static void handle_event(const struct coreb_rec *r)
         }
         if (unmute_at_seg) { unmute_at_seg = 0; unmute_armed = 1; unmute_frame = r->w[1]; }
         {
-            struct line l; l_init(&l); l_str(&l, "PLAY "); l_up(&l, trk[t].name, 26); l_str(&l, " @"); l_dec(&l, r->w[2]);
+            struct line l; l_init(&l); l_str(&l, "PLAY "); l_up(&l, tk_name(t), 26); l_str(&l, " @"); l_dec(&l, r->w[2]);
             log_line(&l);
         }
         return;
@@ -895,7 +1005,7 @@ static void handle_event(const struct coreb_rec *r)
         last_end_id = r->w[0];
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         if (st < 0) {
-            if (!trk[t].bad) mark_bad(t, dec_err(st));
+            if (!tk_bad(t)) mark_bad(t, dec_err(st));
             if (fd.active && fd.id == r->w[0]) fd.fpos = fd.fend;  /* stop feeding it; feed_step opens the next */
         }
         return;
@@ -1083,12 +1193,12 @@ static int paused_move(void)
     if (!player_st.paused || pause_t < 0 || pause_t >= ntrk)
         return 0;
     if (cmd_next) { cmd_next = 0; pause_t = next_from(pause_t, 1); pause_f = 0; }
-    if (cmd_prev) { cmd_prev = 0; if (pause_f <= trk[pause_t].rate * 3u) pause_t = next_from(pause_t, -1); pause_f = 0; }
+    if (cmd_prev) { cmd_prev = 0; if (pause_f <= rate_of(pause_t) * 3u) pause_t = next_from(pause_t, -1); pause_f = 0; }
     if (cmd_seek) {
         int d = cmd_seek; cmd_seek = 0;
-        uint32_t step = trk[pause_t].rate * 10u;
+        uint32_t step = rate_of(pause_t) * 10u, fr = frames_of(pause_t);
         if (d > 0) {
-            if (trk[pause_t].frames && pause_f + step >= trk[pause_t].frames) { pause_t = next_from(pause_t, 1); pause_f = 0; }
+            if (fr && pause_f + step >= fr) { pause_t = next_from(pause_t, 1); pause_f = 0; }
             else pause_f += step;
         } else pause_f = pause_f > step ? pause_f - step : 0;
     }
@@ -1135,11 +1245,11 @@ static void open_folder(void)
     s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     int t = ntrk ? 0 : -1;
     for (int i = 0; h && i < ntrk; i++)
-        if (player_name_hash(trk[i].name) == h) { t = i; break; }
+        if (tk[i].hash == h) { t = i; break; }
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_str(&l, s->folder); l_str(&l, ": ");
     l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES");
-    if (t >= 0) { l_str(&l, ", FROM "); l_up(&l, trk[t].name, 16); }
+    if (t >= 0) { l_str(&l, ", FROM "); l_up(&l, tk_name(t), 16); }
     log_line(&l);
     if (t < 0) return;
     s->paused = 0;
@@ -1157,12 +1267,12 @@ static void commands(void)
     if (cmd_next || cmd_prev || cmd_seek)
         (void)paused_move();                     /* while paused: consumes them */
     if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(next_from(t, 1), 0); }
-    if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > trk[t].rate * 3u ? t : next_from(t, -1), 0); }
+    if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > rate_of(t) * 3u ? t : next_from(t, -1), 0); }
     if (cmd_seek) {
         int d = cmd_seek; cmd_seek = 0;
-        if (player_head(&t, &f) && trk[t].rate) {
-            uint32_t step = trk[t].rate * 10u;
-            if (d > 0) { if (trk[t].frames && f + step >= trk[t].frames) jump(next_from(t, 1), 0); else jump(t, f + step); }
+        if (player_head(&t, &f) && rate_of(t)) {
+            uint32_t step = rate_of(t) * 10u, fr = frames_of(t);
+            if (d > 0) { if (fr && f + step >= fr) jump(next_from(t, 1), 0); else jump(t, f + step); }
             else jump(t, f > step ? f - step : 0);
         }
     }
@@ -1223,7 +1333,7 @@ static void card_out(void)
     evq_t = evq_h;
     unmute_armed = 0;
     s->paused = 1;
-    resume_hash_c = t >= 0 && t < ntrk ? player_name_hash(trk[t].name) : 0u;
+    resume_hash_c = t >= 0 && t < ntrk ? tk[t].hash : 0u;
     resume_frame_c = f;
     pause_t = t;
     pause_f = f;
@@ -1231,7 +1341,7 @@ static void card_out(void)
     s->card_swaps++;
     card_lost = 0;
     struct line l; l_init(&l); l_str(&l, "CARD OUT AT ");
-    if (t >= 0) { l_up(&l, trk[t].name, 20); l_str(&l, " @"); l_dec(&l, f); } else l_str(&l, "-");
+    if (t >= 0) { l_up(&l, tk_name(t), 20); l_str(&l, " @"); l_dec(&l, f); } else l_str(&l, "-");
     log_line(&l);
 }
 
@@ -1250,18 +1360,18 @@ static void card_in(void)
     tcache_grp = 0xFFFFFFFFu;
     scan();
     player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
-    for (int i = 0; i < ntrk; i++) trk[i].bad = 0;
+    for (int i = 0; i < ntrk; i++) tk[i].flags &= (uint8_t)~TK_BAD;   /* (the scan cleared bad_tracks) */
     s->card_out = 0;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;   /* presses while it was out are void */
     int t = -1;
     for (int i = 0; resume_hash_c && i < ntrk && t < 0; i++)
-        if (player_name_hash(trk[i].name) == resume_hash_c) t = i;
+        if (tk[i].hash == resume_hash_c) t = i;
     uint32_t f = resume_frame_c;
     if (t < 0) { t = ntrk ? 0 : -1; f = 0; }
     else s->card_resumes++;
     struct line l; l_init(&l); l_str(&l, "CARD IN: "); l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES, ");
     l_str(&l, t < 0 ? "NOTHING TO PLAY" : f || resume_hash_c ? "RESUME " : "FROM ");
-    if (t >= 0) { l_up(&l, trk[t].name, 18); l_str(&l, " @"); l_dec(&l, f); }
+    if (t >= 0) { l_up(&l, tk_name(t), 18); l_str(&l, " @"); l_dec(&l, f); }
     log_line(&l);
     if (t < 0) return;
     pause_t = t;
@@ -1337,7 +1447,7 @@ void player_task(void *arg)
     }
     int first = 0, resume = 0;
     for (int i = 0; cfg->resume_hash && i < ntrk && !resume; i++)
-        if (player_name_hash(trk[i].name) == cfg->resume_hash) { first = i; resume = 1; }
+        if (tk[i].hash == cfg->resume_hash) { first = i; resume = 1; }
     if (cfg->start_idle && !resume) {
         player_st.paused = 1;                    /* nothing plays until player_open (or Play) */
         pause_t = 0;
@@ -1348,14 +1458,14 @@ void player_task(void *arg)
         pause_t = first;
         pause_f = cfg->resume_frame;
         player_st.resumed = 1;
-        struct line l; l_init(&l); l_str(&l, "RESUME PAUSED "); l_up(&l, trk[first].name, 24); l_str(&l, " @");
+        struct line l; l_init(&l); l_str(&l, "RESUME PAUSED "); l_up(&l, tk_name(first), 24); l_str(&l, " @");
         l_dec(&l, cfg->resume_frame); log_line(&l);
     } else if (ntrk && open_feed(first) == 0 && resume && cfg->resume_frame) {
         /* the resume point: the SEGMENT of the stream just opened seeks to the frame (as after a skip) */
         pending_seek_id = next_id;
         pending_seek_frame = cfg->resume_frame;
         player_st.resumed = 1;
-        struct line l; l_init(&l); l_str(&l, "RESUME "); l_up(&l, trk[first].name, 24); l_str(&l, " @");
+        struct line l; l_init(&l); l_str(&l, "RESUME "); l_up(&l, tk_name(first), 24); l_str(&l, " @");
         l_dec(&l, cfg->resume_frame); log_line(&l);
     }
     player_st.state = 1;
@@ -1409,6 +1519,8 @@ void player_task(void *arg)
         }
         if (!s->card_out)
             commands();
+        if (!s->card_out && s->paused && pause_t >= 0 && pause_t < ntrk && !det_find(pause_t))
+            (void)dt(pause_t);                   /* the paused track's tags: what a UI shows while paused */
         if (dsp_dirty && s->out_on)
             dsp_send(s->out_fs);
         s->loops++;

@@ -82,7 +82,8 @@ static int ntrk, head_t = -1, cmds, last_cmd, last_arg, opens;
 static uint32_t head_f, open_cluster, open_hash;
 void player_cmd(enum player_cmd c, int arg) { cmds++; last_cmd = (int)c; last_arg = arg; }
 int player_head(int *t, uint32_t *f) { *t = head_t; *f = head_f; return head_t >= 0; }
-const struct player_track *player_tracks(int *n) { *n = ntrk; return trk; }
+int player_count(void) { return ntrk; }
+int player_track(int i, struct player_track *o) { if (i < 0 || i >= ntrk) return -1; *o = trk[i]; return 0; }
 void player_open(const struct fs_entry *d, uint32_t h) { opens++; open_cluster = d->cluster; open_hash = h; }
 /* one DSP stage, the EQ: takes blocks of 1..8 bytes whose first byte is not 0xFF */
 static uint8_t dsp_got[PL_DSP_MAX];
@@ -270,9 +271,11 @@ int main(int argc, char **argv)
     CHECK(call(&srv_io, &other, APP_CAP_MUSIC, &m) == SYS_ESTATE);    /* the session is the app's */
     m = msg(BRS_ENTER, 1, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 0);        /* a file: not entered */
+    char *title = (char *)region + 1024;
+    m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);     /* the root: the volume has no name */
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 0 && strcmp(title, "microSD") == 0);
     m = msg(BRS_ENTER, 0, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && m.w[2] == 2);
-    char *title = (char *)region + 1024;
     m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && strcmp(title, "Ambient") == 0);
 
@@ -318,6 +321,7 @@ int main(int argc, char **argv)
     strcpy(trk[0].name, "01 a.flac"); trk[0].rate = 44100; trk[0].frames = 44100u * 200u; trk[0].fmt = FMT_FLAC;
     strcpy(trk[0].title, "Morning"); trk[0].bits = 16; trk[0].ch = 2;
     strcpy(trk[1].name, "02 b.flac"); trk[1].bad = 1;
+    player_st.bad_tracks = 1;
     head_t = 0; head_f = 44100u * 61u + 22050u;
     player_st.vol_db = 40;
     signalled = 0;

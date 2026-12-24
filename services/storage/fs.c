@@ -16,6 +16,25 @@ static uint64_t le64(const uint8_t *p) { return (uint64_t)le32(p) | (uint64_t)le
 static uint32_t clus_lba(const struct fs_vol *v, uint32_t c) { return v->data_lba + (c - 2u) * v->spc; }
 static int clus_ok(const struct fs_vol *v, uint32_t c) { return c >= 2u && c < v->clusters + 2u; }
 
+static char ascii(uint32_t u) { return u >= 32u && u < 127u ? (char)u : '?'; }
+
+/* 11 characters, one byte (w = 1) or UTF-16LE (w = 2) each, trailing spaces dropped; FAT32's "NO NAME" = none */
+static void set_label(struct fs_vol *v, const uint8_t *s, int w)
+{
+    int n = 0;
+    for (int i = 0; i < 11; i++) {
+        uint32_t c = w == 1 ? s[i] : (uint32_t)(s[2 * i] | s[2 * i + 1] << 8);
+        if (w == 2 && !c) break;
+        v->label[i] = ascii(c);
+        if (c != ' ') n = i + 1;
+    }
+    v->label[n] = 0;
+    static const char none[] = "NO NAME";
+    int k = 0;
+    while (k < 8 && v->label[k] == none[k]) k++;
+    if (w == 1 && k == 8) v->label[0] = 0;
+}
+
 int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors)
 {
     uint32_t bs[128];
@@ -53,9 +72,7 @@ int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint3
         if (v->clusters < 65525u)                /* FAT12 / FAT16 by the spec's rule: not supported */
             return FS_EFORMAT;
         v->root = le32(b + 44);
-        for (int i = 0; i < 11; i++)
-            v->label[i] = (char)b[71 + i];
-        v->label[11] = 0;
+        set_label(v, b + 71, 1);
     }
     if (v->data_lba >= start + sectors || !clus_ok(v, v->root) ||
         (uint64_t)v->clusters * v->spc > (uint64_t)(start + sectors - v->data_lba))
@@ -96,6 +113,7 @@ int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir)
     *d = (struct fs_dir){ .v = v, .buf_lba = 0xFFFFFFFFu };
     if (!dir || !dir->cluster) {
         d->cluster = v->root;                    /* the root uses the FAT on both formats */
+        d->root = 1;
     } else {
         if (!(dir->attr & FS_ATTR_DIR))
             return FS_EFORMAT;
@@ -155,8 +173,6 @@ static int next_rec(struct fs_dir *d, uint8_t *out)
     return 1;
 }
 
-static char ascii(uint32_t u) { return u >= 32u && u < 127u ? (char)u : '?'; }
-
 static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
 {
     uint8_t r[32];
@@ -196,6 +212,7 @@ static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
             continue;
         }
         if (r[11] & 0x08u) {                     /* volume label */
+            if (d->root) set_label(d->v, r, 1);
             have_lfn = 0;
             continue;
         }
@@ -238,6 +255,12 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
         if (r[0] == 0x00u) {                     /* end of directory */
             d->end = 1;
             return 0;
+        }
+        if (r[0] == 0x83u && d->root) {          /* the volume label: up to 11 UTF-16 characters */
+            uint8_t lb[22] = { 0 };
+            for (uint32_t i = 0; i < 2u * (r[1] < 11u ? r[1] : 11u); i++) lb[i] = r[2 + i];
+            set_label(d->v, lb, 2);
+            continue;
         }
         if (r[0] != 0x85u)                       /* only in-use file entries start a set */
             continue;

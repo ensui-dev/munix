@@ -99,6 +99,10 @@ class Fat32:
         self.dirs[parent] += _lfn_entries(name, s11) + [_short_entry(s11, 0x20, cs[0] if cs else 0, len(blob))]
         self.stored[path + "/" + name] = blob
 
+    def add_label(self, label):
+        """the root's volume label entry (mkfs.fat leaves the boot sector's label at NO NAME)"""
+        self.dirs[self.root].insert(0, _short_entry(label.encode().ljust(11), 0x08, 0, 0))
+
     def add_dir(self, parent, name, path=""):
         c = self.alloc(1)[0]
         s11 = self.short()

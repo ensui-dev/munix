@@ -116,11 +116,13 @@ void sched_wake(struct k_task *t, int32_t ret)
 }
 
 #define STACK_FILL 0x57AC57ACu
-#define CANARY_WORDS 16u                        /* the lowest 64 bytes of a user task's stack */
+#define CANARY_WORDS K_CANARY_WORDS
 
 /* A frame writes only some of its words (a local array it does not fill), so one canary word can be stepped over;
  * a 64-byte zone cannot, by a frame of ordinary size. A stack pointer moved far past the bottom in one step is
- * beyond any canary: without an MPU nothing catches that (specs architecture.md § 4.6). */
+ * beyond any canary: the port's SVC entry compares the stack pointer itself with the zone on every system call
+ * (port_svc), which also catches a task that never leaves the CPU; between system calls without an MPU nothing
+ * catches it (specs architecture.md § 4.6). */
 static int canary_ok(const struct k_task *t)
 {
     for (unsigned i = 0; i < CANARY_WORDS; i++)

@@ -22,6 +22,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         uint32_t v = m->w[1];
         if (v > 1u || !b->vol[v]) return SYS_EINVAL;
         b->owner = c->task;
+        b->cur = v;
         if (br_open_root(br, b->vol[v])) return SYS_ESTATE;
         counts(br, m, 1);
         return APP_OK;
@@ -100,7 +101,8 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         if (m->w[1]) {
             if (!appsrv_range(c, m->w[1], BRS_NAMEC)) return SYS_EFAULT;
             char *t = (char *)(uintptr_t)m->w[1];
-            const char *s = br_title(br);
+            const char *s = br_title(br);           /* at the root: the volume's name, else what it is */
+            if (!br->depth) s = br->vol->label[0] ? br->vol->label : b->cur ? "Internal" : "microSD";
             int k = 0;
             for (; s[k] && k < BRS_NAMEC - 1; k++) t[k] = s[k];
             t[k] = 0;
