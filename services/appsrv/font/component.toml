@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The font service for apps (APP_CAP_FONT; specs ui.md § Text beyond ASCII): glyphs from a MUNIX font file (F-006).
+[component]
+name = "appsrv-font"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-font"]
+requires = ["appsrv", "sdk-headers", "res"]
+sources = ["font_app.c"]
+include = ["include"]
