@@ -16,7 +16,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/apps", "services/res", "services/display", "services/browser", "services/settings",
               "services/cfgstore", "services/power", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
-              "services/appsrv/browser", "services/appsrv/settings", "services/appsrv/system",
+              "services/appsrv/browser", "services/appsrv/font", "services/appsrv/settings", "services/appsrv/system",
               "soc/rknanod/usb", "services/usb", "apps/ui", "products/ap30-player"]
 image = "AP30PLAY.IMG"
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).

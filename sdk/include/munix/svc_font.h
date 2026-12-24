@@ -16,7 +16,7 @@
 enum {
     /* w1 = strike index -> w1 = 1 if it exists (0 past the last), w2 = size | bpp << 8 | style << 16 | weight << 24,
        w3 = ascent | descent << 8 | line height << 16, w4 = the font set's change counter (a card swap, new files:
-       a glyph cache built under another value is stale) */
+       a glyph cache built under another value is stale). SYS_ESTATE: no font file (w4 still holds the counter) */
     FNT_INFO = 1,
     /* w1 = strike, w2 = up to FNT_MAX code points (u32 each, the caller's memory), w3 = their count, w4 = out
        buffer, w5 = its size -> w1 = bytes written, w2 = glyphs written (fewer than asked when out was full).

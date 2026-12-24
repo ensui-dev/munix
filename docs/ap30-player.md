@@ -176,6 +176,14 @@ waits 500 ms after the DAC's first output-on (as stock, design review A7) and na
 played. It now names the coming track at once: the title 0.15 s after Play. Fixed the same day (found by review): in that window a skip, seek or resume reported frame 0, not its target, so a second seek or a Previous would have started from 0 and the resume point could have been saved as 0; it now reports the target (after a reset the now-bar shows the resume time at once). A noise track showed that nothing of
 the track is lost to that wait but the DAC's 37 ms ramp-in.
 
+**Fonts beyond ASCII (same day, F-006, D-035):** at boot the base looks for the first `.mfnt` file in `MUNIX/FONTS` on
+the internal user volume, then on the microSD, maps it through its extents and reads it through that volume's block
+server; the font service (on the browser's server task, so every volume read stays in one task) serves the UI app's
+glyphs. A card holding the font file can be pulled: the service drops it and looks again when the card is back. The
+font file (GNU Unifont and Noto Sans CJK JP, built with `tools/fontfile.py`) is not in the repository: it is built
+from the downloaded fonts, with their licence texts beside it. ap30emu: the font file on the internal volume, an
+exFAT card with Japanese folder names: the folder list and the title bar draw them (retro: Unifont).
+
 **About (same day):** Settings → About lists the kernel's and the player's versions (both 0.1.0-dev until a
 release is tagged; D-024), the uptime, the battery, the player's underruns and skipped files and the storage read
 errors, read from the system and player pages (the system page gained the versions and the read errors, still
@@ -194,4 +202,4 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 aa4eec3525479a0b52e2db9ec213daf08d6687f017f59f5da620e996b9fe999e.
+Image sha256 9c2faf4ebfd4191ad00684ef944fcaaf0bf6b628b3a6f34782b514056794e632.

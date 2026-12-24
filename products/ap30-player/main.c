@@ -44,6 +44,8 @@
 #include "munix/part.h"
 #include "munix/fs.h"
 #include "munix/pager.h"
+#include "munix/appsrv_font.h"
+#include "munix/fontfile.h"
 #include "munix/blk.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
@@ -386,6 +388,8 @@ static void resume_track(uint32_t t)
 
 /* ---- the servers ---------------------------------------------------------------------------------------------- */
 static struct appsrv srv, srv_brs;
+static struct fontapp fnta;                      /* on srv_brs: its reads stay in the browser's task */
+static void font_card_out(void);
 static struct dispapp dispa;
 static struct inapp ina;
 static struct plapp pla;
@@ -446,7 +450,8 @@ static int card_attach(uint32_t *start, uint32_t *sectors)
 {
     int e = blk_read(&blk, CARD_REINIT, 0, sect) || browser_remount();
     if (!e) folder_again();
-    if (card_ok && !e) brapp_volume(&bra, 0, &bvol);
+    if (card_ok && !e) { brapp_volume(&bra, 0, &bvol); fontapp_rescan(&fnta); }   /* (after folder_again: the
+                                                    directory buffer is free again) */
     card_changed = 1;
     log_msg(e ? "MICROSD IN: NO VOLUME" : "MICROSD IN");
     if (e) return -1;
@@ -466,6 +471,7 @@ static void card_watch(uint32_t t)
         if (!in) {
             card_ok = 0;
             brapp_volume(&bra, 0, 0);
+            font_card_out();
             card_changed = 1;
             log_msg("MICROSD OUT");
         }
@@ -482,10 +488,90 @@ static void card_watch(uint32_t t)
         if (card_up() == 0) {                    /* (card_ok set by the identify) */
             if (!player_up) player_start(1);
             brapp_volume(&bra, 0, &bvol);
+            fontapp_rescan(&fnta);               /* a font file on the card: looked for in the browser's task */
             card_changed = 1;
             log_msg("MICROSD IN");
         }
     }
+}
+
+/* ---- the font file (F-006): a .mfnt in MUNIX/FONTS, the internal user volume first, then the microSD ----------- */
+#define FONT_EXT 16u
+#define FONT_CACHE 4u
+struct font_buf {
+    struct fontfile ff;
+    struct fs_extent ext[FONT_EXT];
+    struct ff_sector cache[FONT_CACHE];
+};
+#define fbuf (*(struct font_buf *)CFG_BUF_AP30_PLAYER_FONT_BASE)
+_Static_assert(CFG_BUF_AP30_PLAYER_FONT_SIZE >= sizeof(struct font_buf), "font buffer");
+static uint32_t font_next;                       /* extents used */
+static int font_vol = -1;                        /* the volume it is on: 0 the microSD, 1 internal, -1 none */
+/* sector n of the file: through its extents, read by its volume's block server */
+static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst);
+static int font_read(void *ctx, uint32_t n, uint8_t *buf)
+{
+    (void)ctx;
+    for (uint32_t i = 0; i < font_next; i++) {
+        if (n < fbuf.ext[i].sectors)
+            return font_vol == 1 ? ifl_read(0, fbuf.ext[i].lba + n, 1, buf) : dev_read(0, fbuf.ext[i].lba + n, 1, buf);
+        n -= fbuf.ext[i].sectors;
+    }
+    return -1;
+}
+static int name_is(const char *a, const char *b)  /* without case (ASCII) */
+{
+    for (; *a && *b; a++, b++)
+        if ((*a | 0x20) != (*b | 0x20)) return 0;
+    return !*a && !*b;
+}
+/* the first .mfnt in /MUNIX/FONTS of volume v: opened and given to the font service (1), else 0 */
+static int font_try(struct fs_vol *fv, int v)
+{
+    struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* (only before the browser serves, or
+                                                                                 in its task) */
+    static struct fs_entry e;
+    struct fs_entry at = { .cluster = 0 };
+    static const char *const path[2] = { "MUNIX", "FONTS" };
+    for (unsigned k = 0; k < 2; k++) {
+        int found = 0;
+        if (fs_opendir(fv, dp, &at)) return 0;
+        while (!found && fs_readdir(dp, &e) > 0)
+            found = (e.attr & FS_ATTR_DIR) && name_is(e.name, path[k]);
+        if (!found) return 0;
+        at = e;
+    }
+    if (fs_opendir(fv, dp, &at)) return 0;
+    while (fs_readdir(dp, &e) > 0) {
+        unsigned n = 0;
+        while (e.name[n]) n++;
+        if ((e.attr & FS_ATTR_DIR) || n < 6 || !name_is(e.name + n - 5, ".mfnt")) continue;
+        uint32_t total = 0;
+        if (fs_extents(fv, &e, fbuf.ext, FONT_EXT, &font_next, &total) || !font_next) continue;
+        font_vol = v;
+        if (ff_open(&fbuf.ff, font_read, 0, (uint32_t)((e.size + 511u) / 512u), fbuf.cache, FONT_CACHE)) {
+            font_vol = -1;
+            continue;
+        }
+        fontapp_set(&fnta, &fbuf.ff);
+        log_msg(v ? "FONTS: INTERNAL" : "FONTS: MICROSD");
+        return 1;
+    }
+    return 0;
+}
+/* the font service's finder (called in the browser's task after fontapp_rescan): the card's file, if none is open */
+static void font_find(void *ctx)
+{
+    (void)ctx;
+    if (font_vol < 0 && card_ok && bra.vol[0]) (void)font_try(bra.vol[0], 0);
+}
+/* the card is gone: its font file with it (the service no longer reading it) */
+static void font_card_out(void)
+{
+    if (font_vol != 0) return;
+    fontapp_set(&fnta, 0);
+    while (fontapp_busy(&fnta)) k_sleep(5u * MS);
+    font_vol = -1;
 }
 
 /* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
@@ -672,7 +758,8 @@ static int start_app(void)
                             .owner_bits = BIT_APP_END, .guard = GUARD };
     inapp_clear(&ina);
     if (!k_task_create_user(&t_app, &td, &u)) { log_msg("UI TASK CREATE FAILED"); return -1; }
-    uint32_t g = appsrv_grant(&srv, &t_app, img.h.perms) | appsrv_grant(&srv_brs, &t_app, img.h.perms);
+    uint32_t g = appsrv_grant(&srv, &t_app, img.h.perms) | appsrv_grant(&srv_brs, &t_app, img.h.perms);   /* (the
+                                                    font service is on srv_brs) */
     appsrv_set_front(&srv, &t_app);
     appsrv_set_front(&srv_brs, &t_app);
     dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
@@ -1018,6 +1105,8 @@ static void base_entry(void *arg)
     k_task_create(&t_rd, &rd_def);
     k_task_create(&t_usb, &usb_def);
     brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, ivol_ok ? &ivol : 0);
+    if (!(ivol_ok && font_try(&ivol, 1)) && !card_err) (void)font_try(&bvol, 0);   /* before the browser serves */
+    fontapp_finder(&fnta, font_find, 0);
     brapp_pictures(&bra, playing_pic, 0);
     phase(0x11);
     (void)start_app();
@@ -1157,6 +1246,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
 #endif                                           /* (the flash store opens in the base task, after iflash_up) */
     appsrv_init(&srv);
     appsrv_init(&srv_brs);
+    fontapp_init(&fnta, &srv_brs);
     dispapp_init(&dispa, &srv, APP_FB_COLUMNS_RTL, 0x30335041u /* "AP30" */, UI_TABLES_VERSION, &ui_tables_board);
     inapp_init(&ina, &srv);
     plapp_init(&pla, &srv, folder_of, &bra);
