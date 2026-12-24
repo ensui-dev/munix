@@ -212,15 +212,20 @@ static void set_lock(void *c) { (void)c; set_crit = port_crit_enter(); }
 static void set_unlock(void *c) { (void)c; port_crit_exit(set_crit); }
 
 /* ---- resume (backlog A-3): where the music was, kept through the settings' resume point ---------------------------- */
-/* The folder is named by the hash of its name (its first 14 characters, as the player keeps it), found again one level
-   below the card's root; the file by player_name_hash; the frame exactly. The store survives a reset in PMU-SRAM
-   (a crash, the watchdog) and, once the store is on the internal flash (M12b), a power-off. */
+/* The folder is kept as its path from the card's root (SET_K_RES_PATH: a hash of each level's name as the browser
+   keeps it, its first BR_NAMEC - 1 characters), up to the browser's 8 levels, and found again level by level; the
+   file by player_name_hash; the frame exactly. A point stored without a path (res_depth 0) names a folder of the root
+   by res_folder. The store survives a reset in PMU-SRAM (a crash, the watchdog) and, once the store is on the
+   internal flash (M12b), a power-off. */
 static char resume_folder[FS_NAME_MAX + 1];
+static struct fs_entry resume_dir;
+static uint32_t play_path[SET_RES_DEPTH];        /* the playing folder's path, from the browser at PL_OPEN */
+static unsigned play_depth;
 static uint32_t folder_hash(const char *name)
 {
-    char b[15];
+    char b[BR_NAMEC];
     unsigned i = 0;
-    for (; name[i] && i < 14u; i++) b[i] = name[i];
+    for (; name[i] && i < BR_NAMEC - 1u; i++) b[i] = name[i];
     b[i] = 0;
     return player_name_hash(b);
 }
@@ -232,19 +237,29 @@ static void resume_lookup(void)
     struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* once, at boot: PMU-SRAM */
     _Static_assert(CFG_BUF_AP30_PLAYER_RESUMEDIR_SIZE >= sizeof(struct fs_dir), "resume directory");
     static struct fs_entry e;
-    struct fs_entry root = { .cluster = 0 };
-    int found = v->res_folder == folder_hash("");
-    if (!found && fs_opendir(&bvol, dp, &root) == 0)      /* before the browser serves anyone */
-        while (fs_readdir(dp, &e) > 0)
-            if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == v->res_folder) {
-                unsigned i = 0;
-                for (; e.name[i] && i < FS_NAME_MAX; i++) resume_folder[i] = e.name[i];
-                resume_folder[i] = 0;
-                found = 1;
-                break;
-            }
-    if (!found) { log_msg("RESUME: FOLDER GONE"); return; }
-    pcfg.folder = resume_folder;
+    struct fs_entry at = { .cluster = 0 };       /* the root */
+    unsigned depth = v->res_depth;
+    const uint32_t *want = v->res_path;
+    uint32_t one = v->res_folder;
+    if (!depth && one != folder_hash("")) { depth = 1; want = &one; }   /* a point from before the path */
+    for (unsigned k = 0; k < depth; k++) {       /* before the browser serves anyone */
+        int found = 0;
+        if (fs_opendir(&bvol, dp, &at) == 0)
+            while (fs_readdir(dp, &e) > 0)
+                if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == want[k]) { found = 1; break; }
+        if (!found) { log_msg("RESUME: FOLDER GONE"); return; }
+        at = e;
+        play_path[k] = want[k];
+    }
+    play_depth = depth;
+    if (depth) {
+        unsigned i = 0;
+        for (; at.name[i] && i < FS_NAME_MAX; i++) resume_folder[i] = at.name[i];
+        resume_folder[i] = 0;
+        resume_dir = at;
+        pcfg.folder = resume_folder;
+        pcfg.folder_dir = &resume_dir;
+    }
     pcfg.resume_hash = v->res_name;
     pcfg.resume_frame = v->res_frame;
     pcfg.resume_paused = !(v->res_flags & SET_RESUME_PLAYING);
@@ -257,11 +272,12 @@ static void resume_track(uint32_t t)
     uint32_t f = 0;
     static struct player_track x;                /* off the stack */
     if (player_st.state != 1 || !player_head(&tr, &f) || tr < 0 || player_track(tr, &x)) return;
-    const char *fo = player_st.folder[0] == '/' ? player_st.folder + 1 : player_st.folder;
     int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
     last_t = tr;
     last_paused = player_st.paused;
-    settings_resume(&set, t, 1, folder_hash(fo), x.hash, f, !player_st.paused, event);
+    settings_resume_path(&set, t, play_path, play_depth);
+    settings_resume(&set, t, 1, play_depth ? play_path[play_depth - 1] : folder_hash(""), x.hash, f, !player_st.paused,
+                    event);
     if (player_st.vol_db != last_vol) {
         last_vol = player_st.vol_db;
         if (set.v.volume != (uint8_t)player_st.vol_db) {
@@ -296,7 +312,18 @@ static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
     (void)settings_put_key(&set, SET_K_SCREEN_OFF, o, 2, now_ms());
     policy_dirty = 1;
 }
-static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir) { return brapp_folder(ctx, t, dir); }
+/* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
+static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
+{
+    if (!brapp_folder(ctx, t, dir)) return 0;
+    struct brapp *b = ctx;
+    uint32_t k = port_crit_enter();              /* the browser's task changes the levels while entering */
+    unsigned d = (unsigned)b->br.depth < SET_RES_DEPTH ? (unsigned)b->br.depth : SET_RES_DEPTH;
+    for (unsigned i = 0; i < d; i++) play_path[i] = folder_hash(b->br.stack[i + 1].name);
+    play_depth = d;
+    port_crit_exit(k);
+    return 1;
+}
 /* the playing (or paused) track's embedded picture, for the UI's cover (BRS_PIC) */
 static int playing_pic(void *ctx, struct brapp_pic *p)
 {

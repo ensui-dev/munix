@@ -33,6 +33,8 @@
 #define SET_K_FONT        0x0107u                /* u8: font style 0 smooth, 1 pixel (D-027) */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
+#define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
+                                                    level (the product's own folder hash), n <= SET_RES_DEPTH */
 #define SET_K_SCREEN_OFF  0x0130u                /* u16: seconds until the screen goes off, 0 = never */
 #define SET_K_BACKLIGHT   0x0131u                /* u8: percent, SET_BL_MIN..100 */
 
@@ -42,7 +44,8 @@
 #define SET_EQ_BANDS      10u
 #define SET_BL_MIN        5u
 #define SET_ACCENTS       6u
-#define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
+#define SET_RESUME_PLAYING 1u
+#define SET_RES_DEPTH     8u                     /* = the browser's BR_DEPTH */                    /* flags: it was playing (not paused) */
 
 struct set_band {                                /* = struct eq_band's fields (munix/eqcoef.h) */
     uint8_t type;                                /* 0 peak, 1 low shelf, 2 high shelf */
@@ -61,6 +64,8 @@ struct set_values {
     struct set_band eq[SET_EQ_BANDS];
     uint8_t res_volume, res_flags;               /* resume point: 0 internal, 1 microSD; SET_RESUME_* */
     uint32_t res_folder, res_name, res_frame;    /* player_name_hash of folder and file; 0 = none */
+    uint8_t res_depth;                           /* the resume folder's levels below the root (0: res_folder only) */
+    uint32_t res_path[SET_RES_DEPTH];
 };
 
 struct settings {
@@ -88,6 +93,9 @@ void settings_changed(struct settings *s, uint32_t now_ms);
    position while playing (written every resume_every_ms) */
 void settings_resume(struct settings *s, uint32_t now_ms, uint8_t volume, uint32_t folder, uint32_t name,
                      uint32_t frame, int playing, int event);
+/* the resume folder's path from the root (n hashes, n <= SET_RES_DEPTH; 0 = only res_folder); written with the next
+   resume write */
+void settings_resume_path(struct settings *s, uint32_t now_ms, const uint32_t *path, unsigned n);
 /* call every few hundred ms; busy = a track transition is in progress. 1 = it wrote */
 int settings_poll(struct settings *s, uint32_t now_ms, int busy);
 /* power-off / low battery: write anything pending now. Returns the store's result (CFG_OK when nothing pending) */
