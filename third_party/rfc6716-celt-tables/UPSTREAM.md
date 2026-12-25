@@ -25,6 +25,11 @@ They are empirical values with no rule to derive them from: every decoder and en
 were taken from the RFC's code components, by the author of the MUNIX behaviour spec (opus_celt.md), and reached the
 decoder only through that spec.
 
+The spec's writer read more of those code components than these tables: every rule the spec adds beyond the prose,
+with its exact constants, was read there and written up as behaviour. Decision D-038 (amended) treats those rules and
+constants as facts of the format, which any compatible decoder must use, so they live in the MUNIX code that implements
+them. They are credited in `NOTICE` here; that credit is not a licence claim over that code.
+
 The MUNIX CELT decoder (`coreb/modules/opus/celt_*`, GPL-2.0-only) was written by a separate implementer that worked
 from the RFC prose and the spec and did not have the reference code. Its other tables are either printed in the RFC's
 prose or computed by its own generator from rules (`coreb/modules/opus/celt_gen_tables.py`).

@@ -8,10 +8,12 @@
  *   - computed from a formula: lambda and l (A3, here, checked against their formulas by the host test) and
  *     everything in celt_tables_gen.h (codebook costs, B2's e8 and sequency orders, window, twiddles, ...:
  *     celt_gen_tables.py);
- *   - from RFC 6716's code components, by way of MUNIX specs opus_celt.md: the coarse-energy model and the inter
- *     alpha/beta (E2), the band means (E4) and the band caps (A2). Those four are a third-party component of their
- *     own, third_party/rfc6716-celt-tables/ (decision D-038), under the RFC's licence (BSD-3-Clause), declared by
- *     its celt_rfc_tables.h.
+ *   - copied as data from RFC 6716's code components, by way of MUNIX specs opus_celt.md: the coarse-energy model
+ *     and the inter alpha/beta (E2), the band means (E4) and the band caps (A2). Those four are a third-party
+ *     component of their own, third_party/rfc6716-celt-tables/ (decision D-038), under the RFC's licence
+ *     (BSD-3-Clause), declared by its celt_rfc_tables.h.
+ * The constants inside the spec's rules (in the code that implements them) were also read in those code components
+ * by the spec's writer; they are facts of the format (D-038, amended) and are not tables here.
  */
 #ifndef MUNIX_CELT_TABLES_H
 #define MUNIX_CELT_TABLES_H

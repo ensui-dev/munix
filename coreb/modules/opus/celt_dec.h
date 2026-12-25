@@ -2,10 +2,12 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * The CELT layer of Opus (IETF RFC 6716 § 4.3, updated by RFC 8251), for core B. Written from the prose of both RFCs
- * and MUNIX specs opus_celt.md, the behaviour spec (decision D-036, the clean rewrite): its writer read no reference
- * code. The exception is four tables of numbers (the coarse-energy model, the inter alpha/beta, the band means, the
- * band caps), which came from RFC 6716's code components by way of the spec. They are the third-party component
- * third_party/rfc6716-celt-tables/ (decision D-038) and keep the RFC's licence.
+ * and MUNIX specs opus_celt.md, the behaviour spec (decision D-036, the clean rewrite). This code's writer did not
+ * have the reference code. The spec's writer did: the behaviour it adds beyond the prose, its rules and their
+ * constants, was read in RFC 6716's code components and written up there. Those rules and constants are facts of the
+ * format (decision D-038, amended). Four tables of numbers were copied as data (the coarse-energy model, the inter
+ * alpha/beta, the band means, the band caps): they are the third-party component third_party/rfc6716-celt-tables/
+ * (D-038) and keep the RFC's licence.
  * Section names in comments ("A3", "B2", "S1", ...) are opus_celt.md's; "§" names RFC 6716's.
  *
  * Integer only (celt_fixed.h lists the Q formats). The bitstream half is bit-exact (the final range of every packet
