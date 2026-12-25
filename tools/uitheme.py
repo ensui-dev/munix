@@ -70,6 +70,20 @@ def gen(tokens, board):
     hl, cl = strokefont.font_c("ui_icons_modern", entries, 4, columns, isz, base, 0, hgt, f"modern icons, {isz} px")
     h.append(hl)
     c.append(cl)
+    # the same strokes at twice the size: the main menu's tiles (UI backlog L-4)
+    bsz = 2 * isz
+    entries = []
+    for ch in ICONS + "C":
+        if ch == "C":
+            entries.append(("C", bsz, strokefont.Gray(bsz + 2, bsz)))
+            continue
+        adv, g, _ = ic.glyph(ch, bsz, "smooth", False)
+        entries.append((ch, bsz, g))
+    s, base, hgt = ic.metrics(bsz)
+    hl, cl = strokefont.font_c("ui_icons_modern_big", entries, 4, columns, bsz, base, 0, hgt,
+                               f"modern icons, {bsz} px (the menu's tiles)")
+    h.append(hl)
+    c.append(cl)
     spr = sprites(os.path.join(ROOT, "ui", "theme", "sprites.txt"))
     k = max(1, isz // 8)                         # the 8 x 8 art at a whole scale that fits the icon box (16 px: 2)
     ssz = 8 * k
@@ -151,7 +165,8 @@ def gen(tokens, board):
         c.append(f"      .dither = {dither}, .p4 = {{ {', '.join(f'0x{v:04x}' for v in p4)} }}, "
                  f".lut = {('ui_dither_' + n) if lut else '0'},\n")
         c.append(f"      .type = {{ {fonts(styles[0])}, {fonts(styles[1])} }},\n")
-        c.append(f"      .icons = &{'ui_icons_retro' if retro else 'ui_icons_modern'} }},\n")
+        c.append(f"      .icons = &{'ui_icons_retro' if retro else 'ui_icons_modern'}, "
+                 f".icons_big = &{'ui_icons_retro' if retro else 'ui_icons_modern_big'} }},\n")
     c.append("};\n")
     # the shared tables (ui.h struct ui_tables): what an app reaches through the display page
     disp = tomllib.load(open(board, "rb")).get("board", {}).get("display", {})

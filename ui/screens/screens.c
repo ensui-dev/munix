@@ -39,9 +39,10 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
         ui_word_mark(u, top + ui_m.s, "MUNIX");
         struct ui_box in = ui_window(u, b);
         ui_list(u, items, 4, sel, in.y0 + ui_m.s, big, &in, 0, 4);
-    } else {
+    } else {                                     /* four tiles (UI backlog L-4) */
         ui_fill(u->c, 0, ui_m.status_h, u->c->w - 1, u->c->h - ui_m.now_h - 1, u->t->bg);
-        ui_list(u, items, 4, sel, top + (bot - top - 4 * big) / 2, big, 0, 0, 4);
+        for (int i = 0; i < 4; i++)
+            ui_menu_tile(u, ui_menu_tile_box(u, i), &items[i], i == sel, u->t->bg);
     }
     bars(u, "MUNIX", now, 1);
 }

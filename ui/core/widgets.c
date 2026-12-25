@@ -181,6 +181,31 @@ void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t
     ui_glyph_bg(u->c, x + off, y + off, f, id, col, bg);
 }
 
+struct ui_box ui_menu_tile_box(const struct ui *u, int i)
+{
+    int top, bot, l, r, gap = ui_m.m;
+    ui_content_area(u, &top, &bot);
+    ui_content(u, top + 12, bot - 12, &l, &r);   /* the span a row 12 px into the area has: the corners' inset */
+    int tw = (r - l - gap) / 2, th = (bot - top - gap - 2 * ui_m.s) / 2;
+    int x0 = l + (i % 2) * (tw + gap), y0 = top + ui_m.s + (i / 2) * (th + gap);
+    return (struct ui_box){ x0, y0, x0 + tw - 1, y0 + th - 1 };
+}
+
+void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int on, uint16_t bg)
+{
+    const struct ui_theme *t = u->t;
+    uint16_t fill = on ? t->select : t->surface;
+    ui_fill(u->c, b.x0, b.y0, b.x1, b.y1, bg);
+    ui_round_rect(u->c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, fill);
+    const struct ui_font *f = t->icons_big;
+    int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1, isz = f->line_h;
+    const struct ui_font *lf = on ? u->ty->label : u->ty->body;
+    int lh = TEXT_H(lf), gap = ui_m.s, y = b.y0 + (h - isz - gap - lh) / 2;
+    ui_glyph_bg(u->c, b.x0 + (w - isz) / 2, y, f, it->icon, it->enabled ? t->accent : t->text_dim, fill);
+    int tw = ui_text_width(lf, it->label);
+    ui_text_bg(u->c, b.x0 + (w - tw) / 2, y + isz + gap, it->label, lf, it->enabled ? t->text : t->text_dim, fill);
+}
+
 char *ui_fmt_time(char *b, unsigned s)
 {
     unsigned h = s / 3600u, m = s / 60u % 60u, sec = s % 60u;
