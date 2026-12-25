@@ -6,6 +6,7 @@
                                 prints "celt N other M mismatch K" (+ the first mismatches)
      pcm FILE.bit REF.dec PHASE decode at 48 kHz stereo (PHASE 0/1: RFC 8251 § 10), compare with REF (16-bit LE
                                 stereo): "snr WHOLE WORST windows W samples OURS REF maxdiff D"
+     dump FILE.bit OUT.raw PHASE OUTCH  decode every packet (PHASE 0/1, OUTCH 1/2 channels out): the raw int16 output
      imdct                      S1 against the direct cosine sum, every block size: "imdct n maxerr rel"
      postfilter                 S2's comb and cross-fade against a direct per-sample formula: "pf maxerr"
      fuzz SEED COUNT            random packets under the sanitizers: "fuzz ok"
@@ -136,6 +137,28 @@ static int mode_pcm(const char *bit, const char *ref, int phase)
     return 0;
 }
 
+static int mode_dump(const char *bit, const char *outp, int phase, int och)
+{
+    long n;
+    uint8_t *b = read_file(bit, &n);
+    FILE *o = fopen(outp, "wb");
+    if (!b || !o) return 2;
+    celt_reset(&dec);
+    dec.phase_inversion = (uint8_t)phase;
+    long i = 0;
+    while (i + 8 <= n) {
+        uint32_t len = be32(b + i), got;
+        if (i + 8 + (long)len > n) break;
+        int s = celt_decode_packet(&dec, b + i + 8, len, pcm, och, &got);
+        i += 8 + len;
+        if (s > 0) fwrite(pcm, 2, (size_t)s * (size_t)och, o);
+        else celt_reset(&dec);
+    }
+    fclose(o);
+    free(b);
+    return 0;
+}
+
 static uint32_t rnd_state = 12345;
 static uint32_t rnd(void)
 {
@@ -145,7 +168,7 @@ static uint32_t rnd(void)
 
 static int mode_imdct(void)
 {
-    static int32_t X[960], y[1080];
+    static int32_t X[960], y[1080], tmp[960];
     static double xd[960], yd[1080];
     int fail = 0;
     for (int ni = 0; ni < 4; ni++) {
@@ -168,7 +191,7 @@ static int mode_imdct(void)
                 xd[k] = X[k] / ldexp(1, s);
             }
             for (int u = 0; u < n + 120; u++) y[u] = 0;
-            celt_imdct_add(X, 1, n, s, y);
+            celt_imdct_add(X, 1, n, n, s, y, tmp);
             for (int u = 0; u < n + 120; u++) {
                 double acc = 0;
                 for (int k = 0; k < n; k++)
@@ -354,6 +377,7 @@ int main(int argc, char **argv)
     if (argc < 2) return 2;
     if (!strcmp(argv[1], "range") && argc > 2) return mode_range(argv[2]);
     if (!strcmp(argv[1], "pcm") && argc > 4) return mode_pcm(argv[2], argv[3], atoi(argv[4]));
+    if (!strcmp(argv[1], "dump") && argc > 5) return mode_dump(argv[2], argv[3], atoi(argv[4]), atoi(argv[5]));
     if (!strcmp(argv[1], "imdct")) return mode_imdct();
     if (!strcmp(argv[1], "postfilter")) return mode_postfilter();
     if (!strcmp(argv[1], "fuzz") && argc > 3) return mode_fuzz((unsigned)atoi(argv[2]), atoi(argv[3]));

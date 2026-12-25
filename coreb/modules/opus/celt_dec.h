@@ -14,14 +14,16 @@
  * equals the encoder's); the signal half is our own fixed-point design (block floating point into the IMDCT, 32-bit
  * values with 64-bit products), checked against the RFC 8251 test vectors by tools/tests/test_celt_host.py.
  *
- * Memory (bytes, Cortex-M3 build): struct celt_decoder, the state of one stream: 17 384 (post-filter history and
- * frame 2 x 1984 x 4, overlap 2 x 120 x 4, energies 3 x 2 x 21 x 4). Scratch, static in the module (core B runs one
- * decoder): 24 112 (normalised spectrum 2 x 800 x 4; fold memory sharing with the spectrum 2 x 800 x 4; IMDCT
- * output 1080 x 4; FFT 480 x 8; the band recursion's vectors 3 x 176 x 4 and codeword rows 2 x 130 x 4).
- * Code and tables 36 K. Stack about 2.5 K: the frame (768), and the band recursion at most 6 calls deep (a joint
- * stereo call, its depth-0 half, LM + 1 <= 4 mono splits) of 160 each.
+ * Memory (bytes, Cortex-M3 build): struct celt_decoder, the state of one stream: 9 704 (post-filter history
+ * 2 x 1024 x 4, overlap 2 x 120 x 4, energies 3 x 2 x 21 x 4). Scratch, static in the module (core B runs one
+ * decoder): 17 968: the normalised spectrum, then in place the spectrum (2 x 800 x 4); B1's fold memory, then one
+ * channel's time line (history copy, frame, overlap tail: 2104 x 4; its first 1024 words are the FFT's buffer
+ * during the IMDCT); the band recursion's vectors 3 x 176 x 4 and codeword rows 2 x 130 x 4 (the sharing:
+ * celt_dec.c). Code and tables 34 K. Stack about 2.5 K: the frame (768), and the band
+ * recursion at most 6 calls deep (a joint stereo call, its depth-0 half, LM + 1 <= 4 mono splits) of 160 each.
  *
- * Cost (estimate: per-line counts from the vectors x Cortex-M3 instruction counts; no cycle-exact model was run):
+ * Cost (estimate: per-line counts from the vectors x Cortex-M3 instruction counts at -O2, the build of the loops
+ * marked CELT_HOT; no cycle-exact model was run):
  * a 20 ms stereo frame at 48 kHz takes about 490 k cycles (IMDCT 2 x 100 k, band shapes 170 k, post-filter and
  * de-emphasis 70 k, parsing, energies and allocation 35 k, the rest 15 k): about 25 MHz; a mono stream about half.
  */
@@ -46,7 +48,7 @@ struct celt_decoder {
     uint32_t prev_range;                         /* B3: the previous frame's final range */
     struct celt_pf_set pf_old, pf_cur;           /* S2: P_old, P_cur */
     int32_t overlap[2][CELT_OVERLAP];            /* S1: the overlap tail, Q11 */
-    int32_t pf_buf[2][CELT_PF_HIST + CELT_MAX_N];/* S2: post-filter output history, then the frame; Q11 */
+    int32_t pf_buf[2][CELT_PF_HIST];             /* S2: the post-filter's output history; Q11 */
     int32_t deemph[2];                           /* S3: out(n - 1), Q11 */
     uint8_t phase_inversion;                     /* RFC 8251 § 10: 1 = apply B2's phase flag (the default) */
 };

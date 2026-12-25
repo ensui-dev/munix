@@ -115,6 +115,29 @@ static struct sd_card card;
 static struct k_task t_main, t_player, t_ui;
 #define CB (rk_coreb_ctrl())
 
+/* What the page shows of core B's control block. The block is in core B's power domain, and the player task may
+   restart core B (power it off) at any time: so it is copied in one go, with interrupts off (no task switch, so no
+   restart in between), and only while the player says core B is up. */
+struct cb_snap {
+    int ok;
+    uint32_t pcm_wr, in_rd, dec_us_sum, dsp_us_sum, dec_us_max, in_waits, pcm_resyncs;
+    uint32_t hifi_calls, hifi_fails, acc_verified, acc_mismatch, hifi_us_sum, acc_cpu_us;
+};
+static void cb_snap(struct cb_snap *c)
+{
+    uint32_t o = port_crit_enter();
+    *c = (struct cb_snap){ 0 };
+    c->ok = player_st.coreb_ok;
+    if (c->ok) {
+        const volatile struct coreb_ctrl *b = CB;
+        c->pcm_wr = b->pcm_wr; c->in_rd = b->in_rd; c->dec_us_sum = b->dec_us_sum; c->dsp_us_sum = b->dsp_us_sum;
+        c->dec_us_max = b->dec_us_max; c->in_waits = b->in_waits; c->pcm_resyncs = b->pcm_resyncs;
+        c->hifi_calls = b->hifi_calls; c->hifi_fails = b->hifi_fails; c->acc_verified = b->acc_verified;
+        c->acc_mismatch = b->acc_mismatch; c->hifi_us_sum = b->hifi_us_sum; c->acc_cpu_us = b->acc_cpu_us;
+    }
+    port_crit_exit(o);
+}
+
 /* card swaps (services/player): the detect pin (low = a card is in), and identify + partition after an insertion */
 static int card_present(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
 static int card_attach(uint32_t *start, uint32_t *sectors)
@@ -294,13 +317,15 @@ static void draw_page_rows(void)
         row(&l, P->paused ? YELLOW : ok ? GREEN : RED);
         l_init(&l); l_str(&l, "VOLUME -"); l_dec(&l, (uint32_t)P->vol_db, 1); l_str(&l, " DB");
         l_str(&l, P->muted ? " MUTED" : ""); l_str(&l, P->repeat ? " REPEAT ONE" : ""); row(&l, WHITE);
+        struct cb_snap c;
+        cb_snap(&c);
         uint32_t fs = P->out_fs ? P->out_fs : 44100u, played = P->played;
-        uint32_t fill = P->coreb_ok ? CB->pcm_wr - played : 0u;
+        uint32_t fill = c.ok ? c.pcm_wr - played : 0u;
         if (fill > COREB_PCM_FRAMES) fill = 0;
-        uint32_t infill = P->coreb_ok ? P->in_wr - CB->in_rd : 0u;
+        uint32_t infill = c.ok ? P->in_wr - c.in_rd : 0u;
         l_init(&l); l_str(&l, "PCM "); l_ms(&l, fill, fs); l_str(&l, " OF "); l_ms(&l, COREB_PCM_FRAMES, fs);
         l_str(&l, "  INPUT "); l_dec(&l, infill > COREB_IN_SIZE ? 0u : infill / 1024u, 1); l_str(&l, " KB"); row(&l, WHITE);
-        uint32_t now = now_ms(), dsum = P->coreb_ok ? CB->dec_us_sum : 0u, esum = P->coreb_ok ? CB->dsp_us_sum : 0u;
+        uint32_t now = now_ms(), dsum = c.dec_us_sum, esum = c.dsp_us_sum;
         if (now - ui_t_last >= 1000u) {
             ui_load_pct = (dsum - ui_dec_last) / ((now - ui_t_last) * 10u);
             ui_dsp_pct = (esum - ui_dsp_last) / ((now - ui_t_last) * 10u);
@@ -310,21 +335,21 @@ static void draw_page_rows(void)
         if (eq_st.skipped) { l_str(&l, "-"); l_dec(&l, eq_st.skipped, 1); }
         l_str(&l, " CORE B EQ "); l_dec(&l, ui_dsp_pct, 1); l_str(&l, "%"); row(&l, preset ? YELLOW : WHITE);
         l_init(&l); l_str(&l, "CORE B DECODE "); l_dec(&l, ui_load_pct, 1); l_str(&l, "% MAX ");
-        l_dec(&l, P->coreb_ok ? CB->dec_us_max : 0u, 1); l_str(&l, "US WAITS "); l_dec(&l, P->coreb_ok ? CB->in_waits : 0u, 1);
+        l_dec(&l, c.dec_us_max, 1); l_str(&l, "US WAITS "); l_dec(&l, c.in_waits, 1);
         row(&l, WHITE);
-        if (pcfg.accel_mode && P->coreb_ok) {      /* experiment A3 */
+        if (pcfg.accel_mode && c.ok) {             /* experiment A3 */
             l_init(&l); l_str(&l, pcfg.accel_mode == COREB_ACC_HIFI ? "HIFI RUNS " : "VERIFY RUNS ");
-            l_dec(&l, CB->hifi_calls, 1); l_str(&l, " FAIL "); l_dec(&l, CB->hifi_fails, 1);
+            l_dec(&l, c.hifi_calls, 1); l_str(&l, " FAIL "); l_dec(&l, c.hifi_fails, 1);
             if (pcfg.accel_mode == COREB_ACC_VERIFY) {
-                l_str(&l, " CHECKED "); l_dec(&l, CB->acc_verified, 1); l_str(&l, " BAD "); l_dec(&l, CB->acc_mismatch, 1);
+                l_str(&l, " CHECKED "); l_dec(&l, c.acc_verified, 1); l_str(&l, " BAD "); l_dec(&l, c.acc_mismatch, 1);
             }
-            row(&l, CB->hifi_fails || CB->acc_mismatch ? RED : CYAN);
+            row(&l, c.hifi_fails || c.acc_mismatch ? RED : CYAN);
             if (pcfg.accel_mode == COREB_ACC_VERIFY) {
-                l_init(&l); l_str(&l, "TIME HIFI "); l_dec(&l, CB->hifi_us_sum / 1000u, 1); l_str(&l, " MS, CPU ");
-                l_dec(&l, CB->acc_cpu_us / 1000u, 1); l_str(&l, " MS"); row(&l, CYAN);
+                l_init(&l); l_str(&l, "TIME HIFI "); l_dec(&l, c.hifi_us_sum / 1000u, 1); l_str(&l, " MS, CPU ");
+                l_dec(&l, c.acc_cpu_us / 1000u, 1); l_str(&l, " MS"); row(&l, CYAN);
             }
         }
-        uint32_t res = P->coreb_ok ? CB->pcm_resyncs : 0u;
+        uint32_t res = c.pcm_resyncs;
         l_init(&l); l_str(&l, "UNDERRUNS A "); l_dec(&l, P->underruns, 1); l_str(&l, "+"); l_dec(&l, P->i2s_underruns, 1);
         l_str(&l, " B "); l_dec(&l, res, 1); l_str(&l, " STOPS "); l_dec(&l, P->ring_stops, 1); l_str(&l, " GAPS "); l_dec(&l, P->gaps, 1);
     if (P->gaps) {                    /* (the longest late poll / the slowest card read, stream or files) */

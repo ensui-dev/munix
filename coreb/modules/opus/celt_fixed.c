@@ -37,7 +37,7 @@ uint32_t celt_rsqrt(uint64_t v, int *sh)
     return y;
 }
 
-void celt_renorm(int32_t *v, int n, int32_t g)
+CELT_HOT void celt_renorm(int32_t *v, int n, int32_t g)
 {
     uint64_t e = 0;
     for (int i = 0; i < n; i++) e += (uint64_t)((int64_t)v[i] * v[i]);

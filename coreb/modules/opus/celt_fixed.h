@@ -21,6 +21,13 @@
 
 _Static_assert((-3 >> 1) == -2, "arithmetic right shift needed");
 
+/* The module is built -Os; the loops that carry the decoder's time are built -O2, as flac.c does */
+#if defined(__GNUC__) && !defined(__clang__)
+#define CELT_HOT __attribute__((optimize("O2")))
+#else
+#define CELT_HOT
+#endif
+
 static inline int32_t celt_sat32(int64_t v)
 {
     return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (int32_t)v;
