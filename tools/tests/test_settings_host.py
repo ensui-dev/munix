@@ -18,9 +18,9 @@ class SettingsHost(unittest.TestCase):
     def test_settings(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "test_settings")
-            base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/cfgstore/include",
+            base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/cfgstore/include", "-Isoc/rknanod/include",
                     "-Iservices/settings/include",
-                    "tests/host/test_settings.c", "services/settings/settings.c", "services/cfgstore/cfgstore.c",
+                    "tests/host/test_settings.c", "services/settings/settings.c", "services/cfgstore/cfgstore.c", "soc/rknanod/src/crc32.c",
                     "-o", exe]
             r = subprocess.run(base[:8] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[8:],
                                cwd=ROOT, capture_output=True, text=True)

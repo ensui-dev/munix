@@ -7,7 +7,7 @@
  * bss zeroed, the entry. Covers a blob in other memory (aligned and not), one read into its own code slot (runs
  * where it lies, behind the header), one too large for that (moved down within the slot), a DSP stage, and the
  * refusals (CRC, sizes, a relocation out of range). Built with -Itests/host/coreb_mod_shim (armv7m.h).
- * Driven by tools/tests/test_coreb_mod_host.py.
+ * Driven by tools/tests/test_kernel_host.py.
  */
 #include <stdint.h>
 #include <stdio.h>

@@ -18,8 +18,8 @@ class CfgstoreHost(unittest.TestCase):
     def test_cfgstore(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "test_cfgstore")
-            base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/cfgstore/include",
-                    "tests/host/test_cfgstore.c", "services/cfgstore/cfgstore.c", "-o", exe]
+            base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iservices/cfgstore/include", "-Isoc/rknanod/include",
+                    "tests/host/test_cfgstore.c", "services/cfgstore/cfgstore.c", "soc/rknanod/src/crc32.c", "-o", exe]
             r = subprocess.run(base[:8] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[8:],
                                cwd=ROOT, capture_output=True, text=True)
             if r.returncode != 0:

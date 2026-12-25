@@ -61,10 +61,11 @@ class KernelHost(unittest.TestCase):
             exe = os.path.join(d, "test_coreb_mod")
             def build(sanitize):
                 flags = ["-std=c11", "-D_GNU_SOURCE", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
-                         "-Itests/host/coreb_mod_shim", "-Isoc/rknanod/coreb/include", "-Icoreb/include"]
+                         "-Itests/host/coreb_mod_shim", "-Isoc/rknanod/coreb/include", "-Isoc/rknanod/include",
+                         "-Icoreb/include"]
                 if sanitize:
                     flags += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
-                return subprocess.run([CC, *flags, "soc/rknanod/coreb/coreb_mod.c", "tests/host/test_coreb_mod.c",
+                return subprocess.run([CC, *flags, "soc/rknanod/coreb/coreb_mod.c", "soc/rknanod/src/crc32.c", "tests/host/test_coreb_mod.c",
                                        "-o", exe], cwd=ROOT, capture_output=True, text=True)
             r = build(True)
             if r.returncode != 0:                   # no sanitizer runtime: plain build

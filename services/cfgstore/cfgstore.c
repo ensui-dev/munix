@@ -5,27 +5,17 @@
 /* no <string.h>: a freestanding build has no C library headers; the compiler's builtins inline or call the image's own
    memcpy / memmove / memcmp / memset (soc/rknanod/src/libc.c) */
 #include "munix/cfgstore.h"
+#include "munix/crc32.h"
 
 static uint32_t rd16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static uint32_t rd32(const uint8_t *p) { return rd16(p) | rd16(p + 2) << 16; }
 static void wr16(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 static void wr32(uint8_t *p, uint32_t v) { wr16(p, v); wr16(p + 2, v >> 16); }
 
-/* CRC-32 (IEEE 802.3, reflected 0xEDB88320), four bits at a time; crc = 0 to start */
+/* CRC-32 (IEEE 802.3); crc = 0 to start (the shared routine, soc/rknanod/src/crc32.c) */
 uint32_t cfg_crc32(const void *p, uint32_t n, uint32_t crc)
 {
-    static const uint32_t t[16] = {
-        0x00000000u, 0x1DB71064u, 0x3B6E20C8u, 0x26D930ACu, 0x76DC4190u, 0x6B6B51F4u, 0x4DB26158u, 0x5005713Cu,
-        0xEDB88320u, 0xF00F9344u, 0xD6D6A3E8u, 0xCB61B38Cu, 0x9B64C2B0u, 0x86D3D2D4u, 0xA00AE278u, 0xBDBDF21Cu,
-    };
-    const uint8_t *b = (const uint8_t *)p;
-    crc = ~crc;
-    while (n--) {
-        crc ^= *b++;
-        crc = (crc >> 4) ^ t[crc & 15u];
-        crc = (crc >> 4) ^ t[crc & 15u];
-    }
-    return ~crc;
+    return munix_crc32(crc, p, n);
 }
 
 static uint32_t cap(const struct cfg_store *s) { return s->slot_sectors * 512u - CFG_HDR; }

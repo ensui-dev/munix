@@ -20,12 +20,12 @@ INC = ["services/appsrv/include"] + [f"services/appsrv/{d}/include" for d in
                                      ("display", "input", "player", "browser", "settings", "system")] + \
       ["sdk/include", "kernel/include", "kernel/user/include", "services/display/include", "services/player/include",
        "services/browser/include", "services/library/include", "services/storage/include", "services/settings/include",
-       "services/cfgstore/include", "coreb/include"]
+       "services/cfgstore/include", "soc/rknanod/include", "coreb/include"]
 SRC = ["tests/host/test_appsrv.c", "services/appsrv/appsrv.c", "services/appsrv/display/disp_app.c",
        "services/appsrv/input/input_app.c", "services/appsrv/player/player_app.c",
        "services/appsrv/browser/browser_app.c", "services/appsrv/settings/settings_app.c",
        "services/appsrv/system/system_app.c", "services/browser/browser.c", "services/storage/fs.c", "services/library/pager.c",
-       "services/settings/settings.c", "services/cfgstore/cfgstore.c"]
+       "services/settings/settings.c", "services/cfgstore/cfgstore.c", "soc/rknanod/src/crc32.c"]
 
 
 @unittest.skipUnless(CC and shutil.which("mkfs.fat"), "needs a host C compiler and mkfs.fat")
