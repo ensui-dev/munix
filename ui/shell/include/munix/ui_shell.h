@@ -110,12 +110,8 @@ struct ui_shell_ops {
     int (*about)(void *ctx, int i, char *lab, unsigned ls, char *val, unsigned vs);
 };
 
+/* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
 #define UI_DIRTY_ALL      1u
-#define UI_DIRTY_STATUS   2u
-#define UI_DIRTY_NOWBAR   4u
-#define UI_DIRTY_ROWS     8u                     /* rows row_a and row_b of the list */
-#define UI_DIRTY_LIST     16u                    /* every visible row (the list scrolled) */
-#define UI_DIRTY_PROGRESS 32u
 
 enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT };   /* Settings' sub-lists (ui_shell.sub) */
 struct ui_shell {
@@ -129,8 +125,7 @@ struct ui_shell {
     int scr, prev;
     int sel[UI_SCRS], first[UI_SCRS];
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
-    uint32_t dirty;
-    int row_a, row_b;
+    uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint32_t full, partial;                      /* draws, for the report */
     struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
     int ndrawn;
@@ -142,8 +137,9 @@ void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inse
 /* new preferences from outside (another app, a reset): the whole screen redraws in them */
 void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
-/* draws what the events left to draw; 0 nothing, 1 partial, 2 the whole screen. The boxes drawn are left in
-   sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display (disp_touch_rect). */
+/* the whole screen when the events changed it: 0 nothing, 2 drawn (the reference, and the way of an image without
+   ui/scenes). The box drawn is left in sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display
+   (disp_touch_rect). */
 int ui_shell_draw(struct ui_shell *sh);
 /* the same, through a scene (ui/scene, ui/scenes): any change rebuilds the screen's nodes, and only the pixels that
    differ from the last build are painted; the rectangles go to sh->drawn as above (at most UI_SCENE_RECTS) */

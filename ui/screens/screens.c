@@ -95,23 +95,6 @@ void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, i
     bars(u, title, now, 1);
 }
 
-struct ui_box ui_scr_list_rows(struct ui *u, const struct ui_item *items, int n, int sel, int first, int total,
-                               int row_size, int from, int to, int bar)
-{
-    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], y0, rows, boxed;
-    struct ui_box outer, inner;
-    ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
-    if (from < 0) from = 0;
-    if (to > rows - 1) to = rows - 1;
-    ui_list_rows(u, items, rows, sel, y0, rh, boxed ? &inner : 0, first, total, from, to, bar);
-    struct ui_box b = { boxed ? inner.x0 : 0, y0 + from * rh, boxed ? inner.x1 : u->c->w - 1, y0 + (to + 1) * rh - 1 };
-    if (bar) {                                   /* the scrollbar's column, the whole list's height */
-        b.y0 = y0;
-        b.y1 = y0 + rows * rh - 1;
-    }
-    return b;
-}
-
 static void cover(struct ui *u, const struct ui_now *now, int x, int y, int s)
 {
     ui_cover_frame(u, x, y, s);
@@ -257,12 +240,4 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
     y = ui_progress(u, ui_scr_now_progress_y(u, layout), now->elapsed, now->length) + ui_m.m;
     ui_info_line(u, y, now->format, now->levels);
     ui_status_bar(u, "Now playing", now->playing, now->battery);
-}
-
-struct ui_box ui_scr_now_progress(struct ui *u, const struct ui_now *now, int layout)
-{
-    int y = ui_scr_now_progress_y(u, layout);
-    int bottom = ui_progress(u, y, now->elapsed, now->length);
-    struct ui_box b = { 0, y - ui_m.handle / 2, u->c->w - 1, bottom - 1 };
-    return b;
 }

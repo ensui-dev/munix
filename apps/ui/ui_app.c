@@ -815,7 +815,7 @@ int app_main(const struct app_start *st)
         }
         player_news(ms);
         if (got & APP_EV_SYSTEM) system_news(ms);
-        if (about) sh.dirty |= UI_DIRTY_LIST;
+        if (about) sh.dirty = UI_DIRTY_ALL;
         if (folders && sh.scr == UI_SCR_FOLDERS && (vols_changed() || (entries == 0 && !vlist))) browser_reopen();
     }
 }

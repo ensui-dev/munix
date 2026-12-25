@@ -2,14 +2,16 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * ui/shell on the host (tools/tests/test_ui_shell_host.py): navigation through scripted events over a fake folder
- * tree, the settings screen through the settings service, and after every partial redraw the screen compared with a
- * full redraw of the same state (a clone of the shell drawing on a second canvas): they must be identical.
+ * tree, the settings screen through the settings service, each step drawn through the scene (ui_shell_draw_scene,
+ * the UI app's way) and the screen compared with a full redraw of the same state (a clone of the shell drawing with
+ * ui_shell_draw on a second canvas): they must be identical.
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "munix/ui_shell.h"
 #include "munix/ui_shell_settings.h"
+#include "munix/ui_scene.h"
 #include "munix/ui_theme_gen.h"
 
 #define W 296
@@ -63,6 +65,8 @@ static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_ke
 
 static struct ui_canvas ca, cb;
 static struct ui_shell sh;
+static struct ui_scene scene;
+static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
 
 /* draw what the events left; then the same state drawn whole on the second canvas must give the same pixels */
 static uint16_t before[W * H];
@@ -70,7 +74,7 @@ static uint16_t before[W * H];
 static int step(void)
 {
     memcpy(before, fa, sizeof fa);
-    int kind = ui_shell_draw(&sh);
+    int kind = ui_shell_draw_scene(&sh, &scene);
     /* nothing outside the boxes the shell reports may have changed (the display sends only those) */
     int outside = 0;
     for (int y = 0; y < H; y++)
@@ -117,6 +121,7 @@ int main(void)
     for (int pass = 0; pass < 2; pass++) {
         struct ui_prefs pr = ui_prefs_from(&set.v);
         ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
+        ui_scene_init(&scene, &cost);
         depth = 0;
         plays = skips = vol = 0;
         played = -1;
@@ -128,7 +133,7 @@ int main(void)
         ev(UI_EV_DOWN, 0);
         CHECK(step() == 1 && sh.sel[UI_SCR_FOLDERS] == 1);       /* two rows */
         ev(UI_EV_OK, 0);                         /* into folder 2 */
-        CHECK(step() == 2 && depth == 1 && folder == 1 && sh.sel[UI_SCR_FOLDERS] == 0);
+        CHECK(step() == 1 && depth == 1 && folder == 1 && sh.sel[UI_SCR_FOLDERS] == 0);   /* the same screen: what differs */
         for (int i = 0; i < 9; i++) {            /* down past the visible rows: the list scrolls */
             ev(UI_EV_DOWN, 0);
             CHECK(step() == 1);
@@ -144,7 +149,7 @@ int main(void)
         CHECK(step() == 1);
         ev(UI_EV_BATTERY, 0);
         now.battery = 40;
-        CHECK(step() == 1);
+        CHECK(step() <= 1);                      /* (the icon may look the same: then nothing) */
         ev(UI_EV_PLAY, 0);                       /* Play anywhere: the owner toggles, then STATE */
         ev(UI_EV_STATE, 0);
         CHECK(plays == 1 && step() == 1);
@@ -163,7 +168,7 @@ int main(void)
         ev(UI_EV_WHEEL, 3);
         CHECK(vol == 3);
         ev(UI_EV_TRACK, 0);
-        CHECK(step() == 2);
+        CHECK(step() == 0);                      /* the same track: nothing differs, nothing drawn */
         ev(UI_EV_BACK, 0);
         CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS);
         ev(UI_EV_BACK, 0);                       /* up a level */
@@ -271,6 +276,7 @@ int main(void)
         /* the screen: Settings, the EQ bands row, a gain up, back */
         struct ui_prefs pr = ui_prefs_from(&set.v);
         ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
+        ui_scene_init(&scene, &cost);
         step();
         for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
         ev(UI_EV_OK, 0); step();                 /* Settings */
@@ -278,13 +284,13 @@ int main(void)
         for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] == 8);
         ev(UI_EV_OK, 0);
-        CHECK(step() == 2 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
+        CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         ev(UI_EV_RIGHT, 0); step();              /* 60 Hz +1 dB: from Custom, the editor starts flat */
         CHECK(sh.p.eq == UI_EQ_BANDS && sh.p.eq_g[0] == 1 && sh.p.eq_g[4] == 0 && set.v.eq_n == 1);
         for (int i = 0; i < 20; i++) { ev(UI_EV_RIGHT, 0); step(); }
         CHECK(sh.p.eq_g[0] == UI_EQ_GAIN_MAX);   /* held at the limit */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 8);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 8);
     }
     /* key remaps (UI backlog B-1): the pairs, the guard, the store, the Keys screen */
     {
@@ -313,12 +319,13 @@ int main(void)
         /* the screen: Settings > Keys, B steps through the actions but never to one that drops Back */
         ui_prefs_defaults(&r);
         ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        ui_scene_init(&scene, &cost);
         step();
         for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
         ev(UI_EV_OK, 0); step();
         for (int i = 0; i < 9; i++) { ev(UI_EV_DOWN, 0); step(); }
         ev(UI_EV_OK, 0);
-        CHECK(step() == 2 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
+        CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the B row */
         for (int i = 0; i < 20; i++) {
             ev(UI_EV_RIGHT, 0); step();
@@ -331,25 +338,26 @@ int main(void)
         ev(UI_EV_OK, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 9);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 9);
     }
     /* Settings > About: the owner's rows, read only, Back to its row */
     {
         struct ui_prefs r;
         ui_prefs_defaults(&r);
         ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        ui_scene_init(&scene, &cost);
         step();
         for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
         ev(UI_EV_OK, 0); step();
         for (int i = 0; i < 10; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] == 10);
         ev(UI_EV_OK, 0);
-        CHECK(step() == 2 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
+        CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] < 3);      /* three rows (the list wraps) */
         ev(UI_EV_RIGHT, 0); step();              /* nothing to change */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 2 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 10);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 10);
     }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;

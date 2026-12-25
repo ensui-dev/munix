@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""ui/scene against today's hand-written partial redraws, on the host under ASan + UBSan (tests/host/test_ui_scene.c):
-the same events drawn by both paths and by a full redraw, all three identical after every step, nothing changed
-outside the scene's rectangles; prints the pixels each path sends per kind of step. UI_SCENE_REPORT=1 prints the
+"""ui/scene against full redraws, on the host under ASan + UBSan (tests/host/test_ui_scene.c): the same events drawn
+by the scene and by full redraws, identical after every step, nothing changed outside the scene's rectangles; prints
+the pixels each sends per kind of step. UI_SCENE_REPORT=1 prints the
 table. Skipped without a host C compiler."""
 
 import os

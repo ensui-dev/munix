@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * ui/scene against the hand-written partial redraws (tools/tests/test_ui_scene_host.py). One shell, one script of
+ * ui/scene against full redraws (tools/tests/test_ui_scene_host.py). One shell, one script of
  * events (navigation, playback seconds, play / pause, battery, settings, every theme and both layouts); after every
  * step the same state is drawn three ways on three canvases:
- *   A  ui_shell_draw (hand-written dirty flags and partial redraws, today's path)
+ *   A  ui_shell_draw (the whole screen on every change: an image without ui/scenes; until UI backlog C-8 it was the
+ *      hand-written partial redraws)
  *   B  ui_shell_draw_scene (rebuild, diff, paint the damage)
  *   R  a full redraw
  * A and B must both equal R, and B must not change a pixel outside the rectangles it reports. Per kind of step it
@@ -74,7 +75,7 @@ static struct { uint64_t steps, a_px, a_rects, b_px, b_rects, real_px, b_painted
 extern unsigned long long ui_fill_calls, ui_fill_px, ui_run_calls, ui_run_px;
 static uint16_t fh[W * H];
 static struct ui_canvas ch;
-static unsigned long long col_hand[2][KINDS], col_scene[2][KINDS];   /* runs on the column canvas: calls, px */
+static unsigned long long col_full[2][KINDS], col_scene[2][KINDS];   /* runs on the column canvas: calls, px */
 #define FILLS(c, p) ((c) = ui_fill_calls, (p) = ui_fill_px)
 #else
 #define FILLS(c, p) ((c) = 0, (p) = 0)
@@ -104,7 +105,7 @@ static void step(int kind)
     ref.dirty = UI_DIRTY_ALL;
     unsigned long long fc0, fp0, fc1, fp1, fc2, fp2;
 #if defined(UI_FILL_STATS)
-    struct ui_shell hand_before = sh;
+    struct ui_shell full_before = sh;
 #endif
     FILLS(fc0, fp0);
     double t0 = now_s();
@@ -128,11 +129,11 @@ static void step(int kind)
 #if defined(UI_FILL_STATS)
     col_scene[0][kind] += ui_run_calls - r0; col_scene[1][kind] += ui_run_px - p0;
     {
-        struct ui_shell sh2 = hand_before;        /* the hand path on a column canvas, from the same state */
+        struct ui_shell sh2 = full_before;        /* path A on a column canvas, from the same state */
         sh2.c = &ch; sh2.u.c = &ch;
         r0 = ui_run_calls; p0 = ui_run_px;
         ui_shell_draw(&sh2);
-        col_hand[0][kind] += ui_run_calls - r0; col_hand[1][kind] += ui_run_px - p0;
+        col_full[0][kind] += ui_run_calls - r0; col_full[1][kind] += ui_run_px - p0;
     }
 #endif
     int col_same = 1;
@@ -319,8 +320,8 @@ int main(void)
         set.v.wheel = (uint8_t)(p & 1);          /* the wheel scrolls lists in two of the four passes */
         script();
     }
-    printf("%-20s %6s %10s %8s %10s %8s %10s %9s %9s\n", "kind", "steps", "hand px", "hand us", "scene px",
-           "scene us", "changed px", "hand ms*", "scene ms*");
+    printf("%-20s %6s %10s %8s %10s %8s %10s %9s %9s\n", "kind", "steps", "full px", "full us", "scene px",
+           "scene us", "changed px", "full ms*", "scene ms*");
     for (int k = 0; k < KINDS; k++) {
         double n = m[k].steps ? (double)m[k].steps : 1.0;
         printf("%-20s %6llu %10.0f %8.0f %10.0f %8.0f %10.0f %9.3f %9.3f\n", kind_name[k],
@@ -331,13 +332,13 @@ int main(void)
 #if defined(UI_FILL_STATS)
     for (int k = 0; k < KINDS; k++)
         if (m[k].steps)
-            printf("fills %-20s hand %6.1f calls %8.0f px   scene %6.1f calls %8.0f px\n", kind_name[k],
+            printf("fills %-20s full %6.1f calls %8.0f px   scene %6.1f calls %8.0f px\n", kind_name[k],
                    (double)m[k].a_fc / (double)m[k].steps, (double)m[k].a_fp / (double)m[k].steps,
                    (double)m[k].b_fc / (double)m[k].steps, (double)m[k].b_fp / (double)m[k].steps);
     for (int k = 0; k < KINDS; k++)
         if (m[k].steps)
-            printf("runs (columns) %-20s hand %7.0f runs %8.0f px   scene %7.0f runs %8.0f px\n", kind_name[k],
-                   (double)col_hand[0][k] / (double)m[k].steps, (double)col_hand[1][k] / (double)m[k].steps,
+            printf("runs (columns) %-20s full %7.0f runs %8.0f px   scene %7.0f runs %8.0f px\n", kind_name[k],
+                   (double)col_full[0][k] / (double)m[k].steps, (double)col_full[1][k] / (double)m[k].steps,
                    (double)col_scene[0][k] / (double)m[k].steps, (double)col_scene[1][k] / (double)m[k].steps);
 #endif
     printf("scene memory: %zu bytes\n", sizeof scene);

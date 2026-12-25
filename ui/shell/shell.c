@@ -394,33 +394,25 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
     }
 }
 
-/* move the selection of a list screen; marks the two rows, or the whole list when it scrolled */
+/* move the selection of a list screen (scrolling it when the selection leaves the visible rows) */
 static void list_move(struct ui_shell *sh, int d)
 {
     int total = list_total(sh), s = sh->scr;
     if (total <= 0) return;
     int rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
-    int old = sh->sel[s], nsel = ((old + d) % total + total) % total, f = sh->first[s];
+    int nsel = ((sh->sel[s] + d) % total + total) % total, f = sh->first[s];
     sh->sel[s] = nsel;
     if (nsel < f) f = nsel;
     if (nsel >= f + rows) f = nsel - rows + 1;
-    if (f != sh->first[s]) {
-        sh->first[s] = f;
-        sh->dirty |= UI_DIRTY_LIST;
-    } else if (!(sh->dirty & UI_DIRTY_ROWS)) {
-        sh->row_a = old - f;
-        sh->row_b = nsel - f;
-        sh->dirty |= UI_DIRTY_ROWS;
-    } else {
-        sh->dirty |= UI_DIRTY_LIST;              /* a second move before a draw: the simple way */
-    }
+    sh->first[s] = f;
+    sh->dirty = UI_DIRTY_ALL;
 }
 
 static void go(struct ui_shell *sh, int scr)
 {
     if (scr != sh->scr) sh->prev = sh->scr;
     sh->scr = scr;
-    sh->dirty |= UI_DIRTY_ALL;
+    sh->dirty = UI_DIRTY_ALL;
 }
 
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms)
@@ -431,17 +423,11 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     case UI_EV_PLAY:
         if (o && o->play_pause) o->play_pause(o->ctx);
         return;
-    case UI_EV_STATE:
-        sh->dirty |= UI_DIRTY_STATUS | (s == UI_SCR_NOW ? 0u : UI_DIRTY_NOWBAR);
-        return;
+    case UI_EV_STATE:                            /* (the next draw finds what changed: ui_shell_draw_scene) */
     case UI_EV_TICK:
-        sh->dirty |= s == UI_SCR_NOW ? UI_DIRTY_PROGRESS : UI_DIRTY_NOWBAR;
-        return;
     case UI_EV_TRACK:
-        sh->dirty |= s == UI_SCR_NOW ? UI_DIRTY_ALL : UI_DIRTY_NOWBAR;
-        return;
     case UI_EV_BATTERY:
-        sh->dirty |= UI_DIRTY_STATUS;
+        sh->dirty = UI_DIRTY_ALL;
         return;
     case UI_EV_WHEEL:
         if (vals(sh)->wheel && (s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS)) {
@@ -456,7 +442,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     if (s == UI_SCR_MENU) {
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             sh->sel[s] = (sh->sel[s] + (ev == UI_EV_UP ? 3 : 1)) % 4;
-            sh->dirty |= UI_DIRTY_ALL;
+            sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT) {
             static const int to[4] = { UI_SCR_NOW, UI_SCR_FOLDERS, -1, UI_SCR_SETTINGS };
             if (to[sh->sel[s]] >= 0) go(sh, to[sh->sel[s]]);
@@ -477,17 +463,16 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
                 /* nothing to change */
             } else if (sh->sub == UI_SUB_EQB) {
                 eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
-                sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
-                sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
+                sh->dirty = UI_DIRTY_ALL;
             } else {
                 keys_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
-                sh->dirty |= UI_DIRTY_LIST;      /* a reset or a swap may change other rows */
+                sh->dirty = UI_DIRTY_ALL;
             }
         } else if (ev == UI_EV_BACK) {
             sh->sub = 0;
             sh->sel[s] = sh->sub_sel;
             sh->first[s] = sh->sub_first;
-            sh->dirty |= UI_DIRTY_ALL;
+            sh->dirty = UI_DIRTY_ALL;
         }
     } else if (s == UI_SCR_SETTINGS) {
         if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
@@ -497,7 +482,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->sub_sel = sh->sel[s];
             sh->sub_first = sh->first[s];
             sh->sel[s] = sh->first[s] = 0;
-            sh->dirty |= UI_DIRTY_ALL;
+            sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             list_move(sh, ev == UI_EV_UP ? -1 : 1);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
@@ -505,10 +490,9 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
                 sh->first[s] = 0;
                 if (sh->sel[s] >= ui_scr_list_rows_visible(&sh->u, row_size(sh)))
                     sh->first[s] = sh->sel[s] - ui_scr_list_rows_visible(&sh->u, row_size(sh)) + 1;
-                sh->dirty |= UI_DIRTY_ALL;
+                sh->dirty = UI_DIRTY_ALL;
             } else {
-                sh->row_a = sh->row_b = sh->sel[s] - sh->first[s];
-                sh->dirty |= sh->dirty & UI_DIRTY_ROWS ? UI_DIRTY_LIST : UI_DIRTY_ROWS;
+                sh->dirty = UI_DIRTY_ALL;
             }
         } else if (ev == UI_EV_BACK) {
             go(sh, UI_SCR_MENU);
@@ -520,14 +504,14 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             int r = o && o->folder_open ? o->folder_open(o->ctx, sh->sel[s]) : 0;
             if (r == 1) {
                 sh->sel[s] = sh->first[s] = 0;
-                sh->dirty |= UI_DIRTY_ALL;
+                sh->dirty = UI_DIRTY_ALL;
             } else if (r == 2) {
                 go(sh, UI_SCR_NOW);
             }
         } else if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
             if (o && o->folder_up && o->folder_up(o->ctx)) {
                 sh->sel[s] = sh->first[s] = 0;
-                sh->dirty |= UI_DIRTY_ALL;
+                sh->dirty = UI_DIRTY_ALL;
             } else {
                 go(sh, UI_SCR_MENU);
             }
@@ -556,12 +540,11 @@ static void drawn(struct ui_shell *sh, struct ui_box b)
 
 int ui_shell_draw(struct ui_shell *sh)
 {
-    uint32_t d = sh->dirty;
     sh->ndrawn = 0;
-    if (!d) return 0;
+    if (!sh->dirty) return 0;
     sh->dirty = 0;
     struct ui *u = &sh->u;
-    int s = sh->scr, layout = vals(sh)->np_layout;
+    int s = sh->scr;
     struct ui_item it[16];
     char lab[16][64], val[16][24];
     int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
@@ -569,47 +552,17 @@ int ui_shell_draw(struct ui_shell *sh)
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
-    if (d & UI_DIRTY_ALL) {
-        switch (s) {
-        case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
-        case UI_SCR_NOW: ui_scr_now(u, sh->now, layout); break;
-        default:
-            ui_scr_list(u, title_of(sh), it, n > 0 ? n : 0, sh->sel[s] - sh->first[s], sh->first[s], total,
-                        row_size(sh), sh->now);
-            break;
-        }
-        sh->full++;
-        drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
-        return 2;
+    switch (s) {
+    case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
+    case UI_SCR_NOW: ui_scr_now(u, sh->now, vals(sh)->np_layout); break;
+    default:
+        ui_scr_list(u, title_of(sh), it, n > 0 ? n : 0, sh->sel[s] - sh->first[s], sh->first[s], total,
+                    row_size(sh), sh->now);
+        break;
     }
-    if (n > 0 && (d & (UI_DIRTY_ROWS | UI_DIRTY_LIST))) {
-        int a = d & UI_DIRTY_LIST ? 0 : sh->row_a, b = d & UI_DIRTY_LIST ? n - 1 : sh->row_b;
-        if (a > b) { int t = a; a = b; b = t; }
-        if (d & UI_DIRTY_LIST)
-            drawn(sh, ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), 0,
-                                       n - 1, 1));
-        else {
-            /* a row's divider shows only when the row below it is not selected, so the row above each changed row
-               changes too */
-            drawn(sh, ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh), a - 1,
-                                       a, 0));
-            if (b != a)
-                drawn(sh, ui_scr_list_rows(u, it, n, sh->sel[s] - sh->first[s], sh->first[s], total, row_size(sh),
-                                           b - 1 > a ? b - 1 : a + 1, b, 0));
-        }
-    }
-    if (d & UI_DIRTY_PROGRESS)
-        drawn(sh, ui_scr_now_progress(u, sh->now, layout));
-    if (d & UI_DIRTY_STATUS) {
-        ui_status_bar(u, title_of(sh), sh->now->playing, sh->now->battery);
-        drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, ui_m.status_h - 1 });
-    }
-    if ((d & UI_DIRTY_NOWBAR) && s != UI_SCR_NOW) {
-        ui_now_bar(u, sh->now->playing, sh->now->title, sh->now->artist, sh->now->elapsed, sh->now->length);
-        drawn(sh, (struct ui_box){ 0, sh->c->h - ui_m.now_h, sh->c->w - 1, sh->c->h - 1 });
-    }
-    sh->partial++;
-    return 1;
+    sh->full++;
+    drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
+    return 2;
 }
 
 /* the same screens as ui_shell_draw, through a scene (ui/scene): the whole screen is rebuilt from the state on any

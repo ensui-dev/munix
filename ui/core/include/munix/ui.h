@@ -120,10 +120,6 @@ struct ui_box ui_window(struct ui *u, struct ui_box b);
    rows' place in the whole list, for the scrollbar (total <= n: no scrollbar) */
 void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int row_h, const struct ui_box *box,
              int first, int total);
-/* rows from..to of the same list only, each band cleared first around the scrollbar's column; bar = 1 also redraws
-   the scrollbar (after a scroll). A partial redraw: the same pixels as ui_list over the screen's background. */
-void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int row_h, const struct ui_box *box,
-                  int first, int total, int from, int to, int bar);
 /* the parts of the bars and lists, for a renderer that paints them one by one (ui/scene): each draws exactly what
    the whole component draws in that place */
 struct ui_nbgeom { int y, band, l, r, py, pl, pr; };   /* the now-playing bar: text band, progress line */

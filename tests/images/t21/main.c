@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * T21: the UI scene (ui/scene, ui/scenes) against today's hand-written partial redraws (ui_shell_draw), on the
+ * T21: the UI scene (ui/scene, ui/scenes) against full redraws (ui_shell_draw: the whole screen on every change, the
+ * way of an image without ui/scenes; until UI backlog C-8 it was the hand-written partial redraws), on the
  * Cortex-M3 at 200 MHz (specs ui.md § Declarative updates). The same scripted events (navigation, list scrolls,
  * playback seconds, play / pause, battery, a new track, screen changes) run once per path and theme (retro, dark);
  * every step is drawn into the frame buffer (columns-rtl, the AP30's order) and its rectangles flushed. Per path and
@@ -170,11 +171,11 @@ static void report(void)
 {
     char b[12], line[64];
     disp_fill(0, 0, DISP_W - 1, DISP_H - 1, 0);
-    disp_text(4, 4, "T21 SCENE VS HAND, 200 MHZ", 0xFFFFu, 0, 1);
+    disp_text(4, 4, "T21 SCENE VS FULL, 200 MHZ", 0xFFFFu, 0, 1);
     disp_text(4, 16, "MEAN PER STEP: DRAW US / MAX, FLUSH US, PX", 0xC618u, 0, 1);
     int y = 32;
     for (int p = 0; p < 2; p++) {
-        disp_text(4, y, p ? "SCENE" : "HAND", p ? 0x07E0u : 0xFD20u, 0, 1);
+        disp_text(4, y, p ? "SCENE" : "FULL", p ? 0x07E0u : 0xFD20u, 0, 1);
         y += 10;
         for (int k = 0; k < KINDS; k++) {
             const struct acc *a = &acc[p][k];
@@ -230,8 +231,8 @@ static void ui_entry(void *arg)
     for (;;) k_sleep(1000u * MS);
 }
 
-static uint32_t s_ui[1024] __attribute__((aligned(8)));
-static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 1024, 10 };
+static uint32_t s_ui[1536] __attribute__((aligned(8)));   /* the scene draw: 4.4 KB deep at worst (gcc -fstack-usage) */
+static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 1536, 10 };
 void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
 {
     (void)st;
