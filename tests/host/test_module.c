@@ -51,8 +51,25 @@ static int h_hifi(int32_t *s, uint32_t n, const int32_t *q, unsigned o, unsigned
 static uint32_t h_accel(uint32_t what, uint32_t arg) { (void)what; (void)arg; return 0; }   /* mode CPU */
 static uint32_t cont;                            /* --chain: the next open continues the previous stream */
 static uint32_t h_cont(void) { return cont; }
+/* 1.5: read_at, as the executive gives it: only during open() and seek(), the sequential stream does not move */
+static int at_ok, at_r;
+#define AT_CALL(x) (at_ok = 1, at_r = (x), at_ok = 0, at_r)
+static uint32_t h_read_at(uint32_t off, void *dst, uint32_t n)
+{
+    if (!at_ok) {
+        fprintf(stderr, "module: read_at outside open() / seek()\n");
+        return 0;
+    }
+    long here = ftell(in);
+    if (off >= in_size) return 0;
+    if (n > in_size - off) n = in_size - off;
+    fseek(in, (long)off, SEEK_SET);
+    size_t got = fread(dst, 1, n, in);
+    fseek(in, here, SEEK_SET);
+    return (uint32_t)got;
+}
 static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel,
-                                      h_cont };
+                                      h_cont, h_read_at };
 
 /* one whole file into out (the --chain / --cut modes); 0 or the failing step */
 static int whole(const struct coreb_module *m, const char *path, FILE *out)
@@ -65,7 +82,7 @@ static int whole(const struct coreb_module *m, const char *path, FILE *out)
     fseek(in, 0, SEEK_SET);
     in_pos = 0;
     struct coreb_stream_info info = { 0 };
-    int r = m->open(&svc, &info);
+    int r = AT_CALL(m->open(&svc, &info));
     if (r < 0) {
         printf("open %d\n", r);
         fclose(in);
@@ -128,7 +145,7 @@ int main(int argc, char **argv)
         return 5;
     }
     struct coreb_stream_info info = { 0 };
-    int r = m->open(&svc, &info);
+    int r = AT_CALL(m->open(&svc, &info));
     if (r < 0) {
         printf("open %d\n", r);
         return 6;
@@ -136,7 +153,7 @@ int main(int argc, char **argv)
     uint32_t actual = 0, limit = 0xFFFFFFFFu;
     if (argc == 5) {
         uint32_t bp = 0;
-        if (m->seek((uint32_t)strtoul(argv[3], 0, 0), &bp, &actual) < 0)
+        if (AT_CALL(m->seek((uint32_t)strtoul(argv[3], 0, 0), &bp, &actual)) < 0)
             return 7;
         fseek(in, (long)bp, SEEK_SET);          /* core A restarts the input at that byte */
         in_pos = bp;

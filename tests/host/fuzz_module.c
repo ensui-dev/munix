@@ -50,8 +50,18 @@ static int h_hifi(int32_t *s, uint32_t n, const int32_t *q, unsigned o, unsigned
 static uint32_t h_accel(uint32_t what, uint32_t arg) { (void)what; (void)arg; return 0; }   /* mode CPU */
 static uint32_t cont;                            /* the second open of an input claims to continue the first */
 static uint32_t h_cont(void) { return cont; }
+/* 1.5: read_at, as the executive gives it: only during open() and seek(), the sequential stream does not move */
+static int at_ok, at_r;
+#define AT_CALL(x) (at_ok = 1, at_r = (x), at_ok = 0, at_r)
+static uint32_t h_read_at(uint32_t off, void *dst, uint32_t n)
+{
+    if (!at_ok || off >= f_size) return 0;
+    if (n > f_size - off) n = f_size - off;
+    memcpy(dst, f_data + off, n);
+    return n;
+}
 static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel,
-                                      h_cont };
+                                      h_cont, h_read_at };
 
 #define FRAMES_MAX 400000u                      /* per pass: about 9 s at 44.1 kHz */
 #define CALLS_MAX 20000u
@@ -96,13 +106,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     (void)m->probe(data, size < 16u ? (uint32_t)size : 16u);
     struct coreb_stream_info info;
     memset(&info, 0xA5, sizeof info);
-    if (m->open(&svc, &info) >= 0) {
+    if (AT_CALL(m->open(&svc, &info)) >= 0) {
         if (info.channels < 1u || info.channels > 2u || info.rate == 0u || info.rate > COREB_RATE_MAX)
             __builtin_trap();
         (void)pass(&info, FRAMES_MAX, seed);
         if (m->seek) {
             uint32_t target = (seed >> 3) % 200000u, bp = 0, actual = 0;
-            if (m->seek(target, &bp, &actual) >= 0) {
+            if (AT_CALL(m->seek(target, &bp, &actual)) >= 0) {
                 if (bp > f_size)
                     __builtin_trap();
                 f_pos = bp;                       /* core A restarts the input at that byte */
@@ -116,7 +126,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     f_pos = 0;
     memset(&info, 0x5A, sizeof info);
     cont = seed & 1u;
-    if (m->open(&svc, &info) >= 0) {
+    if (AT_CALL(m->open(&svc, &info)) >= 0) {
         cont = 0;
         if (info.channels < 1u || info.channels > 2u || info.rate == 0u || info.rate > COREB_RATE_MAX)
             __builtin_trap();

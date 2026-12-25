@@ -377,8 +377,44 @@ static const struct coreb_module *chain_cm;
 static uint32_t cont_now;
 static uint32_t svc_continues(void) { return cont_now; }
 
+/* read_at (module ABI 1.5, protocol 3.1): the module's data slot bounds dst; only inside open() / seek() */
+static int at_ok;                               /* inside cm->open() or cm->seek() */
+static uint32_t at_lo, at_hi;                   /* that module's data slot */
+static void at_begin(void)
+{
+    at_lo = at_hi = 0;
+    for (unsigned i = 0; i < COREB_SLOTS; i++)
+        if (cm && slots[i].m == cm) {
+            at_lo = COREB_DATA_SLOT(i);
+            at_hi = at_lo + COREB_DATA_SIZE;
+        }
+    at_ok = at_hi != 0;
+}
+static uint32_t svc_read_at(uint32_t off, void *dst, uint32_t n)
+{
+    uint32_t d = (uint32_t)(uintptr_t)dst;
+    if (!at_ok || !CTRL->rd_ok || abort_req || !n || n > COREB_DATA_SIZE || d < at_lo || d > at_hi - n)
+        return 0;
+    CTRL->rd_id = cur.id;
+    CTRL->rd_off = off;
+    CTRL->rd_dst = d;
+    CTRL->rd_n = n;
+    COREB_DMB();
+    uint32_t req = CTRL->rd_req + 1u;
+    CTRL->rd_req = req;
+    ring_core_a(COREB_DB_DATA);
+    while (CTRL->rd_done != req) {              /* core A always answers (a flush answers 0 first) */
+        process_cmds();
+        if (CTRL->rd_done != req)
+            doze();
+    }
+    COREB_DMB();                                /* the bytes before rd_got */
+    uint32_t got = CTRL->rd_got;
+    return got < n ? got : n;
+}
+
 static const struct coreb_svc svc = { COREB_MOD_ABI, svc_read, svc_skip, svc_pos, svc_log, time_us, svc_size,
-                                      svc_hifi_lpc, svc_accel, svc_continues };
+                                      svc_hifi_lpc, svc_accel, svc_continues, svc_read_at };
 
 /* ---- streams -------------------------------------------------------------------------------- */
 static const struct coreb_module *module_for(uint32_t fmt)
@@ -439,7 +475,9 @@ static void start_stream(void)
         ((uint32_t *)&info)[i] = 0;
     cont_now = chain_ok && chain_cm == cm ? 1u : 0u;
     chain_ok = 0;
+    at_begin();
     int r = cm->open(&svc, &info);
+    at_ok = 0;
     cont_now = 0;
     if (abort_req)
         return;
@@ -542,7 +580,9 @@ static void do_seek(uint32_t seq, uint32_t frame)
         return;
     }
     uint32_t bp = 0, actual = 0;
+    at_begin();
     int r = cm->seek(frame, &bp, &actual);
+    at_ok = 0;
     CTRL->in_rd = CTRL->in_wr;
     if (r < 0) {
         w[3] = (uint32_t)r;

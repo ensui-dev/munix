@@ -139,7 +139,20 @@ static volatile uint32_t read_errs;
 #define CARD_REINIT 0xFFFFFFFFu
 static volatile uint8_t card_ok;                 /* identified, with a partition map */
 static struct part_sd0 card_map;
-static int card_in_slot(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
+/* design review S5: a card that stops answering (a read times out with the card still in the slot: a contact that
+   opened briefly, so the card restarted and needs a full init) counts as out for 100 ms. To the player and the base
+   that is a short removal (design review S3): playback holds, and when the card is back the player's card_attach
+   identifies and mounts it again and the same file resumes at the same frame. A card that is dead fails that
+   init and is not read again, so this does not repeat. */
+static volatile uint32_t card_lost_at;           /* now_ms() of the timeout, 0 = none */
+static int card_in_slot(void)
+{
+    if (card_lost_at) {
+        if (now_ms() - card_lost_at < 100u) return 0;
+        card_lost_at = 0;
+    }
+    return gpio_read(BOARD_PIN_CARD_DETECT) == 0;
+}
 static int card_reinit(void)                     /* the block server's task only */
 {
     card_ok = 0;
@@ -162,7 +175,14 @@ static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     (void)ctx;
     if (lba == CARD_REINIT && !n) return card_reinit();
     if (!card_ok || !card_in_slot()) return -1;
-    return sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
+    int e = sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
+    if (e == MSHC_ETIMEOUT && card_in_slot()) {  /* S5: gone silent, still in the slot */
+        card_ok = 0;
+        uint32_t t = now_ms();
+        card_lost_at = t ? t : 1u;
+        log_msg("MICROSD SILENT: INIT AGAIN");
+    }
+    return e;
 }
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
@@ -1190,11 +1210,13 @@ static void base_entry(void *arg)
 
 /* ---- start ----------------------------------------------------------------------------------------------------- */
 static uint32_t s_beat[128] __attribute__((aligned(8)));
-static uint32_t s_srv[640] __attribute__((aligned(8)));
+/* srv: 1.5 KiB (2.5 KiB until 2026-12-25). ap30emu, the deepest use seen: 468 bytes (browsing, a card swap, MP3 and
+   FLAC playback; k_stack_unused); the 1 KiB freed is the data region's headroom (design review D2) */
+static uint32_t s_srv[384] __attribute__((aligned(8)));
 static uint32_t s_brs[768] __attribute__((aligned(8)));
 static uint32_t s_base[1024] __attribute__((aligned(8)));
 static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 128, 20 };
-static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, s_srv, 640, 14 };
+static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, s_srv, sizeof s_srv / 4u, 14 };
 static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, 11 };
 static const struct k_task_def base_def = { "base", base_entry, 0, s_base, 1024, 10 };
 

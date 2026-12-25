@@ -20,6 +20,7 @@
 #define NATIVE_COLS 240                         /* native columns = screen rows */
 #define PERIOD (16680u * K_TICKS_PER_US)       /* the panel's refresh period (DI-3, M4N) */
 #define BIT_FLUSH 1u
+#define BIT_DMA 2u                              /* from dma_done: the transfer is over */
 
 static uint16_t *fb;
 static unsigned dma_ch;
@@ -212,27 +213,42 @@ void disp_wait(void)
 
 void disp_get_stats(struct disp_stats *s) { *s = st; }
 
-/* the DMA started for words 32-bit items: sleep through it. The estimate (33 ns a byte: 4.82 ms for a full frame on
- * the device at 200 MHz, T13) is a lower bound (a slower clock only lengthens it), so it is slept through but its
- * last 20 us, and the rest in 20 us sleeps: a gather chain of a narrow rectangle (40 rows, a few hundred us) spun
- * before and took core A from every other task for the whole flush. ap30emu, T13 service mode: FREE 14.29 M ->
- * 17.76 M rounds/s, the flush 3684 -> 3710 us (40 us steps: 17.65 M, 3904 us). Only a transfer under 80 us is
- * spun through. */
-static void dma_finish(uint32_t words)
+/* the DMA just started: the task sleeps until its transfer-complete interrupt (the DMA driver's hook, dma_done),
+ * so core A runs other tasks or idles for the whole transfer (design review D8). The earlier wait, an estimated
+ * sleep and then 20 us sleeps, spun through every transfer under 80 us, reading the clock each pass: in T21 that
+ * was about a fifth of core A's busy time (port_now 18.4 % of the samples, the switch path ~10 %). 50 ms without
+ * the interrupt aborts the channel. */
+static volatile uint32_t dma_err_seen;
+
+static void dma_done(unsigned ch, int err)
 {
-    uint32_t est_us = words * 4u * 33u / 1000u;
-    int nap = est_us >= 80u;
-    if (nap)
-        k_sleep((est_us - 20u) * K_TICKS_PER_US);
+    (void)ch;
+    if (err)
+        dma_err_seen = 1;
+    k_signal(&t_disp, BIT_DMA);
+}
+
+static void dma_finish(void)
+{
+    uint32_t got;
     k_time_t end = port_now() + 50u * 1000u * K_TICKS_PER_US;
     while (rk_dma_busy(dma_ch)) {
-        if (port_now() > end) {
+        k_time_t now = port_now();
+        if (now >= end) {
             rk_dma_abort(dma_ch);
             st.dma_timeouts++;
             break;
         }
-        if (nap)
-            k_sleep(20u * K_TICKS_PER_US);
+        if (k_wait(BIT_DMA, (uint32_t)(end - now), &got) != K_OK)
+            continue;                            /* the timeout: checked above */
+        /* woken: the enable bit falls with the interrupt; a wake left over from an aborted transfer waits again */
+        for (unsigned i = 0; i < 64u && rk_dma_busy(dma_ch); i++) {
+        }
+    }
+    (void)k_wait(BIT_DMA, K_NOWAIT, &got);       /* a wake of this transfer that came before the busy check */
+    if (dma_err_seen) {
+        dma_err_seen = 0;
+        st.dma_errors++;
     }
 }
 
@@ -251,7 +267,7 @@ static void send_rect(int x0, int y0, int x1, int y1)
     uint32_t words = (uint32_t)(c1 - c0 + 1) / 2u;
     int r0 = DISP_W - 1 - x1, r1 = DISP_W - 1 - x0;
     panel_window_raw(c0, r0, c1, r1);
-    rk_vop_mode(RK_VOP_PIX32_HWS);
+    rk_vop_mode_drained(RK_VOP_PIX32_HWS);      /* the window's switch to PIX16 drained its commands */
     for (int r = r0; r <= r1; r += NLLI) {
         int k = r1 - r + 1 < NLLI ? r1 - r + 1 : NLLI;
         if (rk_dma_m2p_rows(dma_ch, &p, fb + r * NATIVE_COLS + c0, words, NATIVE_COLS * 2u, (uint32_t)k, lli, NLLI) !=
@@ -259,10 +275,10 @@ static void send_rect(int x0, int y0, int x1, int y1)
             st.dma_errors++;
             break;
         }
-        dma_finish(words * (uint32_t)k);
+        dma_finish();
     }
-    rk_vop_drain(24000u);
-    rk_vop_mode(RK_VOP_PIX16);
+    /* left in PIX32_HWS with the last pixels still in the FIFO: the next rectangle's window switch drains them; the
+       flush's end restores PIX16 (D8) */
 }
 
 /* native rows r0..r1 (all 240 columns) to the panel */
@@ -273,13 +289,13 @@ static void send_rows(int r0, int r1)
     };
     uint32_t words = (uint32_t)(r1 - r0 + 1) * NATIVE_COLS / 2u;
     panel_window_raw(0, r0, NATIVE_COLS - 1, r1);
-    rk_vop_mode(RK_VOP_PIX32_HWS);
+    rk_vop_mode_drained(RK_VOP_PIX32_HWS);      /* (as in send_rect) */
     if (rk_dma_m2p_start(dma_ch, &p, fb + r0 * NATIVE_COLS, words, lli, NLLI) != RK_DMA_OK)
         st.dma_errors++;
     else
-        dma_finish(words);
-    rk_vop_drain(24000u);
-    rk_vop_mode(RK_VOP_PIX16);
+        dma_finish();
+    /* left in PIX32_HWS with the last pixels still in the FIFO: the next rectangle's window switch drains them; the
+       flush's end restores PIX16 (D8) */
 }
 
 static void disp_entry(void *arg)
@@ -310,6 +326,9 @@ static void disp_entry(void *arg)
                 st.rows += (uint32_t)(r[i].x1 - r[i].x0 + 1);
                 st.pixels += (uint32_t)(r[i].x1 - r[i].x0 + 1) * (uint32_t)(r[i].y1 - r[i].y0 + 1);
             }
+            /* one drain per flush, not per rectangle: a finished flush leaves the FIFO empty and the VOP in PIX16, as
+               before D8, for whatever follows disp_wait() (a clock change, the panel's sleep) */
+            rk_vop_mode(RK_VOP_PIX16);
             uint32_t us = (uint32_t)((port_now() - last) / K_TICKS_PER_US);
             st.flushes++;
             st.last_us = us;
@@ -344,5 +363,6 @@ void disp_init(uint16_t *buf, unsigned ch, uint8_t prio)
     struct k_task_def d = def;
     d.prio = prio;
     k_task_create(&t_disp, &d);
+    rk_dma_on_done(dma_ch, dma_done);
     disp_flush();
 }

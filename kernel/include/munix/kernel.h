@@ -87,6 +87,7 @@ enum k_state {
     K_WAIT_RECV,        /* in k_recv(), no caller yet */
     K_SLEEP,            /* in k_sleep() */
     K_EXITED,
+    K_PARKED,           /* in k_park() (after K_EXITED, so the numbers before it stay) */
 };
 
 struct k_task;
@@ -136,6 +137,7 @@ struct k_task {
     uint8_t flags;                  /* K_TASK_* */
     uint8_t in_sys;                 /* port: inside a syscall (privileged trampoline) */
     uint8_t death;                  /* enum k_death once the task has ended */
+    uint8_t park;                   /* a k_unpark() came while the task was not parked: its next k_park() returns */
     uint32_t usr_pc;                /* port: where the syscall returns */
     uintptr_t region_base, region_end;      /* memory a user task may pass to syscalls */
     struct k_task *owner;           /* notified (owner_bits) when this task ends */
@@ -197,6 +199,12 @@ k_time_t k_now(void);
 void k_signal(struct k_task *t, uint32_t bits);
 /* Waits until (pending & mask) != 0; *got = those bits (cleared). */
 int k_wait(uint32_t mask, uint32_t timeout, uint32_t *got);
+/* A wait inside a driver call, apart from the task's notification bits (which belong to its service): blocks the
+ * calling task until k_unpark() (also from an interrupt) or the timeout. One unpark that comes while the task is
+ * not parked is kept, so a wake before the wait is not lost; k_park() may therefore return for an earlier wake:
+ * the caller rechecks its condition. K_OK or K_ETIMEOUT (design review D9). */
+int k_park(uint32_t timeout);
+void k_unpark(struct k_task *t);
 
 /* ---- endpoints ---------------------------------------------------------- */
 void k_ep_init(struct k_endpoint *ep);

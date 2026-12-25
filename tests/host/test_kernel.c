@@ -81,6 +81,44 @@ static void test_notify(void)
     CHECK(k_wait(0, K_FOREVER, &got) == K_EINVAL);
 }
 
+/* k_park / k_unpark (D9): a driver's wait apart from the notification bits */
+static void test_park(void)
+{
+    reset();
+    struct k_task *a = mk(0, "a", 4), *b = mk(1, "b", 6);
+    CHECK(fake_switch() == b);
+    k_park(K_FOREVER);
+    CHECK(b->state == K_PARKED && b->ret == 1);
+    CHECK(fake_switch() == a);
+    k_signal(b, 0xFFFFFFFFu);                   /* notification bits do not end a park */
+    CHECK(b->state == K_PARKED);
+    k_unpark(b);                                /* from a or an ISR */
+    CHECK(b->state == K_READY && b->ret == K_OK && !b->park);
+    CHECK(fake_switch() == b);
+    CHECK(k_wait(0xFFFFFFFFu, K_NOWAIT, 0) == K_OK);   /* the bits stayed pending */
+    /* an unpark before the park is kept, once */
+    k_unpark(b);
+    CHECK(b->park == 1);
+    CHECK(k_park(K_FOREVER) == K_OK && b->state == K_READY && !b->park);
+    CHECK(k_park(K_NOWAIT) == K_ETIMEOUT);
+    /* the timeout */
+    k_park(100);
+    CHECK(b->state == K_PARKED && fake_deadline == 100);
+    CHECK(fake_switch() == a);
+    fake_advance(100);
+    CHECK(b->state == K_READY && b->ret == K_ETIMEOUT);
+    /* an unpark wakes before the timeout and cancels its timer */
+    CHECK(fake_switch() == b);
+    k_park(1000);
+    fake_switch();
+    k_unpark(b);
+    CHECK(b->ret == K_OK && !b->timeout.active && fake_deadline == K_TIME_NEVER);
+    /* an ended task is not marked */
+    k_task_end(a, K_DEATH_KILLED, 0, 0);
+    k_unpark(a);
+    CHECK(!a->park);
+}
+
 static void test_wait_timeout_and_sleep(void)
 {
     reset();
@@ -568,6 +606,7 @@ int main(void)
     test_scheduler();
     test_notify();
     test_wait_timeout_and_sleep();
+    test_park();
     test_timers();
     test_ipc_rendezvous_and_inheritance();
     test_ipc_queue_order();

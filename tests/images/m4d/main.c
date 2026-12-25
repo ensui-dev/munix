@@ -117,9 +117,10 @@ static struct k_task t_test, t_spin;
 static volatile uint32_t dma_status;
 static uint32_t dma_errors, dma_timeouts;
 
-void rk_irq6_handler(void)
+/* the DMA driver's completion hook (IRQ 6) */
+static void dma_done(unsigned ch, int err)
 {
-    dma_status |= rk_dma_take();
+    dma_status |= err ? 0x100u << ch : 1u << ch;
     k_signal(&t_test, EV_DMA);
 }
 
@@ -447,7 +448,7 @@ static void test_entry(void *arg)
     panel_fill(0, 0, W - 1, H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     rk_dmac1_init();
-    rk_dma_irq(DMA_CH, 1);
+    rk_dma_on_done(DMA_CH, dma_done);
 
     measure48();
     timing(t48[0]);
