@@ -629,9 +629,12 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
-    /* what changes the whole look: the theme, the font, the row size (lists), the layout (Now playing), the screen */
+    /* what changes the whole look: the theme, the font, the row size (lists), the layout (Now playing), the screen,
+       and the font set (the same text can draw other glyphs at the same places: the scene's text diff compares
+       code points) */
     uint32_t epoch = (uint32_t)theme_index(v->theme) | (uint32_t)v->font << 4 | (uint32_t)s << 8 |
-                     (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12);
+                     (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12) |
+                     (uint32_t)ui_font_gen() << 16;
     ui_scene_begin(sc, epoch);
     switch (s) {
     case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;

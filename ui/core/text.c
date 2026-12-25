@@ -76,7 +76,10 @@ int ui_next_char(const char **s, unsigned *index)
 }
 
 static const struct ui_font_ext *font_ext;
-void ui_font_set_ext(const struct ui_font_ext *ext) { font_ext = ext; }
+static unsigned font_gen;
+void ui_font_set_ext(const struct ui_font_ext *ext) { font_ext = ext; font_gen++; }
+void ui_font_changed(void) { font_gen++; }
+unsigned ui_font_gen(void) { return font_gen; }
 
 void ui_text_prefetch(const struct ui_font *f, const char *s)
 {

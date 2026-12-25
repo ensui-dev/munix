@@ -43,10 +43,17 @@ static int inset_of(const struct ui *u, int y)
 
 void ui_span(const struct ui *u, int y0, int y1, int *l, int *r)
 {
-    int m = 0;
+    int m = 0, h = u->c->h, k = u->inset_rows;
     if (y0 < 0) y0 = 0;
-    if (y1 > u->c->h - 1) y1 = u->c->h - 1;
-    for (int y = y0; y <= y1; y++) {
+    if (y1 > h - 1) y1 = h - 1;
+    /* only the rows near the top and bottom edges have an inset: a content span of ~230 rows looks at 2 x k */
+    int a1 = y1 < k - 1 ? y1 : k - 1, b0 = y0 > h - k ? y0 : h - k;
+    if (b0 <= a1) b0 = a1 + 1;                   /* a short canvas: the two edges' rows overlap */
+    for (int y = y0; y <= a1; y++) {
+        int v = inset_of(u, y);
+        if (v > m) m = v;
+    }
+    for (int y = b0; y <= y1; y++) {
         int v = inset_of(u, y);
         if (v > m) m = v;
     }

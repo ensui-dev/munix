@@ -68,7 +68,7 @@ static const struct ui_scene_cost ap30 = UI_SCENE_COST_AP30;
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *kind_name[KINDS] = { "navigation", "playback second", "play/pause, battery", "screen change" };
-static struct { uint64_t steps, a_px, a_rects, b_px, b_rects, real_px, b_painted, a_fc, a_fp, b_fc, b_fp;
+static struct { uint64_t steps, a_px, a_rects, b_px, b_rects, real_px, b_painted, a_fc, a_fp, b_fc, b_fp, kept;
                 double a_us, b_us, a_t, b_t; } m[KINDS];
 #if defined(UI_FILL_STATS)
 extern unsigned long long ui_fill_calls, ui_fill_px, ui_run_calls, ui_run_px;
@@ -152,6 +152,7 @@ static void step(int kind)
     m[kind].b_rects += (uint64_t)sb.ndrawn;
     m[kind].b_us += flush_us(sb.drawn, sb.ndrawn);
     m[kind].b_painted += scene.st_painted;
+    m[kind].kept += scene.st_kept;
     int outside = 0;
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
@@ -182,6 +183,38 @@ static void step(int kind)
 }
 
 static void ev(enum ui_ev e, int arg) { ui_shell_event(&sh, e, arg, 1000); }
+
+/* a font fallback with one glyph (U+3042, a 3 x 3 ring): the font set changing under the same strings (a card with
+   the font file pulled or put back) must repaint them, though their code points and places did not change */
+static const uint16_t fb_mask[3] = { 0x7u, 0x5u, 0x7u };
+static const struct ui_glyph fb_g = { 9, 1, 3, 3, 3, 0 };
+static struct { const struct ui_font *of; struct ui_font f; } fb_fonts[8];
+static int fb_on;
+static void fb_prefetch(void *ctx, const struct ui_font *f, const char *str) { (void)ctx; (void)f; (void)str; }
+static int fb_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
+                    const struct ui_glyph **g)
+{
+    (void)ctx;
+    if (!fb_on || cp != 0x3042u) return 0;
+    int k = 0;
+    while (k < 7 && fb_fonts[k].of && fb_fonts[k].of != f) k++;
+    if (fb_fonts[k].of != f) {
+        fb_fonts[k].of = f;
+        fb_fonts[k].f = *f;
+        fb_fonts[k].f.bpp = 1; fb_fonts[k].f.mask_bits = 16; fb_fonts[k].f.columns = 0; fb_fonts[k].f.bits.m16 = fb_mask;
+    }
+    *as = &fb_fonts[k].f;
+    *g = &fb_g;
+    return 1;
+}
+static const struct ui_font_ext fb_ext = { fb_glyph, 0, fb_prefetch };
+static void font_set(int on)                     /* as the UI app on a new font set: all dirty */
+{
+    if (on) { fb_on = 1; ui_font_set_ext(&fb_ext); }   /* a fallback installed */
+    else { fb_on = 0; ui_font_changed(); }       /* its glyphs gone behind the same ext (the font file's card out) */
+    sh.dirty = UI_DIRTY_ALL;
+}
+
 static void ticks(int n) { for (int i = 0; i < n; i++) { now.elapsed++; ev(UI_EV_TICK, 0); step(TICK); } }
 
 static void script(void)
@@ -221,6 +254,14 @@ static void script(void)
     ev(UI_EV_OK, 0); ev(UI_EV_STATE, 0); step(STATE);
     now.title = "Paper Boats"; now.track = 2;
     ev(UI_EV_TRACK, 0); step(STATE);              /* a new track: its texts and cover */
+    const char *title = now.title;
+    now.title = "\xe3\x81\x82 Paper Boats";       /* U+3042 first: the same place in both font sets */
+    ev(UI_EV_TRACK, 0); step(STATE);
+    font_set(1); step(STATE);                     /* the font file appears: the ring instead of the box */
+    ticks(2);
+    font_set(0); step(STATE);                     /* and goes: the box again */
+    now.title = title;
+    ev(UI_EV_TRACK, 0); step(STATE);
     ev(UI_EV_BACK, 0); step(SCREEN);
     ev(UI_EV_BACK, 0); step(SCREEN);
     ev(UI_EV_BACK, 0); step(SCREEN);              /* the menu */
@@ -301,6 +342,10 @@ int main(void)
 #endif
     printf("scene memory: %zu bytes\n", sizeof scene);
     printf("scroll moves: %d\n", moves);
+    printf("memo: %.1f nodes kept per playback second, %.1f per navigation\n",
+           (double)m[TICK].kept / (double)(m[TICK].steps ? m[TICK].steps : 1),
+           (double)m[NAV].kept / (double)(m[NAV].steps ? m[NAV].steps : 1));
+    CHECK(m[TICK].kept >= 4 * m[TICK].steps);    /* a playback second keeps its track's nodes (UI backlog C-4) */
     CHECK(moves >= 40);                          /* the scrolls above moved their rows (UI backlog C-1) */
     printf("frames %016llx\n", (unsigned long long)frames);
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);

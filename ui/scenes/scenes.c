@@ -13,7 +13,9 @@
 
 enum {
     K_BG = 1, K_STATUS, K_WIN, K_WORD, K_NB_SURF, K_NB_TIME, K_NB_ICON, K_NB_TITLE, K_NB_LINE, K_COVER,
-    K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B, K_ROW0 = 64,
+    K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B,
+    K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
+    K_ROW0 = 64,
 };
 
 static struct ui_box bx(int x0, int y0, int x1, int y1)
@@ -104,15 +106,20 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
                   t->surface);
     enum ui_icon st = now->playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     int iy = g.y + (g.band - ui_m.icon) / 2;
-    if (now->playing >= 0) {                     /* nothing loaded: no icon, no progress line (UI backlog L-5, L-6) */
-        struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0, p_icon,
-                                         0, sizeof *ic, 0, 0);
-        *ic = (struct a_icon){ g.l, iy, t->retro ? t->icon_col[st] : t->accent, t->surface, (uint8_t)st };
+    /* the icon and the fitted title: the same while the track plays (the time beside them changes each second) */
+    uint32_t h = ui_hash_u32(ui_hash_u32(UI_HASH_INIT, (uint32_t)now->playing), (uint32_t)tw);
+    if (!ui_scene_memo(s, K_NB_MEMO, ui_hash_str(ui_hash_str(h, now->title), now->artist))) {
+        if (now->playing >= 0) {                 /* nothing loaded: no icon, no progress line (UI backlog L-5, L-6) */
+            struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0,
+                                             p_icon, 0, sizeof *ic, 0, 0);
+            *ic = (struct a_icon){ g.l, iy, t->retro ? t->icon_col[st] : t->accent, t->surface, (uint8_t)st };
+        }
+        int x = g.l + ui_m.icon + ui_m.m;
+        ui_now_bar_title(u, now->title, now->artist, line);
+        ui_text_fit(body, line, g.r - tw - ui_m.l - x, fitted, sizeof fitted);
+        ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body, t->text, t->surface);
+        ui_scene_memo_end(s);
     }
-    int x = g.l + ui_m.icon + ui_m.m;
-    ui_now_bar_title(u, now->title, now->artist, line);
-    ui_text_fit(body, line, g.r - tw - ui_m.l - x, fitted, sizeof fitted);
-    ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body, t->text, t->surface);
     if (now->playing < 0) return;
     struct a_nbline *l = ui_scene_add(s, K_NB_LINE, bx(g.pl, g.py, g.pr, c->h - 1), 0, p_nbline, d_nbline, sizeof *l,
                                       0, 0);
@@ -243,6 +250,13 @@ void ui_sc_list(struct ui_scene *s, struct ui *u, const char *title, const struc
 }
 
 /* ---- Now playing ---- */
+static uint32_t hash_ptr(uint32_t h, const void *p)    /* (a pointer of 32 or 64 bits) */
+{
+    uintptr_t v = (uintptr_t)p;
+    h = ui_hash_u32(h, (uint32_t)v);
+    return sizeof v > 4u ? ui_hash_u32(h, (uint32_t)((uint64_t)v >> 32)) : h;
+}
+
 struct a_cover { int x, y, s; int (*cover)(void *, struct ui *, int, int, int); void *ctx; uint32_t id; };
 static void p_cover(struct ui *u, const void *a)
 {
@@ -322,12 +336,13 @@ static void p_info(struct ui *u, const void *a)
     ui_info_line(u, i->y, i->has_l ? l : 0, i->has_r ? r : 0);
 }
 
-void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int layout)
+/* the background, the cover and the track's texts */
+static void now_track(struct ui_scene *s, struct ui *u, const struct ui_now *now, int layout, int top)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
+    int y, l, r;
     n_bg(s, u, 1);
-    int top = ui_m.status_h + ui_m.l, y, l, r;
     char yt[32];
     ui_scr_now_yt(now, yt);
     if (layout == 0) {
@@ -361,6 +376,23 @@ void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int l
         ui_scr_now_aa(now, aa);
         ui_content(u, y, y + 16, &l, &r);
         n_line(s, u, K_LINE1, l, y, r, aa, u->ty->body, t->text_dim, 1);
+    }
+}
+
+void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int layout)
+{
+    const struct ui_theme *t = u->t;
+    int top = ui_m.status_h + ui_m.l, y, l, r;
+    /* the background, the cover and the track's texts: the same until the track (or its EQ sprite) changes; the
+       layout is in the epoch */
+    uint32_t h = ui_hash_str(ui_hash_str(ui_hash_str(UI_HASH_INIT, now->title), now->artist), now->album);
+    h = ui_hash_u32(ui_hash_u32(ui_hash_u32(h, now->year), now->track), now->tracks);
+    h = ui_hash_u32(h, (uint32_t)now->eq[0] | (uint32_t)now->eq[1] << 8 | (uint32_t)now->eq[2] << 16 |
+                       (uint32_t)now->eq[3] << 24);
+    h = hash_ptr(hash_ptr(h, (const void *)(uintptr_t)now->cover), now->cover_ctx);
+    if (!ui_scene_memo(s, K_NOW_MEMO, h)) {
+        now_track(s, u, now, layout, top);
+        ui_scene_memo_end(s);
     }
     struct ui_pgeom g;
     ui_progress_geom(u, ui_scr_now_progress_y(u, layout), &g);
