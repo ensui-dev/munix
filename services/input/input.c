@@ -382,7 +382,8 @@ static void input_entry(void *arg)
 {
     (void)arg;
     rk_adc_init();
-    uint32_t last_det = 0;
+    rk_adc_sleep_waits(1);                       /* sleep through each conversion (I3); every read here is ours */
+    uint32_t last_det = 0, bat_last = 0;
     k_time_t next = port_now();
     uint32_t idle_since = 0;
     for (uint32_t n = 0;; n++) {
@@ -406,7 +407,10 @@ static void input_entry(void *arg)
             ladder_sample(code, t);
         power_sample(t);
 
-        if (n % 10u == 0u || step == 10u) {
+        /* the battery every 50 ms (a 16-sample mean over 0.8 s; the battery service reads it every 500 ms), not at
+           every tick at rest (design review I3) */
+        if (!bat_n || t - bat_last >= 50u) {
+            bat_last = t;
             int b = adc(BOARD_ADC_BATTERY);
             if (b >= 0) {
                 bat[bat_i] = (uint16_t)b;
