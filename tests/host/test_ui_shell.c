@@ -101,7 +101,8 @@ static int step(void)
     return kind;
 }
 
-static void ev(enum ui_ev e, int arg) { ui_shell_event(&sh, e, arg, 1000); }
+static uint32_t clock_ms = 1000;                 /* each event 200 ms after the last: no wheel acceleration */
+static void ev(enum ui_ev e, int arg) { clock_ms += 200; ui_shell_event(&sh, e, arg, clock_ms); }
 /* the main menu's entry i by the keys its layout takes (retro: a list, Down; modern: 2 x 2 tiles, Right / Down,
    UI backlog L-4), each move drawn */
 static void menu_go(int i)
@@ -222,6 +223,40 @@ int main(void)
         set.v.font = 0;
     }
     CHECK(sh.full > 0 && sh.partial > 0);
+
+    /* a held Up / Down (B-2): a row each repeat, then a page each repeat after UI_HOLD_PAGE_MS, stopping at the end;
+       the wheel turned fast (detents 30 ms apart) moves 3 rows a detent */
+    {
+        struct ui_prefs pr = ui_prefs_from(&set.v);
+        pr.wheel = 1;
+        ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
+        ui_scene_init(&scene, &cost);
+        depth = 1;
+        step();
+        menu_go(1);
+        ev(UI_EV_OK, 0); step();                 /* Folders: a folder of 20 */
+        CHECK(sh.scr == UI_SCR_FOLDERS);
+        int rows = ui_scr_list_rows_visible(&sh.u, sh.p.density);
+        uint32_t t = clock_ms + 1000;
+        ui_shell_event(&sh, UI_EV_DOWN, 0, t); step();           /* the press */
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 1);
+        for (int k = 0; k < 6; k++) { t += 120; ui_shell_event(&sh, UI_EV_DOWN, 1, t); step(); }   /* repeats, held */
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 7);      /* 720 ms held: still a row each */
+        for (int k = 0; k < 4; k++) { t += 120; ui_shell_event(&sh, UI_EV_DOWN, 1, t); step(); }
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 7 + 3 + rows);   /* past 1200 ms: a page a repeat */
+        for (int k = 0; k < 6; k++) { t += 120; ui_shell_event(&sh, UI_EV_DOWN, 1, t); step(); }
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 19);     /* the end, no wrap */
+        ui_shell_event(&sh, UI_EV_DOWN, 0, t + 500); step();       /* a new press: a row, and wraps */
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 0);
+        t += 1000;
+        ui_shell_event(&sh, UI_EV_WHEEL, -1, t); step();           /* slow: a row */
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 1);
+        ui_shell_event(&sh, UI_EV_WHEEL, -1, t + 30); step();      /* fast: 3 rows */
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 4);
+        ui_shell_event(&sh, UI_EV_WHEEL, -1, t + 100); step();     /* 70 ms: 2 rows */
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 6);
+        clock_ms = t + 2000;
+    }
 
     /* EQ presets: each one's block is what the store encodes from the fields the glue writes, and matches back */
     for (unsigned i = 0; i < UI_EQ_PRESETS; i++) {
