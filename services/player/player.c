@@ -104,6 +104,13 @@ void rk_irq9_handler(void)
     if (me) k_signal(me, EV_MB0);
 }
 
+/* B->A COREB_DB_DATA: a read_at request (protocol 3.1); the loops waiting on EV_MB0 answer it */
+void rk_irq10_handler(void)
+{
+    rk_mbox_ack(COREB_DB_DATA);
+    if (me) k_signal(me, EV_MB0);
+}
+
 void rk_irq11_handler(void)
 {
     rk_mbox_ack(COREB_DB_URGENT);
@@ -133,6 +140,7 @@ static void evq_put(const struct coreb_rec *r)
 }
 
 /* one command and its reply; events that arrive meanwhile are queued */
+static int read_at_answer(int refuse);
 static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
 {
     if (!player_st.coreb_ok || send(type, w))
@@ -140,6 +148,10 @@ static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
     uint32_t seq = cmd_seq;
     k_time_t end = k_now() + 200u * MS;
     for (;;) {
+        /* a module's open() or seek() may be waiting on a read_at: answer it, or refuse it when this command drops
+           the streams or the module (core B then sees 0 bytes and goes on to the command) */
+        if (read_at_answer(type == COREB_R_FLUSH || type == COREB_R_MODULE))
+            end = k_now() + 200u * MS;          /* core B is busy on the command's reads: 200 ms from the last */
         struct coreb_rec r;
         int n = coreb_ring_pop(&CB->evt, &r);
         if (n < 0)
@@ -171,15 +183,18 @@ static int coreb_start(void)
     player_st.coreb_hz = hz;
     rk_mbox_init();
     rk_mbox_enable(COREB_DB_CTRL);
+    rk_mbox_enable(COREB_DB_DATA);              /* read_at requests (protocol 3.1) */
     rk_mbox_enable(COREB_DB_URGENT);
     REG8(NVIC_IPR_BYTE(MBOX_IRQ(COREB_DB_CTRL))) = 0x80u;
+    REG8(NVIC_IPR_BYTE(MBOX_IRQ(COREB_DB_DATA))) = 0x80u;
     REG8(NVIC_IPR_BYTE(MBOX_IRQ(COREB_DB_URGENT))) = 0x80u;
-    REG32(NVIC_ICPR(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(2));
-    REG32(NVIC_ISER(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(2));
+    REG32(NVIC_ICPR(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(1)) | (1u << MBOX_IRQ(2));
+    REG32(NVIC_ISER(0)) = (1u << MBOX_IRQ(0)) | (1u << MBOX_IRQ(1)) | (1u << MBOX_IRQ(2));
     if (rk_coreb_load() != 0)
         return -3;
     struct coreb_ctrl *cc = rk_coreb_ctrl_init(hz);
     cc->accel_mode = cfg->accel_mode;
+    cc->rd_ok = 1;                              /* this player answers read_at (read_at_answer) */
     if (cfg->accel_mode != COREB_ACC_CPU)
         rk_coreb_hifi(1);                       /* the accelerators only for a mode that uses them */
     rk_coreb_release();
@@ -411,6 +426,8 @@ static uint32_t format_of(const char *n)
 #define TAG_GROUP 16u
 static struct fs_extent truns[64];
 static uint32_t ntruns, tcache_grp = 0xFFFFFFFFu, tcache_n, tgroup;
+static const struct fs_extent *tx = truns;      /* the runs tag_read goes through (truns; the feed's for read_at) */
+static uint32_t ntx;
 static uint8_t *tcache;                         /* the start of the staging buffer (not feeding yet) */
 
 static int tag_read(void *ctx, uint32_t off, void *dst, uint32_t n)
@@ -418,7 +435,7 @@ static int tag_read(void *ctx, uint32_t off, void *dst, uint32_t n)
     (void)ctx;
     uint8_t *d = (uint8_t *)dst;
     uint32_t done = 0;
-    if (!ntruns) return 0;
+    if (!ntx) return 0;
     while (done < n) {
         uint32_t sec = (off + done) / 512u, grp = sec - sec % tgroup;
         if (grp != tcache_grp) {
@@ -426,9 +443,9 @@ static int tag_read(void *ctx, uint32_t off, void *dst, uint32_t n)
             uint32_t got = 0;
             while (got < tgroup) {
                 uint32_t s = grp + got, lba = 0, left = 0;
-                for (uint32_t i = 0; i < ntruns; i++) {
-                    if (s < truns[i].sectors) { lba = truns[i].lba + s; left = truns[i].sectors - s; break; }
-                    s -= truns[i].sectors;
+                for (uint32_t i = 0; i < ntx; i++) {
+                    if (s < tx[i].sectors) { lba = tx[i].lba + s; left = tx[i].sectors - s; break; }
+                    s -= tx[i].sectors;
                 }
                 if (!left) break;
                 uint32_t m = tgroup - got < left ? tgroup - got : left;
@@ -477,8 +494,11 @@ static struct detail *dt(int t)
     tcache = cfg->stage;                        /* free between feed steps: each one reads and copies at once */
     tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
     tcache_grp = 0xFFFFFFFFu;
-    if (!(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns))
+    tx = truns;
+    if (!(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)) {
+        ntx = ntruns;
         ok = tags_read(tag_read, 0, tk[t].size, &tg);
+    }
     det_begin();
     *d = (struct detail){ .t1 = t + 1, .used = ++det_clock, .tags = 1 };
     if (ok) {
@@ -735,11 +755,15 @@ static int open_feed(int t)
     struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
     uint32_t total = 0;
     int r = fs_extents(&vol, &e, runs, MAXRUNS, &nruns, &total);
-    if (r) { mark_bad(t, r == FS_ENOSPC ? "TOO FRAGMENTED" : "CLUSTER CHAIN"); return -1; }
+    if (r) {                                    /* (runs[] no longer fits fd's stream: read_at must not use them) */
+        nruns = 0;
+        mark_bad(t, r == FS_ENOSPC ? "TOO FRAGMENTED" : "CLUSTER CHAIN");
+        return -1;
+    }
     uint32_t id = ++next_id;
     id_track[id % 16u] = t;
     uint32_t w[6] = { id, tk_fmt(t), in_wr, tk[t].size, 0, 0 };
-    if (send(COREB_R_OPEN, w)) return -1;
+    if (send(COREB_R_OPEN, w)) { nruns = 0; return -1; }   /* (runs[] holds t's runs, fd still the old stream) */
     fd = (struct feed){ 1, t, id, 0, tk[t].size };
     lost_run = 0;
     opens_ahead++;
@@ -749,6 +773,57 @@ static int open_feed(int t)
 }
 
 static void ring_data(void) { rk_mbox_ring(COREB_DB_DATA, COREB_DB_DATA, in_wr); }
+
+/* ---- read_at (module ABI 1.5, protocol 3.1) ------------------------------------------------------------------------
+ * During a module's open() or seek(), core B may ask for bytes of a stream at a file offset (a header at the end of
+ * the file, a seek table, the pages around a seek target). Core A reads them through the tag reader's runs and its
+ * group cache in the staging buffer (free between feed steps), straight into the core-B data slot named. Core A
+ * always answers; 0 bytes for a refusal (a flush or an unload under way), a stream no longer known, a bad address,
+ * an offset past the end, the card out or a read error. 1 = a request was answered. */
+static int read_at_answer(int refuse)
+{
+    struct coreb_ctrl *cc = CB;
+    uint32_t req = cc->rd_req;
+    if (req == cc->rd_done)
+        return 0;
+    cpu_dmb();                                  /* the request's fields after its number */
+    uint32_t id = cc->rd_id, off = cc->rd_off, dst = cc->rd_dst, n = cc->rd_n, got = 0;
+    int t = id && (int32_t)(next_id - id) >= 0 && next_id - id < 16u ? id_track[id % 16u] : -1;
+    int dst_ok = n && n <= COREB_DATA_SIZE &&
+                 ((dst >= COREB_DATA_SLOT(0) && dst - COREB_DATA_SLOT(0) <= COREB_DATA_SIZE - n) ||
+                  (dst >= COREB_DATA_SLOT(1) && dst - COREB_DATA_SLOT(1) <= COREB_DATA_SIZE - n));
+    if (!refuse && dst_ok && t >= 0 && t < ntrk && !player_st.card_out && off < tk[t].size) {
+        tcache = cfg->stage;
+        tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
+        tcache_grp = 0xFFFFFFFFu;
+        if (n > tk[t].size - off) n = tk[t].size - off;
+        int have = 0;
+        if (id == fd.id && nruns) {             /* the stream being fed: its runs are at hand, all of them */
+            tx = runs;
+            ntx = nruns;
+            have = 1;
+        } else {                                /* another one (core B is behind the feed): up to 64 runs */
+            struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size,
+                                  .contiguous = tk[t].flags & TK_CONTIG };
+            uint32_t total = 0;
+            tx = truns;
+            have = !(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns);
+            ntx = ntruns;
+        }
+        if (have) {
+            int r = tag_read(0, off, (void *)(uintptr_t)dst, n);
+            got = r > 0 ? (uint32_t)r : 0u;
+        }
+        tx = truns;
+        ntx = 0;
+        tcache_grp = 0xFFFFFFFFu;               /* the staging buffer is the feed's again */
+    }
+    cc->rd_got = got;
+    cpu_dmb();                                  /* the bytes and rd_got before rd_done */
+    cc->rd_done = req;
+    ring_data();
+    return 1;
+}
 
 /* one read of the file being fed into the input ring; 1 = did something */
 static int feed_step(void)
@@ -1690,6 +1765,7 @@ void player_task(void *arg)
             phase(0x20);
         }
         card_poll();
+        read_at_answer(0);
         /* a track given up on for read errors: once core B has taken all the input it was given and that audio has
            played out (however long that is: the track before may still be playing), on to the next track as a skip;
            none left: stop. If core B stops making progress for 2 s (no input taken, no PCM written), it waits for
