@@ -16,6 +16,9 @@
  *            area) is damage. The whole area is sent.
  *   paint    per rectangle, clipped to it: every node whose box meets it, back to front, minus the parts that a
  *            later opaque node covers (no pixel is painted that a later node paints over: no overdraw)
+ *   memo     (optional, ui_scene_memo) a group of nodes that depends only on inputs the builder hashes: when the
+ *            previous build had the same group with the same hash, its nodes are copied and the builder skips
+ *            them (React's memo; UI backlog C-4). The text fitting and measuring is the build's main cost.
  *
  * The rectangles are left in s->rect for the display (disp_touch_rect / APP_GFX_FLUSH). Fixed memory: two node
  * lists and two argument arenas (the previous and the next), no heap. A node's hash covers its argument bytes,
@@ -47,6 +50,7 @@
                                    it paints). One background fill under a list instead of one per row: on a
                                    column-ordered frame buffer a row's band is a run per column. Still opaque for the
                                    diff and the scroll */
+#define UI_NODE_KEPT      0x40u /* (the scene's own: copied by a memo, its hash already made) */
 #define UI_NODE_TEXT      0x80u /* (the scene's own: a ui_scene_text node) */
 
 struct ui_node;
@@ -68,11 +72,18 @@ struct ui_node {                                 /* 20 bytes on the M3 (36 befor
 #endif
 struct ui_scene_kind { ui_paint_fn paint; ui_diff_fn diff; };
 
+#ifndef UI_SCENE_MEMOS
+#define UI_SCENE_MEMOS 4
+#endif
+struct ui_scene_memo { uint32_t h; uint16_t key; uint8_t first, n; };   /* a memo group: its nodes [first, first+n) */
+
 struct ui_scene_list {
     struct ui_node node[UI_SCENE_NODES];
     uint8_t arena[UI_SCENE_ARENA] __attribute__((aligned(8)));
     int n, used;
     uint32_t epoch;
+    struct ui_scene_memo memo[UI_SCENE_MEMOS];
+    uint8_t nmemo, whole;                        /* whole: built without overflow (its groups can be copied) */
 };
 
 /* the board's cost of sending a rectangle (ns): fixed + per pixel; and of repainting an expensive node */
@@ -90,8 +101,10 @@ struct ui_scene {
     int nrect;
     struct ui_box scroll_area;                   /* this build's ui_scene_scroll (scroll_dy 0: none) */
     int scroll_dy;
+    int memo_open;                               /* the group being built: its index + 1, 0 = none */
     /* the last commit, for reports */
     uint32_t st_nodes, st_changed, st_painted, st_px;
+    uint32_t st_kept;                            /* this build's nodes copied by a memo */
 };
 
 /* the AP30 panel's figures (ap30emu, T21: ~125 us per rectangle sent (window, mode change, drain), ~66 ns per pixel;
@@ -116,6 +129,15 @@ void ui_scene_scroll(struct ui_scene *s, struct ui_box area, int dy);
 /* the previous build's box of key (same epoch as this build): 1 and *out, else 0. For a builder to find how far
    its rows moved. */
 int ui_scene_prev_box(const struct ui_scene *s, uint16_t key, struct ui_box *out);
+/* during a build: a group of nodes that depends only on what the builder hashed into h (besides the epoch). 1: the
+   previous build's group key had the same h, its nodes were copied: skip building them. 0: build them, then
+   ui_scene_memo_end. Groups do not nest (an inner one is built as plain nodes); a group's nodes are contiguous. */
+int ui_scene_memo(struct ui_scene *s, uint16_t key, uint32_t h);
+void ui_scene_memo_end(struct ui_scene *s);
+/* FNV-1a steps for a memo's hash: a word, a string (its end too; NULL apart from "") */
+__attribute__((always_inline)) static inline uint32_t ui_hash_u32(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
+uint32_t ui_hash_str(uint32_t h, const char *str);
+#define UI_HASH_INIT 2166136261u
 /* diff, merge, paint; returns the rectangles to send (s->rect[0..nrect-1]: the painted ones, and a scrolled area) */
 int ui_scene_commit(struct ui_scene *s, struct ui *u);
 

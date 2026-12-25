@@ -794,6 +794,7 @@ int app_main(const struct app_start *st)
                 gc_on = gc_init(&gcache, 0, jwork, sizeof jwork) == 0;
                 if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); sh.dirty = UI_DIRTY_ALL; }
             } else if (gc_check(&gcache)) {
+                ui_font_changed();               /* (the scene starts over: the same names, other glyphs) */
                 sh.dirty = UI_DIRTY_ALL;
             }
         }

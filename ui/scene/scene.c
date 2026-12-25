@@ -20,6 +20,60 @@ void ui_scene_begin(struct ui_scene *s, uint32_t epoch)
     struct ui_scene_list *l = &s->l[s->cur];
     l->n = l->used = 0;
     l->epoch = epoch;
+    l->nmemo = 0;
+    s->memo_open = 0;
+    s->st_kept = 0;
+}
+
+uint32_t ui_hash_str(uint32_t h, const char *str)
+{
+    if (!str) return ui_hash_u32(h, 0x100u);     /* (no byte is 0x100) */
+    for (; *str; str++) h = ui_hash_u32(h, (uint8_t)*str);
+    return ui_hash_u32(h, 0u);
+}
+
+int ui_scene_memo(struct ui_scene *s, uint16_t key, uint32_t h)
+{
+    struct ui_scene_list *l = &s->l[s->cur];
+    const struct ui_scene_list *pv = &s->l[!s->cur];
+    if (s->memo_open || l->nmemo >= UI_SCENE_MEMOS || s->overflow) return 0;   /* plain nodes */
+    struct ui_scene_memo *m = &l->memo[l->nmemo++];
+    *m = (struct ui_scene_memo){ h, key, (uint8_t)l->n, 0 };
+    if (s->have_prev && pv->whole && pv->epoch == l->epoch)
+        for (unsigned i = 0; i < pv->nmemo; i++) {
+            const struct ui_scene_memo *q = &pv->memo[i];
+            if (q->key != key || q->h != h) continue;
+            if (!q->n) return 1;
+            const struct ui_node *src = &pv->node[q->first];
+            int al = (int)_Alignof(void *);
+            int at = (l->used + al - 1) & ~(al - 1);
+            int lo = src[0].arg, hi = src[q->n - 1].arg + src[q->n - 1].argn;   /* the group's arguments, in order */
+            if (l->n + q->n > UI_SCENE_NODES || at + (hi - lo) > UI_SCENE_ARENA) { s->overflow = 1; return 1; }
+            const uint32_t *from = (const uint32_t *)(const void *)(pv->arena + lo);   /* argn: whole words */
+            uint32_t *to = (uint32_t *)(void *)(l->arena + at);
+            for (int k = 0; k < (hi - lo) / 4; k++) to[k] = from[k];
+            for (int k = 0; k < q->n; k++) {
+                struct ui_node *n = &l->node[l->n++];
+                *n = src[k];
+                n->arg = (uint16_t)(n->arg - lo + at);   /* (lo and at both aligned: so is every argument) */
+                n->flags |= UI_NODE_KEPT;
+            }
+            l->used = at + (hi - lo);
+            m->n = q->n;
+            s->st_kept += q->n;
+            return 1;
+        }
+    s->memo_open = (int)l->nmemo;
+    return 0;
+}
+
+void ui_scene_memo_end(struct ui_scene *s)
+{
+    if (!s->memo_open) return;
+    struct ui_scene_list *l = &s->l[s->cur];
+    struct ui_scene_memo *m = &l->memo[s->memo_open - 1];
+    m->n = (uint8_t)(l->n - m->first);
+    s->memo_open = 0;
 }
 
 static unsigned slen(const char *p) { unsigned n = 0; while (p[n]) n++; return n; }
@@ -66,7 +120,7 @@ void *ui_scene_add(struct ui_scene *s, uint16_t key, struct ui_box box, unsigned
     }
     struct ui_node *n = &l->node[l->n++];
     *n = (struct ui_node){ { (int16_t)box.x0, (int16_t)box.y0, (int16_t)box.x1, (int16_t)box.y1 }, 0, key,
-                           (uint16_t)at, (uint16_t)o, (uint8_t)(flags & ~UI_NODE_TEXT), (uint8_t)kd };
+                           (uint16_t)at, (uint16_t)o, (uint8_t)(flags & ~(UI_NODE_TEXT | UI_NODE_KEPT)), (uint8_t)kd };
     l->used = at + (int)o;
     return a;
 }
@@ -402,7 +456,9 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
 {
     struct ui_scene_list *nx = &s->l[s->cur], *pv = &s->l[!s->cur];
     struct ui_canvas *c = u->c;
-    for (int i = 0; i < nx->n; i++) nx->node[i].hash = node_hash(nx, &nx->node[i]);
+    ui_scene_memo_end(s);                        /* (a group left open ends here) */
+    for (int i = 0; i < nx->n; i++)
+        if (!(nx->node[i].flags & UI_NODE_KEPT)) nx->node[i].hash = node_hash(nx, &nx->node[i]);
     s->ndmg = 0;
     s->st_changed = 0;
     s->full = !s->have_prev || s->overflow || pv->epoch != nx->epoch;
@@ -513,6 +569,7 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         for (int r = 0; r < k; r++) { s->rect[r] = out[r]; s->st_px += area(&out[r]); }
         s->nrect = k;
     }
+    nx->whole = !s->overflow;
     s->cur = !s->cur;
     s->have_prev = 1;
     s->overflow = 0;

@@ -88,6 +88,12 @@ struct ui_font_ext {
 /* the prefetch for s, if the fallback has one and s has a byte beyond ASCII (ui/core and ui/scene call it) */
 void ui_text_prefetch(const struct ui_font *f, const char *s);
 void ui_font_set_ext(const struct ui_font_ext *ext);   /* NULL: none */
+/* the fallback's glyphs changed behind the same ui_font_ext (a new font file: a card swap) */
+void ui_font_changed(void);
+/* the font set's generation: changes with each ui_font_set_ext and ui_font_changed. The same string can then draw
+   other glyphs at the same places, so a renderer that keeps what it drew (ui/scene, through the shell's epoch)
+   starts over when it changes */
+unsigned ui_font_gen(void);
 struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp);
 __attribute__((always_inline)) static inline struct ui_gl ui_glyph_lookup(const struct ui_font *f, uint32_t cp)
 {
