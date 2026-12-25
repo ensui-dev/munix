@@ -219,7 +219,7 @@ static void ui_entry(void *arg)
             default: break;
             }
             if (ev && !(e.type == INPUT_REPEAT && ev != UI_EV_UP && ev != UI_EV_DOWN))
-                ui_shell_event(&sh, ev, 0, ms);
+                ui_shell_event(&sh, ev, e.type == INPUT_REPEAT, ms);   /* (a held Up / Down pages, B-2) */
         }
         int32_t w = input_wheel_take();
         if (w)

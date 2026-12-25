@@ -394,18 +394,32 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
     }
 }
 
-/* move the selection of a list screen (scrolling it when the selection leaves the visible rows) */
-static void list_move(struct ui_shell *sh, int d)
+/* move the selection of a list screen (scrolling it when the selection leaves the visible rows); a row at a time
+   wraps around, a jump (clamp: a page, an accelerated wheel) stops at the ends */
+static void list_move(struct ui_shell *sh, int d, int clamp)
 {
     int total = list_total(sh), s = sh->scr;
     if (total <= 0) return;
     int rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
-    int nsel = ((sh->sel[s] + d) % total + total) % total, f = sh->first[s];
+    int nsel = sh->sel[s] + d, f = sh->first[s];
+    if (clamp) nsel = nsel < 0 ? 0 : nsel > total - 1 ? total - 1 : nsel;
+    else nsel = (nsel % total + total) % total;
     sh->sel[s] = nsel;
     if (nsel < f) f = nsel;
     if (nsel >= f + rows) f = nsel - rows + 1;
     sh->first[s] = f;
     sh->dirty = UI_DIRTY_ALL;
+}
+
+/* Up / Down in a list: a row, or a page once the key has been held UI_HOLD_PAGE_MS (UI backlog B-2) */
+static void key_move(struct ui_shell *sh, enum ui_ev ev, int repeat, uint32_t now_ms)
+{
+    int d = ev == UI_EV_UP ? -1 : 1;
+    if (!repeat) sh->hold_t0 = now_ms;
+    if (repeat && now_ms - sh->hold_t0 >= UI_HOLD_PAGE_MS)
+        list_move(sh, d * ui_scr_list_rows_visible(&sh->u, row_size(sh)), 1);
+    else
+        list_move(sh, d, 0);
 }
 
 static void go(struct ui_shell *sh, int scr)
@@ -431,7 +445,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         return;
     case UI_EV_WHEEL:
         if (vals(sh)->wheel && (s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS)) {
-            list_move(sh, -arg);                 /* up = towards the top */
+            uint32_t dt = now_ms - sh->wheel_t;  /* turned fast: 2 or 3 rows a detent (B-2) */
+            int k = dt < 50u ? 3 : dt < 100u ? 2 : 1;
+            sh->wheel_t = now_ms;
+            list_move(sh, -arg * k, k > 1);      /* up = towards the top */
         } else if (o && o->volume) {
             o->volume(o->ctx, arg);
         }
@@ -464,7 +481,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         }
     } else if (s == UI_SCR_SETTINGS && sh->sub) {   /* a sub-list: Left / Right (OK: forward) change the row */
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
-            list_move(sh, ev == UI_EV_UP ? -1 : 1);
+            key_move(sh, ev, arg, now_ms);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (sh->sub == UI_SUB_ABOUT) {
                 /* nothing to change */
@@ -491,7 +508,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->sel[s] = sh->first[s] = 0;
             sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
-            list_move(sh, ev == UI_EV_UP ? -1 : 1);
+            key_move(sh, ev, arg, now_ms);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (setting_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
                 sh->first[s] = 0;
@@ -506,7 +523,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         }
     } else if (s == UI_SCR_FOLDERS) {
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
-            list_move(sh, ev == UI_EV_UP ? -1 : 1);
+            key_move(sh, ev, arg, now_ms);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT) {
             int r = o && o->folder_open ? o->folder_open(o->ctx, sh->sel[s]) : 0;
             if (r == 1) {

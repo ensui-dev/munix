@@ -183,7 +183,8 @@ static void step(int kind)
     sh.dirty = 0;
 }
 
-static void ev(enum ui_ev e, int arg) { ui_shell_event(&sh, e, arg, 1000); }
+static uint32_t clock_ms = 1000;                 /* each event 200 ms after the last: no wheel acceleration */
+static void ev(enum ui_ev e, int arg) { clock_ms += 200; ui_shell_event(&sh, e, arg, clock_ms); }
 
 /* a font fallback with one glyph (U+3042, a 3 x 3 ring): the font set changing under the same strings (a card with
    the font file pulled or put back) must repaint them, though their code points and places did not change */

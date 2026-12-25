@@ -126,6 +126,7 @@ struct ui_shell {
     int sel[UI_SCRS], first[UI_SCRS];
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
+    uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t full, partial;                      /* draws, for the report */
     struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
     int ndrawn;
@@ -136,6 +137,10 @@ void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inse
                    const struct ui_prefs *p, const struct ui_shell_ops *ops, struct ui_now *now);
 /* new preferences from outside (another app, a reset): the whole screen redraws in them */
 void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
+/* arg: UI_EV_WHEEL its detents; UI_EV_UP / UI_EV_DOWN 1 when the key repeats (held), else 0. In a list a held key
+   moves a row each repeat, then a page each repeat once held UI_HOLD_PAGE_MS, stopping at the ends; the wheel turned
+   fast moves 2 or 3 rows a detent (UI backlog B-2) */
+#define UI_HOLD_PAGE_MS 1200u
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
 /* the whole screen when the events changed it: 0 nothing, 2 drawn (the reference, and the way of an image without
    ui/scenes). The box drawn is left in sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display

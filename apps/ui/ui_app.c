@@ -719,7 +719,7 @@ static void input(uint32_t ms)
         default: break;
         }
         if (ev && !(e.type == APP_IN_REPEAT && ev != UI_EV_UP && ev != UI_EV_DOWN))
-            ui_shell_event(&sh, ev, 0, ms);
+            ui_shell_event(&sh, ev, e.type == APP_IN_REPEAT, ms);   /* (a held Up / Down pages, B-2) */
     }
 }
 
