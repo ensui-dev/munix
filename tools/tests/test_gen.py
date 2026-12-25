@@ -275,6 +275,30 @@ class CoreB(unittest.TestCase):
         self.assertNotIn("m.c", mk.split("GEN_COREB_SRCS := ")[1].split("\n")[0])
         self.assertNotIn("m.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
 
+    def part_comp(self, name="tables"):
+        c = comp(name, provides=[name])
+        c["component"].update(layer="codec-module", core="b", sources=["t.c"], include=["."],
+                              origin="own", licence="GPL-2.0-only")
+        return c
+
+    def test_module_part_goes_into_the_module_that_requires_it(self):
+        cfg = self.resolve([self.exec_comp(), self.mod_comp(requires=["tables"]), self.part_comp(),
+                            comp("a", requires=["coreb-exec", "mod-wav"])])
+        mk = gen.emit_sources_mk(cfg, ["coreb/exec", "coreb/modules/wav", "third_party/tables", "tests/a"], ".")
+        self.assertIn("GEN_MODULES := wav\n", mk)
+        self.assertIn("GEN_MOD_wav_SRCS := coreb/modules/wav/m.c third_party/tables/t.c\n", mk)
+        self.assertIn("third_party/tables", mk.split("GEN_MOD_wav_INCS := ")[1].split("\n")[0])
+        self.assertNotIn("t.c", mk.split("GEN_COREB_SRCS := ")[1].split("\n")[0])
+        self.assertNotIn("t.c", mk.split("GEN_SRCS := ")[1].split("\n")[0])
+
+    def test_module_part_must_be_required(self):
+        self.assertTrue(any("no codec module requires" in e
+                            for e in self.errors([self.exec_comp(), self.mod_comp(), self.part_comp()])))
+        p = self.part_comp()
+        p["component"]["requires"] = ["coreb-exec"]
+        self.assertTrue(any("cannot require" in e
+                            for e in self.errors([self.exec_comp(), self.mod_comp(requires=["tables"]), p])))
+
     def test_codec_module_manifest_checked(self):
         self.assertTrue(any("[module] name" in e for e in self.errors([self.mod_comp(name="Bad-Name")])))
         self.assertTrue(any("[module] formats" in e for e in self.errors([self.mod_comp(formats=("WAV",))])))
