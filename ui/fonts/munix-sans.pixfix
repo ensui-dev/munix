@@ -20,6 +20,27 @@ X...XX
 X...X.
 .XXX..
 
+fix y 12 regular 7 6
+X....X
+X....X
+X....X
+X....X
+X....X
+X...XX
+.XXX.X
+.....X
+X...X.
+.XXX..
+
+fix x 12 regular 7 6
+X....X
+X....X
+.X..X.
+..XX..
+.X..X.
+X....X
+X....X
+
 fix j 12 regular 4 8
 ..X
 ...
@@ -185,3 +206,40 @@ XX..XX.X.
 XX...XXX.
 XX....XX.
 .XXXXX.XX
+
+# ---- 14 px regular ----
+fix y 14 regular 8 7
+X.....X
+X.....X
+X.....X
+X.....X
+X.....X
+X.....X
+X....XX
+.XXXX.X
+......X
+X....X.
+.XXXX..
+
+fix x 14 regular 7 7
+X....X
+X....X
+.X..X.
+..XX..
+..XX..
+.X..X.
+X....X
+X....X
+
+fix X 14 regular 8 10
+X.....X
+X.....X
+.X...X.
+.X...X.
+..X.X..
+...X...
+..X.X..
+.X...X.
+.X...X.
+X.....X
+X.....X
