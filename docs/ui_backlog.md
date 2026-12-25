@@ -14,6 +14,7 @@ D-025 to D-030.
 | # | Point | State |
 |---|---|---|
 | U-1 | The user's own list from the run (to be added when shared) | open |
+| U-2 | The theme pack (§ Themes with their own shapes): its names and where it lives | **decided** 2026-12-25: neutral theme names, no character art, no logos; the pack is theme files outside the image and this repo; MUNIX carries only the engine items (S-1 to S-6) |
 
 ## Look and layout
 | # | Point | State |
@@ -25,6 +26,7 @@ D-025 to D-030.
 | L-5 | The status bar shows the pause icon when nothing is loaded; a "stopped" state would be clearer | **built** 2026-12-24: nothing loaded (`playing` < 0, the player STOPPED) shows no play / pause icon |
 | L-6 | The now-playing bar shows its empty progress line when nothing is playing | **built** 2026-12-24: no progress line and no icon while nothing is loaded |
 | L-7 | Library shows "soon" until the beta's index exists | open (beta) |
+| L-8 | The icons look small in every theme (the user, 2026-12-25): the icon box (tokens `list.icon`, 12 px; the list, the status bar and the now bar) next to 13 px text in 24 px rows reads like a letter, not an icon. Renders at 12 / 14 / 16 px: 16 balances the rows (on the grid unit, the label moves 4 px right). With it: the icon strokes a little heavier at 16, the battery (drawn apart) grown to match, the retro sprites redrawn at 12 or 16 instead of 8 x 8 centred in the box; flash: the modern icons at 16 px are ~1.8 x the 12 px ones | idea (renders shown) |
 
 ## Font (MUNIX Sans)
 | # | Point | State |
@@ -65,3 +67,34 @@ D-025 to D-030.
 | C-6 | Scene: the UI sleeps until the next visible change (the progress bar knows when its next pixel is due), not every second | open |
 | C-7 | T21 on the device: calibrate the scene's flush model (125 µs a rectangle, 66 ns a pixel in ap30emu) | queued (device_queue row 22) |
 | C-8 | The shell moves to the scene once C-4 closes; the hand-written partial redraws (dirty flags, ui_list_rows, ui_scr_*_progress) then go | open |
+
+## Themes with their own shapes (user request 2026-12-25)
+The user asked for a set of colour themes with their own shapes and motifs (a number mark, a leek, a baguette, ...).
+Today a theme sets colours, style (modern or retro), font and weight (ui/theme/tokens.toml), but no shapes: the
+retro sprites (ui/theme/sprites.txt) and the modern icons (ui/fonts/munix-icons.strokes) are the same for every
+theme, the selected row is always a rounded fill or a square one, the progress knob always a disc. The themes are
+compiled into the base's shared UI tables, and the theme setting (storage.md § Settings keys, 0x0101) names only the
+four built-in ones. So the engine items come first; the set itself is a theme pack of files, kept out of the image
+and out of this repo (U-2).
+
+| # | Item | State |
+|---|---|---|
+| S-1 | Theme files on the card (`MUNIX/THEMES`, found as the font file is): colour roles, style and the S-2 to S-5 overrides, read by the UI app into its own RAM; the built-in four stay in the shared tables. Interface with the base: 0x0101 names a theme file as well as the four (by a short name, not a number), and the browser's server task finds the files again after a card swap, as for the font. Budget: colours ~40 B, sprites 8 B each, a mark a few bytes; modern icons ~144 B each (12 × 12), so they come later or on demand; a retro file's dither table (1 KB) is built from its palette at load, not stored. To measure against the UI app's headroom (~4.9 KB in the AP30 player's arena) | idea (design first: the file format, then the settings key with the base) |
+| S-2 | Per-theme shapes: a theme replaces any of the retro sprites (C F N P S G L) and, later, any modern icon; the rest come from the default set | idea |
+| S-3 | A theme mark: 2-4 characters (e.g. "01") in the status bar after the play icon, in the theme's mark colour, with an optional bar under it; optionally repeated large and dim behind the Now playing text (one more node; the memo keeps it) | idea |
+| S-4 | Progress knob as a sprite (`knob = "leek"`) instead of the disc, with an optional trail sprite along the played part; the pack's drafts need 2 to 4 colours a knob and up to 20 x 10 px, so 2 bits a pixel with the colours named in the theme (a 20 x 8 knob is 40 bytes); the scene redraws it only when its pixel moves | idea |
+| S-5 | Two new colour roles, `mark` (S-3) and `alt` (every other list row's ground, optional), and the selection shape `round` / `square` / `slant` / `tab`; a slant is a start row per column, so on the column-ordered frame buffer it costs the same runs as today. EQ shape (`bars` / `wave` / `steps`) and scrollbar thumb (`bar` / `squares`) chosen at build or load time, nothing extra per frame | idea |
+| S-6 | Settings > Theme lists the theme files after the built-in four, with a colour swatch per row | idea (after S-1) |
+| S-8 | A pack style: one frame shared by a pack's themes, so a theme is more than a recolour (the user's review of the first draft, 2026-12-25): a slanted plate in the status bar holding a short mark or an item glyph, the status bar's foot as an accent line broken under the title, oblique titles, the slanted selection for every row, dashed dividers, the progress line as segments, brackets around the cover, a large faint mark behind Now playing's text. Costs to measure: a dashed divider or a segmented line is one run per dash on the column-ordered frame buffer instead of one fill; oblique type is best made at build time (an oblique copy of the title and heading sizes from the stroke font) since a shear at draw time breaks the column-wise glyph copy | idea (designed, mock-ups) |
+| S-7 | The pack's themes, as files; each checked in ap30emu on every screen and both cover layouts, its text-on-bg and text-on-select contrast against the built-in themes', and its colours tuned on the panel in RGB565 | idea (after S-1 to S-3) |
+
+**The pack, first draft** (eight themes, working names Negi, Mirror, Tuna, Ice, One Cup, Baguette, Carrot and
+Ensemble; colours and motifs in the pack's own notes). What they ask of the engine: a 2-4 character mark with a bar
+under it (S-3); sprite cursors and knobs such as a leek, a baguette, a bow, a cup or an ice cream (S-2, S-4); slanted,
+tab and square selections, a waveform EQ and a scrollbar in squares (S-5); rows tinted in two colours in turn,
+doubled dividers and the battery inside a sprite frame (later, if S-2 and S-5 allow); a light twin of one theme and
+a 16-colour retro theme. A theme with a yellow accent needs dark text on it.
+
+**Order:** S-1 (with the base's settings key), S-2 and S-3: enough for the two themes the user named first; then
+S-4 and S-5 and the rest of the pack; the retro theme and the light twin last. No theme of the pack becomes a
+default (D-029 keeps retro as the AP30's).

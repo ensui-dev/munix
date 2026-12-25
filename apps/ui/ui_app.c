@@ -226,6 +226,11 @@ static int path_n;                               /* > PATH_MAX_DEPTH: deeper tha
    list of the two, and Back at a volume's root goes there; with one, its root is the top as before */
 static uint8_t vols[2];
 static int nvols, cur_v, vlist;
+/* the volume the user is on by choice (cur_v is the one shown): when it goes for a moment (a card swap or a card
+   fault) the folder screen shows the other one, and goes back to this one and its kept path (keep_n levels of path)
+   when it is there again; moving on the other volume makes it the chosen one. lost: the screen is not on that
+   kept path (the volume went or did not answer), so keep_n is not taken from path_n */
+static int want_v, keep_n, lost;
 static const char *const vol_names[2] = { "microSD", "Internal" };
 static int vol_root(int v)
 {
@@ -298,7 +303,8 @@ static int f_open(void *c, int i)
     (void)c;
     if (vlist) {                                 /* a volume: its root */
         if (i < 0 || i >= nvols || !vol_root(vols[i])) return 0;
-        cur_v = vols[i];
+        cur_v = want_v = vols[i];
+        lost = 0;
         vlist = 0;
         path_n = 0;
         folder_info();
@@ -308,8 +314,15 @@ static int f_open(void *c, int i)
     if (!b) return 0;
     uint32_t hash = b->hash;
     sys_msg m;
-    if (brs_call(BRS_ENTER, (uint32_t)i, 0, 0, 0, &m) != APP_OK) return 0;
+    int32_t r = brs_call(BRS_ENTER, (uint32_t)i, 0, 0, 0, &m);
+    if (r == SYS_ESTATE) {                       /* the session ended (a card swap): where the user was, again */
+        browser_reopen();
+        return 1;
+    }
+    if (r != APP_OK) return 0;
     if (m.w[1]) {
+        want_v = cur_v;                          /* (a move on the other volume: now the chosen one) */
+        lost = 0;
         if (path_n < PATH_MAX_DEPTH) path[path_n] = hash;
         path_n++;
         folder_info();
@@ -334,6 +347,8 @@ static int f_up(void *c)
         path_n = 0;
         return 1;
     }
+    want_v = cur_v;
+    lost = 0;
     if (path_n) path_n--;
     folder_info();
     return 1;
@@ -357,47 +372,46 @@ static int path_enter(int n)
     return 1;
 }
 
-/* the volume list on the screen: a card swap changes BRS_VOLS's counter (the list makes no other request), so ask
-   each second (nothing is read) */
-static void vlist_check(void)
+/* the folder screen: a card swap or a card fault changes BRS_VOLS's counter, which the player's state may never
+   show (a card that went silent and answered again, a card out and in within the player's settling time), so the
+   folder screen asks each second (nothing is read) */
+static int vols_changed(void)
 {
     sys_msg m;
-    if (brs_call(BRS_VOLS, 0, 0, 0, 0, &m) != APP_OK || m.w[2] == vols_gen) return;
-    vols_probe();
-    int here = 0;
-    for (int k = 0; k < nvols; k++) here |= vols[k] == cur_v;
-    if (!here && nvols) cur_v = vols[0];
-    if (nvols) (void)vol_root(cur_v);
-    vlist = nvols > 1;                           /* (at a volume's root or the list: the list again with two) */
-    path_n = 0;
-    folder_info();
-    sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
-    sh.dirty = UI_DIRTY_ALL;
+    return brs_call(BRS_VOLS, 0, 0, 0, 0, &m) == APP_OK && m.w[2] != vols_gen;
 }
 
 /* the browser ended the session (the card was pulled or put in): open the root again and the kept path in it, as
    far as it is still there; the folder screen starts over at the top of where it lands */
 static void browser_reopen(void)
 {
-    int n = path_n > PATH_MAX_DEPTH ? 0 : path_n;
+    if (!lost && cur_v == want_v) keep_n = path_n;
+    int n = keep_n > PATH_MAX_DEPTH ? 0 : keep_n, had = nvols, want = 0, other = -1;
     vols_probe();
-    int here = 0;
-    for (int k = 0; k < nvols; k++) here |= vols[k] == cur_v;
-    if (here && vol_root(cur_v)) {               /* the volume it was on: its kept path again */
-        path_n = 0;
+    if (had < 2 && nvols > 1 && !n) vlist = 1;   /* a second volume came, the user at a top: the list of the two */
+    for (int k = 0; k < nvols; k++) {
+        if (vols[k] == want_v) want = 1;
+        else if (other < 0) other = vols[k];
+    }
+    lost = 1;                                    /* (until the kept path is entered: a session ending meanwhile
+                                                    reopens without taking path_n as the path) */
+    path_n = 0;
+    if (want && vol_root(want_v)) {              /* the chosen volume: its kept path again */
+        cur_v = want_v;
+        if (vlist && nvols < 2) vlist = 0;       /* (the list of volumes stays the list while there are two) */
         folder_info();
         if (!vlist) (void)path_enter(n);
-    } else if (nvols) {                          /* that one is gone (the card): the other, at its top */
-        cur_v = vols[0];
-        (void)vol_root(cur_v);
-        vlist = nvols > 1;
-        path_n = 0;
+        if (cur_v == want_v) lost = 0;           /* (not when a session ending in between moved it) */
+    } else if (other >= 0 && vol_root(other)) {  /* that one is gone: the other, at its top, until it is back */
+        cur_v = other;
+        vlist = 0;
         folder_info();
-    } else {                                    /* the path stays kept for when the card is back */
-        entries = 0;                            /* no volume: an empty list */
+    } else {                                    /* none answers: an empty list, looked at again each second; the
+                                                    path stays kept for when the volume is back */
+        entries = 0;
         win_first = -1;
         vlist = 0;
-        scpy(ftitle_s, sizeof ftitle_s, "No microSD");
+        scpy(ftitle_s, sizeof ftitle_s, want ? vol_names[want_v] : "No microSD");
     }
     sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
     if (sh.scr == UI_SCR_FOLDERS) sh.dirty = UI_DIRTY_ALL;
@@ -649,10 +663,11 @@ struct kept_state {
 static struct kept_state last_saved;
 static void state_save(void)
 {
-    struct kept_state k = { STATE_MAGIC, (uint8_t)sh.scr, (uint8_t)(path_n > PATH_MAX_DEPTH ? 0xFF : path_n), { 0 },
+    int pn = lost ? keep_n : path_n;             /* (off the kept path: the chosen volume's path) */
+    struct kept_state k = { STATE_MAGIC, (uint8_t)sh.scr, (uint8_t)(pn > PATH_MAX_DEPTH ? 0xFF : pn), { 0 },
                             { 0 }, { 0 }, { 0 } };
     for (int i = 0; i < UI_SCRS; i++) { k.sel[i] = (int16_t)sh.sel[i]; k.first[i] = (int16_t)sh.first[i]; }
-    for (int i = 0; i < PATH_MAX_DEPTH && i < path_n; i++) k.path[i] = path[i];
+    for (int i = 0; i < PATH_MAX_DEPTH && i < pn; i++) k.path[i] = path[i];
     const uint8_t *a = (const uint8_t *)&k, *b = (const uint8_t *)&last_saved;
     unsigned i = 0;
     while (i < sizeof k && a[i] == b[i]) i++;
@@ -749,7 +764,7 @@ int app_main(const struct app_start *st)
     prefs_load(&p);
     kept = p;
     vols_probe();                                /* the microSD first, else the internal user volume */
-    cur_v = nvols ? vols[0] : 0;
+    cur_v = want_v = nvols ? vols[0] : 0;
     if (nvols) (void)vol_root(cur_v);
     vlist = nvols > 1;
     folder_info();
@@ -776,10 +791,10 @@ int app_main(const struct app_start *st)
         /* sleep until news, or the next second of the play position */
         uint32_t wait = SYS_FOREVER;
         if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
-        /* an empty folder screen (no card yet) or the volume list: look again each second */
-        int empty = sh.scr == UI_SCR_FOLDERS && (entries == 0 || vlist || path_n == 0) && (!ssp || ss.screen_on);
+        /* the folder screen: the volumes looked at again each second (an empty one: no card yet) */
+        int folders = sh.scr == UI_SCR_FOLDERS && (!ssp || ss.screen_on);
         int about = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_ABOUT && (!ssp || ss.screen_on);
-        if ((empty || about) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
+        if ((folders || about) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();
@@ -801,7 +816,6 @@ int app_main(const struct app_start *st)
         player_news(ms);
         if (got & APP_EV_SYSTEM) system_news(ms);
         if (about) sh.dirty |= UI_DIRTY_LIST;
-        if (empty && sh.scr == UI_SCR_FOLDERS && entries == 0 && !vlist) browser_reopen();
-        else if (empty && sh.scr == UI_SCR_FOLDERS && (vlist || path_n == 0)) vlist_check();
+        if (folders && sh.scr == UI_SCR_FOLDERS && (vols_changed() || (entries == 0 && !vlist))) browser_reopen();
     }
 }
