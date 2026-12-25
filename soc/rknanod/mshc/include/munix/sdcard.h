@@ -26,6 +26,7 @@ struct sd_card {
     uint32_t clk_hz;
     int err;                                     /* last error (MSHC_E*) */
     uint8_t err_cmd;                             /* command that failed */
+    uint16_t retried;                            /* sd_read: reads that failed once and were read again (wraps) */
     uint32_t err_rint;                           /* its raw interrupt status */
 };
 

@@ -29,6 +29,12 @@ void rk_vop_timing(uint32_t csrw, uint32_t rwpw, uint32_t rwcs);
 int rk_vop_drain(uint32_t timeout);
 /* No-op if already in mode m; otherwise drains first. */
 void rk_vop_mode(enum rk_vop_mode m);
+/* The same without the drain, for a caller that knows the FIFO is empty: a
+ * drain (rk_vop_drain() or a mode change) has finished and nothing has been
+ * written since, by the CPU or a DMA. Each drain waits a whole FIFO's time
+ * (26 us at 1/1/1 in a 32-bit mode), so the display service saves one per
+ * rectangle with it (design review D8). */
+void rk_vop_mode_drained(enum rk_vop_mode m);
 void rk_vop_cmd(uint8_t c);
 
 static inline void rk_vop_data(uint32_t v) { VOP_REG(VOP_MCU_DATA) = v; }

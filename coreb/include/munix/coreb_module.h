@@ -31,7 +31,7 @@
 #define MMOD_TYPE_DECODER 1u
 #define MMOD_TYPE_DSP     2u            /* 1.4: a DSP stage; formats[0] = its id */
 #define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
-#define COREB_MOD_ABI     0x00010004u   /* module ABI major.minor = 1.4 (1.4: DSP stages; 1.3: svc->continues; 1.2: svc->hifi_lpc /
+#define COREB_MOD_ABI     0x00010005u   /* module ABI major.minor = 1.5 (1.5: svc->read_at; 1.4: DSP stages; 1.3: svc->continues; 1.2: svc->hifi_lpc /
                                            accel; 1.1: svc->size) */
 #define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
 #define COREB_DSP_MAGIC   0x5053444Du   /* "MDSP": start of struct coreb_dsp */
@@ -99,6 +99,12 @@ struct coreb_svc {
      * no seek, no silence written, no error). A module whose filters span samples (DSD) may then keep its state, so
      * the join is sample-exact; any module may ignore it. */
     uint32_t (*continues)(void);
+    /* 1.5, valid only during open() and seek(): n bytes at stream offset off into dst, waiting for core A; fewer
+     * only at the end of the stream, 0 when core A cannot answer (no support, an error, a flush) or the call is
+     * invalid (outside open() / seek(), dst not in the module's data slot, n above COREB_DATA_SIZE). The sequential
+     * stream does not move: after open() read() goes on where it was, after seek() at *byte_pos as before. For
+     * lengths and exact seeks without an index (Ogg: the last page's granule, a bisection over pages). */
+    uint32_t (*read_at)(uint32_t off, void *dst, uint32_t n);
 };
 #define COREB_ACC_MODE      0u
 #define COREB_ACC_VERIFIED  1u

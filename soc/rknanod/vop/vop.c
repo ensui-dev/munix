@@ -80,19 +80,26 @@ int rk_vop_drain(uint32_t timeout)
     }
 }
 
+static const uint32_t mode_con[] = {
+    [RK_VOP_BYTE] = VOP_CON_WDATA_BYPASS,       /* stock 0x800 */
+    [RK_VOP_PIX16] = VOP_CON_SPLIT(1),          /* stock 0x002 */
+    [RK_VOP_PIX32] = VOP_CON_SPLIT(3),
+    [RK_VOP_PIX32_HWS] = VOP_CON_SPLIT(3) | VOP_CON_HW_SWAP,
+};
+
+void rk_vop_mode_drained(enum rk_vop_mode m)
+{
+    VOP_REG(VOP_MCU_CON) = mode_con[m];
+    s_mode = (int)m;
+}
+
 void rk_vop_mode(enum rk_vop_mode m)
 {
-    static const uint32_t con[] = {
-        [RK_VOP_BYTE] = VOP_CON_WDATA_BYPASS,   /* stock 0x800 */
-        [RK_VOP_PIX16] = VOP_CON_SPLIT(1),      /* stock 0x002 */
-        [RK_VOP_PIX32] = VOP_CON_SPLIT(3),
-        [RK_VOP_PIX32_HWS] = VOP_CON_SPLIT(3) | VOP_CON_HW_SWAP,
-    };
     if ((int)m == s_mode)
         return;
     if (s_mode >= 0)
         rk_vop_drain(24000u);
-    VOP_REG(VOP_MCU_CON) = con[m];
+    VOP_REG(VOP_MCU_CON) = mode_con[m];
     s_mode = (int)m;
 }
 

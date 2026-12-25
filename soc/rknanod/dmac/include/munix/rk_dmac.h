@@ -9,8 +9,9 @@
  * peripheral FIFO register, flow control by the DMAC, the peripheral's
  * hardware handshake on `request`. Transfers longer than one block
  * (RK_DMA_BLOCK_MAX items) are chained through caller-provided LLIs.
- * Completion: poll rk_dma_busy() / rk_dma_wait_poll(), or enable the
- * channel's interrupt (IRQ 6) and call rk_dma_take() from the handler.
+ * Completion: poll rk_dma_busy() / rk_dma_wait_poll(), or register a
+ * completion hook with rk_dma_on_done(): the driver's IRQ 6 handler calls it
+ * for its channel (design review D8).
  */
 #ifndef MUNIX_RK_DMAC_H
 #define MUNIX_RK_DMAC_H
@@ -91,9 +92,16 @@ int rk_dma_busy(unsigned ch);
 int rk_dma_wait_poll(unsigned ch, uint32_t timeout);
 /* Transfer-complete and error interrupts of one channel on / off. */
 void rk_dma_irq(unsigned ch, int on);
-/* For the IRQ 6 handler: completed channels in bits 7:0, errored channels in
- * bits 15:8; both cleared. */
+/* Completed channels in bits 7:0, errored channels in bits 15:8 (only
+ * channels with their interrupt on); both cleared. Used by the driver's
+ * IRQ 6 handler. */
 uint32_t rk_dma_take(void);
+/* Completion hook of one channel, called from the IRQ 6 handler (interrupt
+ * context, kernel-aware band: k_signal() only) once its transfer is complete
+ * (err 0) or has failed (err 1). Turns the channel's interrupt on, and IRQ 6 at
+ * the first hook; fn = 0 removes the hook and turns the channel's off. */
+typedef void (*rk_dma_done_fn)(unsigned ch, int err);
+void rk_dma_on_done(unsigned ch, rk_dma_done_fn fn);
 /* Stop a channel (suspend, wait for its FIFO to empty, disable). */
 /* Suspend (on = 1) or resume a running channel; it keeps its position (pause of an audio ring). */
 void rk_dma_pause(unsigned ch, int on);

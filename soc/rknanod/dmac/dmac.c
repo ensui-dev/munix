@@ -304,3 +304,33 @@ uint32_t rk_dma_take(void)
     cpu_dsb();
     return tfr | (err << 8);
 }
+
+/* ---- completion hooks (IRQ 6, design review D8) ------------------------------- */
+#define PRIO_DMA 0xA0u                          /* kernel-aware band, below the timer (as USB) */
+
+static rk_dma_done_fn done_fn[RK_DMA_CHANNELS];      /* (no context argument: the channel says enough, and the
+                                                         player's data region is nearly full) */
+
+void rk_dma_on_done(unsigned ch, rk_dma_done_fn fn)
+{
+    if (ch >= RK_DMA_CHANNELS)
+        return;
+    uint32_t c = port_crit_enter();
+    done_fn[ch] = fn;
+    rk_dma_irq(ch, fn != 0);
+    if (fn) {
+        REG8(NVIC_IPR_BYTE(RK_DMA_IRQ)) = PRIO_DMA;
+        REG32(NVIC_ISER(0)) = 1u << RK_DMA_IRQ;
+    }
+    port_crit_exit(c);
+}
+
+void rk_irq6_handler(void)
+{
+    uint32_t s = rk_dma_take();
+    for (unsigned ch = 0; ch < RK_DMA_CHANNELS; ch++) {
+        uint32_t done = (s >> ch) & 1u, err = (s >> (8u + ch)) & 1u;
+        if ((done | err) && done_fn[ch])
+            done_fn[ch](ch, (int)err);
+    }
+}

@@ -486,6 +486,36 @@ int k_wait(uint32_t mask, uint32_t timeout, uint32_t *got)
     return t->ret;                              /* resumes here once woken */
 }
 
+int k_park(uint32_t timeout)
+{
+    uint32_t c = port_crit_enter();
+    struct k_task *t = k_cur;
+    if (t->park) {
+        t->park = 0;
+        port_crit_exit(c);
+        return K_OK;
+    }
+    if (timeout == K_NOWAIT) {
+        port_crit_exit(c);
+        return K_ETIMEOUT;
+    }
+    sched_block(K_PARKED, timeout);
+    port_crit_exit(c);
+    return t->ret;                              /* resumes here once woken */
+}
+
+void k_unpark(struct k_task *t)
+{
+    if (!t)
+        return;
+    uint32_t c = port_crit_enter();
+    if (t->state == K_PARKED)
+        sched_wake(t, K_OK);
+    else if (t->state != K_EXITED && t->state != K_UNUSED)
+        t->park = 1;
+    port_crit_exit(c);
+}
+
 /* ---- watchdog -------------------------------------------------------------- */
 
 void k_wd_register(struct k_task *t, uint32_t period)

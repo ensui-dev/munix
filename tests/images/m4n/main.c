@@ -99,9 +99,10 @@ static struct k_task t_test;
 static volatile uint32_t dma_status;
 static uint32_t dma_errors, dma_timeouts;
 
-void rk_irq6_handler(void)
+/* the DMA driver's completion hook (IRQ 6) */
+static void dma_done(unsigned ch, int err)
 {
-    dma_status |= rk_dma_take();
+    dma_status |= err ? 0x100u << ch : 1u << ch;
     k_signal(&t_test, EV_DMA);
 }
 
@@ -256,7 +257,7 @@ static void test_entry(void *arg)
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     backlight_dim(24000000u);                    /* pclk 24 MHz under the loader clocks */
     rk_dmac1_init();
-    rk_dma_irq(DMA_CH, 1);
+    rk_dma_on_done(DMA_CH, dma_done);
     rk_vop_timing(1, 1, 1);
 
     int fast = 0;

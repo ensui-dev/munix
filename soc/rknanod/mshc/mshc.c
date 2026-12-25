@@ -262,21 +262,53 @@ static int mshc_allowed(const struct mshc_cmd *c)
 
 uint32_t mshc_refused(void) { return refused; }
 
-void mshc_use_dma(int channel) { dma_ch[0] = dma_ch[1] = channel; }
-void mshc_use_dma_for(unsigned id, int channel) { if (id < 2u) dma_ch[id] = channel; }
-
-/* design_review S2: while a DMA transfer runs, the calling task sleeps in 200 us steps instead of spinning, so
-   other tasks get the CPU (a read of 16 KiB is about 0.8 ms of transfer plus up to ~1 ms of card access time) */
+/* design_review S2, D9: while a DMA transfer runs, the calling task parks until the channel's transfer-complete
+   interrupt (k_park / k_unpark), so other tasks get the CPU for the whole read (16 KiB: about 0.8 ms of transfer plus
+   up to ~1 ms of card access time). Before D9 it slept in 200 us steps: 1.0-1.8 % of the read rate on the device
+   (T11, 2026-12-21). One waiter per channel in use: per controller, or one for both when they share a channel (then
+   only one reads at a time). */
 static int sleep_waits;
+static struct k_task *volatile dma_waiter[2];
+static inline unsigned waiter_slot(unsigned id) { return dma_ch[0] == dma_ch[1] ? 0u : id; }
+
+static void mshc_dma_done(unsigned ch, int err)
+{
+    (void)err;
+    k_unpark(dma_waiter[dma_ch[0] == (int)ch ? waiter_slot(0) : waiter_slot(1)]);
+}
+
+static void hook_dma(void)
+{
+    for (unsigned id = 0; id < 2u; id++)
+        if (sleep_waits && dma_ch[id] >= 0)
+            rk_dma_on_done((unsigned)dma_ch[id], mshc_dma_done);
+}
+
+void mshc_use_dma(int channel) { dma_ch[0] = dma_ch[1] = channel; hook_dma(); }
+void mshc_use_dma_for(unsigned id, int channel) { if (id < 2u) dma_ch[id] = channel; hook_dma(); }
 /* burst of the FIFO-to-DMA handshake (FIFOTH bits 30:28 and the DMAC1 burst, codes 1 / 2 / 3 = 4 / 8 / 16 words,
    RX watermark = burst - 1): 16 words as stock by default; design_review C6 sweeps it */
 static unsigned burst_code = 3u;
 void mshc_set_burst(unsigned code) { if (code >= 1u && code <= 3u) burst_code = code; }
-void mshc_sleep_while_waiting(int on) { sleep_waits = on; }
-static void dma_wait_step(void)
+void mshc_sleep_while_waiting(int on) { sleep_waits = on; hook_dma(); }
+
+/* parks while the DMA runs (its interrupt ends the park), at most 2 ms at a time: a data error that stops the
+   transfer early ends no DMA, so the loop looks at the controller's error bits again (with 200 us sleeps it did
+   every 200 us; a read that fails this way is noticed within 2 ms instead of at the read's limit). Once the DMA is
+   done and only the controller's data-over is missing, short sleeps */
+static void dma_wait_step(unsigned id, k_time_t end)
 {
-    if (sleep_waits && k_self())
-        k_sleep(200u * (uint32_t)K_TICKS_PER_US);
+    if (!sleep_waits || !k_self())
+        return;
+    if (rk_dma_busy((unsigned)dma_ch[id])) {
+        k_time_t now = port_now();
+        if (now < end) {
+            k_time_t left = end - now, cap = 2u * MS;
+            (void)k_park((uint32_t)(left < cap ? left : cap));
+        }
+    } else {
+        k_sleep(20u * (uint32_t)K_TICKS_PER_US);
+    }
 }
 
 /* start DMAC1 from the host's FIFO window into buf */
@@ -334,6 +366,10 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
         RG(id, R_BYTCNT) = (uint32_t)c->blksz * c->nblk;
         if (use_dma) {
             RG(id, R_CTRL) = RG(id, R_CTRL) | (1u << 5);         /* external DMA interface on */
+            if (sleep_waits && k_self()) {
+                dma_waiter[waiter_slot(id)] = k_self();
+                (void)k_park(K_NOWAIT);          /* an unpark left from an earlier transfer */
+            }
             if (mshc_dma_start(id, c->buf, (uint32_t)c->blksz * c->nblk / 4u)) {
                 RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
                 return MSHC_EPARAM;
@@ -388,7 +424,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
             }
             if ((st & I_DTO) && !rk_dma_busy((unsigned)dma_ch[id]))
                 break;
-            dma_wait_step();
+            dma_wait_step(id, end);
             if (port_now() > end) {
                 c->rintsts = st;
                 mshc_dma_stop(id);

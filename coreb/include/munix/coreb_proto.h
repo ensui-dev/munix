@@ -21,7 +21,7 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00030000u     /* major.minor = 3.0 (3.0: DSP stages, COREB_R_EQ retired; 2.3: accelerator mode + counters;
+#define COREB_ABI           0x00030001u     /* major.minor = 3.1 (3.1: the read_at mailbox; 3.0: DSP stages, COREB_R_EQ retired; 2.3: accelerator mode + counters;
                                                2.2: EQ; 2.1: timed access test; 2.0: audio engine; 1.1: NVIC probe, memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
@@ -206,6 +206,17 @@ struct coreb_ctrl {
     volatile uint32_t dec_frames;   /* B: frames decoded */
     volatile uint32_t dec_us_sum;   /* B: time in decode(), microseconds (wraps) */
     volatile uint32_t dsp_us_sum;   /* B (2.2): time in the DSP stages, microseconds (wraps) */
+    /* 3.1: the read_at mailbox (coreb_module.h svc->read_at), apart from the rings: during open() the command ring
+       may hold other records (a queued OPEN, a FLUSH), so a reply there could sit behind them. One request at a
+       time. B fills rd_id .. rd_n, DMB, rd_req + 1, doorbell COREB_DB_DATA to A; A reads rd_n bytes of stream rd_id
+       at stream offset rd_off (= the file offset, as OPEN's w[4]) into rd_dst (core-B memory: the calling module's
+       data slot, checked by B), writes rd_got, DMB, rd_done = rd_req, doorbell COREB_DB_DATA to B. Core A always
+       answers: a flush, an unload, a card-out or a read error answer rd_got = 0 first. */
+    uint32_t rd_ok;                 /* A: nonzero once core A answers requests (until then read_at returns 0) */
+    volatile uint32_t rd_req;       /* B */
+    uint32_t rd_id, rd_off, rd_dst, rd_n;   /* B */
+    volatile uint32_t rd_got;       /* A: bytes written to rd_dst (0 = error, the end, a flush) */
+    volatile uint32_t rd_done;      /* A */
 };
 
 _Static_assert(sizeof(struct coreb_ctrl) <= 0x1000u, "control block exceeds 4 KiB");

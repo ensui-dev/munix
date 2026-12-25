@@ -229,13 +229,29 @@ uint32_t sd_set_clock(struct sd_card *c, uint32_t hz)
     return c->clk_hz;
 }
 
+/* A CRC or data error (the transfer itself failed: a bad bit on the bus, a missing start or end bit) is read again,
+ * twice at most, as SD hosts commonly do; the failed command has been stopped (CMD12) by then. A timeout is not
+ * retried: a card that stopped answering (or was pulled) would hold the caller for three read limits, near the
+ * watchdog, and card-out has its own path. */
+#define SD_READ_TRIES 3
 int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
 {
     if (!c->present || !n || lba >= c->sectors || n > c->sectors - lba)
         return MSHC_EPARAM;
-    struct mshc_cmd m = { .idx = (uint8_t)(n == 1u ? 17 : 18), .resp = MSHC_R_SHORT,
-                          .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf, .dma = c->dma };
-    return run(c, &m);
+    int e = MSHC_OK;
+    for (int t = 0; t < SD_READ_TRIES; t++) {
+        struct mshc_cmd m = { .idx = (uint8_t)(n == 1u ? 17 : 18), .resp = MSHC_R_SHORT,
+                              .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf, .dma = c->dma };
+        e = run(c, &m);
+        if (e != MSHC_ECRC && e != MSHC_EDATA)
+            break;
+        if (t + 1 < SD_READ_TRIES) {
+            c->retried++;
+            if (n > 1u)                          /* a response CRC error returns before any stop: end the read */
+                (void)cmd(c, 12, 0, MSHC_R_SHORT, 0);
+        }
+    }
+    return e;
 }
 
 int sd_read_multi(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)

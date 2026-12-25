@@ -25,6 +25,6 @@ sections, keep the edit small):
 * `README.md`, `CONTRIBUTING.md`: the base; the other areas send it text.
 
 Test images by area today: the base keeps the M and T test images it built (kernel, drivers, storage, USB, power,
-input, display, apps, app loader); `t16` (pictures), `m8a`, `m8b`, `m12a` (playback, EQ) go to media; `t17`-`t21`, `t23`
-(fonts, screens, shell, scene, the UI as an app) go to UI. The AP30 player product (`products/ap30-player/`) is the
+input, display, apps, app loader); `t16` (pictures), `m8a`, `m8b`, `m12a` (playback, EQ) go to media; `t17`-`t19`, `t21`, `t23`
+(fonts, screens, shell, scene, the UI as an app) go to UI; `t20` (the Bluetooth module, listen only) is the base's. The AP30 player product (`products/ap30-player/`) is the
 base's; its UI app and its player configuration are asked of UI and media.

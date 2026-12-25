@@ -68,6 +68,9 @@ static void expire(struct k_timer *tm)
     case K_SLEEP:
         sched_wake(t, K_OK);
         break;
+    case K_PARKED:
+        sched_wake(t, K_ETIMEOUT);
+        break;
     case K_WAIT_NOTIFY:
         if (t->notify_out)
             *t->notify_out = 0;
