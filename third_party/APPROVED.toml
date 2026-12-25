@@ -21,4 +21,9 @@
 # sha256 = "<64 hex digits from --hash-vendor>"
 # layers = ["codec-module"]        # layers the component may be built in
 
-approved = []
+[[approved]]
+name = "rfc6716-celt-tables"     # four numeric tables of the Opus CELT layer (data only, no code)
+decision = "D-038"               # user, 2026-12-25: RFC 6716 code-component tables in one BSD-3-Clause unit
+version = "rfc6716"
+sha256 = "fdb83cc4988f54a807c9160fd27f467bb4b26f9870926b64213d29fc9d217a4f"
+layers = ["codec-module"]

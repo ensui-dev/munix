@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Four CELT tables from RFC 6716's code components (decision D-038; UPSTREAM.md): the coarse-energy model, the inter
+# prediction coefficients, the band means and the band caps, under the RFC's licence. The Opus decoder module links
+# them; it is GPL-2.0-only and its own.
+[component]
+name = "rfc6716-celt-tables"
+layer = "codec-module"
+origin = "third-party"
+licence = "BSD-3-Clause"
+core = "b"
+provides = ["rfc6716-celt-tables"]
+upstream = "https://www.rfc-editor.org/rfc/rfc6716"
+version = "rfc6716"
+decision = "D-038"
+tests = "third_party/rfc6716-celt-tables/UPSTREAM.md"
+vendor_dir = "third_party/rfc6716-celt-tables"
+sources = ["celt_rfc_tables.c"]
+include = ["."]

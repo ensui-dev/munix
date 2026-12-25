@@ -6,3 +6,8 @@ Kernel, SoC layer, drivers, board support, services, tools: GNU General Public L
 (LICENSES/GPL-2.0-only.txt), with the MUNIX module and application exception
 (LICENSES/exceptions/MUNIX-module-exception.txt). See COPYING.
 SDK (sdk/): MIT License (LICENSES/MIT.txt).
+
+Third-party parts (each with its own licence text; listed per image in its NOTICE.generated):
+third_party/rfc6716-celt-tables/: four numeric tables of the Opus CELT layer from RFC 6716's code components
+(decision D-038), Copyright (c) 2007-2012 IETF Trust, CSIRO, Xiph.Org Foundation, Gregory Maxwell. BSD 3-Clause
+License (LICENSES/BSD-3-Clause.txt; the RFC's own wording in the files there).
