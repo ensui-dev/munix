@@ -161,20 +161,27 @@ static int guard_ok(const struct k_task *t)
 }
 
 /* The seal (M11): a hash of what is fixed when the task is created, and of the struct's own address. A store that
- * hits a task struct changes it in most cases; checked for both tasks at every switch, and by kernel/guard. */
+ * hits a task struct changes it in most cases; checked at every switch (k_switch), and by kernel/guard. */
 static uint32_t seal_of(const struct k_task *t)
 {
-    uint32_t v[11] = {
-        (uint32_t)(uintptr_t)t, (uint32_t)t->id | (uint32_t)t->base_prio << 8 | (uint32_t)t->flags << 16,
-        (uint32_t)(uintptr_t)t->stack_base, t->stack_words, (uint32_t)t->region_base, (uint32_t)t->region_end,
-        (uint32_t)(uintptr_t)t->owner, t->owner_bits, t->life, t->guard_words, 0x4D554E58u,
-    };
     /* FNV-1a over whole words, then a final mix: every step is a bijection of the changed word, so a change in any
        single word always changes the seal; a change in several escapes with ~2^-32. One multiply per word instead
-       of one per byte: the seal is checked twice at every switch (design review K1, 15 % of core A's busy time) */
+       of one per byte (design review K1), each field mixed in as it is loaded, with no copy on the stack (K6): the
+       seal is checked at every switch */
     uint32_t h = 2166136261u;
-    for (unsigned i = 0; i < 11u; i++)
-        h = (h ^ v[i]) * 16777619u;
+#define SEAL_MIX(w) (h = (h ^ (uint32_t)(w)) * 16777619u)
+    SEAL_MIX((uintptr_t)t);
+    SEAL_MIX((uint32_t)t->id | (uint32_t)t->base_prio << 8 | (uint32_t)t->flags << 16);
+    SEAL_MIX((uintptr_t)t->stack_base);
+    SEAL_MIX(t->stack_words);
+    SEAL_MIX(t->region_base);
+    SEAL_MIX(t->region_end);
+    SEAL_MIX((uintptr_t)t->owner);
+    SEAL_MIX(t->owner_bits);
+    SEAL_MIX(t->life);
+    SEAL_MIX(t->guard_words);
+    SEAL_MIX(0x4D554E58u);
+#undef SEAL_MIX
     h ^= h >> 15;
     h *= 0x2C1B3C6Du;
     h ^= h >> 12;
@@ -195,19 +202,23 @@ void k_corrupt(uint32_t what, uintptr_t where)
 
 /* Called by the port's context switch, with the critical section held. A user task leaving the CPU with its
  * stack canary or a guard zone overwritten has overrun its memory: it ends here. A task struct whose seal no longer
- * matches means kernel state is corrupted: k_corrupt(). */
+ * matches means kernel state is corrupted: k_corrupt(). The seal is checked for the task switched in, before it
+ * runs on its fields, and for a user task leaving, whose stack and region fields the checks below read; a kernel
+ * task leaving is checked when it comes back, and every task by kernel/guard's scan (design review K6). */
 struct k_task *k_switch(struct k_task *cur)
 {
-    if (cur && cur->seal != seal_of(cur))
-        k_corrupt(K_CORRUPT_SEAL, (uintptr_t)cur);
+    struct k_task *checked = 0;
     if (cur && (cur->flags & K_TASK_USER) && cur->state != K_EXITED) {
+        if (cur->seal != seal_of(cur))
+            k_corrupt(K_CORRUPT_SEAL, (uintptr_t)cur);
+        checked = cur;
         if (!canary_ok(cur))
             k_task_end(cur, K_DEATH_STACK, 0, 0);
         else if (!guard_ok(cur))
             k_task_end(cur, K_DEATH_GUARD, 0, 0);
     }
     struct k_task *next = rq[sched_top_prio()];
-    if (next->seal != seal_of(next))
+    if (next != checked && next->seal != seal_of(next))
         k_corrupt(K_CORRUPT_SEAL, (uintptr_t)next);
     if (next != k_cur)
         k_switch_count++;

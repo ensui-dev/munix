@@ -140,23 +140,37 @@ static volatile uint32_t read_errs;
 static volatile uint8_t card_ok;                 /* identified, with a partition map */
 static struct part_sd0 card_map;
 /* design review S5: a card that stops answering (a read times out with the card still in the slot: a contact that
-   opened briefly, so the card restarted and needs a full init) counts as out for 100 ms. To the player and the base
-   that is a short removal (design review S3): playback holds, and when the card is back the player's card_attach
-   identifies and mounts it again and the same file resumes at the same frame. A card that is dead fails that
-   init and is not read again, so this does not repeat. */
-static volatile uint32_t card_lost_at;           /* now_ms() of the timeout, 0 = none */
-static int card_in_slot(void)
+   opened briefly, so the card restarted and needs a full init) counts as out, to the player and to the base each:
+   to each, the slot reads empty for 100 ms from its own first look after the timeout, whenever that look comes
+   (M-012: a window of 100 ms from the timeout itself could pass between two of the idle player's 50 ms polls, and
+   then nobody identified the card again). To the player and the base that is a short removal (design review S3):
+   playback holds, and when the card is back the player's card_attach (or the base's card_up) identifies and mounts
+   it again and the same file resumes at the same frame. A successful identify ends it for both; a card that is
+   dead fails that init and is not read again, so this does not repeat. */
+#define SEEN_PLAYER 1u                           /* the player's card_present() */
+#define SEEN_BASE 2u                             /* the base task's card_watch() */
+static volatile uint8_t card_silent;             /* SEEN_* still to be shown the silent card as out */
+static uint32_t silent_from[3];                  /* now_ms() of each one's first look since, 0 = not yet */
+static int slot_has_card(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
+static int card_in_slot_for(unsigned who)
 {
-    if (card_lost_at) {
-        if (now_ms() - card_lost_at < 100u) return 0;
-        card_lost_at = 0;
+    if (card_silent & who) {
+        uint32_t now = now_ms() | 1u, c = port_crit_enter();
+        int out = 0;
+        if (card_silent & who) {                 /* (checked again inside: card_read may have set it again) */
+            if (!silent_from[who]) silent_from[who] = now;
+            if (now - silent_from[who] < 100u) out = 1;
+            else card_silent &= (uint8_t)~who;
+        }
+        port_crit_exit(c);
+        if (out) return 0;
     }
-    return gpio_read(BOARD_PIN_CARD_DETECT) == 0;
+    return slot_has_card();
 }
 static int card_reinit(void)                     /* the block server's task only */
 {
     card_ok = 0;
-    if (!card_in_slot()) return -1;
+    if (!slot_has_card()) return -1;
     int e = sd_identify(&card, MSHC_SDMMC);
     if (!e && card.is_sd && sd_set_width4(&card) == 0) {
         sd_set_clock(&card, 25000000u);
@@ -168,18 +182,21 @@ static int card_reinit(void)                     /* the block server's task only
     card_pio.dma = 0;
     if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&card_map, (const uint8_t *)sect, card.sectors)) return -1;
     card_ok = 1;
+    card_silent = 0;                             /* identified again: the silent card is over for everyone */
     return 0;
 }
 static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
     if (lba == CARD_REINIT && !n) return card_reinit();
-    if (!card_ok || !card_in_slot()) return -1;
+    if (!card_ok || !slot_has_card()) return -1;
     int e = sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
-    if (e == MSHC_ETIMEOUT && card_in_slot()) {  /* S5: gone silent, still in the slot */
+    if (e == MSHC_ETIMEOUT && slot_has_card()) { /* S5: gone silent, still in the slot */
         card_ok = 0;
-        uint32_t t = now_ms();
-        card_lost_at = t ? t : 1u;
+        uint32_t c = port_crit_enter();
+        silent_from[SEEN_PLAYER] = silent_from[SEEN_BASE] = 0;
+        card_silent = SEEN_PLAYER | SEEN_BASE;
+        port_crit_exit(c);
         log_msg("MICROSD SILENT: INIT AGAIN");
     }
     return e;
@@ -220,12 +237,12 @@ static const struct k_task_def player_def = { "player", player_task, &pcfg, s_pl
 
 static void resume_lookup(int card);
 static int card_attach(uint32_t *start, uint32_t *sectors);
-static int card_present(void) { return card_in_slot(); }
+static int card_present(void) { return card_in_slot_for(SEEN_PLAYER); }
 static volatile uint8_t player_up;
 /* the card at boot, or one put in while the player does not read it (base task): identified and mounted */
 static int card_up(void)
 {
-    if (!card_in_slot()) { log_msg("NO MICROSD CARD"); return -1; }
+    if (!slot_has_card()) { log_msg("NO MICROSD CARD"); return -1; }
     if (blk_read(&blk, CARD_REINIT, 0, sect)) { log_msg("SD: NO VOLUME"); return -1; }
     if (fs_mount(&bvol, dev_read, 0, card_map.start, card_map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
     pcfg.part_start = card_map.start;
@@ -484,7 +501,7 @@ static int card_attach(uint32_t *start, uint32_t *sectors)
 static void card_watch(uint32_t t)
 {
     static uint32_t since;
-    int in = card_in_slot();
+    int in = card_in_slot_for(SEEN_BASE);
     if (in != card_seen) {
         card_seen = in;
         since = t;
@@ -1131,7 +1148,7 @@ static void base_entry(void *arg)
     luns[0].blocks = luns[0].present ? ipm.user_end - ipm.user : 0u;
     luns[1].present = !card_err;
     luns[1].blocks = card_err ? 0u : card.sectors;
-    card_seen = card_in_slot();
+    card_seen = slot_has_card();
     make_serial();
     for (uint32_t i = 0; i < sizeof(struct usbmsc) / 4u; i++)       /* PMU-SRAM is not zeroed at boot */
         ((volatile uint32_t *)mscp)[i] = 0;

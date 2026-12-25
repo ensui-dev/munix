@@ -61,10 +61,19 @@ void rk_vop_timing(uint32_t csrw, uint32_t rwpw, uint32_t rwcs)
     s_cycles = (csrw ? csrw : 1u) + (rwpw ? rwpw : 1u) + (rwcs ? rwcs : 1u);
 }
 
+static k_time_t s_since;                         /* rk_vop_fifo_since(): the last entry's time, or 0 */
+
+void rk_vop_fifo_since(uint64_t t) { s_since = t; }
+
 int rk_vop_drain(uint32_t timeout)
 {
     k_time_t t0 = port_now(), same = t0;
     uint32_t bound = drain_bound_ticks();
+    if (s_since && s_since <= t0) {
+        k_time_t ago = t0 - s_since;            /* the bound counts from the last entry (D10) */
+        bound = ago >= bound ? 0u : bound - (uint32_t)ago;
+    }
+    s_since = 0;
     uint32_t st = VOP_REG(VOP_MCU_STATUS);
     for (;;) {
         k_time_t now = port_now();

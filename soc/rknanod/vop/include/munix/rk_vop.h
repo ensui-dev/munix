@@ -35,6 +35,11 @@ void rk_vop_mode(enum rk_vop_mode m);
  * (26 us at 1/1/1 in a 32-bit mode), so the display service saves one per
  * rectangle with it (design review D8). */
 void rk_vop_mode_drained(enum rk_vop_mode m);
+/* The FIFO's last entry went in at time t (TIMER ch1 ticks), e.g. a DMA's end as its interrupt saw it: the next
+ * drain counts its bound from t rather than from its own start, so the time it took to wake the caller is not
+ * waited again (design review D10). Only for the last write: any later write to the FIFO, by the CPU or a DMA, must
+ * come after that drain, or after another call with its own time. */
+void rk_vop_fifo_since(uint64_t t);
 void rk_vop_cmd(uint8_t c);
 
 static inline void rk_vop_data(uint32_t v) { VOP_REG(VOP_MCU_DATA) = v; }
