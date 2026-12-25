@@ -121,7 +121,7 @@ static void beat_entry(void *arg)
 {
     (void)arg;
     k_wd_register(k_self(), 200u * MS);
-    for (;;) { k_sleep(10u * MS); k_wd_checkin(); }
+    for (;;) { k_sleep(100u * MS); k_wd_checkin(); }   /* half its 200 ms period (design review K7) */
 }
 
 /* ---- the card, the player ----------------------------------------------------------------------------------------- */
