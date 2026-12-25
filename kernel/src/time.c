@@ -10,10 +10,13 @@
 #include "kpriv.h"
 
 static struct k_timer *active;
+static int in_isr;                              /* k_timer_isr sets the deadline once, when it is done */
+uint32_t timer_isr_ticks;                       /* the clock's low word as k_timer_isr last read it */
 
-static void reprogram(void)
+static void reprogram(k_time_t now)
 {
-    port_deadline(active ? active->deadline : K_TIME_NEVER);
+    if (!in_isr)
+        port_deadline(active ? active->deadline : K_TIME_NEVER, now);
 }
 
 void timer_reset_all(void)
@@ -21,25 +24,8 @@ void timer_reset_all(void)
     active = 0;
 }
 
-void timer_insert(struct k_timer *tm)
+static void list_unlink(struct k_timer *tm)
 {
-    if (tm->active)
-        timer_remove(tm);
-    struct k_timer **pp = &active;
-    while (*pp && (*pp)->deadline <= tm->deadline)
-        pp = &(*pp)->next;
-    tm->next = *pp;
-    *pp = tm;
-    tm->active = 1;
-    if (active == tm)
-        reprogram();
-}
-
-void timer_remove(struct k_timer *tm)
-{
-    if (!tm->active)
-        return;
-    int was_first = active == tm;
     for (struct k_timer **pp = &active; *pp; pp = &(*pp)->next)
         if (*pp == tm) {
             *pp = tm->next;
@@ -47,8 +33,32 @@ void timer_remove(struct k_timer *tm)
         }
     tm->next = 0;
     tm->active = 0;
-    if (was_first)
-        reprogram();
+}
+
+/* now: the clock as the caller read it (the new deadline was computed from it) */
+void timer_insert(struct k_timer *tm, k_time_t now)
+{
+    struct k_timer *first = active;
+    if (tm->active)
+        list_unlink(tm);
+    struct k_timer **pp = &active;
+    while (*pp && (*pp)->deadline <= tm->deadline)
+        pp = &(*pp)->next;
+    tm->next = *pp;
+    *pp = tm;
+    tm->active = 1;
+    if (active == tm || active != first)        /* tm first, or it was first and moved back */
+        reprogram(now);
+}
+
+void timer_remove(struct k_timer *tm)
+{
+    if (!tm->active)
+        return;
+    int was_first = active == tm;
+    list_unlink(tm);
+    if (was_first && !in_isr)
+        reprogram(port_now());
 }
 
 static void expire(struct k_timer *tm)
@@ -90,6 +100,8 @@ void k_timer_isr(void)
 {
     uint32_t c = port_crit_enter();
     k_time_t now = port_now();
+    timer_isr_ticks = (uint32_t)now;
+    in_isr = 1;
     while (active && active->deadline <= now) {
         struct k_timer *tm = active;
         active = tm->next;
@@ -99,11 +111,12 @@ void k_timer_isr(void)
             tm->deadline += tm->period;
             if (tm->deadline <= now)            /* fell behind: skip missed periods */
                 tm->deadline = now + tm->period;
-            timer_insert(tm);
+            timer_insert(tm, now);
         }
         expire(tm);
     }
-    reprogram();
+    in_isr = 0;
+    reprogram(now);                             /* the time read above: a few us early, so the next fires that late */
     port_crit_exit(c);
 }
 
@@ -117,8 +130,9 @@ void k_timer_start(struct k_timer *tm, struct k_task *t, uint32_t bits,
     tm->task = t;
     tm->bits = bits;
     tm->period = period;
-    tm->deadline = port_now() + first;
-    timer_insert(tm);
+    k_time_t now = port_now();
+    tm->deadline = now + first;
+    timer_insert(tm, now);
     port_crit_exit(c);
 }
 

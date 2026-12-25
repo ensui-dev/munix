@@ -33,8 +33,9 @@ void ipc_reprio(struct k_task *s);
 void k_wd_timer_kick(void);
 
 /* timers */
-void timer_insert(struct k_timer *tm);
+void timer_insert(struct k_timer *tm, k_time_t now);
 void timer_remove(struct k_timer *tm);
 void timer_reset_all(void);
+extern uint32_t timer_isr_ticks;
 
 #endif /* MUNIX_KPRIV_H */

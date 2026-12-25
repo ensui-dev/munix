@@ -100,8 +100,9 @@ void sched_block(uint8_t state, uint32_t timeout)
         t->timeout.task = t;
         t->timeout.bits = 0;                    /* 0 bits = a timeout, not a notification */
         t->timeout.period = 0;
-        t->timeout.deadline = port_now() + timeout;
-        timer_insert(&t->timeout);
+        k_time_t now = port_now();
+        t->timeout.deadline = now + timeout;
+        timer_insert(&t->timeout, now);
     }
     port_switch_request();
 }
@@ -315,18 +316,22 @@ struct k_task *k_task_create_user(struct k_task *t, const struct k_task_def *def
     return u ? create(t, def, u) : 0;
 }
 
+static struct k_timer wd_wake;                  /* no task: wakes WFI and kicks the watchdog (k_wd_timer_kick) */
+
 static void idle_entry(void *arg)
 {
     (void)arg;
-    k_time_t last = 0;
+    uint32_t last = 0;
     for (;;) {
         /* the watchdog needs a kick every few hundred ms, not at every wake-up: check the tasks at most every
-           50 ms (design review K2: at 11,000 wake-ups a second the check was 4 % of core A's busy time) */
-        k_time_t now = port_now();
-        if (now - last >= 50u * (k_time_t)K_TICKS_PER_MS) {
-            last = now;
+           50 ms (design review K2: at 11,000 wake-ups a second the check was 4 % of core A's busy time). While
+           wd_wake runs, the timer interrupt reads the clock at least every period, so the time it last read
+           paces the check and a wake-up costs no clock read (design review K8); the check itself reads it. */
+        uint32_t seen = wd_wake.active ? timer_isr_ticks : (uint32_t)port_now();
+        if (seen - last >= 50u * K_TICKS_PER_MS) {
+            last = seen;
             uint32_t c = port_crit_enter();
-            int ok = k_wd_all_ok(now);
+            int ok = k_wd_all_ok(port_now());
             port_crit_exit(c);
             if (ok)
                 port_wd_kick();
@@ -544,8 +549,6 @@ void k_wd_checkin(void)
     port_crit_exit(c);
 }
 
-static struct k_timer wd_wake;                  /* no task: wakes WFI and kicks the watchdog (k_wd_timer_kick) */
-
 /* The hardware watchdog is kicked by the idle task and by wd_wake's expiry, each time only while every critical
  * task is on time: a user task that keeps the CPU busy (a game, a hang) starves the idle task but must not reset
  * the device while the system tasks are fine. */
@@ -563,8 +566,9 @@ void k_wd_kick_interval(uint32_t ticks)
         wd_wake.task = 0;
         wd_wake.bits = 1;                       /* marks the watchdog timer for expire() */
         wd_wake.period = ticks;
-        wd_wake.deadline = port_now() + ticks;
-        timer_insert(&wd_wake);
+        k_time_t now = port_now();
+        wd_wake.deadline = now + ticks;
+        timer_insert(&wd_wake, now);
     }
     port_crit_exit(c);
 }

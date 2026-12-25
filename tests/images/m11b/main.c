@@ -806,6 +806,15 @@ static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
 
 static void l_mmss(struct line *l, uint32_t s) { l_dec(l, s / 60u, 2); l_str(l, ":"); l_dec(l, s % 60u, 2); }
+/* core B's resync count for the page: read with interrupts off and only while the player says core B is up (the
+   player task may restart core B, and its control block is in core B's power domain) */
+static uint32_t cb_resyncs(void)
+{
+    uint32_t o = port_crit_enter();
+    uint32_t v = player_st.coreb_ok ? rk_coreb_ctrl()->pcm_resyncs : 0u;
+    port_crit_exit(o);
+    return v;
+}
 static void music_line(void)
 {
     struct line l;
@@ -821,7 +830,7 @@ static void music_line(void)
     row(&l, player_st.paused ? YELLOW : GREEN, BLACK);
     l_init(&l); l_str(&l, "-"); l_dec(&l, (uint32_t)player_st.vol_db, 1); l_str(&l, " DB  UNDERRUNS ");
     l_dec(&l, player_st.underruns, 1); l_str(&l, "+"); l_dec(&l, player_st.i2s_underruns, 1); l_str(&l, " B ");
-    l_dec(&l, player_st.coreb_ok ? rk_coreb_ctrl()->pcm_resyncs : 0u, 1); l_str(&l, " GAPS "); l_dec(&l, player_st.gaps, 1);
+    l_dec(&l, cb_resyncs(), 1); l_str(&l, " GAPS "); l_dec(&l, player_st.gaps, 1);
     if (player_st.gaps) {                    /* (the longest late poll / the slowest card read, stream or files) */
         l_str(&l, " ("); l_dec(&l, player_st.gap_us_max / 1000u, 1); l_str(&l, "/");
         l_dec(&l, (player_st.read_us_max > player_st.fs_read_us_max ? player_st.read_us_max : player_st.fs_read_us_max) / 1000u, 1);
