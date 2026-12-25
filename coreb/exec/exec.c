@@ -161,10 +161,12 @@ static struct coreb_rec deferred;
 static int have_deferred;
 
 static void process_cmds(void);
+static void pcm_scrub(void);
 
 /* sleep until a doorbell or an interrupt; the caller re-checks its condition */
 static void doze(void)
 {
+    pcm_scrub();                                /* every wait keeps the played frames silent (M-014) */
     __asm volatile("cpsid i" ::: "memory");
     if (CTRL->cmd.head == CTRL->cmd.tail)
         __asm volatile("wfi");
@@ -172,13 +174,44 @@ static void doze(void)
 }
 
 /* ---- PCM ring ------------------------------------------------------------------------------- */
+/* n frames of silence from position from: at most two straight runs (the wrap) */
 static void pcm_zero(uint32_t from, uint32_t n)
 {
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t k = (from + i) % COREB_PCM_FRAMES;
-        PCM[2u * k] = 0;
-        PCM[2u * k + 1u] = 0;
+    while (n) {
+        uint32_t k = from & (COREB_PCM_FRAMES - 1u);
+        uint32_t run = COREB_PCM_FRAMES - k < n ? COREB_PCM_FRAMES - k : n;
+        volatile uint32_t *d = PCM + 2u * k, *e = d + 2u * run;
+        while (d != e) {
+            d[0] = 0;
+            d[1] = 0;
+            d += 2;
+        }
+        from += run;
+        n -= run;
     }
+}
+
+/* M-014: when core B falls behind (a long open, read_at's waits), the DMA runs past pcm_wr over the ring and
+   played what was there, audio one ring (8192 frames) old. Core B is the ring's only writer, so it zeroes each stretch
+   as soon as core A reports it played: a slot holds silence until it is written for the coming lap, and running
+   past pcm_wr plays silence. The scrub always catches up to the very pcm_rd that pcm_space() hands out room from, so
+   it only ever zeroes slots of positions nobody has been given yet. */
+static uint32_t scrub_at;                       /* frames before this position are zero (once played) */
+
+static void pcm_scrub(void)
+{
+    uint32_t rd = CTRL->pcm_rd, d = rd - scrub_at;
+    if (!d)
+        return;
+    if (d >= COREB_PCM_FRAMES) {                /* rd jumped (or went back), or a whole ring went by unscrubbed */
+        uint32_t fill = CTRL->pcm_wr - rd;      /* keep only what is queued to play */
+        if (fill > COREB_PCM_FRAMES)
+            fill = 0;
+        pcm_zero(rd + fill, COREB_PCM_FRAMES - fill);
+    } else {
+        pcm_zero(scrub_at, d);
+    }
+    scrub_at = rd;
 }
 
 /* how far ahead of the DMA new data starts: 31 ms, so the first block of a stream (decoded whole before any of it
@@ -210,7 +243,8 @@ static void pcm_flush(void)
 /* frames that fit before the writer would reach the DMA; resyncs after an underrun */
 static uint32_t pcm_space(void)
 {
-    uint32_t wr = CTRL->pcm_wr, rd = CTRL->pcm_rd;
+    pcm_scrub();                                /* (M-014) before any room behind the DMA is handed out */
+    uint32_t wr = CTRL->pcm_wr, rd = scrub_at;
     if ((int32_t)(wr - rd) < 0) {
         if (est == E_RUN)
             CTRL->pcm_resyncs++;                /* decoding fell behind; idle or draining, it is just silence */
@@ -831,6 +865,7 @@ static void handle(const struct coreb_rec *r)
         if (est == E_WAIT_GO && cur_valid) {
             uint32_t base = r->w[0];
             CTRL->pcm_rd = base;                /* the DMA restarted at frame base (ring index base % N) */
+            scrub_at = base;                    /* (core A zeroed the ring) */
             CTRL->pcm_wr = base + pcm_lead(info.rate);   /* core A zeroed the ring before it started the DMA */
             out_rate = info.rate;
             est = E_RUN;
@@ -919,6 +954,7 @@ void __attribute__((noreturn, used)) exec_main(void)
     REG32(NVIC_ISER(0)) = (1u << IRQ_DOORBELL) | (1u << IRQ_DATA);
 
     c->t_ready = REG32(COREB_TIME_TIMER);
+    scrub_at = c->pcm_rd;                       /* (M-014) nothing played yet to clear */
     c->state = COREB_ST_READY;
     uint32_t w[6] = { COREB_ABI, c->probe_cpuid, c->probe_mpu_type, c->probe_ictr,
                       c->probe_cpu_id, COREB_MOD_ABI };

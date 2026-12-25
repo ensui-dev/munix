@@ -76,16 +76,18 @@ static int read_parked(uint32_t ctrl)
     waiter = k_self();
     ADC(SARADC_CTRL) = ctrl;                     /* select, clear the flag */
     ADC(SARADC_CTRL) = ctrl | SARADC_CTRL_START;
-    /* a wake from an earlier read may be kept (k_park): it returns at once and the loop parks again; 1 ms covers a
-       conversion 75 times over, and a lost interrupt is a timeout like the polled one */
+    /* a wake from an earlier read may be kept (k_park): it returns at once and the loop parks again. Each park is
+       1 ms, 75 conversions' worth, so a lost interrupt costs up to 4 ms */
     for (int i = 0; i < 4 && !irq_done; i++)
         (void)k_park(K_TICKS_PER_MS);
     waiter = 0;
-    if (!irq_done) {
+    if (irq_done)
+        return irq_code;
+    if (!(ADC(SARADC_STAS) & 1u)) {              /* idle but no flag (no interrupt): the code, as the polled read */
         s_flag_misses++;
-        return RK_ADC_TIMEOUT;
+        return (int)(ADC(SARADC_DATA) & RK_ADC_MAX);
     }
-    return irq_code;
+    return RK_ADC_TIMEOUT;
 }
 
 int rk_adc_read(unsigned ch)
