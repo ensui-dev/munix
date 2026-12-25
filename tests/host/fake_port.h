@@ -11,6 +11,8 @@ extern int fake_switch_pending;
 extern k_time_t fake_time;
 extern k_time_t fake_deadline;
 extern int fake_kicks;
+extern int fake_now_reads, fake_deadline_sets;   /* port_now() / port_deadline() calls */
+extern k_time_t fake_deadline_now;               /* the now the last port_deadline() was given */
 
 /* Run the scheduler as the context switch would; returns the new current task. */
 struct k_task *fake_switch(void);

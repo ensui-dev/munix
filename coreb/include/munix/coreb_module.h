@@ -9,7 +9,10 @@
  *     struct mmod_header | code image | data image | relocation words
  * Core A copies the code into a HIGHRAM0 code slot and the data into the
  * matching HIGHRAM1 data slot, applies the relocations, zeroes the bss and
- * tells the executive (COREB_R_MODULE) where the module's entry table is.
+ * tells the executive (COREB_R_MODULE) where the module's entry table is. A
+ * container read into its code slot is not moved: its code runs where it
+ * lies, behind the 64-byte header (so code is linked for any 8-byte-aligned
+ * address).
  * A DSP stage is placed the same way, packed with the other stages into the
  * DSP code area (HIGHRAM0) and the DSP data area (HIGHRAM1), and registered
  * with COREB_R_DSP.

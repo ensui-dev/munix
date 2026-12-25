@@ -12,6 +12,8 @@ int fake_switch_pending;
 k_time_t fake_time;
 k_time_t fake_deadline = K_TIME_NEVER;
 int fake_kicks;
+int fake_now_reads, fake_deadline_sets;
+k_time_t fake_deadline_now;
 
 uint32_t port_crit_enter(void) { return (uint32_t)fake_crit_depth++; }
 void port_crit_exit(uint32_t old) { fake_crit_depth = (int)old; }
@@ -22,8 +24,13 @@ void port_task_init(struct k_task *t, void (*entry)(void *), void *arg)
     t->sp = t->stack_base + t->stack_words;
 }
 void port_start(struct k_task *first) { (void)first; for (;;) ; }
-k_time_t port_now(void) { return fake_time; }
-void port_deadline(k_time_t when) { fake_deadline = when; }
+k_time_t port_now(void) { fake_now_reads++; return fake_time; }
+void port_deadline(k_time_t when, k_time_t now)
+{
+    fake_deadline_sets++;
+    fake_deadline_now = now;
+    fake_deadline = when;
+}
 void port_idle_wait(void) { }
 void port_wd_kick(void) { fake_kicks++; }
 

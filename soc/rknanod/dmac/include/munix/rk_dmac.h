@@ -102,6 +102,12 @@ uint32_t rk_dma_take(void);
  * the first hook; fn = 0 removes the hook and turns the channel's off. */
 typedef void (*rk_dma_done_fn)(unsigned ch, int err);
 void rk_dma_on_done(unsigned ch, rk_dma_done_fn fn);
+/* Block hook of a ring channel (rk_dma_m2p_ring): called from the IRQ 6 handler once per finished block
+ * (interrupt context, kernel-aware band: k_signal() and plain stores only), e.g. to publish how far an audio ring
+ * has played without waiting for a task. Unmasks the channel's block interrupt, and IRQ 6 at the first hook; fn = 0
+ * masks it again. While a hook is set the block bit is the handler's: rk_dma_block_take() sees nothing. */
+typedef void (*rk_dma_block_fn)(unsigned ch);
+void rk_dma_on_block(unsigned ch, rk_dma_block_fn fn);
 /* Stop a channel (suspend, wait for its FIFO to empty, disable). */
 /* Suspend (on = 1) or resume a running channel; it keeps its position (pause of an audio ring). */
 void rk_dma_pause(unsigned ch, int on);

@@ -325,8 +325,34 @@ void rk_dma_on_done(unsigned ch, rk_dma_done_fn fn)
     port_crit_exit(c);
 }
 
+static rk_dma_block_fn block_fn[RK_DMA_CHANNELS];
+
+void rk_dma_on_block(unsigned ch, rk_dma_block_fn fn)
+{
+    if (ch >= RK_DMA_CHANNELS)
+        return;
+    uint32_t c = port_crit_enter();
+    block_fn[ch] = fn;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;   /* only blocks from now on */
+    DMAC_REG(B, DMAC_MASK_BLOCK) = (0x100u << ch) | (fn ? 1u << ch : 0u);
+    if (fn) {
+        REG8(NVIC_IPR_BYTE(RK_DMA_IRQ)) = PRIO_DMA;
+        REG32(NVIC_ISER(0)) = 1u << RK_DMA_IRQ;
+    }
+    cpu_dsb();
+    port_crit_exit(c);
+}
+
 void rk_irq6_handler(void)
 {
+    uint32_t blk = DMAC_REG(B, DMAC_STATUS_BLOCK) & 0xFFu;   /* (only channels with a block hook are unmasked) */
+    if (blk) {
+        DMAC_REG(B, DMAC_CLEAR_BLOCK) = blk;
+        cpu_dsb();
+        for (unsigned ch = 0; ch < RK_DMA_CHANNELS; ch++)
+            if (((blk >> ch) & 1u) && block_fn[ch])
+                block_fn[ch](ch);
+    }
     uint32_t s = rk_dma_take();
     for (unsigned ch = 0; ch < RK_DMA_CHANNELS; ch++) {
         uint32_t done = (s >> ch) & 1u, err = (s >> (8u + ch)) & 1u;

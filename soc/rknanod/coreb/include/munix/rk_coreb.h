@@ -76,6 +76,7 @@ struct rk_coreb_mod {
     char name[13];
 };
 /* Check an .mmod container (coreb_module.h), copy it into code / data slot `slot`, zero the bss, relocate.
+ * A container read into the code slot itself keeps its code where it lies (64 bytes in; out->entry tells).
  * The executive must not be using the slot. 0, RK_COREB_EFORMAT, RK_COREB_ESIZE or RK_COREB_EVERIFY (CRC). */
 int rk_coreb_module_place(unsigned slot, const void *blob, uint32_t len, struct rk_coreb_mod *out);
 /* The same for a DSP stage (module ABI 1.4): its code at COREB_DSP_CODE + code_off, its data at COREB_DSP_DATA +

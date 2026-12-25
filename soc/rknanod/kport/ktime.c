@@ -63,13 +63,12 @@ k_time_t port_now(void)
     return ~(((k_time_t)REG32(CH1 + TIMER_CUR1) << 32) | REG32(CH1 + TIMER_CUR0));
 }
 
-void port_deadline(k_time_t when)
+void port_deadline(k_time_t when, k_time_t now)
 {
     REG32(CH0 + TIMER_CTRL) = 0;
     REG32(CH0 + TIMER_INTSTATUS) = 1u;
     if (when == K_TIME_NEVER)
         return;
-    k_time_t now = port_now();
     k_time_t d = when > now ? when - now : 1u;
     REG32(CH0 + TIMER_LOAD0) = (uint32_t)d;
     REG32(CH0 + TIMER_LOAD1) = (uint32_t)(d >> 32);

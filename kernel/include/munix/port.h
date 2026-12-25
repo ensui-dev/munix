@@ -27,9 +27,11 @@ void port_task_init(struct k_task *t, void (*entry)(void *), void *arg);
 /* Switch to the first task and never return. */
 void port_start(struct k_task *first) __attribute__((noreturn));
 
-/* Monotonic time and the single hardware deadline (K_TIME_NEVER = none). */
+/* Monotonic time and the single hardware deadline (K_TIME_NEVER = none). now is
+ * a port_now() reading the caller took in the same critical section: a clock read
+ * costs four reads of a counter on the APB, so the kernel reads it once per entry. */
 k_time_t port_now(void);
-void port_deadline(k_time_t when);
+void port_deadline(k_time_t when, k_time_t now);
 
 /* Idle: sleep until an interrupt; kick the hardware watchdog. */
 void port_idle_wait(void);

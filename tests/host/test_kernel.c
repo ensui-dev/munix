@@ -183,6 +183,50 @@ static void test_timers(void)
     CHECK(per.deadline == fake_time + 10);
 }
 
+/* The hardware deadline follows the list's first entry with one clock read per kernel entry (design review K8):
+ * an insert uses the time its caller read, the timer interrupt sets the deadline once, after all its work. */
+static void test_timer_reprogram(void)
+{
+    reset();
+    struct k_task *a = mk(0, "a", 4), *t = mk(1, "t", 8);
+    struct k_timer x = {0}, y = {0}, z = {0};
+    CHECK(fake_switch() == t);
+    fake_time = 100;
+    k_timer_start(&x, t, 1, 10, 0);             /* x first: 110 */
+    CHECK(fake_deadline == 110 && fake_deadline_now == 100);
+    int sets = fake_deadline_sets, reads = fake_now_reads;
+    k_timer_start(&y, t, 2, 20, 0);             /* y behind x: the deadline stays */
+    CHECK(fake_deadline == 110 && fake_deadline_sets == sets && fake_now_reads == reads + 1);
+    k_timer_start(&x, t, 1, 15, 0);             /* x again, still first, later: 115 */
+    CHECK(fake_deadline == 115);
+    k_timer_start(&x, t, 1, 30, 0);             /* x moves behind y: y's 120 */
+    CHECK(fake_deadline == 120);
+    sets = fake_deadline_sets; reads = fake_now_reads;
+    k_timer_stop(&x);                           /* not first: nothing to set, no clock read */
+    CHECK(fake_deadline == 120 && fake_deadline_sets == sets && fake_now_reads == reads);
+    k_timer_start(&x, t, 1, 30, 0);
+    fake_time = 105;
+    k_timer_stop(&y);                           /* the first: set from a fresh read */
+    CHECK(fake_deadline == 130 && fake_deadline_now == 105 && fake_now_reads == reads + 2);
+    /* the interrupt: x (one-shot) and z (periodic) due, z re-armed ahead of y, so the first entry changes
+       inside the interrupt; still one read and one set */
+    k_timer_start(&y, t, 2, 40, 0);             /* 145 */
+    k_timer_start(&x, t, 1, 19, 0);             /* 124 */
+    k_timer_start(&z, t, 4, 20, 5);             /* 125, then every 5 */
+    uint32_t got = 0;
+    k_wait(7, K_FOREVER, &got);
+    CHECK(fake_switch() == a);
+    fake_time = 131;
+    sets = fake_deadline_sets; reads = fake_now_reads;
+    k_timer_isr();
+    CHECK(fake_now_reads == reads + 1 && fake_deadline_sets == sets + 1 && fake_deadline_now == 131);
+    CHECK(fake_deadline == 136 && z.active && z.deadline == 136 && !x.active && y.active);
+    CHECK(t->state == K_READY && ((got | t->notify_pending) & 5) == 5);
+    k_timer_stop(&z);
+    k_timer_stop(&y);
+    CHECK(fake_deadline == K_TIME_NEVER);
+}
+
 static void test_ipc_rendezvous_and_inheritance(void)
 {
     reset();
@@ -627,6 +671,7 @@ int main(void)
     test_wait_timeout_and_sleep();
     test_park();
     test_timers();
+    test_timer_reprogram();
     test_ipc_rendezvous_and_inheritance();
     test_ipc_queue_order();
     test_watchdog();
