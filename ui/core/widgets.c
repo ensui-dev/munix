@@ -177,7 +177,7 @@ static void frame(struct ui_canvas *c, int x0, int y0, int x1, int y1, int w, ui
 void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t bg)
 {
     const struct ui_font *f = u->t->icons;
-    int off = (ui_m.icon - f->line_h) / 2;       /* 8 px sprites centred in the icon box */
+    int off = (ui_m.icon - f->line_h) / 2;       /* sprites smaller than the box centred in it */
     ui_glyph_bg(u->c, x + off, y + off, f, id, col, bg);
 }
 
@@ -265,16 +265,18 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
     ui_span(u, ui_m.s, h - ui_m.s, &sl, &sr);
     if (l < sl + ui_m.s) l = sl + ui_m.s;
     if (r > sr - ui_m.s) r = sr - ui_m.s;
-    /* the battery: 18 x 10 outline, 2 px tip; filled by level (retro: 3 segments) */
-    int bx = r - 20, by = (h - 10) / 2;
-    frame(c, bx, by, bx + 17, by + 9, 1, t->text);
-    ui_fill(c, bx + 18, by + 3, bx + 19, by + 6, t->text);
+    /* the battery, sized with the icons (UI backlog L-8; 12 px icons: 18 x 10, 16 px: 22 x 12): the outline, a 2 px
+       tip, filled by level (retro: 3 segments) */
+    int bw = ui_m.icon + 6, bh = (ui_m.icon + 8) / 2, seg = (bw - 3) / 3;
+    int bx = r - bw - 2, by = (h - bh) / 2;
+    frame(c, bx, by, bx + bw - 1, by + bh - 1, 1, t->text);
+    ui_fill(c, bx + bw, by + bh / 2 - 2, bx + bw + 1, by + bh / 2 + 1, t->text);
     if (pct > 100u) pct = 100u;
     if (t->retro) {
         for (unsigned i = 0; i < (pct + 33u) / 34u && i < 3u; i++)
-            ui_fill(c, bx + 2 + (int)i * 5, by + 2, bx + 5 + (int)i * 5, by + 7, t->text);
+            ui_fill(c, bx + 2 + (int)i * seg, by + 2, bx + seg + (int)i * seg, by + bh - 3, t->text);
     } else if (pct) {
-        ui_fill(c, bx + 2, by + 2, bx + 2 + (int)((pct * 13u + 50u) / 100u) - 1, by + 7, t->text);
+        ui_fill(c, bx + 2, by + 2, bx + 2 + (int)((pct * (unsigned)(bw - 5) + 50u) / 100u) - 1, by + bh - 3, t->text);
     }
     int px = bx;
     if (ui_m.status_percent) {
@@ -456,7 +458,8 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
     int la = g->la, ra = g->ra, scroll = g->scroll;
-    int cursor_w = t->retro ? 8 + ui_m.s : 0;
+    int spr = t->icons->line_h;                  /* retro: the sprites' size (the 8 x 8 art at the icon box's scale) */
+    int cursor_w = t->retro ? spr + ui_m.s : 0;
     int tx0 = la + (t->retro ? ui_m.s + cursor_w : ui_m.pad);
     uint16_t base_bg = box && t->retro ? t->window : t->bg;
     int y = y0 + i * rh, on = i == sel;
@@ -473,7 +476,7 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
     }
     if (on && t->retro) {
         ui_fill(c, la + cursor_w, y + 1, ra - 1, y + rh - 2, t->select);
-        ui_icon(u, UI_ICON_CURSOR, la + ui_m.xs - (ui_m.icon - 8) / 2, y + (rh - ui_m.icon) / 2, t->cursor, base_bg);
+        ui_icon(u, UI_ICON_CURSOR, la + ui_m.xs - (ui_m.icon - spr) / 2, y + (rh - ui_m.icon) / 2, t->cursor, base_bg);
     } else if (on) {
         int sl, sr;
         ui_span(u, y, y + rh - 1, &sl, &sr);
