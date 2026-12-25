@@ -422,18 +422,12 @@ struct ui_box ui_window(struct ui *u, struct ui_box b)
 }
 
 static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
-                      const struct ui_box *box, int first, int total, int from, int to, int fill, int bar);
+                      const struct ui_box *box, int first, int total);
 
 void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
              int first, int total)
 {
-    list_rows(u, it, n, sel, y0, rh, box, first, total, 0, n - 1, 0, 1);
-}
-
-void ui_list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh, const struct ui_box *box,
-                  int first, int total, int from, int to, int bar)
-{
-    list_rows(u, it, n, sel, y0, rh, box, first, total, from, to, 1, bar);
+    list_rows(u, it, n, sel, y0, rh, box, first, total);
 }
 
 /* a list's text span (la, ra; ra already left of the scrollbar's column when it scrolls) */
@@ -467,7 +461,7 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
     uint16_t base_bg = box && t->retro ? t->window : t->bg;
     int y = y0 + i * rh, on = i == sel;
     uint16_t rowbg = on ? t->select : base_bg;
-    if (fill) {                                  /* a partial redraw: the row's band back to the list's background, */
+    if (fill) {                                  /* the row alone (a scene node): its band back to the list's background, */
         int bx0 = box ? box->x0 : 0, bx1 = box ? box->x1 : c->w - 1;   /* around the scrollbar's column (fill 2: */
         if (scroll && fill == 1) {               /* the whole band; the scrollbar is painted over it after) */
             int sx = ra + ui_m.s;
@@ -532,26 +526,13 @@ static void list_bar(struct ui *u, int n, int y0, int rh, const struct ui_box *b
 }
 
 static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
-                      const struct ui_box *box, int first, int total, int from, int to, int fill, int bar)
+                      const struct ui_box *box, int first, int total)
 {
-    struct ui_canvas *c = u->c;
     struct ui_lgeom g;
     ui_list_geom(u, n, y0, rh, box, total, &g);  /* once per list: the span loops over the list's rows */
-    if (from < 0) from = 0;
-    if (to > n - 1) to = n - 1;
-    for (int i = from; i <= to; i++)
-        list_row(u, &it[i], i, n, sel, y0, rh, box, fill, &g);
-    /* a partial redraw without the bar still draws the bar's part inside the redrawn rows (the modern selection runs
-       under it): clipped to those rows, so nothing outside them changes */
-    int cy0 = c->cy0, cy1 = c->cy1;
-    if (total > n && fill && !bar) {
-        int a0 = y0 + from * rh, a1 = y0 + (to + 1) * rh - 1;
-        if (a0 > c->cy0) c->cy0 = a0;
-        if (a1 < c->cy1) c->cy1 = a1;
-    }
-    list_bar(u, n, y0, rh, box, first, total, fill, &g);
-    c->cy0 = cy0;
-    c->cy1 = cy1;
+    for (int i = 0; i < n; i++)
+        list_row(u, &it[i], i, n, sel, y0, rh, box, 0, &g);
+    list_bar(u, n, y0, rh, box, first, total, 0, &g);
 }
 
 void ui_list_row(struct ui *u, const struct ui_item *item, int i, int n, int sel, int y0, int rh,

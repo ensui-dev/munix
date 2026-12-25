@@ -6,8 +6,9 @@
  * Settings live in a RAM-only store (nothing is written to the flash). Keys (D-025):
  *   D-pad = up / down / left / right, A = OK, B = back, Play = play / pause, the wheel = volume (or list scrolling
  *   when the Wheel setting says so).
- * The folder screen's title shows the last redraw's time in us with P (partial) or F (whole), then the display's last
- * flush time in us (only the drawn rectangles go to the panel).
+ * The shell draws through the scene (ui/scene, ui/scenes; since UI backlog C-8, as the UI app does). The folder
+ * screen's title shows the last redraw's time in us with P (partial) or F (whole), then the display's last flush time
+ * in us (only the drawn rectangles go to the panel).
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -34,6 +35,7 @@
 #include "munix/ui_theme_gen.h"
 #include "munix/ui_shell.h"
 #include "munix/ui_shell_settings.h"
+#include "munix/ui_scene.h"
 #include "munix/settings.h"
 #include "munix/cfgstore.h"
 
@@ -134,7 +136,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p);
 static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, vol, prefs_keep, 0 };
 
 /* settings in RAM only */
-static uint8_t ram_disk[64 * 512] __attribute__((aligned(4)));
+static uint8_t ram_disk[16 * 512] __attribute__((aligned(4)));   /* the store: 8 slots of 2 sectors (cfg_open below) */
 static int rrd(void *c, uint32_t lba, uint32_t n, void *b)
 {
     (void)c;
@@ -152,10 +154,11 @@ static struct cfg_store store;
 static struct settings set;
 static void prefs_keep(void *c, const struct ui_prefs *p) { (void)c; ui_prefs_keep(&set, p, (uint32_t)(port_now() / MS)); }
 
+static struct ui_scene scene;
 static void draw(void)
 {
     k_time_t t0 = port_now();
-    int k = ui_shell_draw(&sh);
+    int k = ui_shell_draw_scene(&sh, &scene);
     if (!k)
         return;
     last_us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
@@ -165,16 +168,12 @@ static void draw(void)
     for (int i = 0; i < nkeep; i++) keep[i] = sh.drawn[i];
     if (sh.scr == UI_SCR_FOLDERS) {              /* show the time: the title again (not measured) */
         ui_shell_event(&sh, UI_EV_BATTERY, 0, 0);
-        ui_shell_draw(&sh);
+        ui_shell_draw_scene(&sh, &scene);
         for (int i = 0; i < sh.ndrawn; i++)
             disp_touch_rect(sh.drawn[i].x0, sh.drawn[i].y0, sh.drawn[i].x1, sh.drawn[i].y1);
     }
     for (int i = 0; i < nkeep; i++)
         disp_touch_rect(keep[i].x0, keep[i].y0, keep[i].x1, keep[i].y1);
-    disp_flush();
-    return;
-    for (int i = 0; i < sh.ndrawn; i++)         /* only what the shell drew goes to the panel */
-        disp_touch_rect(sh.drawn[i].x0, sh.drawn[i].y0, sh.drawn[i].x1, sh.drawn[i].y1);
     disp_flush();
 }
 
@@ -196,6 +195,8 @@ static void ui_entry(void *arg)
     ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
     struct ui_prefs pr = ui_prefs_from(&set.v);
     ui_shell_init(&sh, &c, inset, BOARD_DISPLAY_INSET_ROWS, &pr, &ops, &now);
+    static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
+    ui_scene_init(&scene, &cost);
     draw();
     k_time_t next_sec = port_now() + 1000u * MS;
     for (;;) {
@@ -238,8 +239,8 @@ static void ui_entry(void *arg)
     }
 }
 
-static uint32_t s_ui[1024] __attribute__((aligned(8)));
-static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 1024, 10 };
+static uint32_t s_ui[1536] __attribute__((aligned(8)));   /* the scene draw: 4.4 KB deep at worst (gcc -fstack-usage) */
+static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 1536, 10 };
 void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
 {
     (void)st;
