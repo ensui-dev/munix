@@ -42,6 +42,7 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
     const uint16_t *lut;                         /* dither 1: 512 entries, r3 << 6 | g3 << 3 | b3 -> palette colour */
     struct ui_type type[2];                      /* [0] smooth, [1] pixel (a retro theme: pixel in both) */
     const struct ui_font *icons;                 /* indexed by enum ui_icon */
+    const struct ui_font *icons_big;             /* the same at twice the size (modern: the menu's tiles, L-4) */
 };
 
 /* The shared UI tables (specs services.md § 3): the board's metrics, themes (with their fonts and icons) and panel
@@ -49,7 +50,8 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 1u                     /* = the display page's tables_id; bumped with this struct */
+#define UI_TABLES_VERSION 2u                     /* = the display page's tables_id; bumped with this struct
+                                                    (2: struct ui_theme's icons_big, UI backlog L-4) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
@@ -107,6 +109,11 @@ void ui_fill(struct ui_canvas *c, int x0, int y0, int x1, int y1, uint16_t col);
 void ui_round_rect(struct ui_canvas *c, int x0, int y0, int x1, int y1, int r, uint16_t col);
 /* an icon in a list.icon box at (x, y) on the solid colour bg */
 void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t bg);
+/* a main-menu tile (modern; UI backlog L-4): the box filled with the ground bg, a rounded tile in surface (select
+   when on), the item's icon at twice the size above its label, centred */
+void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int on, uint16_t bg);
+/* the main menu's four tiles (modern): tile i's box in the content area */
+struct ui_box ui_menu_tile_box(const struct ui *u, int i);
 /* "m:ss" or "h:mm:ss" into b (>= 12 bytes); returns b */
 char *ui_fmt_time(char *b, unsigned secs);
 

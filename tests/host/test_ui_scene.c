@@ -224,9 +224,10 @@ static void script(void)
     ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
     depth = 0;
     step(SCREEN);                                 /* the menu */
-    ev(UI_EV_DOWN, 0); step(NAV);
-    ev(UI_EV_UP, 0); step(NAV);
-    ev(UI_EV_DOWN, 0); step(NAV);
+    int tiles = !sh.u.t->retro;                   /* modern: 2 x 2 tiles, the next entry is to the right (L-4) */
+    ev(tiles ? UI_EV_RIGHT : UI_EV_DOWN, 0); step(NAV);
+    ev(tiles ? UI_EV_LEFT : UI_EV_UP, 0); step(NAV);
+    ev(tiles ? UI_EV_RIGHT : UI_EV_DOWN, 0); step(NAV);
     ticks(5);                                     /* the now-playing bar under the menu */
     ev(UI_EV_OK, 0); step(SCREEN);                /* Folders */
     ev(UI_EV_DOWN, 0); step(NAV);
@@ -266,14 +267,18 @@ static void script(void)
     ev(UI_EV_BACK, 0); step(SCREEN);
     ev(UI_EV_BACK, 0); step(SCREEN);
     ev(UI_EV_BACK, 0); step(SCREEN);              /* the menu */
-    ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); step(NAV);
+    if (tiles) ev(UI_EV_DOWN, 0);                 /* Folders to Settings: the row below (tiles), two down (list) */
+    else { ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); }
+    step(NAV);
     ev(UI_EV_OK, 0); step(SCREEN);                /* Settings */
     for (int i = 0; i < 7; i++) { ev(UI_EV_DOWN, 0); step(NAV); }
     for (int i = 0; i < 7; i++) { ev(UI_EV_UP, 0); step(NAV); }
     ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0); step(NAV);
     ev(UI_EV_OK, 0); step(STATE);                 /* Now playing layout: a value only */
     ev(UI_EV_BACK, 0); step(SCREEN);
-    ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); step(NAV);
+    if (tiles) { ev(UI_EV_UP, 0); ev(UI_EV_LEFT, 0); }   /* Settings to Now playing: up a row, left a column */
+    else { ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); }
+    step(NAV);
     ev(UI_EV_OK, 0); step(SCREEN);                /* Now playing in the other layout */
     ticks(30);
 }

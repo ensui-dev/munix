@@ -15,6 +15,7 @@ enum {
     K_BG = 1, K_STATUS, K_WIN, K_WORD, K_NB_SURF, K_NB_TIME, K_NB_ICON, K_NB_TITLE, K_NB_LINE, K_COVER,
     K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B,
     K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
+    K_TILE0, K_TILE3 = K_TILE0 + 3,              /* the main menu's tiles (modern) */
     K_ROW0 = 64,
 };
 
@@ -189,6 +190,14 @@ static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
     }
 }
 
+struct a_tile { struct ui_box b; uint8_t icon, enabled, on; };
+static void p_tile(struct ui *u, const void *a)
+{
+    const struct a_tile *p = a;
+    struct ui_item it = { p->icon, p->enabled, ui_scene_str(a, sizeof *p, 0), 0 };
+    ui_menu_tile(u, p->b, &it, p->on, u->t->bg);
+}
+
 struct a_win { struct ui_box b; };
 static void p_win(struct ui *u, const void *a) { (void)ui_window(u, ((const struct a_win *)a)->b); }
 
@@ -224,8 +233,13 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
         wn->b = b;
         struct ui_box in = { b.x0 + 4, b.y0 + 4, b.x1 - 4, b.y1 - 4 };
         n_list(s, u, items, 4, sel, in.y0 + ui_m.s, big, &in, 0, 4);
-    } else {
-        n_list(s, u, items, 4, sel, top + (bot - top - 4 * big) / 2, big, 0, 0, 4);
+    } else {                                     /* four tiles (UI backlog L-4): one opaque node each */
+        for (int i = 0; i < 4; i++) {
+            struct ui_box b = ui_menu_tile_box(u, i);
+            struct a_tile *p = ui_scene_add(s, (uint16_t)(K_TILE0 + i), b, UI_NODE_OPAQUE, p_tile, 0, sizeof *p,
+                                            &items[i].label, 1);
+            if (p) { p->b = b; p->icon = items[i].icon; p->enabled = items[i].enabled; p->on = i == sel; }
+        }
     }
     n_status(s, u, "MUNIX", now);
     n_nowbar(s, u, now);

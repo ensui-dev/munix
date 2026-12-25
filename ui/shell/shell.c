@@ -440,10 +440,17 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         break;
     }
     if (s == UI_SCR_MENU) {
-        if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+        int tiles = !sh->u.t->retro;             /* modern: a 2 x 2 grid of tiles (UI backlog L-4); retro: a list */
+        if (tiles && (ev == UI_EV_UP || ev == UI_EV_DOWN)) {
+            sh->sel[s] ^= 2;                     /* the other row */
+            sh->dirty = UI_DIRTY_ALL;
+        } else if (tiles && (ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
+            sh->sel[s] ^= 1;                     /* the other column */
+            sh->dirty = UI_DIRTY_ALL;
+        } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             sh->sel[s] = (sh->sel[s] + (ev == UI_EV_UP ? 3 : 1)) % 4;
             sh->dirty = UI_DIRTY_ALL;
-        } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT) {
+        } else if (ev == UI_EV_OK || (!tiles && ev == UI_EV_RIGHT)) {
             static const int to[4] = { UI_SCR_NOW, UI_SCR_FOLDERS, -1, UI_SCR_SETTINGS };
             if (to[sh->sel[s]] >= 0) go(sh, to[sh->sel[s]]);
         }

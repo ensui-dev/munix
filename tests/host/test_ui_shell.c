@@ -102,6 +102,17 @@ static int step(void)
 }
 
 static void ev(enum ui_ev e, int arg) { ui_shell_event(&sh, e, arg, 1000); }
+/* the main menu's entry i by the keys its layout takes (retro: a list, Down; modern: 2 x 2 tiles, Right / Down,
+   UI backlog L-4), each move drawn */
+static void menu_go(int i)
+{
+    for (int k = 0; k < 4 && sh.sel[UI_SCR_MENU] != i; k++) {
+        if (sh.u.t->retro) ev(UI_EV_DOWN, 0);
+        else ev((sh.sel[UI_SCR_MENU] ^ i) & 1 ? UI_EV_RIGHT : UI_EV_DOWN, 0);
+        step();
+    }
+    CHECK(sh.sel[UI_SCR_MENU] == i);
+}
 
 int main(void)
 {
@@ -126,8 +137,7 @@ int main(void)
         plays = skips = vol = 0;
         played = -1;
         CHECK(step() == 2 && sh.scr == UI_SCR_MENU);
-        ev(UI_EV_DOWN, 0);                       /* Folders */
-        step();
+        menu_go(1);                              /* Folders */
         ev(UI_EV_OK, 0);
         CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS);
         ev(UI_EV_DOWN, 0);
@@ -175,10 +185,9 @@ int main(void)
         step();
         ev(UI_EV_BACK, 0);                       /* at the top: the menu */
         CHECK(step() == 2 && sh.scr == UI_SCR_MENU);
-        /* settings: the menu kept its selection (Folders), two down */
+        /* settings: the menu kept its selection (Folders) */
         CHECK(sh.sel[UI_SCR_MENU] == 1);
-        ev(UI_EV_DOWN, 0); ev(UI_EV_DOWN, 0);
-        step();
+        menu_go(3);
         ev(UI_EV_OK, 0);
         CHECK(step() == 2 && sh.scr == UI_SCR_SETTINGS);
         unsigned th0 = set.v.theme;
@@ -278,7 +287,7 @@ int main(void)
         ui_shell_init(&sh, &ca, inset, 62, &pr, &ops, &now);
         ui_scene_init(&scene, &cost);
         step();
-        for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
+        menu_go(3);
         ev(UI_EV_OK, 0); step();                 /* Settings */
         CHECK(sh.scr == UI_SCR_SETTINGS);
         for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
@@ -321,7 +330,7 @@ int main(void)
         ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
         ui_scene_init(&scene, &cost);
         step();
-        for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
+        menu_go(3);                              /* Settings */
         ev(UI_EV_OK, 0); step();
         for (int i = 0; i < 9; i++) { ev(UI_EV_DOWN, 0); step(); }
         ev(UI_EV_OK, 0);
@@ -347,7 +356,7 @@ int main(void)
         ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
         ui_scene_init(&scene, &cost);
         step();
-        for (int i = 0; i < 3; i++) { ev(UI_EV_DOWN, 0); step(); }
+        menu_go(3);                              /* Settings */
         ev(UI_EV_OK, 0); step();
         for (int i = 0; i < 10; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] == 10);
