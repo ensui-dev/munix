@@ -269,6 +269,10 @@ static uint32_t pcm_space(void)
 /* n frames into the ring at pcm_wr: 24 of 32 bits, stereo words; at most two contiguous runs (the wrap) */
 static HOT void pcm_put(const int32_t *s, uint32_t n, unsigned ch)
 {
+    /* a decode() slow enough for the DMA to pass pcm_wr meanwhile: resync before writing (pcm_space moves pcm_wr a
+       lead ahead of the DMA), so the chunk plays a lead late, not one ring late behind the scrub (M-014) */
+    if ((int32_t)(CTRL->pcm_wr - CTRL->pcm_rd) < 0)
+        (void)pcm_space();
     uint32_t wr = CTRL->pcm_wr;
     while (n) {
         uint32_t k = wr & (COREB_PCM_FRAMES - 1u);
