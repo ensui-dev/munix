@@ -219,24 +219,37 @@ void disp_get_stats(struct disp_stats *s) { *s = st; }
  * was about a fifth of core A's busy time (port_now 18.4 % of the samples, the switch path ~10 %). 50 ms without
  * the interrupt aborts the channel. */
 static volatile uint32_t dma_err_seen;
+static volatile k_time_t dma_end;               /* when the last transfer's interrupt came (D10) */
 
 static void dma_done(unsigned ch, int err)
 {
     (void)ch;
     if (err)
         dma_err_seen = 1;
+    else
+        dma_end = port_now();
     k_signal(&t_disp, BIT_DMA);
+}
+
+/* just before each DMA start: no FIFO time from an earlier transfer is left (a batch of a tall rectangle whose
+   interrupt comes before dma_finish runs, or one that fails, must not leave the previous batch's end for the drain) */
+static void dma_arm(void)
+{
+    dma_end = 0;
+    rk_vop_fifo_since(0);
 }
 
 static void dma_finish(void)
 {
     uint32_t got;
     k_time_t end = port_now() + 50u * 1000u * K_TICKS_PER_US;
+    int aborted = 0;
     while (rk_dma_busy(dma_ch)) {
         k_time_t now = port_now();
         if (now >= end) {
             rk_dma_abort(dma_ch);
             st.dma_timeouts++;
+            aborted = 1;                         /* the FIFO's last entry: unknown */
             break;
         }
         if (k_wait(BIT_DMA, (uint32_t)(end - now), &got) != K_OK)
@@ -249,6 +262,17 @@ static void dma_finish(void)
     if (dma_err_seen) {
         dma_err_seen = 0;
         st.dma_errors++;
+    } else if (!aborted) {
+        /* the last pixels went into the VOP FIFO at the interrupt: the next drain (the next window's switch, or the
+           flush's end) counts from then, not from after this task's wake-up (design review D10). Read whole: the
+           interrupt may still be on its way when the enable bit has fallen, and a torn 64-bit time would void the
+           bound (GCC emits an LDRD here, which an interrupt restarts, but nothing in C promises that); 0 (not yet
+           come) leaves the full bound */
+        uint32_t c = port_crit_enter();
+        k_time_t e = dma_end;
+        port_crit_exit(c);
+        if (e)
+            rk_vop_fifo_since(e);
     }
 }
 
@@ -270,6 +294,7 @@ static void send_rect(int x0, int y0, int x1, int y1)
     rk_vop_mode_drained(RK_VOP_PIX32_HWS);      /* the window's switch to PIX16 drained its commands */
     for (int r = r0; r <= r1; r += NLLI) {
         int k = r1 - r + 1 < NLLI ? r1 - r + 1 : NLLI;
+        dma_arm();
         if (rk_dma_m2p_rows(dma_ch, &p, fb + r * NATIVE_COLS + c0, words, NATIVE_COLS * 2u, (uint32_t)k, lli, NLLI) !=
             RK_DMA_OK) {
             st.dma_errors++;
@@ -290,6 +315,7 @@ static void send_rows(int r0, int r1)
     uint32_t words = (uint32_t)(r1 - r0 + 1) * NATIVE_COLS / 2u;
     panel_window_raw(0, r0, NATIVE_COLS - 1, r1);
     rk_vop_mode_drained(RK_VOP_PIX32_HWS);      /* (as in send_rect) */
+    dma_arm();
     if (rk_dma_m2p_start(dma_ch, &p, fb + r0 * NATIVE_COLS, words, lli, NLLI) != RK_DMA_OK)
         st.dma_errors++;
     else

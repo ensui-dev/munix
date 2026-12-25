@@ -562,7 +562,7 @@ static void test_seals_and_monitor(void)
     k_corrupt_hook = corrupt_hook;
     struct k_task *a = mk(0, "a", 5), *b = mk(1, "b", 3);
     CHECK(k_task_seal_ok(a) && k_task_seal_ok(b));
-    /* a task struct hit by a stray store: found at the next switch away from it */
+    /* a kernel task's struct hit by a stray store: not checked as it leaves (design review K6) ... */
     b->stack_words++;
     corrupt_what = 0;
     if (setjmp(corrupt_jmp) == 0) {
@@ -570,9 +570,28 @@ static void test_seals_and_monitor(void)
         fake_switch();
     }
     fake_crit_depth = 0;
+    CHECK(corrupt_what == 0 && k_cur == a);
+    /* ... but found before it runs again */
+    k_sleep(100);                               /* a waits: b is next */
+    if (setjmp(corrupt_jmp) == 0)
+        fake_switch();
+    fake_crit_depth = 0;
     CHECK(corrupt_what == K_CORRUPT_SEAL && corrupt_where == (uintptr_t)b);
     b->stack_words--;
     CHECK(k_task_seal_ok(b));
+    /* a user task's struct: found as it leaves, before the stack checks read its fields */
+    struct k_task *c = mk_user(2, "c", 7, 0, 0);
+    k_cur = c;
+    c->region_end += 4;
+    corrupt_what = 0;
+    if (setjmp(corrupt_jmp) == 0)
+        fake_switch();
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == K_CORRUPT_SEAL && corrupt_where == (uintptr_t)c);
+    c->region_end -= 4;
+    CHECK(k_task_seal_ok(c));
+    k_cur = b;
+    CHECK(k_task_kill(c) == K_OK);
     /* ... and by the monitor, even for a task that is not switched */
     b->region_end = 4;
     corrupt_what = 0;

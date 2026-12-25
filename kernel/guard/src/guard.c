@@ -45,7 +45,7 @@ int kg_add(const void *base, uint32_t size)
 
 int kg_step(void)
 {
-    /* the task structs: every seal (the context switch checks only the two tasks it switches between) */
+    /* the task structs: every seal (the context switch checks only the task it switches in, and a user task leaving) */
     for (unsigned i = 0; i < K_MAX_TASKS; i++) {
         uint32_t c = port_crit_enter();
         struct k_task *t = k_task_at(i);
