@@ -6,3 +6,6 @@ Copyright (c) 2007-2012 IETF Trust, CSIRO, Xiph.Org Foundation, Gregory Maxwell.
 Written by Jean-Marc Valin and Gregory Maxwell.
 
 Licensed under the BSD-3-Clause terms of the RFC's code components; the full text is in LICENSE in this directory.
+
+The behaviour described in MUNIX specs opus_celt.md beyond RFC 6716's prose (its rules and their constants) was read
+in the same RFC code components; the MUNIX code that implements it is its own (GPL-2.0-only).
