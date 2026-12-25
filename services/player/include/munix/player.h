@@ -76,7 +76,7 @@ struct player_cfg {
     const char *folder;                         /* a folder in the root, e.g. "MUSIC"; the root if missing */
     const struct fs_entry *folder_dir;          /* or the folder itself at any depth (cluster != 0; folder = its name
                                                    for the log): a resume point deeper than the root's folders */
-    const struct player_mod *mods;              /* up to 4; loaded into the two core-B slots on demand */
+    const struct player_mod *mods;              /* up to 6; loaded into the two core-B slots on demand */
     unsigned nmods;
     /* modules not embedded (start NULL): n bytes (a multiple of 512) at offset of module i's container into dst (the
        stage buffer for its header at start-up, else the core-B code slot it goes to: HIGHRAM0); 0 = read */
@@ -165,6 +165,7 @@ struct player_stats {
                                                    names (component.toml); skipped ones */
     volatile uint32_t loops;                    /* passes of the task's loop (2 ms each while it plays) */
     volatile uint32_t mod_read_us;              /* the last module read from the store (cfg->mod_read) */
+    volatile uint32_t coreb_restarts;           /* core B restarted (it hung, faulted or stopped answering) */
 };
 extern struct player_stats player_st;
 

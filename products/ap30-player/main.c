@@ -212,8 +212,8 @@ static void plog(const char *s) { log_msg(s); }
 static void pphase(uint32_t p) { phase(0x40u + p); }
 /* the codec modules are not linked in: they live in the slot's resource store and are read on demand into the core-B
    code slot they go to (sizes and places filled in by iflash_up, before the player starts) */
-#define NMODS 4
-static const char *const mod_res[NMODS] = { "wav.mmod", "flac.mmod", "mp3.mmod", "dsd.mmod" };
+#define NMODS 5
+static const char *const mod_res[NMODS] = { "wav.mmod", "flac.mmod", "mp3.mmod", "dsd.mmod", "opus.mmod" };
 static struct player_mod mods[NMODS];
 static uint32_t mod_lba[NMODS];
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);

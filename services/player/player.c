@@ -41,6 +41,7 @@
 #define EV_MB0 2u
 #define EV_MB2 4u
 #define EV_CMD 8u                               /* a command or player_open: wakes the loop while nothing plays */
+#define EV_RD 16u                                /* a read_at request: wakes the playing loop at once */
 #define IDLE_WAIT_MS 50u                        /* nothing plays: wake for core B, a command, or this (the card) */
 #define DAC_BUS 1u
 #define DAC_ROUTE 2u
@@ -108,7 +109,7 @@ void rk_irq9_handler(void)
 void rk_irq10_handler(void)
 {
     rk_mbox_ack(COREB_DB_DATA);
-    if (me) k_signal(me, EV_MB0);
+    if (me) k_signal(me, EV_MB0 | EV_RD);
 }
 
 void rk_irq11_handler(void)
@@ -121,6 +122,7 @@ void rk_irq11_handler(void)
 static uint32_t cmd_seq;
 static int send(uint32_t type, const uint32_t *w)
 {
+    if (!player_st.coreb_ok) return -1;          /* the control block is in core B's power domain */
     struct coreb_rec r = { type, ++cmd_seq, { 0 } };
     for (unsigned i = 0; i < 6u && w; i++)
         r.w[i] = w[i];
@@ -141,17 +143,23 @@ static void evq_put(const struct coreb_rec *r)
 
 /* one command and its reply; events that arrive meanwhile are queued */
 static int read_at_answer(int refuse);
-static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
+static int coreb_suspect;                        /* a call went unanswered: the main loop asks core B if it is alive */
+static int coreb_dead;                           /* a restart failed: core B stays off until playback is started */
+static int coreb_retried;                        /* ... and then it is tried once more */
+#define CALL_CAP_MS 3000u                        /* read_at answers stretch a call's wait, never past this */
+static int call_to(uint32_t type, const uint32_t *w, struct coreb_rec *out, uint32_t ms)
 {
     if (!player_st.coreb_ok || send(type, w))
         return -1;
     uint32_t seq = cmd_seq;
-    k_time_t end = k_now() + 200u * MS;
+    k_time_t end = k_now() + ms * MS, cap = k_now() + CALL_CAP_MS * MS;
     for (;;) {
         /* a module's open() or seek() may be waiting on a read_at: answer it, or refuse it when this command drops
            the streams or the module (core B then sees 0 bytes and goes on to the command) */
-        if (read_at_answer(type == COREB_R_FLUSH || type == COREB_R_MODULE))
-            end = k_now() + 200u * MS;          /* core B is busy on the command's reads: 200 ms from the last */
+        if (read_at_answer(type == COREB_R_FLUSH || type == COREB_R_MODULE)) {
+            end = k_now() + ms * MS;            /* core B is busy on the command's reads: the wait from the last */
+            if (end > cap) end = cap;           /* but a module that never stops asking does not hold us */
+        }
         struct coreb_rec r;
         int n = coreb_ring_pop(&CB->evt, &r);
         if (n < 0)
@@ -165,18 +173,25 @@ static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out)
             continue;
         }
         k_time_t now = k_now();
-        if (now >= end)
+        if (now >= end) {
+            if (type != COREB_R_ECHO) coreb_suspect = 1;
             return -4;
+        }
         uint32_t got;
         k_wait(EV_MB0, (uint32_t)(end - now), &got);
     }
 }
+static int call(uint32_t type, const uint32_t *w, struct coreb_rec *out) { return call_to(type, w, out, 200u); }
 
 static int coreb_start(void)
 {
     uint32_t t;
+    player_st.coreb_ok = 0;                      /* until READY: core B's domain (and the control block in it) may be
+                                                    off, so nothing on core A may touch CB-> meanwhile */
     if (rk_coreb_powered() && rk_coreb_power_off(10u * MS, &t) != 0)
         return -1;
+    coreb_fault = 0;                             /* core B is held: an alarm from before is over; one during this start
+                                                    is acted on only if the start succeeds (coreb_ok) */
     if (rk_coreb_power_on(10u * MS, &t) != 0)
         return -2;
     uint32_t hz = rk_coreb_set_clock(cfg->coreb_hz);
@@ -213,7 +228,7 @@ static int coreb_start(void)
 }
 
 /* the embedded modules; two slots, loaded on demand (architecture.md § 3.5) */
-#define MAXCAT 4
+#define MAXCAT 6
 struct catalog {
     const uint8_t *start, *end;                 /* embedded, or start NULL: read on demand (cfg->mod_read) */
     uint32_t size, code;                        /* the container's bytes; its code image's */
@@ -335,7 +350,7 @@ static struct tk tk[NTRK];
 static char pool[POOL];
 _Static_assert(POOL <= 65536 && NTRK >= 1, "player.names must fit a 16-bit offset");
 static uint32_t pool_n;
-static const uint32_t fmts[6] = { 0, FMT_WAV, FMT_FLAC, FMT_MP3, FMT_DSF, FMT_DFF };
+static const uint32_t fmts[8] = { 0, FMT_WAV, FMT_FLAC, FMT_MP3, FMT_DSF, FMT_DFF, FMT_OPUS, 0 };   /* tk.fw & 7 */
 static const char *whys[32];                    /* [0] = none; the reasons met so far */
 static unsigned nwhy = 1;
 struct detail {
@@ -415,6 +430,9 @@ static uint32_t format_of(const char *n)
         return FMT_DSF;
     if (k > 4 && n[k - 4] == '.' && up(n[k - 3]) == 'D' && up(n[k - 2]) == 'F' && up(n[k - 1]) == 'F')
         return FMT_DFF;
+    if (k > 5 && n[k - 5] == '.' && up(n[k - 4]) == 'O' && up(n[k - 3]) == 'P' && up(n[k - 2]) == 'U' &&
+        up(n[k - 1]) == 'S')
+        return FMT_OPUS;                         /* Opus in Ogg (RFC 7845); SILK / hybrid streams are refused */
     return 0;
 }
 
@@ -782,6 +800,7 @@ static void ring_data(void) { rk_mbox_ring(COREB_DB_DATA, COREB_DB_DATA, in_wr);
  * an offset past the end, the card out or a read error. 1 = a request was answered. */
 static int read_at_answer(int refuse)
 {
+    if (!player_st.coreb_ok) return 0;
     struct coreb_ctrl *cc = CB;
     uint32_t req = cc->rd_req;
     if (req == cc->rd_done)
@@ -947,7 +966,7 @@ static void play_poll(void)
     uint32_t played = player_st.played + (pos + COREB_PCM_FRAMES - pos_last) % COREB_PCM_FRAMES;
     player_st.played = played;
     pos_last = pos;
-    CB->pcm_rd = played;
+    if (player_st.coreb_ok) CB->pcm_rd = played;
     if (now - meas_t0 >= 10000u * MS && !player_st.paused) {
         uint64_t fr = played - meas_f0;
         if (meas_windows++) {
@@ -1006,7 +1025,7 @@ static int stream_start(void)
     /* frame counting continues: the restart point is the next multiple of the ring, so index 0 = played % N */
     player_st.played = (player_st.played + COREB_PCM_FRAMES - 1u) & ~(COREB_PCM_FRAMES - 1u);
     pos_last = 0;
-    CB->pcm_rd = player_st.played;
+    if (player_st.coreb_ok) CB->pcm_rd = player_st.played;
     meas_restart();
     player_st.out_fs = rates[cur].fs;
     player_st.out_on = 1;
@@ -1242,9 +1261,21 @@ static void handle_event(const struct coreb_rec *r)
 }
 
 /* move playback to track t at frame `frame`: mute, drop everything queued, open it (and seek) */
+static void dsp_place(void);
 static void jump(int t, uint32_t frame)
 {
     if (t < 0) return;
+    if (!player_st.coreb_ok && coreb_dead && !coreb_retried) {   /* the user starts playback: one more try */
+        coreb_retried = 1;
+        if (coreb_start() == 0) {
+            coreb_dead = 0;
+            coreb_retried = 0;
+            dsp_place();
+            log_msg("CORE B BACK");
+        } else {
+            log_msg("CORE B FAILED");
+        }
+    }
     (void)cs43198_mute(&dac, 1);
     k_sleep(30u * MS);
     struct coreb_rec x;
@@ -1654,6 +1685,70 @@ static void card_poll(void)
 /* ---- the task ------------------------------------------------------------------------------------- */
 static void idle_forever(void) { for (;;) k_sleep(1000u * MS); }
 
+/* ---- core B gone wrong (a module that hangs, a fault, no answer): restart it, skip the track ------------------------
+ * Core B is power-cycled through coreb_start(), as at boot: its CRU reset stops it whatever it does. The PCM ring is
+ * in core B's power domain, so the output DMA and I2S stop first (the DAC muted); the next stream starts them again
+ * through output_at(), as after a stopped ring. Nothing on core B survives: the module slots, the DSP stages and the
+ * stream bookkeeping start over. The track that was playing is marked and skipped; a second restart within 10 s stops
+ * playback instead of moving on, so a module that fails on every file cannot loop the player. */
+static uint32_t restart_ms;
+static int restarted;                            /* restart_ms is valid */
+static void coreb_restart(const char *why)
+{
+    struct player_stats *s = &player_st;
+    int t = -1;
+    uint32_t f = 0;
+    if (s->out_on && !s->paused) { play_poll(); if (!player_head(&t, &f)) t = -1; }
+    if (t < 0 && fd.active) t = fd.t;
+    (void)cs43198_mute(&dac, 1);
+    k_sleep(30u * MS);
+    if (s->out_on) stream_stop();                /* the ring goes with core B's power domain */
+    struct line l; l_init(&l); l_str(&l, "CORE B RESTART: "); l_str(&l, why); log_line(&l);
+    s->coreb_restarts++;
+    slot_owner[0] = slot_owner[1] = -1;
+    dsp_ok = 0;
+    dsp_run = 0;
+    dsp_dirty = 1;
+    fd.active = 0;
+    opens_ahead = 0;
+    started_id = next_id;
+    evq_t = evq_h;
+    unmute_armed = 0;
+    fmt_wait = 0;
+    nseg = 0;
+    page_move = 0;
+    read_fail_t = -1;
+    pending_seek_frame = 0;
+    coreb_suspect = 0;
+    in_wr = 0;
+    int again = restarted && now_ms() - restart_ms < 10000u;
+    restart_ms = now_ms();
+    restarted = 1;
+    if (t >= 0 && t < ntrk) mark_bad(t, "CAN'T PLAY THIS FILE");
+    /* not alive until coreb_start() says so (it sets coreb_ok only at its end): every call, the probe and the stall
+       detector then leave core B alone, so a failed restart cannot start another */
+    s->coreb_ok = 0;
+    if (coreb_start()) {
+        coreb_dead = 1;
+        log_msg("CORE B FAILED: PLAYBACK STOPPED (one more try when playback is started)");
+        s->paused = 1;
+        pause_t = t >= 0 && t < ntrk ? t : 0;
+        pause_f = 0;
+        return;
+    }
+    dsp_place();
+    if (again || t < 0 || t >= ntrk) {
+        log_msg(again ? "PLAYBACK STOPPED: CORE B FAILED TWICE" : "PLAYBACK STOPPED");
+        s->paused = 1;
+        pause_t = t >= 0 && t < ntrk ? t : 0;
+        pause_f = 0;
+        return;
+    }
+    int nt = step_track(t, 1);
+    if (nt >= 0) jump(nt, 0);
+    else { s->paused = 1; log_msg("NO PLAYABLE TRACK LEFT"); }
+}
+
 void player_task(void *arg)
 {
     cfg = (const struct player_cfg *)arg;
@@ -1731,18 +1826,23 @@ void player_task(void *arg)
         /* events from core B */
         struct coreb_rec r;
         while (evq_t != evq_h) { r = evq[evq_t++ % EVQ]; handle_event(&r); }
-        while (coreb_ring_pop(&CB->evt, &r) == 1) handle_event(&r);
+        while (s->coreb_ok && coreb_ring_pop(&CB->evt, &r) == 1) handle_event(&r);
         if (coreb_fault) {
             coreb_fault = 0;
-            struct line l; l_init(&l); l_str(&l, "CORE B FAULT PC "); l_hex(&l, CB->fault_pc); l_str(&l, " CFSR ");
-            l_hex(&l, CB->fault_cfsr); log_line(&l);
-            s->coreb_ok = 0;
+            if (s->coreb_ok) {                   /* (its domain is up: the fault details can be read) */
+                struct line l; l_init(&l); l_str(&l, "CORE B FAULT PC "); l_hex(&l, CB->fault_pc); l_str(&l, " CFSR ");
+                l_hex(&l, CB->fault_cfsr); log_line(&l);
+                coreb_restart("FAULT");
+            } else {
+                log_msg("CORE B FAULT WHILE IT IS DOWN: DROPPED");
+            }
         }
         if (s->out_on) {
             play_poll();
             ring_data();
             if (rk_i2s1_status() & 2u) { if (!s->paused) s->i2s_underruns++; rk_i2s1_clear_underrun(); }
-            int under = !s->paused && !fmt_wait && last_seg_id != last_end_id && (int32_t)(s->played - CB->pcm_wr) > 0;
+            int under = s->coreb_ok && !s->paused && !fmt_wait && last_seg_id != last_end_id &&
+                        (int32_t)(s->played - CB->pcm_wr) > 0;
             if (under && !in_underrun) {
                 s->underruns++;
                 struct line l; l_init(&l); l_str(&l, "UNDERRUN AT "); l_dec(&l, s->played); l_str(&l, " WR ");
@@ -1766,10 +1866,40 @@ void player_task(void *arg)
         }
         card_poll();
         read_at_answer(0);
+        /* core B alive? A call it did not answer: ask it once more, with a second to spare */
+        if (coreb_suspect && s->coreb_ok) {
+            struct coreb_rec x;
+            uint32_t w[6] = { 1, 2, 3, 4, 5, 6 };
+            coreb_suspect = 0;
+            if (call_to(COREB_R_ECHO, w, &x, 1000u)) coreb_restart("NO ANSWER");
+        }
+        /* core B stuck: it has input but takes none and writes no audio for 2 s while the output runs (not while
+           paused, held for a card or waiting to re-clock: then it is right to wait) */
+        {
+            static uint32_t st_in, st_pcm, st_ms;
+            static int st_valid;
+            /* CB-> only when core B is up: the control block is in its power domain */
+            int owes = s->coreb_ok && s->out_on && !s->paused && !s->card_out && !fmt_wait && CB->in_rd != in_wr;
+            if (!owes) {
+                st_valid = 0;
+            } else {
+                uint32_t in = CB->in_rd, pc = CB->pcm_wr;
+                if (!st_valid || in != st_in || pc != st_pcm) {
+                    st_in = in;
+                    st_pcm = pc;
+                    st_ms = now_ms();
+                    st_valid = 1;
+                } else if (now_ms() - st_ms >= 2000u) {
+                    st_valid = 0;
+                    coreb_restart("STALLED");
+                }
+            }
+        }
         /* a track given up on for read errors: once core B has taken all the input it was given and that audio has
            played out (however long that is: the track before may still be playing), on to the next track as a skip;
            none left: stop. If core B stops making progress for 2 s (no input taken, no PCM written), it waits for
            bytes that will not come: move on then. */
+        if (read_fail_t >= 0 && !s->coreb_ok) read_fail_t = -1;
         if (read_fail_t >= 0 && (CB->in_rd != read_fail_in || CB->pcm_wr != read_fail_pcm)) {
             read_fail_in = CB->in_rd;
             read_fail_pcm = CB->pcm_wr;
@@ -1790,7 +1920,8 @@ void player_task(void *arg)
             int nt = step_track(ntrk - 1, 1);
             if (nt >= 0) jump(nt, 0);
         }
-        for (int k = 0; !s->card_out && k < 4 && feed_step(); k++) { }
+        for (int k = 0; s->coreb_ok && !s->card_out && k < 4 && feed_step(); k++)
+            read_at_answer(0);                   /* core B may be waiting on one: not behind four card reads */
         if (now_ms() - t_int >= 500u && dac_up) {
             uint8_t v;
             if (cs43198_read(&dac, CS43198_INT_STATUS2, &v) == 0) { s->int2_acc |= v; s->soak_int2 |= v; }
@@ -1809,7 +1940,11 @@ void player_task(void *arg)
             uint32_t got;
             (void)k_wait(EV_MB0 | EV_CMD, IDLE_WAIT_MS * MS, &got);
         } else {
-            k_sleep(2u * MS);
+            /* the 2 ms poll the ring needs, cut short by a read_at request: core B waits for each answer, so a
+               module's reads in a gapless change cost microseconds each, not up to 2 ms (ap30emu: 60 requests had
+               delayed the next track by 66 ms) */
+            uint32_t got;
+            (void)k_wait(EV_RD, 2u * MS, &got);
         }
     }
 }

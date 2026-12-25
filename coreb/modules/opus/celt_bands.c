@@ -31,7 +31,7 @@ struct band_ctx {
 /* ---- the transforms of B2 ---------------------------------------------------------------------------------- */
 
 /* H(n, s): a Haar step on s interleaved sub-vectors of n values */
-static void haar(int32_t *v, int n, int s)
+CELT_HOT static void haar(int32_t *v, int n, int s)
 {
     for (int k = 0; k < s; k++)
         for (int j = 0; j < n / 2; j++) {
@@ -48,7 +48,7 @@ static int order_of(int k, int s, int seq)
 }
 
 /* Gamma(n, s, h): v[j s + k] -> u[ord(k) n + j]; and its inverse */
-static void gather(int32_t *v, int n, int s, int seq)
+CELT_HOT static void gather(int32_t *v, int n, int s, int seq)
 {
     for (int k = 0; k < s; k++) {
         int o = order_of(k, s, seq) * n;
@@ -57,7 +57,7 @@ static void gather(int32_t *v, int n, int s, int seq)
     for (int i = 0; i < n * s; i++) v[i] = shuffle_tmp[i];
 }
 
-static void scatter(int32_t *v, int n, int s, int seq)
+CELT_HOT static void scatter(int32_t *v, int n, int s, int seq)
 {
     for (int k = 0; k < s; k++) {
         int o = order_of(k, s, seq) * n;
@@ -125,7 +125,7 @@ static int bits_to_pulses(int n, int32_t b)
    derivative gives (k + 1) V(N, k + 1) = 2N V(N, k) + (k - 1) V(N, k - 1); the division is exact, done with the
    inverse of the odd part mod 2^32 (celt_exact_inv), so K steps and no divide. Then each next row down from the
    current one: V(n - 1, k) = V(n, k) - V(n, k - 1) - V(n - 1, k - 1). Every value is <= V(N, K) < 2^32 (A1). */
-static void pvq_decode(struct ec_dec *ec, int n, uint32_t K, int32_t *iy)
+CELT_HOT static void pvq_decode(struct ec_dec *ec, int n, uint32_t K, int32_t *iy)
 {
     uint32_t *cur = pvq_row[0], *nxt = pvq_row[1];
     cur[0] = 1;
@@ -163,7 +163,7 @@ static void pvq_decode(struct ec_dec *ec, int n, uint32_t K, int32_t *iy)
 }
 
 /* B4: undo the spreading */
-static void rotate_pass(int32_t *v, int n, int st, int32_t ca, int32_t sa)
+CELT_HOT static void rotate_pass(int32_t *v, int n, int st, int32_t ca, int32_t sa)
 {
     for (int i = 0; i < n - st; i++) {
         int64_t x = v[i], y = v[i + st];
@@ -198,7 +198,7 @@ static void spread_undo(int32_t *X, int n, uint32_t K, int B, int spread)
 
 /* ---- joint stereo after the split (B2 "After the split or the leaf") --------------------------------------- */
 
-static void mid_side_to_lr(int32_t *X, int32_t *Y, int n, int32_t mg)
+CELT_HOT static void mid_side_to_lr(int32_t *X, int32_t *Y, int n, int32_t mg)
 {
     int64_t dot = 0, yy = 0;
     for (int k = 0; k < n; k++) {

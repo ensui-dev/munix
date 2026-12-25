@@ -28,7 +28,8 @@ static int ends(const char *n, const char *ext)
 
 int br_playable(const char *n)
 {
-    return ends(n, ".WAV") || ends(n, ".FLAC") || ends(n, ".MP3") || ends(n, ".DSF") || ends(n, ".DFF");
+    return ends(n, ".WAV") || ends(n, ".FLAC") || ends(n, ".MP3") || ends(n, ".DSF") || ends(n, ".DFF") ||
+           ends(n, ".OPUS");
 }
 
 static void copy(char *d, const char *s)

@@ -20,12 +20,24 @@
 #define TIME_LIM (1 << 30)                       /* Q11 samples are held within +-2^30 (+-524288 LSB) */
 #define DEEMPH_Q15 27853                         /* 0.8500061035 (§ 4.3.7.2) */
 
-static int32_t norm_buf[2][CELT_MAX_BINS];       /* the normalised spectrum */
+/* Scratch, by lifetime:
+   - norm: the normalised spectrum (B1, D2), then in place the spectrum (D1: the bins above M edge_end are not stored,
+     the IMDCT reads them as zero); with one coded channel and two out, the IMDCT's raw output waits there between
+     the two channels (the spectrum is used up by then);
+   - work: B1's fold memory; then, in the synthesis, one channel's time line [post-filter history copy | the frame
+     | the next overlap tail], whose first CELT_PF_HIST words are also the FFT's buffer while the IMDCT writes the
+     frame (the history is copied in after it). */
+#define LINE (CELT_PF_HIST + CELT_MAX_N + CELT_OVERLAP)
 static union {
-    int32_t fold[2][CELT_MAX_BINS];              /* B1's fold memory, then */
-    int32_t spec[CELT_MAX_N];                    /* the spectrum of one channel (D1) */
+    int32_t ch[2][CELT_MAX_BINS];
+    int32_t flat[2 * CELT_MAX_BINS];
+} norm;
+static union {
+    int32_t fold[2][CELT_MAX_BINS];
+    int32_t line[LINE];
 } work;
-static int32_t time_buf[CELT_MAX_N + CELT_OVERLAP];
+_Static_assert(2 * CELT_MAX_BINS >= CELT_MAX_N + CELT_OVERLAP, "the parked IMDCT output fits norm");
+_Static_assert(CELT_PF_HIST >= CELT_MAX_N, "the FFT (n/2 complex) fits the line's history part");
 
 void celt_reset(struct celt_decoder *d)
 {
@@ -104,17 +116,20 @@ static int spectrum_shift(const struct celt_frame *f, int c0, int c1, int n)
     return s < -19 ? -19 : s > 60 ? 60 : s;
 }
 
-/* D1 for channel c into out[] (bins of the frame), scale 2^s; half = 1 adds half of it (for the mean of two) */
-static void denormalise(const struct celt_frame *f, int c, int s, const int32_t *X, int32_t *out, int half)
+/* D1 for channel c: its shapes X into out (in place when out = X), scale 2^s. mode 0 writes the spectrum, 1 writes
+   half of it, 2 adds half of it (1 then 2: the mean of two channels, in place in channel 0's array) */
+CELT_HOT static void denormalise(const struct celt_frame *f, int c, int s, const int32_t *X, int32_t *out, int mode)
 {
-    const int M = f->M;
+    const int M = f->M, half = mode != 0;
+    for (int k = 0; k < M * celt_edge[f->start]; k++)
+        if (mode != 2) out[k] = 0;
     for (int i = f->start; i < f->end; i++) {
         int e;
         int32_t m = band_amp(f->E[c][i], i, &e);
         int sh = 56 - e - s + half;              /* Q26 x Q30 -> 2^-s */
         int lo = M * celt_edge[i], hi = M * celt_edge[i + 1];
         if (sh > 62) {
-            if (!half)
+            if (mode != 2)
                 for (int k = lo; k < hi; k++) out[k] = 0;
             continue;
         }
@@ -122,13 +137,13 @@ static void denormalise(const struct celt_frame *f, int c, int s, const int32_t 
         int64_t rnd = (int64_t)1 << (sh - 1);
         for (int k = lo; k < hi; k++) {
             int32_t v = celt_sat32(((int64_t)X[k] * m + rnd) >> sh);
-            out[k] = half ? celt_sat32((int64_t)out[k] + v) : v;
+            out[k] = mode == 2 ? celt_sat32((int64_t)out[k] + v) : v;
         }
     }
 }
 
 /* S2 over samples [from, to) of y (y[-1024 ..] is history), fading from set a to set b over the first 120 */
-static void comb(int32_t *y, int from, int to, const struct celt_pf_set *a, const struct celt_pf_set *b, int fade)
+CELT_HOT static void comb(int32_t *y, int from, int to, const struct celt_pf_set *a, const struct celt_pf_set *b, int fade)
 {
     int az = !a->c[0] && !a->c[1] && !a->c[2], bz = !b->c[0] && !b->c[1] && !b->c[2];
     if (bz && (az || !fade)) return;
@@ -164,15 +179,17 @@ static void pf_set_of(const struct celt_frame *f, struct celt_pf_set *s)
     for (int k = 0; k < 3; k++) s->c[k] = 3 * (f->pf_gain + 1) * celt_pf_taps[f->pf_tapset][k] * (1 << 13);
 }
 
-/* overlap-add of time_buf into channel ch, the post-filter, de-emphasis and the 16-bit output */
-static void output_channel(struct celt_decoder *d, int ch, int N, int lm, const struct celt_pf_set *pnew,
+/* channel ch from the frame's IMDCT output at y = work.line + CELT_PF_HIST: the overlap-add, the post-filter over the
+   channel's history (copied in front), de-emphasis, the 16-bit output; then the history back */
+CELT_HOT static void output_channel(struct celt_decoder *d, int ch, int N, int lm, const struct celt_pf_set *pnew,
                            int16_t *pcm, int och)
 {
-    int32_t *y = d->pf_buf[ch] + CELT_PF_HIST;
-    for (int t = 0; t < CELT_OVERLAP; t++)
-        y[t] = (int32_t)celt_clamp(celt_sat32((int64_t)time_buf[t] + d->overlap[ch][t]), TIME_LIM);
-    for (int t = CELT_OVERLAP; t < N; t++) y[t] = time_buf[t];
-    for (int t = 0; t < CELT_OVERLAP; t++) d->overlap[ch][t] = time_buf[N + t];
+    int32_t *line = work.line, *y = line + CELT_PF_HIST;
+    for (int t = 0; t < CELT_PF_HIST; t++) line[t] = d->pf_buf[ch][t];
+    for (int t = 0; t < CELT_OVERLAP; t++) {
+        y[t] = (int32_t)celt_clamp(celt_sat32((int64_t)y[t] + d->overlap[ch][t]), TIME_LIM);
+        d->overlap[ch][t] = y[N + t];
+    }
     comb(y, 0, CELT_OVERLAP, &d->pf_old, &d->pf_cur, 1);
     if (lm > 0) {
         comb(y, CELT_OVERLAP, 2 * CELT_OVERLAP, &d->pf_cur, pnew, 1);
@@ -186,44 +203,49 @@ static void output_channel(struct celt_decoder *d, int ch, int N, int lm, const 
         pcm[t * och + ch] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
     }
     d->deemph[ch] = mem;
-    int32_t *b = d->pf_buf[ch];
-    for (int t = 0; t < CELT_PF_HIST; t++) b[t] = b[t + N];
+    for (int t = 0; t < CELT_PF_HIST; t++) d->pf_buf[ch][t] = line[N + t];
 }
 
-/* the inverse MDCT of spec (all blocks) into time_buf */
-static void inverse_transform(const struct celt_frame *f, const int32_t *spec, int s, int silent)
+/* the inverse MDCT of spec (all blocks; bins from nz up are zero) into the line's frame part */
+static void inverse_transform(const struct celt_frame *f, const int32_t *spec, int nz, int s)
 {
     const int N = 120 * f->M;
-    for (int t = 0; t < N + CELT_OVERLAP; t++) time_buf[t] = 0;
-    if (silent) return;
+    int32_t *y = work.line + CELT_PF_HIST;
+    for (int t = 0; t < N + CELT_OVERLAP; t++) y[t] = 0;
+    if (f->silent) return;
     if (f->B > 1)
-        for (int b = 0; b < f->B; b++) celt_imdct_add(spec + b, f->B, 120, s, time_buf + 120 * b);
+        for (int b = 0; b < f->B; b++) celt_imdct_add(spec + b, f->B, 120, nz - b, s, y + 120 * b, work.line);
     else
-        celt_imdct_add(spec, 1, N, s, time_buf);
+        celt_imdct_add(spec, 1, N, nz, s, y, work.line);
 }
 
 static void synthesise(struct celt_decoder *d, struct celt_frame *f, int16_t *pcm, int och)
 {
-    const int N = 120 * f->M, n = f->B > 1 ? 120 : N;
+    const int N = 120 * f->M, n = f->B > 1 ? 120 : N, nz = f->M * celt_edge[f->end];
     struct celt_pf_set pnew;
     pf_set_of(f, &pnew);
-    int32_t *spec = work.spec;                   /* the fold memory is free now */
-    for (int k = 0; k < N; k++) spec[k] = 0;
     if (f->C == 2 && och == 2) {
         for (int c = 0; c < 2; c++) {
             int s = spectrum_shift(f, c, c, n);
-            if (!f->silent) denormalise(f, c, s, norm_buf[c], spec, 0);
-            inverse_transform(f, spec, s, f->silent);
+            if (!f->silent) denormalise(f, c, s, norm.ch[c], norm.ch[c], 0);
+            inverse_transform(f, norm.ch[c], nz, s);
             output_channel(d, c, N, f->lm, &pnew, pcm, och);
         }
     } else {
         int s = spectrum_shift(f, 0, f->C - 1, n);
         if (!f->silent) {
-            denormalise(f, 0, s, norm_buf[0], spec, f->C == 2);
-            if (f->C == 2) denormalise(f, 1, s, norm_buf[1], spec, 1);
+            denormalise(f, 0, s, norm.ch[0], norm.ch[0], f->C == 2);
+            if (f->C == 2) denormalise(f, 1, s, norm.ch[1], norm.ch[0], 2);
         }
-        inverse_transform(f, spec, s, f->silent);
-        for (int c = 0; c < och; c++) output_channel(d, c, N, f->lm, &pnew, pcm, och);
+        inverse_transform(f, norm.ch[0], nz, s);
+        int32_t *y = work.line + CELT_PF_HIST;
+        if (och == 2)
+            for (int t = 0; t < N + CELT_OVERLAP; t++) norm.flat[t] = y[t];
+        for (int c = 0; c < och; c++) {
+            if (c)
+                for (int t = 0; t < N + CELT_OVERLAP; t++) y[t] = norm.flat[t];
+            output_channel(d, c, N, f->lm, &pnew, pcm, och);
+        }
     }
     d->pf_old = d->pf_cur;
     d->pf_cur = pnew;
@@ -349,7 +371,7 @@ int celt_decode_frame(struct celt_decoder *d, struct ec_dec *ec, uint32_t nbytes
                 f->E[c][i] += ((2 * q + 1) << (23 - f->fine[i])) - (1 << 23);
             }
     f->seed = d->prev_range;
-    celt_decode_bands(f, norm_buf, work.fold);
+    celt_decode_bands(f, norm.ch, work.fold);
     /* F step 12: anti-collapse */
     if (f->ac_rsv) f->ac_on = (int)ec_dec_bits(ec, 1);
     /* F step 13: final fine energy (E3) */
@@ -365,7 +387,7 @@ int celt_decode_frame(struct celt_decoder *d, struct ec_dec *ec, uint32_t nbytes
                     left -= C;
                 }
     }
-    if (f->ac_on) celt_anti_collapse(f, norm_buf, (const int32_t (*)[CELT_NBANDS])d->hist1,
+    if (f->ac_on) celt_anti_collapse(f, norm.ch, (const int32_t (*)[CELT_NBANDS])d->hist1,
                                      (const int32_t (*)[CELT_NBANDS])d->hist2);
     if (f->silent)                               /* E5 step 2 */
         for (int c = 0; c < C; c++)

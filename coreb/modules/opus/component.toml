@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Opus decoder module for the core-B executive (MUNIX specs decisions.md D-036, F-007): Ogg Opus (RFC 7845) and our
+# own CELT decoder, written from RFC 6716's and RFC 8251's prose and specs opus_celt.md. Four CELT tables that the RFC
+# prints only in its code components come from the third-party unit rfc6716-celt-tables (D-038, BSD-3-Clause).
+# SILK and hybrid packets are not decoded yet: a stream that has them is refused (COREB_DEC_EFORMAT) where they start.
+[component]
+name = "mod-opus"
+layer = "codec-module"
+origin = "own"
+licence = "GPL-2.0-only"
+core = "b"
+provides = ["mod-opus"]
+requires = ["rfc6716-celt-tables"]
+sources = ["opus.c", "opus_ogg.c", "ogg.c", "opus_ec.c", "opus_packet.c",
+           "celt_dec.c", "celt_alloc.c", "celt_bands.c", "celt_mdct.c", "celt_fixed.c", "celt_tables.c",
+           "../../../soc/rknanod/src/libc.c", "../../../soc/rknanod/src/udivmod.c"]   # runtime helpers GCC may call
+include = ["../../include"]                      # gen.py adds rfc6716-celt-tables' sources and include dirs
+ldscript = "../module.ld"
+
+[module]
+name = "opus"
+formats = ["Opus"]

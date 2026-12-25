@@ -93,14 +93,28 @@ def write_stream(rnd, packets, serial, granules, seq0=0, bos=True, eos=True):
 
 # ---- the model reader --------------------------------------------------------------------------------------------
 def model_read(data, magic=b""):
-    """RFC 3533 page scan + RFC 7845 § 3 continuation rules + the reader's limits (ogg.h), written separately"""
-    pages = []
-    bad = 0
+    """RFC 3533 pages + RFC 7845 § 3 continuation rules + the streaming reader's rules (ogg.h), written separately
+    as a walk over the whole byte string: a page's packets come out as its body is read, its CRC is judged at its
+    end; anything not a page of the followed stream is passed by searching for the next capture pattern."""
+    out = []
+    bad = lost = 0
+    n = len(data)
     i = 0
     lost_sync = False
-    n = len(data)
+    serial = None
+    seq_next = None
+    open_, orphan, frag, ftrunc, ftotal = False, False, b"", False, 0
+
+    def drop_open():
+        nonlocal open_, orphan, frag, ftrunc, ftotal, lost
+        if open_:
+            lost += 1
+        open_, orphan, frag, ftrunc, ftotal = False, False, b"", False, 0
+
     while True:
-        if n - i < 27:
+        if n - i < 27:                           # a header cut by the end (or the clean end)
+            if n - i > 0 and not lost_sync:
+                bad += 1
             break
         if data[i:i + 4] != b"OggS" or data[i + 4] != 0:
             if not lost_sync:
@@ -112,91 +126,106 @@ def model_read(data, magic=b""):
             continue
         nseg = data[i + 26]
         if n - i < 27 + nseg:
-            break
-        laces = list(data[i + 27:i + 27 + nseg])
-        size = 27 + nseg + sum(laces)
-        if n - i < size:
             if not lost_sync:
                 bad += 1
             break
-        p = bytearray(data[i:i + size])
-        stored = struct.unpack_from("<I", p, 22)[0]
-        p[22:26] = b"\0\0\0\0"
-        if crc(p) != stored:
-            if not lost_sync:
-                lost_sync, bad = True, bad + 1
-            k = data.find(b"OggS", i + 1)
+        flags = data[i + 5]
+        gran, sr, seq = struct.unpack_from("<qII", data, i + 6)
+        stored = struct.unpack_from("<I", data, i + 22)[0]
+        if (sr != serial) if serial is not None else not flags & 2:
+            k = data.find(b"OggS", i + 1)        # another stream, or not a stream's start
             if k < 0:
                 break
             i = k
             continue
         lost_sync = False
-        flags, gran, serial, seq = data[i + 5], *struct.unpack_from("<qII", data, i + 6)
-        pages.append((serial, seq, flags, gran, laces, bytes(data[i + 27 + nseg:i + size])))
-        i += size
-    out = []
-    lost = 0
-    serial = None
-    seq_next = None
-    open_, orphan, frag, ftrunc, ftotal = False, False, b"", False, 0
-    for (sr, seq, flags, gran, laces, body) in pages:
-        if serial is None:
-            if not flags & 2 or not body.startswith(magic):
-                continue
-            serial = sr
-        elif sr != serial:
-            continue
-        gap = seq_next is not None and seq != seq_next
-        seq_next = (seq + 1) & 0xFFFFFFFF
+        laces = list(data[i + 27:i + 27 + nseg])
+        hdr = bytearray(data[i:i + 27 + nseg])
+        hdr[22:26] = b"\0\0\0\0"
+        acc = bytearray(hdr)                      # the bytes the CRC covers so far
+        pos = i + 27 + nseg
+        gap = False
+        if serial is not None:
+            gap = seq_next is not None and seq != seq_next
+            seq_next = (seq + 1) & 0xFFFFFFFF
         if not laces:
+            if crc(acc) != stored:
+                bad += 1
+            i = pos
             continue
-        cont = bool(flags & 1)
-        if open_ and (not cont or gap):
-            lost += 1
-            open_, orphan, frag, ftrunc = False, False, b"", False
-        if cont and not open_:
-            orphan = True
-        pieces = []                              # (bytes, completes)
-        k = 0
-        cur = b""
-        for lv in laces:
-            cur += body[k:k + lv]
-            k += lv
-            if lv < 255:
-                pieces.append((cur, True))
-                cur = b""
-        if laces[-1] == 255:
-            pieces.append((cur, False))
-        completes_at = [idx for idx, (_, c) in enumerate(pieces) if c]
-        none_out = True
-        for idx, (piece, completes) in enumerate(pieces):
-            joined = idx == 0 and cont
+        cont_first = False
+        if serial is not None:
+            cont = bool(flags & 1)
+            if open_ and (not cont or gap):
+                drop_open()
+            if cont:
+                cont_first = True
+                if not open_:
+                    orphan = True
+        seg, first, none_out = 0, True, True
+        page_done = True
+        ended = False
+        passed = False
+        while seg < nseg:
+            m, s = 0, seg
+            while s < nseg and laces[s] == 255:
+                m, s = m + 255, s + 1
+            completes = s < nseg
+            if completes:
+                m, s = m + laces[s], s + 1
+            seg = s
+            joined = first and cont_first
+            first = False
             is_orphan = joined and orphan
             prefix = frag if joined and not is_orphan else b""
             ptotal = ftotal if joined and not is_orphan else 0
             trunc = joined and not is_orphan and ftrunc
+            if pos + m > n:                      # the page is cut by the end of the input
+                if not lost_sync:
+                    bad += 1
+                drop_open()
+                ended = True
+                break
+            piece = data[pos:pos + m]
+            pos += m
+            acc += piece
+            held = prefix if (trunc or is_orphan) else (prefix + piece)[:FRAG_MAX]
+            full = ptotal + m
+            cut = trunc or len(prefix) + m > FRAG_MAX
+            if serial is None:                   # a BOS page: ours if its first packet starts with the magic
+                if cont_first or not held.startswith(magic):
+                    k = data.find(b"OggS", pos)
+                    passed = True
+                    if k < 0:
+                        ended = True
+                    else:
+                        i = k
+                    break
+                serial = sr
+                seq_next = (seq + 1) & 0xFFFFFFFF
             if not completes:
                 open_ = True
                 orphan = is_orphan
-                if is_orphan:
-                    frag = b""
-                else:
-                    total = prefix + piece
-                    frag = prefix if trunc else total[:FRAG_MAX]
-                    ftotal = ptotal + len(piece)
-                    ftrunc = trunc or len(total) > FRAG_MAX
+                frag = b"" if is_orphan else held
+                ftotal = 0 if is_orphan else full
+                ftrunc = (not is_orphan) and cut
                 continue
-            open_ = False
-            frag, ftrunc, orphan, ftotal = b"", False, False, 0
+            open_, frag, ftotal, ftrunc, orphan = False, b"", 0, False, False
             if is_orphan:
                 lost += 1
                 continue
-            data_ = prefix if trunc else prefix + piece
-            last = idx == completes_at[-1]
-            out.append((data_, ptotal + len(piece), gran, last, bool(flags & 2), bool(flags & 4), trunc, none_out))
+            last = all(lv == 255 for lv in laces[s:])
+            out.append((held, full, gran, last, bool(flags & 2), bool(flags & 4), cut, none_out))
             none_out = False
-    if open_:
-        lost += 1
+        if ended:
+            break
+        if passed:
+            continue
+        if crc(acc) != stored:                   # the page's last byte is read: its CRC decides
+            bad += 1
+            drop_open()
+        i = pos
+    drop_open()
     return out, bad, lost
 
 
@@ -440,7 +469,7 @@ class OggHost(unittest.TestCase):
             rows, end = self.run_ogg(b"".join(pages))
             self.assertEqual(end, (0, 0), case)
             self.assertEqual(len(rows), len(pk), case)
-            # a packet comes back whole unless it spans pages and is longer than FRAG_MAX
+            # a packet comes back whole unless it is longer than FRAG_MAX (on one page or several)
             for want, got in zip(pk, rows):
                 self.assertEqual(got[1], len(want), case)                     # the real length, always
                 if got[7]:

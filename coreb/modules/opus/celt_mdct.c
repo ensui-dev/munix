@@ -32,20 +32,18 @@
 #define S5_2 CELT_FFT_S5_2                    /* sin(4 pi / 5) */
 #define S3_1 CELT_FFT_S3_1                    /* sin(2 pi / 3) */
 
-static int32_t fft_buf[2 * (CELT_MAX_N / 2)];
-
 /* y + r, held within +-2^30 (Q11 samples) */
-static inline int32_t celt_sat_add(int32_t y, int64_t r)
+CELT_HOT static inline int32_t celt_sat_add(int32_t y, int64_t r)
 {
     int64_t t = (int64_t)y + r;
     return (int32_t)(t > (1 << 30) ? (1 << 30) : t < -(1 << 30) ? -(1 << 30) : t);
 }
 
-static inline int32_t mq(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b + (1 << 29)) >> 30); }
+CELT_HOT static inline int32_t mq(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b + (1 << 29)) >> 30); }
 
 /* (re + i im)(c - i s) for Q30 c, s: the rounded high words of 64-bit products of 4 x and c (SMULL / SMLAL, an
    add, no shifts; truncating instead would add up coherently through the FFT). Every value multiplied here is below 2^28 (the caller's scale), so 4 x fits. */
-static inline void cmul_conj(int32_t *re, int32_t *im, int32_t c, int32_t s)
+CELT_HOT static inline void cmul_conj(int32_t *re, int32_t *im, int32_t c, int32_t s)
 {
     int32_t r4 = (int32_t)((uint32_t)*re << 2), i4 = (int32_t)((uint32_t)*im << 2);
     *re = (int32_t)(((int64_t)r4 * c + (int64_t)i4 * s + 0x80000000LL) >> 32);
@@ -53,12 +51,12 @@ static inline void cmul_conj(int32_t *re, int32_t *im, int32_t c, int32_t s)
 }
 
 /* x * exp(-2 pi i j / 480) */
-static inline void twiddle(int32_t *re, int32_t *im, int j)
+CELT_HOT static inline void twiddle(int32_t *re, int32_t *im, int j)
 {
     cmul_conj(re, im, celt_fft_tw[2 * j], celt_fft_tw[2 * j + 1]);
 }
 
-static void stage5(int32_t *d, int h)            /* the first stage: m = 1, no twiddles */
+CELT_HOT static void stage5(int32_t *d, int h)            /* the first stage: m = 1, no twiddles */
 {
     for (int g = 0; g < h; g += 5) {
         int32_t *x = d + 2 * g;
@@ -82,7 +80,7 @@ static void stage5(int32_t *d, int h)            /* the first stage: m = 1, no t
     }
 }
 
-static void stage3(int32_t *d, int h, int m)
+CELT_HOT static void stage3(int32_t *d, int h, int m)
 {
     int L = 3 * m, ts = 480 / L;
     for (int g = 0; g < h; g += L)
@@ -104,7 +102,7 @@ static void stage3(int32_t *d, int h, int m)
         }
 }
 
-static void stage4(int32_t *d, int h, int m)
+CELT_HOT static void stage4(int32_t *d, int h, int m)
 {
     int L = 4 * m, ts = 480 / L;
     for (int g = 0; g < h; g += L)
@@ -130,7 +128,7 @@ static void stage4(int32_t *d, int h, int m)
         }
 }
 
-static void stage2(int32_t *d, int h, int m)
+CELT_HOT static void stage2(int32_t *d, int h, int m)
 {
     int ts = 480 / (2 * m);
     for (int k = 0; k < m; k++) {
@@ -146,16 +144,17 @@ static void stage2(int32_t *d, int h, int m)
     (void)h;
 }
 
-void celt_imdct_add(const int32_t *X, int stride, int n, int s, int32_t *y)
+CELT_HOT void celt_imdct_add(const int32_t *X, int stride, int n, int nz, int s, int32_t *y, int32_t *tmp)
 {
     const int h = n >> 1, ni = n == 120 ? 0 : n == 240 ? 1 : n == 480 ? 2 : 3;
     const int32_t *tw = celt_dct_tw + 2 * celt_dct_tw_off[ni];
     const uint16_t *perm = celt_fft_perm + celt_fft_perm_off[ni];
-    int32_t *d = fft_buf;
+    int32_t *d = tmp;
 
     for (int pos = 0; pos < h; pos++) {          /* a(j) exp(-i pi (j + 1/8) / n), in the FFT's input order */
         int j = perm[pos];
-        int32_t xr = X[2 * j * stride], xi = X[(n - 1 - 2 * j) * stride];
+        int ir = 2 * j * stride, ii = (n - 1 - 2 * j) * stride;
+        int32_t xr = ir < nz ? X[ir] : 0, xi = ii < nz ? X[ii] : 0;
         cmul_conj(&xr, &xi, tw[2 * j], tw[2 * j + 1]);
         d[2 * pos] = xr;
         d[2 * pos + 1] = xi;
