@@ -71,15 +71,19 @@ def gen(tokens, board):
     h.append(hl)
     c.append(cl)
     spr = sprites(os.path.join(ROOT, "ui", "theme", "sprites.txt"))
+    k = max(1, isz // 8)                         # the 8 x 8 art at a whole scale that fits the icon box (16 px: 2)
+    ssz = 8 * k
     entries = []
     for ch in ICONS + "C":
-        g = strokefont.Gray(10, 8)
+        g = strokefont.Gray(ssz + 2, ssz)
         for j, row in enumerate(spr[ch]):
             for i, px in enumerate(row):
                 if px == "X":
-                    g[1 + i, j] = 255
-        entries.append((ch, 8, g))
-    hl, cl = strokefont.font_c("ui_icons_retro", entries, 1, columns, 8, 8, 0, 8, "retro sprites, 8 px")
+                    for dj in range(k):
+                        for di in range(k):
+                            g[1 + i * k + di, j * k + dj] = 255
+        entries.append((ch, ssz, g))
+    hl, cl = strokefont.font_c("ui_icons_retro", entries, 1, columns, ssz, ssz, 0, ssz, f"retro sprites, {ssz} px")
     h.append(hl)
     c.append(cl)
     # metrics

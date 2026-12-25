@@ -2,12 +2,13 @@
 # Copyright (c) the MUNIX contributors
 #
 # MUNIX's UI icons for the modern themes (specs ui.md § Components: icons), in the stroke format of
-# munix-sans.strokes: one unit = one pixel at the icon size (12 px box, list.icon), y up from the box's bottom.
+# munix-sans.strokes: 12 units = the icon box (list.icon, 16 px since UI backlog L-8; the strokes scale with it), y up from
+# the box's bottom.
 # The build renders them like a smooth font (tools/uitheme.py); the glyph letters are the icons' ids.
 #   F folder, N note, P play, S pause, G settings, L library, B battery outline
 
 metrics em 12 ascent 12 descent 0 cap 12 x 12 tracking 0
-weight regular 1.5 bold 2.2
+weight regular 1.8 bold 2.4
 
 glyph F 12
   L 1,1.2 1,9.6 4.4,9.6 5.6,8.2 11,8.2 11,1.2 1,1.2
