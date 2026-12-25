@@ -42,6 +42,11 @@
 #define UI_NODE_MOVES     4u    /* draws the same pixels wherever it is moved vertically (a list row): its arguments
                                    start with a 4-byte position word that the hash leaves out, and so does its y; a
                                    ui_scene_scroll moves it with the pixels instead of repainting it (UI backlog C-1) */
+#define UI_NODE_ON_BG     8u    /* (with UI_NODE_OPAQUE) its background is what the nodes under it paint there: in a
+                                   paint pass they are painted under it and it skips that fill (u->under is 1 while
+                                   it paints). One background fill under a list instead of one per row: on a
+                                   column-ordered frame buffer a row's band is a run per column. Still opaque for the
+                                   diff and the scroll */
 #define UI_NODE_TEXT      0x80u /* (the scene's own: a ui_scene_text node) */
 
 struct ui_node;

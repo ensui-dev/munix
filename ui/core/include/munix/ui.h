@@ -85,6 +85,7 @@ struct ui {
     const struct ui_type *ty;                    /* the theme's roles in the chosen font style */
     const uint8_t *inset;                        /* the panel's corner insets per row from the edge (may be NULL) */
     int inset_rows;
+    int under;                                   /* the scene: the background under this paint is painted already */
 };
 
 /* struct ui_box: munix/ui_font.h */

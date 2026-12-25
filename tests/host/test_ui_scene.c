@@ -68,7 +68,17 @@ static const struct ui_scene_cost ap30 = UI_SCENE_COST_AP30;
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *kind_name[KINDS] = { "navigation", "playback second", "play/pause, battery", "screen change" };
-static struct { uint64_t steps, a_px, a_rects, b_px, b_rects, real_px, b_painted; double a_us, b_us, a_t, b_t; } m[KINDS];
+static struct { uint64_t steps, a_px, a_rects, b_px, b_rects, real_px, b_painted, a_fc, a_fp, b_fc, b_fp;
+                double a_us, b_us, a_t, b_t; } m[KINDS];
+#if defined(UI_FILL_STATS)
+extern unsigned long long ui_fill_calls, ui_fill_px, ui_run_calls, ui_run_px;
+static uint16_t fh[W * H];
+static struct ui_canvas ch;
+static unsigned long long col_hand[2][KINDS], col_scene[2][KINDS];   /* runs on the column canvas: calls, px */
+#define FILLS(c, p) ((c) = ui_fill_calls, (p) = ui_fill_px)
+#else
+#define FILLS(c, p) ((c) = 0, (p) = 0)
+#endif
 
 static uint64_t box_px(const struct ui_box *b) { return (uint64_t)(b->x1 - b->x0 + 1) * (uint64_t)(b->y1 - b->y0 + 1); }
 static double flush_us(const struct ui_box *b, int n)
@@ -92,18 +102,39 @@ static void step(int kind)
     sb.c = &cb; sb.u.c = &cb;
     ref.c = &cr; ref.u.c = &cr;
     ref.dirty = UI_DIRTY_ALL;
+    unsigned long long fc0, fp0, fc1, fp1, fc2, fp2;
+#if defined(UI_FILL_STATS)
+    struct ui_shell hand_before = sh;
+#endif
+    FILLS(fc0, fp0);
     double t0 = now_s();
     ui_shell_draw(&sh);
     double t1 = now_s();
+    FILLS(fc1, fp1);
     memcpy(before, fb, sizeof fb);
     ui_shell_draw_scene(&sb, &scene);
     double t2 = now_s();
+    FILLS(fc2, fp2);
+    m[kind].a_fc += fc1 - fc0; m[kind].a_fp += fp1 - fp0; m[kind].b_fc += fc2 - fc1; m[kind].b_fp += fp2 - fp1;
     moves += scene.scroll_dy != 0;
     ui_shell_draw(&ref);
                                                  /* the column-order canvas (the AP30 frame buffer's layout): the
                                                     scroll's moves per column */
     sc.c = &cc; sc.u.c = &cc;
+#if defined(UI_FILL_STATS)
+    unsigned long long r0 = ui_run_calls, p0 = ui_run_px;
+#endif
     ui_shell_draw_scene(&sc, &scene_c);
+#if defined(UI_FILL_STATS)
+    col_scene[0][kind] += ui_run_calls - r0; col_scene[1][kind] += ui_run_px - p0;
+    {
+        struct ui_shell sh2 = hand_before;        /* the hand path on a column canvas, from the same state */
+        sh2.c = &ch; sh2.u.c = &ch;
+        r0 = ui_run_calls; p0 = ui_run_px;
+        ui_shell_draw(&sh2);
+        col_hand[0][kind] += ui_run_calls - r0; col_hand[1][kind] += ui_run_px - p0;
+    }
+#endif
     int col_same = 1;
     for (int y = 0; y < H && col_same; y++)
         for (int x = 0; x < W; x++)
@@ -228,6 +259,9 @@ int main(void)
     ui_canvas_rows(&cb, fb, W, H, W);
     ui_canvas_rows(&cr, fr, W, H, W);
     ui_canvas_columns_rtl(&cc, fc, W, H);
+#if defined(UI_FILL_STATS)
+    ui_canvas_columns_rtl(&ch, fh, W, H);
+#endif
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
                            0, 0 };
@@ -253,6 +287,18 @@ int main(void)
                m[k].b_us / n, (double)m[k].real_px / n, m[k].a_t / n * 1e3, m[k].b_t / n * 1e3);
     }
     printf("(per step; px sent and flush us by the AP30 model; * host CPU time, for the ratio only)\n");
+#if defined(UI_FILL_STATS)
+    for (int k = 0; k < KINDS; k++)
+        if (m[k].steps)
+            printf("fills %-20s hand %6.1f calls %8.0f px   scene %6.1f calls %8.0f px\n", kind_name[k],
+                   (double)m[k].a_fc / (double)m[k].steps, (double)m[k].a_fp / (double)m[k].steps,
+                   (double)m[k].b_fc / (double)m[k].steps, (double)m[k].b_fp / (double)m[k].steps);
+    for (int k = 0; k < KINDS; k++)
+        if (m[k].steps)
+            printf("runs (columns) %-20s hand %7.0f runs %8.0f px   scene %7.0f runs %8.0f px\n", kind_name[k],
+                   (double)col_hand[0][k] / (double)m[k].steps, (double)col_hand[1][k] / (double)m[k].steps,
+                   (double)col_scene[0][k] / (double)m[k].steps, (double)col_scene[1][k] / (double)m[k].steps);
+#endif
     printf("scene memory: %zu bytes\n", sizeof scene);
     printf("scroll moves: %d\n", moves);
     CHECK(moves >= 40);                          /* the scrolls above moved their rows (UI backlog C-1) */

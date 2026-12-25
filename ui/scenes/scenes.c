@@ -166,7 +166,7 @@ static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
            panel's rounded edge at its height (ui_span), so it does not move: it is repainted. */
         int on = i == sel, div = !u->t->retro && i < n - 1 && !on && i + 1 != sel;   /* (retro: no dividers) */
         const char *str[2] = { it[i].label, it[i].value };
-        unsigned fl = UI_NODE_OPAQUE | (on && !u->t->retro ? 0u : UI_NODE_MOVES);
+        unsigned fl = UI_NODE_OPAQUE | UI_NODE_ON_BG | (on && !u->t->retro ? 0u : UI_NODE_MOVES);
         struct a_row *r = ui_scene_add(s, (uint16_t)(K_ROW0 + ((first + i) & 63)), ui_list_row_box(u, i, y0, rh, box),
                                        fl, p_row, 0, sizeof *r, str, it[i].value ? 2 : 1);
         if (!r) continue;
