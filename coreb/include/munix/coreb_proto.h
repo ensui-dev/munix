@@ -69,7 +69,9 @@ enum {
                                  posted. Taken between two decode calls; FLUSH and SEEK reset every stage */
     COREB_E_FORMAT = 0x20,  /* B->A: w[0] stream id, w[1] rate, w[2] channels, w[3] bits: core B waits for GO */
     COREB_E_SEGMENT = 0x21, /* B->A: w[0] stream id, w[1] PCM frame where its audio starts, w[2] its stream frame
-                               there, w[3..4] total frames (lo, hi), w[5] COREB_SEG_FORMAT(rate, channels, bits) */
+                               there, w[3..4] total frames (lo, hi), w[5] COREB_SEG_FORMAT(rate, channels, bits).
+                               Also after a seek, and again for the same stream when an underrun moved pcm_wr on
+                               (a resync, pcm_resyncs): the frames from w[1] on start at w[2] */
     COREB_E_END = 0x22,     /* B->A: w[0] stream id, w[1] 0 or a COREB_DEC_* error, w[2] PCM frame after its
                                last frame, w[3] input position */
     COREB_R_ERROR = 0x7F,   /* B->A: unknown or invalid command (w[0] = its type) */

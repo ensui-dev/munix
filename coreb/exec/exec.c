@@ -251,15 +251,21 @@ static void pcm_flush(void)
     pcm_flush_lead(pcm_lead(out_rate));
 }
 
+static void post_segment(void);
+
 /* frames that fit before the writer would reach the DMA; resyncs after an underrun */
 static uint32_t pcm_space(void)
 {
     pcm_scrub();                                /* (M-014) before any room behind the DMA is handed out */
     uint32_t wr = CTRL->pcm_wr, rd = scrub_at;
     if ((int32_t)(wr - rd) < 0) {
-        if (est == E_RUN)
-            CTRL->pcm_resyncs++;                /* decoding fell behind; idle or draining, it is just silence */
         pcm_flush();
+        if (est == E_RUN) {                     /* decoding fell behind; idle or draining, it is just silence */
+            CTRL->pcm_resyncs++;
+            /* core A maps stream frames to ring positions by the last segment: the next frame (seg_frame) now
+               lands at the new pcm_wr, so it starts a new one (M-018: else the play head runs ahead by the jump) */
+            post_segment();
+        }
         wr = CTRL->pcm_wr;
     }
     uint32_t fill = wr - rd;
