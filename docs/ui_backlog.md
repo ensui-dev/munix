@@ -33,7 +33,7 @@ D-025 to D-030.
 |---|---|---|
 | F-1 | Pixel 12 / 14 px regular: some curves still uneven (beyond the hand-fixed g j & @) | **in part** 2026-12-25 (a magnified review of every glyph at 12 and 14 px): y at both sizes now has the g's descender hook (it ended in a lone pixel), x at both sizes and X at 14 px cross without the 2 x 2 blob; to judge on the device: the other curves (S, s, 2, 3, 5) |
 | F-2 | Letter-pair spacing and descender lengths, judged on the real screen | open |
-| F-3 | Symbols & @ % $ at the smooth sizes | open |
+| F-3 | Symbols & @ % $ at the smooth sizes | **in part** 2026-12-25 (a magnified review at 11, 13 and 17 px): % has larger rings further apart (its holes filled in at 11 px, the caption of values such as "60 %"), which also opens the pixel font's regular %; the pixel font's 14 px bold % is hand-drawn (it was a blob, as the 12 px one had been). @ and * stay soft at 11 px (rare in the UI) |
 | F-4 | The pixel font's text looks cropped at the top (seen on the device, 2026-12-24): the square pen grows up from each stroke and the glyph bitmap had no row for it above the cap height, so every capital lost its top row (one row where the other strokes have two) | **built** 2026-12-24: the bitmaps get the pen's headroom and the font's ascent rises to its tallest glyph (one pixel taller text in the retro themes); the 32 px word-mark font cuts the descender of ( ) \| to fit its 32-bit lines |
 
 ## Behaviour

@@ -166,6 +166,18 @@ XXXXXXXXX
 .XX..XX..
 .XX..XX..
 
+fix % 14 bold 12 9
+.XX......XX
+X..X....XX.
+X..X...XX..
+.XX...XX...
+.....XX....
+....XX.....
+...XX..XX..
+..XX..X..X.
+.XX...X..X.
+XX.....XX..
+
 fix $ 14 bold 9 8
 ...XX...
 .XXXXXX.
