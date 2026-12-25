@@ -190,11 +190,12 @@ static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
     }
 }
 
-struct a_tile { struct ui_box b; uint8_t icon, enabled, on; };
+struct a_tile { struct ui_box b; uint8_t icon, enabled, on, hint; };
 static void p_tile(struct ui *u, const void *a)
 {
     const struct a_tile *p = a;
-    struct ui_item it = { p->icon, p->enabled, ui_scene_str(a, sizeof *p, 0), 0 };
+    struct ui_item it = { p->icon, p->enabled, ui_scene_str(a, sizeof *p, 0),
+                          p->hint ? ui_scene_str(a, sizeof *p, 1) : 0 };
     ui_menu_tile(u, p->b, &it, p->on, u->t->bg);
 }
 
@@ -236,9 +237,13 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
     } else {                                     /* four tiles (UI backlog L-4): one opaque node each */
         for (int i = 0; i < 4; i++) {
             struct ui_box b = ui_menu_tile_box(u, i);
+            const char *strs[2] = { items[i].label, items[i].value };
             struct a_tile *p = ui_scene_add(s, (uint16_t)(K_TILE0 + i), b, UI_NODE_OPAQUE, p_tile, 0, sizeof *p,
-                                            &items[i].label, 1);
-            if (p) { p->b = b; p->icon = items[i].icon; p->enabled = items[i].enabled; p->on = i == sel; }
+                                            strs, items[i].value ? 2 : 1);
+            if (p) {
+                p->b = b; p->icon = items[i].icon; p->enabled = items[i].enabled; p->on = i == sel;
+                p->hint = items[i].value != 0;
+            }
         }
     }
     n_status(s, u, "MUNIX", now);

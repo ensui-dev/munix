@@ -200,10 +200,17 @@ void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int o
     const struct ui_font *f = t->icons_big;
     int w = b.x1 - b.x0 + 1, h = b.y1 - b.y0 + 1, isz = f->line_h;
     const struct ui_font *lf = on ? u->ty->label : u->ty->body;
-    int lh = TEXT_H(lf), gap = ui_m.s, y = b.y0 + (h - isz - gap - lh) / 2;
+    int lh = TEXT_H(lf), gap = ui_m.s, hint = it->value ? 1 + TEXT_H(u->ty->caption) : 0;
+    int y = b.y0 + (h - isz - gap - lh - hint) / 2;
     ui_glyph_bg(u->c, b.x0 + (w - isz) / 2, y, f, it->icon, it->enabled ? t->accent : t->text_dim, fill);
     int tw = ui_text_width(lf, it->label);
     ui_text_bg(u->c, b.x0 + (w - tw) / 2, y + isz + gap, it->label, lf, it->enabled ? t->text : t->text_dim, fill);
+    if (it->value) {                             /* a hint under the label ("soon"), in the caption role */
+        const struct ui_font *cf = u->ty->caption;
+        int vw = ui_text_width(cf, it->value), vy = y + isz + gap + lh + 1;
+        if (vy + TEXT_H(cf) <= b.y1 - ui_m.xs)
+            ui_text_bg(u->c, b.x0 + (w - vw) / 2, vy, it->value, cf, t->text_dim, fill);
+    }
 }
 
 char *ui_fmt_time(char *b, unsigned s)
