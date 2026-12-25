@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * I2C masters, polled. See munix/rk_i2c.h. Register map and programming model: RKNanoD TRM V1.0 ch22.4 / 22.3.2;
+ * I2C masters. See munix/rk_i2c.h. The short phases (START, STOP) are polled; the data phase, tens of us at 400 kHz,
+ * sleeps on the controller's interrupt when called from a task (design review I4). Register map and programming model: RKNanoD TRM V1.0 ch22.4 / 22.3.2;
  * route pins: ch22.5; route select GRF_IOMUX_CON bits 1:0 / 3:2 / 5:4 (ch4).
  */
 #include <stdint.h>
@@ -47,6 +48,8 @@ static struct rk_i2c_stats st[3];
 static uint32_t phase_us[3] = { 2000u, 2000u, 2000u };
 static uint32_t clkdiv[3];
 static int8_t cur_route[3] = { -1, -1, -1 };
+#define I2C_PRIO 0xB8u                           /* the stock value (I4) */
+static unsigned i2c_irq_line(unsigned bus) { return 31u - bus; }   /* I2C0 31, I2C1 30, I2C2 29 */
 
 static inline uintptr_t i2c_base(unsigned bus)
 {
@@ -156,6 +159,10 @@ uint32_t rk_i2c_init(unsigned bus, unsigned route, uint32_t scl_hz)
     GRF_REG(GRF_IOMUX_CON) = RK_MASKED(3u << (2u * bus), route << (2u * bus));
     cur_route[bus] = (int8_t)route;
     st[bus] = (struct rk_i2c_stats){ 0 };
+    unsigned irq = i2c_irq_line(bus);            /* for the parked data phase (I4); quiet while IEN is 0 */
+    REG8(NVIC_IPR_BYTE(irq)) = I2C_PRIO;
+    REG32(NVIC_ICPR(0)) = 1u << irq;
+    REG32(NVIC_ISER(0)) = 1u << irq;
     return real;
 }
 
@@ -173,6 +180,59 @@ const struct rk_i2c_stats *rk_i2c_stats(unsigned bus)
 }
 
 /* wait for any of the pending bits in `want`; returns the IPD value, 0 on timeout */
+/* design review I4: the data phase of a transfer (address and bytes: ~70 us for a register read at 400 kHz, more
+ * at a slower clock) was polled, reading the timer at every pass: the player's DAC status reads, twice a second,
+ * were a few % of core A's busy time while music played. A caller in a task, outside an interrupt and outside a
+ * critical section, now parks on the controller's interrupt; anyone else polls as before. The line is enabled by
+ * rk_i2c_init and fires only while a parked wait has unmasked IEN; the handler masks it again and wakes the task. */
+static struct k_task *volatile waiter[3];
+
+static void i2c_irq(unsigned bus)
+{
+    R(bus, R_IEN) = 0;                           /* level interrupt: masked until the next parked wait */
+    struct k_task *t = waiter[bus];
+    if (t)
+        k_unpark(t);
+}
+void rk_irq29_handler(void) { i2c_irq(2); }
+void rk_irq30_handler(void) { i2c_irq(1); }
+void rk_irq31_handler(void) { i2c_irq(0); }
+
+static int may_park(void)
+{
+    uint32_t ipsr;
+    __asm volatile("mrs %0, ipsr" : "=r"(ipsr));
+    return (ipsr & 0x1FFu) == 0 && cpu_get_basepri() == 0 && cpu_get_primask() == 0 && k_self() != 0;
+}
+
+static uint32_t i2c_wait(unsigned bus, uint32_t want);
+
+static uint32_t i2c_wait_data(unsigned bus, uint32_t want)
+{
+    if (!may_park())
+        return i2c_wait(bus, want);
+    k_time_t end = port_now() + (k_time_t)phase_us[bus] * K_TICKS_PER_US;
+    uint32_t ipd;
+    waiter[bus] = k_self();
+    for (;;) {
+        ipd = R(bus, R_IPD);
+        if (ipd & want)
+            break;
+        k_time_t now = port_now();
+        if (now > end) {
+            ipd = 0;
+            break;
+        }
+        R(bus, R_IEN) = want;                    /* raise the line for these bits (the handler masks it again) */
+        if (R(bus, R_IPD) & want)                /* (already there: no park) */
+            continue;
+        (void)k_park((uint32_t)(end - now));     /* a wake that came first is kept: the loop looks again */
+    }
+    R(bus, R_IEN) = 0;
+    waiter[bus] = 0;
+    return ipd;
+}
+
 static uint32_t i2c_wait(unsigned bus, uint32_t want)
 {
     k_time_t end = port_now() + (k_time_t)phase_us[bus] * K_TICKS_PER_US;
@@ -259,7 +319,7 @@ int rk_i2c_write(unsigned bus, unsigned addr7, const uint8_t *data, unsigned n)
     R(bus, R_CON) = con;                         /* START is self-clearing; keep the mode */
     st[bus].phase = 2;
     R(bus, R_MTXCNT) = k;                        /* starts the transmission */
-    uint32_t ipd = i2c_wait(bus, IPD_MBTF | IPD_NAK);
+    uint32_t ipd = i2c_wait_data(bus, IPD_MBTF | IPD_NAK);
     e = !ipd ? RK_I2C_ETIMEOUT : (ipd & IPD_NAK) ? RK_I2C_ENAK : 0;
     return i2c_end(bus, con, e, ipd);
 }
@@ -279,7 +339,7 @@ int rk_i2c_read(unsigned bus, unsigned addr7, uint8_t *data, unsigned n, int mod
     R(bus, R_MRXRADDR) = 0;
     st[bus].phase = 2;
     R(bus, R_MRXCNT) = n;                        /* starts the transfer */
-    uint32_t ipd = i2c_wait(bus, IPD_MBRF | IPD_NAK);
+    uint32_t ipd = i2c_wait_data(bus, IPD_MBRF | IPD_NAK);
     e = !ipd ? RK_I2C_ETIMEOUT : (ipd & IPD_NAK) ? RK_I2C_ENAK : 0;
     if (!e)
         for (unsigned i = 0; i < n; i++)
