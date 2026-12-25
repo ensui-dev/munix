@@ -466,8 +466,8 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
     int cx0 = c->cx0, cy0 = c->cy0, cx1 = c->cx1, cy1 = c->cy1;
     uint8_t opq[UI_SCENE_NODES];
     int nopq = 0;
-    for (int i = 0; i < nx->n; i++)
-        if (nx->node[i].flags & UI_NODE_OPAQUE) opq[nopq++] = (uint8_t)i;
+    for (int i = 0; i < nx->n; i++)              /* (a node on the background does not hide what is under it) */
+        if ((nx->node[i].flags & (UI_NODE_OPAQUE | UI_NODE_ON_BG)) == UI_NODE_OPAQUE) opq[nopq++] = (uint8_t)i;
     for (int r = 0; r < s->nrect; r++) {
         struct ui_box b = s->dmg[r];
         if (r < UI_SCENE_RECTS) s->rect[r] = b;
@@ -492,7 +492,9 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
             }
             for (int k = 0; k < np; k++) {
                 c->cx0 = piece[k].x0; c->cy0 = piece[k].y0; c->cx1 = piece[k].x1; c->cy1 = piece[k].y1;
+                u->under = (n->flags & UI_NODE_ON_BG) != 0;
                 s->kinds[n->kind].paint(u, nx->arena + n->arg);
+                u->under = 0;
                 s->st_painted++;
             }
         }

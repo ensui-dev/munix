@@ -70,10 +70,17 @@ void ui_content_area(const struct ui *u, int *y0, int *y1)
 /* ---- primitives: loops along the canvas's contiguous axis ---- */
 /* n pixels of col from p: two pixels per 32-bit store once p is word-aligned, eight words per loop (the compiler
    turns them into multi-register stores) (D-030) */
+#if defined(UI_FILL_STATS)
+unsigned long long ui_run_calls, ui_run_px;
+#endif
 __attribute__((optimize("O2"))) static void run16(uint16_t *p, int n, uint16_t col)
 {
     if (n <= 0)
         return;
+#if defined(UI_FILL_STATS)
+    ui_run_calls++;
+    ui_run_px += (unsigned long long)n;
+#endif
     if ((uintptr_t)p & 2u) {
         *p++ = col;
         n--;
@@ -88,6 +95,9 @@ __attribute__((optimize("O2"))) static void run16(uint16_t *p, int n, uint16_t c
         *(uint16_t *)q = col;
 }
 
+#if defined(UI_FILL_STATS)                      /* host measurements only (tests/host/test_ui_scene.c) */
+unsigned long long ui_fill_calls, ui_fill_px;
+#endif
 __attribute__((optimize("O2"))) void ui_fill(struct ui_canvas *c, int x0, int y0, int x1, int y1, uint16_t col)
 {
     if (x0 < c->cx0) x0 = c->cx0;
@@ -96,6 +106,10 @@ __attribute__((optimize("O2"))) void ui_fill(struct ui_canvas *c, int x0, int y0
     if (y1 > c->cy1) y1 = c->cy1;
     if (x0 > x1 || y0 > y1)
         return;
+#if defined(UI_FILL_STATS)
+    ui_fill_calls++;
+    ui_fill_px += (unsigned long long)(x1 - x0 + 1) * (unsigned long long)(y1 - y0 + 1);
+#endif
     if (c->ystep == 1) {                         /* columns contiguous */
         if (c->xstep == -(y1 - y0 + 1) && c->xstep == -c->h) {   /* whole columns: one run */
             run16(c->origin + x1 * c->xstep, (x1 - x0 + 1) * c->h, col);
@@ -536,7 +550,7 @@ static void list_rows(struct ui *u, const struct ui_item *it, int n, int sel, in
 void ui_list_row(struct ui *u, const struct ui_item *item, int i, int n, int sel, int y0, int rh,
                  const struct ui_box *box, const struct ui_lgeom *g)
 {
-    list_row(u, item, i, n, sel, y0, rh, box, 2, g);
+    list_row(u, item, i, n, sel, y0, rh, box, u->under ? 0 : 2, g);
 }
 
 void ui_list_scrollbar(struct ui *u, int n, int y0, int rh, const struct ui_box *box, int first, int total,
