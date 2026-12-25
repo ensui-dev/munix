@@ -347,6 +347,11 @@ static uint16_t pcount_def[3];
 static uint16_t pheap[PL_PAGE];                  /* the pager's heap: the player's own (the browser has its own) */
 static unsigned page_cnt, wbase;                 /* page_cnt > 1: the folder is larger than a chunk; tk[0]'s position */
 static volatile int page_move;                   /* a track's end reached the chunk's last: the next, once played */
+static int read_fail_t = -1;                     /* a track given up on for read errors: the main loop moves on;
+                                                    -1 again whenever playback moves elsewhere (a jump, a pause, a
+                                                    stop, a card out, another folder) */
+static uint32_t read_fail_ms;                    /* when core B last made progress (input taken or PCM written) */
+static uint32_t read_fail_in, read_fail_pcm;     /* core B's input and PCM positions then */
 #define NEXT_PAGE (-2)
 #define PREV_PAGE (-3)
 
@@ -550,6 +555,7 @@ static void scan_dir(const struct fs_entry *d, const char *label)
     ntrk = 0;
     page_cnt = 0;
     page_move = 0;
+    read_fail_t = -1;
     player_st.left_out = player_st.bad_tracks = 0;
     player_st.wtotal = 0;
     int own = cfg->page_keys && cfg->page_counts;
@@ -659,6 +665,14 @@ static uint32_t opens_ahead;                     /* streams opened that core B h
 static uint32_t started_id;                      /* newest stream id core B has started or ended */
 static uint32_t in_wr;                           /* our copy of CB->in_wr */
 
+/* A failed stream read is tried READ_TRIES times in all: one bad block (a dirty card contact, a CRC error) costs
+   nothing. If it still fails, that piece of the stream is fed as zeros, so core B is never left waiting for bytes
+   that will not come (it would stall and the output ring would repeat its last audio): WAV plays it as silence with
+   its frame alignment kept, FLAC drops the frame on its CRC, MP3 finds the next frame. A second lost piece in a row
+   ends the track: the main loop moves to the next one, as a skip does. */
+#define READ_TRIES 3u
+static uint32_t lost_run;                        /* pieces in a row fed as zeros */
+
 static int file_lba(uint32_t off, uint32_t *lba, uint32_t *left)
 {
     uint32_t s = off / 512u;
@@ -727,6 +741,7 @@ static int open_feed(int t)
     uint32_t w[6] = { id, tk_fmt(t), in_wr, tk[t].size, 0, 0 };
     if (send(COREB_R_OPEN, w)) return -1;
     fd = (struct feed){ 1, t, id, 0, tk[t].size };
+    lost_run = 0;
     opens_ahead++;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_dec(&l, id); l_str(&l, " "); l_up(&l, tk_name(t), 30); log_line(&l);
     (void)dt(t);                                /* its tags, after the open: core B starts on the stream meanwhile */
@@ -768,14 +783,40 @@ static int feed_step(void)
     if (ns > left) ns = left;
     k_time_t t0 = port_now();
     int e = vol_rd(lba, ns, cfg->stage);
+    for (unsigned k = 1; e && k < READ_TRIES; k++) {
+        player_st.read_errs++;                   /* every failed attempt counts */
+        if (!cur_vol && cfg->card_present && !cfg->card_present()) break;   /* gone: no use trying again */
+        e = vol_rd(lba, ns, cfg->stage);
+    }
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     player_st.reads++;
     player_st.read_us_sum += us;
     player_st.read_bytes += ns * 512u;
     if (us > player_st.read_us_max) player_st.read_us_max = us;
-    if (e) { player_st.read_errs++; mark_bad(fd.t, "READ ERROR"); fd.active = 0; return 1; }
     uint32_t n = ns * 512u - o;
     if (n > want) n = want;
+    if (e) {
+        player_st.read_errs++;
+        if (!cur_vol && cfg->card_present && !cfg->card_present()) {
+            mark_bad(fd.t, "READ ERROR");        /* the card was pulled: card_lost, handled by the main loop */
+            return 1;
+        }
+        if (++lost_run >= 2u) {
+            mark_bad(fd.t, "READ ERROR");
+            fd.active = 0;
+            read_fail_t = fd.t;
+            read_fail_ms = now_ms();
+            read_fail_in = CB->in_rd;
+            read_fail_pcm = CB->pcm_wr;
+            return 1;
+        }
+        uint8_t *z = (uint8_t *)cfg->stage + o;
+        for (uint32_t i = 0; i < n; i++) z[i] = 0;
+        struct line l; l_init(&l); l_str(&l, "READ LOST AT "); l_dec(&l, fd.fpos); l_str(&l, " BYTES "); l_dec(&l, n);
+        log_line(&l);
+    } else {
+        lost_run = 0;
+    }
     ringcopy_in((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, cfg->stage + o, n);   /* words (ringcopy.h) */
     cpu_dsb();
     in_wr += n;
@@ -1140,6 +1181,7 @@ static void jump(int t, uint32_t frame)
     fd.active = 0;
     opens_ahead = 0;
     page_move = 0;                               /* (a move to the next chunk pending is void: playback moves here) */
+    read_fail_t = -1;                            /* (so is a skip pending for read errors) */
     started_id = next_id;
     nseg = 0;
     fmt_wait = 0;
@@ -1291,6 +1333,7 @@ static void do_pause(void)
         started_id = next_id;
         evq_t = evq_h;
         unmute_armed = 0;
+        read_fail_t = -1;                        /* resume reopens the track at the play head */
         player_st.paused = 1;
         struct line l; l_init(&l); l_str(&l, "PAUSE AT "); l_dec(&l, pause_f); log_line(&l);
     } else {
@@ -1341,6 +1384,7 @@ static void stop_streams(void)
     started_id = next_id;
     evq_t = evq_h;
     unmute_armed = 0;
+    read_fail_t = -1;
 }
 
 static int mount_cur(void)
@@ -1465,6 +1509,7 @@ static void card_out(void)
     started_id = next_id;
     evq_t = evq_h;
     unmute_armed = 0;
+    read_fail_t = -1;
     s->paused = 1;
     resume_hash_c = t >= 0 && t < ntrk ? tk[t].hash : 0u;
     resume_frame_c = f;
@@ -1645,6 +1690,23 @@ void player_task(void *arg)
             phase(0x20);
         }
         card_poll();
+        /* a track given up on for read errors: once core B has taken all the input it was given and that audio has
+           played out (however long that is: the track before may still be playing), on to the next track as a skip;
+           none left: stop. If core B stops making progress for 2 s (no input taken, no PCM written), it waits for
+           bytes that will not come: move on then. */
+        if (read_fail_t >= 0 && (CB->in_rd != read_fail_in || CB->pcm_wr != read_fail_pcm)) {
+            read_fail_in = CB->in_rd;
+            read_fail_pcm = CB->pcm_wr;
+            read_fail_ms = now_ms();
+        }
+        if (read_fail_t >= 0 && !s->card_out && !s->paused &&
+            ((CB->in_rd == in_wr && (!s->out_on || (int32_t)(s->played - CB->pcm_wr) >= 0)) ||
+             now_ms() - read_fail_ms >= 2000u)) {
+            int nt = step_track(read_fail_t, 1);
+            read_fail_t = -1;
+            if (nt >= 0) jump(nt, 0);
+            else { stop_streams(); log_msg("NO PLAYABLE TRACK LEFT"); }
+        }
         /* the page's last track has played out: the next page, from its first track */
         if (page_move && !fd.active && !fmt_wait && last_end_id == next_id &&
             (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
