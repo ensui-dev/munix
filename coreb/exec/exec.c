@@ -196,9 +196,13 @@ static void pcm_zero(uint32_t from, uint32_t n)
    as soon as core A reports it played: a slot holds silence until it is written for the coming lap, and running
    past pcm_wr plays silence. The scrub always catches up to the very pcm_rd that pcm_space() hands out room from, so
    it only ever zeroes slots of positions nobody has been given yet. */
-static uint32_t scrub_at;                       /* frames before this position are zero (once played) */
+static volatile uint32_t scrub_at;              /* frames before this position are zero (once played) */
 
-static void pcm_scrub(void)
+/* the scrub itself; the SysTick handler runs it too (every 16 ms), so a module that computes for long without
+   reaching the executive's waits still leaves silence behind the DMA; in thread mode it runs with interrupts off
+   (pcm_scrub), so the two never move scrub_at at once. Safe against a pcm_put() in progress: it zeroes only slots of
+   positions at or past scrub_at + N, and room was handed out only below that. */
+static void pcm_scrub_now(void)
 {
     uint32_t rd = CTRL->pcm_rd, d = rd - scrub_at;
     if (!d)
@@ -212,6 +216,13 @@ static void pcm_scrub(void)
         pcm_zero(scrub_at, d);
     }
     scrub_at = rd;
+}
+
+static void pcm_scrub(void)
+{
+    __asm volatile("cpsid i" ::: "memory");
+    pcm_scrub_now();
+    __asm volatile("cpsie i" ::: "memory");
 }
 
 /* how far ahead of the DMA new data starts: 31 ms, so the first block of a stream (decoded whole before any of it
@@ -864,8 +875,10 @@ static void handle(const struct coreb_rec *r)
     case COREB_R_GO:
         if (est == E_WAIT_GO && cur_valid) {
             uint32_t base = r->w[0];
+            __asm volatile("cpsid i" ::: "memory");
             CTRL->pcm_rd = base;                /* the DMA restarted at frame base (ring index base % N) */
             scrub_at = base;                    /* (core A zeroed the ring) */
+            __asm volatile("cpsie i" ::: "memory");
             CTRL->pcm_wr = base + pcm_lead(info.rate);   /* core A zeroed the ring before it started the DMA */
             out_rate = info.rate;
             est = E_RUN;
@@ -993,7 +1006,9 @@ void __attribute__((noreturn, used)) exec_main(void)
 
 void __attribute__((used)) exec_systick(void)
 {
-    CTRL->heartbeat++;
+    uint32_t ms = ++CTRL->heartbeat;
+    if ((ms & 15u) == 0)
+        pcm_scrub_now();                        /* M-014: also while a module computes for long (above) */
 }
 
 void __attribute__((used)) exec_doorbell(void)

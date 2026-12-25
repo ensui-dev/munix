@@ -775,14 +775,22 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"{cname}: core 'b' and layer 'coreb-exec', 'codec-module' or 'dsp-module' go together "
                           "('coreb-exec' and 'dsp-module' always run on core B)")
         elif core == "b":
-            if not meta.get("ldscript"):
+            part = meta.get("layer") == "codec-module" and "module" not in c
+            if not meta.get("ldscript") and not part:   # (a module part links into the modules that require it)
                 errors.append(f"{cname}: a core-B component needs an ldscript")
             for key in ("irq", "pin", "dma", "buffer"):     # options are only defines in config.h, which
                 if c.get(key):                               # the core-B build includes too
                     errors.append(f"{cname}: [{key}] claims are not supported for core B yet")
             if meta.get("uses"):
                 errors.append(f"{cname}: board roles are not supported for core B yet")
-            if meta.get("layer") == "codec-module":
+            if part:
+                if meta.get("requires"):
+                    errors.append(f"{cname}: a module part cannot require other components")
+                if not any(set(meta.get("provides", [])) & set(o.get("component", {}).get("requires", []))
+                           for o in components if "module" in o):
+                    errors.append(f"{cname}: a module part (a codec-module component without [module]) that no "
+                                  "codec module requires")
+            elif meta.get("layer") == "codec-module":
                 mod = c.get("module") or {}
                 mname, fmts = mod.get("name", ""), mod.get("formats", [])
                 if not re.fullmatch(r"[a-z][a-z0-9_]{0,10}", str(mname)):
@@ -1095,6 +1103,16 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     srcs, incs, stamps, rules, generated = [], [], [], [], []
     b_srcs, b_incs, b_ld = [], [], []
     mods, apps, wasm_apps = [], [], []
+    # module parts (codec-module components without [module], e.g. a third-party table set): no build of their own,
+    # their sources and include dirs go into each module that requires them
+    parts = {}
+    for c, d in zip(cfg.components, comp_dirs):
+        m = c["component"]
+        if m.get("core", "a") == "b" and m.get("layer") == "codec-module" and "module" not in c:
+            if m.get("origin") == "third-party" and vendor_patches(os.path.join(root, m["vendor_dir"])):
+                raise GenError([f"{m.get('name')}: a patched vendored tree as a module part is not supported yet"])
+            for prov in m.get("provides", []):
+                parts[prov] = (m, d)
     for c, d in zip(cfg.components, comp_dirs):
         meta = c["component"]
         if meta.get("layer") == "app":
@@ -1116,11 +1134,19 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             continue
         if meta.get("core", "a") == "b" and meta.get("layer") in ("codec-module", "dsp-module"):
             # a codec module or DSP stage: its own ELF and container (tools/mkmod.py), embedded by name
+            if "module" not in c:
+                continue                                # a module part: built into the modules that require it
             mod = c["module"]
             rel = lambda x: os.path.relpath(os.path.join(d, x), root)  # noqa: E731
             dsp = meta["layer"] == "dsp-module"
-            mods.append((mod["name"], [rel(x) for x in meta.get("sources", [])],
-                         [rel(x) for x in meta.get("include", [])], rel(meta["ldscript"]),
+            msrcs = [rel(x) for x in meta.get("sources", [])]
+            mincs = [rel(x) for x in meta.get("include", [])]
+            for req in meta.get("requires", []):
+                if req in parts:
+                    pm, pd = parts[req]
+                    msrcs += [os.path.relpath(os.path.join(pd, x), root) for x in pm.get("sources", [])]
+                    mincs += [os.path.relpath(os.path.join(pd, x), root) for x in pm.get("include", [])]
+            mods.append((mod["name"], msrcs, mincs, rel(meta["ldscript"]),
                          mod["id"] if dsp else ",".join(mod["formats"]), "dsp" if dsp else "decoder"))
             continue
         if meta.get("core", "a") == "b":

@@ -65,6 +65,7 @@ _Static_assert(sizeof(struct mmod_header) == 64u, "mmod header");
 #define FMT_MP3  FOURCC('M', 'P', 'G', '3')
 #define FMT_DSF  FOURCC('D', 'S', 'D', 'F')     /* DSD in a DSF file */
 #define FMT_DFF  FOURCC('D', 'S', 'D', 'I')     /* DSD in a DSDIFF file */
+#define FMT_OPUS FOURCC('O', 'p', 'u', 's')     /* Opus in Ogg (RFC 7845) */
 
 /* What open() found. Samples come out of decode() as int32, MSB-aligned (full scale = the int32 range),
  * `channels` per frame, interleaved. */
@@ -123,7 +124,10 @@ struct coreb_module {
     uint32_t abi;                       /* COREB_MOD_ABI */
     /* 0..100: how sure the module is that these first bytes are its format */
     int (*probe)(const uint8_t *head, uint32_t len);
-    /* start a stream (also the reset for the next stream with the same codec): parse the headers through svc */
+    /* start a stream (also the reset for the next stream with the same codec): parse the headers through svc.
+     * Time: in a gapless change open() runs while the previous stream's last output plays out, about 150 ms of it at
+     * 44.1 kHz (less at higher rates); an open() that takes longer leaves a silent gap (never older audio: the
+     * executive keeps the played part of the ring silent, M-014). Keep it short: tables built at load, not here. */
     int (*open)(const struct coreb_svc *svc, struct coreb_stream_info *info);
     /* up to max_frames frames into out (max_frames * channels int32 words); frames, COREB_DEC_END or an error */
     int (*decode)(int32_t *out, uint32_t max_frames);
