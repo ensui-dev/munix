@@ -486,16 +486,17 @@ static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
 static void fourcc_name(char *d, uint32_t f)
 {
     const char *s = f == 0x45564157u ? "WAV" : f == 0x43614C66u ? "FLAC" : f == 0x3347504Du ? "MP3" :
-                    f == 0x46445344u || f == 0x49445344u ? "DSD" : "";
+                    f == 0x46445344u || f == 0x49445344u ? "DSD" : f == 0x7375704Fu ? "OPUS" : "";
     scpy(d, 8, s);
 }
-/* a track without tags: its file name without its playable extension (.wav .flac .mp3 .dsf .dff), case kept (A-6) */
+/* a track without tags: its file name without its playable extension (.wav .flac .mp3 .dsf .dff .opus), case kept
+   (A-6) */
 static void file_title(char *d, int n, const char *f)
 {
-    static const char ext[5][6] = { ".WAV", ".FLAC", ".MP3", ".DSF", ".DFF" };
+    static const char ext[6][6] = { ".WAV", ".FLAC", ".MP3", ".DSF", ".DFF", ".OPUS" };
     int len = 0;
     while (f[len]) len++;
-    for (int e = 0; e < 5; e++) {
+    for (int e = 0; e < 6; e++) {
         int el = 0;
         while (ext[e][el]) el++;
         if (len <= el) continue;
