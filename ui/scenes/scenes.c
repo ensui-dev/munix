@@ -17,6 +17,7 @@ enum {
     K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
     K_TILE0, K_TILE3 = K_TILE0 + 3,              /* the main menu's tiles (modern) */
     K_VOLUME, K_VOLUME_CORE,                     /* the volume overlay (L-9) */
+    K_QUIET,                                     /* the theme's quiet number (S-3) */
     K_MSG0, K_MSG5 = K_MSG0 + 5,                 /* the failed player's message (L-12): UI_MSG_LINES keys */
     K_ROW0 = 64,
 };
@@ -132,9 +133,9 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     char tm[32], line[128], fitted[96];
     ui_now_bar_time(u, now->elapsed, now->length, tm);
     int tw = ui_text_width(cap, tm);
-    uint16_t nbf = t->nb2_on ? t->nowbar2 : t->surface;   /* (the bar's fill and ink, S-5: as ui_now_bar) */
+    uint16_t nbf = ui_nb_fill(t);                /* (the bar's fill and ink, S-5: as ui_now_bar) */
     ui_scene_text(s, K_NB_TIME, g.r - tw, g.y + (g.band - TEXT_H(cap)) / 2, tm, cap,
-                  t->bars_on ? t->on_surface : t->retro ? t->text : t->text_dim, nbf);
+                  ui_nb_ink(t, t->retro ? t->text : t->text_dim), nbf);
     enum ui_icon st = now->playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     int iy = g.y + (g.band - ui_m.icon) / 2;
     /* the icon and the fitted title: the same while the track plays (the time beside them changes each second) */
@@ -143,14 +144,14 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
         if (now->playing >= 0) {                 /* nothing loaded: no icon, no progress line (UI backlog L-5, L-6) */
             struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0,
                                              p_icon, 0, sizeof *ic, 0, 0);
-            *ic = (struct a_icon){ g.l, iy, t->bars_on ? t->on_surface : t->retro ? t->icon_col[st] : t->accent, nbf,
+            *ic = (struct a_icon){ g.l, iy, ui_nb_ink(t, t->retro ? t->icon_col[st] : t->accent), nbf,
                                    (uint8_t)st };
         }
         int x = g.l + ui_m.icon + ui_m.m;
         ui_now_bar_title(u, now->title, now->artist, line);
         ui_text_fit(body, line, g.r - tw - ui_m.l - x, fitted, sizeof fitted);
         ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body,
-                      t->bars_on ? t->on_surface : t->text, nbf);
+                      ui_nb_ink(t, t->text), nbf);
         ui_scene_memo_end(s);
     }
     if (now->playing < 0) return;
@@ -164,12 +165,12 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
 /* a row: its position first (UI_NODE_MOVES: the hash leaves it out), then only what its pixels depend on besides
    where it is: selected, and whether it draws its divider (not the last row, the row below not selected) */
 struct a_row { int32_t i; struct ui_box box; struct ui_lgeom g; int y0, rh; uint8_t on, div, icon, enabled, boxed,
-               has_value; };
+               has_value; uint16_t swatch[2]; };
 static void p_row(struct ui *u, const void *a)
 {
     const struct a_row *r = a;
     struct ui_item it = { r->icon, r->enabled, ui_scene_str(a, sizeof *r, 0),
-                          r->has_value ? ui_scene_str(a, sizeof *r, 1) : 0 };
+                          r->has_value ? ui_scene_str(a, sizeof *r, 1) : 0, { r->swatch[0], r->swatch[1] } };
     int i = (int)r->i, sel = r->on ? i : -1, n = r->on || r->div ? i + 2 : i + 1;   /* the same on and divider */
     ui_list_row(u, &it, i, n, sel, r->y0, r->rh, r->boxed ? &r->box : 0, &r->g);
 }
@@ -213,6 +214,7 @@ static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
         if (box) r->box = *box;
         r->g = g; r->i = i; r->on = (uint8_t)on; r->div = (uint8_t)div; r->y0 = y0; r->rh = rh;
         r->icon = it[i].icon; r->enabled = it[i].enabled; r->boxed = box != 0; r->has_value = it[i].value != 0;
+        r->swatch[0] = it[i].swatch[0]; r->swatch[1] = it[i].swatch[1];
     }
     struct ui_box b;
     if (ui_list_scrollbar_box(&g, n, y0, rh, &b)) {
@@ -227,7 +229,7 @@ static void p_tile(struct ui *u, const void *a)
 {
     const struct a_tile *p = a;
     struct ui_item it = { p->icon, p->enabled, ui_scene_str(a, sizeof *p, 0),
-                          p->hint ? ui_scene_str(a, sizeof *p, 1) : 0 };
+                          p->hint ? ui_scene_str(a, sizeof *p, 1) : 0, { 0, 0 } };
     ui_menu_tile(u, p->b, &it, p->on, u->t->bg);
 }
 
@@ -248,8 +250,8 @@ static void n_bg(struct ui_scene *s, struct ui *u, int to_bottom)
 void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *now)
 {
     static const struct ui_item items[4] = {
-        { UI_ICON_PLAY, 1, "Now playing", 0 }, { UI_ICON_FOLDER, 1, "Folders", 0 },
-        { UI_ICON_LIBRARY, 0, "Library", "soon" }, { UI_ICON_SETTINGS, 1, "Settings", 0 },
+        { UI_ICON_PLAY, 1, "Now playing", 0, { 0, 0 } }, { UI_ICON_FOLDER, 1, "Folders", 0, { 0, 0 } },
+        { UI_ICON_LIBRARY, 0, "Library", "soon", { 0, 0 } }, { UI_ICON_SETTINGS, 1, "Settings", 0, { 0, 0 } },
     };
     int top, bot, big = ui_m.row_h[2];
     ui_content_area(u, &top, &bot);
@@ -348,6 +350,9 @@ static void p_eq(struct ui *u, const void *a)
     ui_eq_sprite(u, e->x, e->y, e->h);
 }
 
+struct a_quiet { struct ui_box b; };
+static void p_quiet(struct ui *u, const void *a) { ui_quiet(u, &((const struct a_quiet *)a)->b); }
+
 struct a_pbar { struct ui_pgeom g; int pos; };
 static void p_pbar(struct ui *u, const void *a)
 {
@@ -422,8 +427,13 @@ static void now_track(struct ui_scene *s, struct ui *u, const struct ui_now *now
             y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += n_line(s, u, K_LINE1, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
         if (album) y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
-        if (year) n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+        if (year) y += n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
         int ey = top + sz - 10;
+        struct ui_box q;
+        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y, top + sz, &q)) {
+            struct a_quiet *n = ui_scene_add(s, K_QUIET, q, 0, p_quiet, 0, sizeof *n, 0, 0);
+            if (n) n->b = q;
+        }
         struct a_eq *e = ui_scene_add(s, K_EQ, bx(x, ey, x + 10, ey + 9), 0, p_eq, 0, sizeof *e, 0, 0);
         e->x = x; e->y = ey;
         for (int i = 0; i < 4; i++) e->h[i] = now->eq[i];

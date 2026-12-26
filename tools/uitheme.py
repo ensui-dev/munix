@@ -154,6 +154,7 @@ def gen(tokens, board):
                  f".on_surface = 0x{rgb565(th.get('on_surface', '#000000')):04x}, "
                  f".on_select = 0x{rgb565(th.get('on_select', '#000000')):04x}, "
                  f".nowbar2 = 0x{rgb565(th.get('nowbar', '#000000')):04x}, "
+                 f".on_nowbar = 0x{rgb565(th.get('on_nowbar', th.get('on_surface', '#000000'))):04x}, "
                  f".panel = 0x{rgb565(th['panel']) if 'panel' in th else col['surface']:04x},\n")
         c.append(f"      .seg = {{ {', '.join(f'0x{v:04x}' for v in (seg * 3)[:3])} }}, .nseg = {min(3, len(seg))}, "
                  f".word = {{ {', '.join(f'0x{v:04x}' for v in (word * 5)[:5])} }}, .nword = {min(5, len(word))}, "

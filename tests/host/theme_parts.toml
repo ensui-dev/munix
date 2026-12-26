@@ -22,4 +22,5 @@ on_select = "#14110b"
 band_cut = true
 progress = "segmented"
 nowbar = "#dcd6cc"
+on_nowbar = "#3a2c08"
 panel = "#2a2316"

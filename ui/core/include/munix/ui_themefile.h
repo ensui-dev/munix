@@ -37,8 +37,7 @@ enum { UI_THMF_BARS = 1, UI_THMF_SEL = 2, UI_THMF_CUT = 4, UI_THMF_SEG = 8, UI_T
 enum ui_thm_col {
     UI_THC_BG, UI_THC_SURFACE, UI_THC_SELECT, UI_THC_TEXT, UI_THC_TEXT_DIM, UI_THC_ACCENT, UI_THC_ON_ACCENT,
     UI_THC_DIVIDER, UI_THC_SHADOW, UI_THC_ON_SURFACE, UI_THC_ON_SELECT, UI_THC_NOWBAR, UI_THC_PANEL,
-    UI_THC_ON_NOWBAR,                            /* the ink on the now bar's own colour (ui/core takes it with its
-                                                    role on_nowbar; until then the bars share on_surface) */
+    UI_THC_ON_NOWBAR,                            /* the ink on the now bar's own colour */
     UI_THC_QUIET,                                /* the number on Now playing */
     UI_THC_BOOT_FIELD, UI_THC_BOOT_PANEL, UI_THC_BOOT_MARK, UI_THC_BOOT_INK, UI_THC_BOOT_TRACK,   /* the screens */
     UI_THC_COUNT, UI_THC_SLOTS = 24
@@ -76,6 +75,8 @@ int ui_thm_open(struct ui_thm *t, const void *buf, uint32_t n, int columns, ui_t
 int ui_thm_screens(const struct ui_thm *t, uint32_t n, ui_thm_crc crc);
 /* 1 when the file brings this mark */
 static inline int ui_thm_has(const struct ui_thm *t, enum ui_thm_mark m) { return t->f->mark[m].w != 0; }
+/* the index of the file's base in themes[n], -1: there is none, or it is not a smooth one */
+int ui_thm_base(const struct ui_thm *t, const struct ui_theme *themes, int n);
 /* the theme: its base (looked up in themes[n]) with the file's colours and parts. -1 when there is no such base, or
    it is not a smooth one. out keeps no pointer into the file */
 int ui_thm_theme(const struct ui_thm *t, const struct ui_theme *themes, int n, struct ui_theme *out);

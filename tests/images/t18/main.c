@@ -79,17 +79,17 @@ static const struct ui_now now = {
     "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 }, cover_cb, 0, 0, 0, 0,
 };
 static const struct ui_item folder[] = {
-    { UI_ICON_FOLDER, 1, "Field Recordings", 0 }, { UI_ICON_FOLDER, 1, "Live 2019", 0 },
-    { UI_ICON_NOTE, 1, "01 Morning Light", "4:05" }, { UI_ICON_NOTE, 1, "02 Harbour at Dusk", "6:12" },
-    { UI_ICON_NOTE, 1, "03 Paper Boats", "3:48" }, { UI_ICON_NOTE, 1, "04 Long Weekend", "5:31" },
-    { UI_ICON_NOTE, 1, "05 The Quiet Field", "7:02" }, { UI_ICON_NOTE, 1, "06 Salt and Glass", "4:44" },
-    { UI_ICON_NOTE, 1, "07 Night Ferry", "5:09" },
+    { UI_ICON_FOLDER, 1, "Field Recordings", 0, { 0, 0 } }, { UI_ICON_FOLDER, 1, "Live 2019", 0, { 0, 0 } },
+    { UI_ICON_NOTE, 1, "01 Morning Light", "4:05", { 0, 0 } }, { UI_ICON_NOTE, 1, "02 Harbour at Dusk", "6:12", { 0, 0 } },
+    { UI_ICON_NOTE, 1, "03 Paper Boats", "3:48", { 0, 0 } }, { UI_ICON_NOTE, 1, "04 Long Weekend", "5:31", { 0, 0 } },
+    { UI_ICON_NOTE, 1, "05 The Quiet Field", "7:02", { 0, 0 } }, { UI_ICON_NOTE, 1, "06 Salt and Glass", "4:44", { 0, 0 } },
+    { UI_ICON_NOTE, 1, "07 Night Ferry", "5:09", { 0, 0 } },
 };
 static struct ui_item settings[] = {
-    { UI_ICON_NONE, 1, "Theme", "Dark" }, { UI_ICON_NONE, 1, "Wheel", "Volume only" },
-    { UI_ICON_NONE, 1, "Screen off", "30 s" }, { UI_ICON_NONE, 1, "Backlight", "60 %" },
-    { UI_ICON_NONE, 1, "Row size", "Normal" }, { UI_ICON_NONE, 1, "Font", "Smooth" },
-    { UI_ICON_NONE, 1, "Keys", "Default" }, { UI_ICON_NONE, 1, "About", 0 },
+    { UI_ICON_NONE, 1, "Theme", "Dark", { 0, 0 } }, { UI_ICON_NONE, 1, "Wheel", "Volume only", { 0, 0 } },
+    { UI_ICON_NONE, 1, "Screen off", "30 s", { 0, 0 } }, { UI_ICON_NONE, 1, "Backlight", "60 %", { 0, 0 } },
+    { UI_ICON_NONE, 1, "Row size", "Normal", { 0, 0 } }, { UI_ICON_NONE, 1, "Font", "Smooth", { 0, 0 } },
+    { UI_ICON_NONE, 1, "Keys", "Default", { 0, 0 } }, { UI_ICON_NONE, 1, "About", 0, { 0, 0 } },
 };
 static const char *const theme_label[UI_THEMES] = { "Dark", "Light", "Retro", "Retro LCD" };
 #define NSCR 6
@@ -129,7 +129,7 @@ static void page(void)
         int n = 0;
         while (q[n]) { p[n] = q[n]; n++; }
         p[n++] = ' '; p[n++] = 'u'; p[n++] = 's'; p[n] = 0;
-        stats[s] = (struct ui_item){ UI_ICON_NONE, 1, names[s], times[s] };
+        stats[s] = (struct ui_item){ UI_ICON_NONE, 1, names[s], times[s], { 0, 0 } };
     }
     {
         char *p = times[5];
@@ -137,7 +137,7 @@ static void page(void)
         int n = 0;
         while (q[n]) { p[n] = q[n]; n++; }
         p[n++] = ' '; p[n++] = 'u'; p[n++] = 's'; p[n] = 0;
-        stats[5] = (struct ui_item){ UI_ICON_NONE, 1, "Cover decode", times[5] };
+        stats[5] = (struct ui_item){ UI_ICON_NONE, 1, "Cover decode", times[5], { 0, 0 } };
     }
     draw(&u, scr);
     disp_touch(0, DISP_W - 1);

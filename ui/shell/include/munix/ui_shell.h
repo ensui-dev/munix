@@ -32,6 +32,7 @@ enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS, UI_SCRS 
 
 /* the user's UI preferences (the settings keys of storage.md § Settings keys: theme 0x0101, wheel 0x0102, font
    0x0107, density 0x0105, Now playing layout 0x0104, screen off 0x0130, backlight 0x0131) */
+#define UI_THEME_NAMEC 16                        /* a theme file's short name with its end (UI_THM_NAME) */
 struct ui_prefs {
     uint8_t theme;                               /* 0 dark, 1 light, 2 retro, 3 retro lcd (the product's themes) */
     uint8_t font;                                /* 0 smooth, 1 pixel */
@@ -48,6 +49,8 @@ struct ui_prefs {
     uint8_t batt_pct;                            /* the battery percentage beside its icon (L-10), 0 off, 1 on */
     uint8_t text_size;                           /* 0 normal, 1 large (F-5; Large only while the image's Large
                                                     strikes are there: ui_shell_large_ok) */
+    char theme_file[UI_THEME_NAMEC];             /* the theme file chosen (S-1), "": none. theme stays the built-in
+                                                    one, shown while the file is not there */
 };
 /* Settings' rows, in their order: the look first (theme, font, text size, rows, Now playing, the battery percentage), then the
    controls, the sound, the keys and About */
@@ -121,12 +124,17 @@ struct ui_shell_ops {
     /* Settings > About, row i: its label and value (ls / vs 0: only whether the row is there); 0 past the last row
        (may be NULL: About is a plain row) */
     int (*about)(void *ctx, int i, char *lab, unsigned ls, char *val, unsigned vs);
+    /* the theme files (S-6; both may be NULL: only the built-in themes): file i's name (ls >= UI_THEME_NAMEC) and its
+       two colours, 0 past the last; ls 0: only whether it is there */
+    int (*theme_item)(void *ctx, int i, char *lab, unsigned ls, uint16_t sw[2]);
+    /* use file i: the owner reads it and gives it to ui_shell_theme_file; 0: it cannot be used (nothing changed) */
+    int (*theme_load)(void *ctx, int i);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
 #define UI_DIRTY_ALL      1u
 
-enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT };   /* Settings' sub-lists (ui_shell.sub) */
+enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT, UI_SUB_THEME };   /* Settings' sub-lists (ui_shell.sub) */
 struct ui_shell {
     struct ui u;
     struct ui_canvas *c;
@@ -142,6 +150,11 @@ struct ui_shell {
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
+    const struct ui_theme *ext;                  /* the theme from a file (S-1) and its marks, the owner's; NULL: the
+                                                    built-in one of p.theme */
+    const struct ui_thm *thm;
+    int theme_bad;                               /* the list's row that could not be used (a damaged file), -1: none */
+    uint32_t ext_gen;                            /* moves with each ui_shell_theme_file */
     int large_ok;                                /* the image's Large strikes can be drawn (F-5): the owner says so */
     const char *eq_note;                         /* (may be NULL) why the file playing runs fewer EQ bands than chosen,
                                                     or none: shown after the EQ row's preset (L-13); the owner's */
@@ -174,6 +187,12 @@ uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms);
 /* the owner found (1) or lost (0) the image's Large strikes (F-5, D-039): Large text shows only while they are
    there, Normal otherwise (the setting is kept); redraws when it changes */
 void ui_shell_large_ok(struct ui_shell *sh, int ok);
+/* the owner read a theme file (S-1): the shell draws in t with the marks of thm from now on (both stay the owner's, and
+   valid); NULL, NULL: the built-in theme of the preferences */
+void ui_shell_theme_file(struct ui_shell *sh, const struct ui_theme *t, const struct ui_thm *thm);
+/* the files theme_item lists may be others now (a card came or went): an open list of themes starts again at the one in
+   use, and no row is marked damaged */
+void ui_shell_themes_changed(struct ui_shell *sh);
 /* the same, through a scene (ui/scene, ui/scenes): any change rebuilds the screen's nodes, and only the pixels that
    differ from the last build are painted; the rectangles go to sh->drawn as above (at most UI_SCENE_RECTS) */
 struct ui_scene;

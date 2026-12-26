@@ -23,6 +23,12 @@ static int theme_index(unsigned v)
     return 0;
 }
 
+/* the theme shown: the file's, else the built-in one */
+static const struct ui_theme *theme_of(const struct ui_shell *sh)
+{
+    return sh->ext ? sh->ext : &ui_themes[theme_index(sh->p.theme)];
+}
+
 void ui_prefs_defaults(struct ui_prefs *p)
 {
     *p = (struct ui_prefs){ .eq = 0, .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 0, .backlight = 60,
@@ -34,11 +40,22 @@ static const struct ui_prefs *vals(const struct ui_shell *sh) { return &sh->p; }
 static void setup(struct ui_shell *sh)
 {
     const struct ui_prefs *v = vals(sh);
-    const struct ui_theme *t = &ui_themes[theme_index(v->theme)];
+    const struct ui_theme *t = theme_of(sh);
     ui_init(&sh->u, sh->c, t, v->font ? 1 : 0, sh->inset, sh->inset_rows);
     if (v->text_size && sh->large_ok)            /* Large text (F-5): the roles one step up the type scale */
         sh->u.ty = &t->type_large[sh->u.ty == &t->type[1]];
     sh->u.batt_pct = v->batt_pct;
+    sh->u.thm = sh->ext ? sh->thm : 0;
+}
+
+void ui_shell_theme_file(struct ui_shell *sh, const struct ui_theme *t, const struct ui_thm *thm)
+{
+    if (!t && !sh->ext) return;
+    sh->ext = t;
+    sh->thm = t ? thm : 0;
+    sh->ext_gen++;
+    setup(sh);
+    sh->dirty = UI_DIRTY_ALL;
 }
 
 void ui_shell_large_ok(struct ui_shell *sh, int ok)
@@ -175,6 +192,7 @@ uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
 #define ABOUT_MAX 12
 #define ROW_EQB UI_SET_EQB
 #define ROW_KEYS UI_SET_KEYS
+#define UI_THEME_FILES 32                        /* theme files listed at most (the system's THM_MAX) */
 static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
@@ -185,8 +203,8 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     const char *s = "";
     char num[8];
     switch (i) {
-    case UI_SET_THEME: s = theme_labels[v->theme < 4 ? v->theme : 0]; break;
-    case UI_SET_FONT: s = ui_themes[theme_index(v->theme)].retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
+    case UI_SET_THEME: s = sh->ext ? v->theme_file : theme_labels[v->theme < 4 ? v->theme : 0]; break;
+    case UI_SET_FONT: s = theme_of(sh)->retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
     case UI_SET_TEXT: s = v->text_size && sh->large_ok ? "Large" : "Normal"; break;
     case UI_SET_DENSITY: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
     case UI_SET_NOW: s = v->np_layout ? "Cover top" : "Cover left"; break;
@@ -329,6 +347,90 @@ static void keys_step(struct ui_shell *sh, int k, int dir)
         sh->ops->apply(sh->ops->ctx, v);
 }
 
+/* ---- the themes (S-6): the built-in ones the product has, then the files ---- */
+static int theme_builtin(int i)                  /* row i's settings value; -1: past the built-in ones */
+{
+    for (int c = 0; c < 4; c++)
+        if (streq(ui_themes[theme_index((unsigned)c)].name, theme_names[c]) && i-- == 0) return c;
+    return -1;
+}
+static int theme_builtins(void) { int n = 0; while (theme_builtin(n) >= 0) n++; return n; }
+static int theme_file_item(const struct ui_shell *sh, int i, char *lab, unsigned ls, uint16_t sw[2])
+{
+    return sh->ops && sh->ops->theme_item && sh->ops->theme_item(sh->ops->ctx, i, lab, ls, sw);
+}
+static int theme_rows(const struct ui_shell *sh)
+{
+    int nb = theme_builtins(), n = 0;
+    while (n < UI_THEME_FILES && theme_file_item(sh, n, 0, 0, 0)) n++;
+    return nb + n;
+}
+static int theme_in_use(const struct ui_shell *sh, int i, const char *file)   /* file: row i's name, a file's */
+{
+    int c = theme_builtin(i);
+    return c >= 0 ? !sh->ext && sh->p.theme == c : sh->ext && streq(file, sh->p.theme_file);
+}
+static void theme_row(struct ui_shell *sh, int i, struct ui_item *it, char *lab, char *val)
+{
+    int c = theme_builtin(i);
+    unsigned k = 0;
+    *it = (struct ui_item){ UI_ICON_SWATCH, 1, lab, 0, { 0, 0 } };
+    lab[0] = 0;
+    if (c >= 0) {
+        const struct ui_theme *t = &ui_themes[theme_index((unsigned)c)];
+        it->label = theme_labels[c];
+        it->swatch[0] = t->bg;
+        it->swatch[1] = t->accent;
+    } else if (!theme_file_item(sh, i - theme_builtins(), lab, 64, it->swatch)) {
+        it->icon = UI_ICON_NONE;
+    }
+    if (theme_in_use(sh, i, lab) || i == sh->theme_bad) {
+        for (const char *s = i == sh->theme_bad ? "Damaged" : "In use"; *s; s++) val[k++] = *s;
+        val[k] = 0;
+        it->value = val;
+    }
+}
+static int theme_current(const struct ui_shell *sh)      /* the row in use, 0 if none is */
+{
+    int n = theme_rows(sh), nb = theme_builtins();
+    for (int i = 0; i < n; i++) {
+        char lab[64] = "";
+        uint16_t sw[2];
+        if (i >= nb) (void)theme_file_item(sh, i - nb, lab, sizeof lab, sw);
+        if (theme_in_use(sh, i, lab)) return i;
+    }
+    return 0;
+}
+static int theme_pick(struct ui_shell *sh, int i)        /* use row i; 0: it cannot be (a file gone or damaged) */
+{
+    struct ui_prefs *v = &sh->p;
+    int c = theme_builtin(i), nb = theme_builtins();
+    if (c >= 0) {
+        v->theme = (uint8_t)c;
+        v->theme_file[0] = 0;
+        ui_shell_theme_file(sh, 0, 0);
+        setup(sh);
+    } else {
+        char lab[64] = "";
+        uint16_t sw[2];
+        unsigned k = 0;
+        if (!theme_file_item(sh, i - nb, lab, sizeof lab, sw) || !sh->ops->theme_load ||
+            !sh->ops->theme_load(sh->ops->ctx, i - nb))
+            return 0;
+        for (; lab[k] && k + 1 < UI_THEME_NAMEC; k++) v->theme_file[k] = lab[k];
+        for (; k < UI_THEME_NAMEC; k++) v->theme_file[k] = 0;
+    }
+    if (sh->ops && sh->ops->apply) sh->ops->apply(sh->ops->ctx, v);
+    return 1;
+}
+static int theme_step(struct ui_shell *sh, int dir)      /* the next one that can be used */
+{
+    int n = theme_rows(sh), i = theme_current(sh);
+    for (int k = 1; k < n; k++)
+        if (theme_pick(sh, ((i + dir * k) % n + n) % n)) return 1;
+    return 0;
+}
+
 /* the next value of setting i (dir +1 / -1); returns 1 when the whole screen must be redrawn */
 static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 {
@@ -336,15 +438,10 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
     struct ui_prefs *v = &sh->p;
     int all = 0;
     switch (i) {
-    case UI_SET_THEME:                           /* the next theme value the product has */
-        for (int k = 1; k <= 4; k++) {
-            unsigned c = (v->theme + 4u + (unsigned)(dir * k)) % 4u;
-            if (streq(ui_themes[theme_index(c)].name, theme_names[c])) { v->theme = (uint8_t)c; break; }
-        }
-        all = 1;
-        break;
+    case UI_SET_THEME:                           /* the next theme of the list (Left / Right; OK opens it) */
+        return theme_step(sh, dir);
     case UI_SET_FONT:
-        if (ui_themes[theme_index(v->theme)].retro) return 0;
+        if (theme_of(sh)->retro) return 0;
         v->font ^= 1u;
         all = 1;
         break;
@@ -390,6 +487,7 @@ static int list_total(struct ui_shell *sh)
         while (n < ABOUT_MAX && sh->ops && sh->ops->about && sh->ops->about(sh->ops->ctx, n, 0, 0, 0, 0)) n++;
         return n;
     }
+    if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_THEME) return theme_rows(sh);
     if (sh->scr == UI_SCR_SETTINGS)
         return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS ? UI_KEYS + 1 : NSET;
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
@@ -404,21 +502,23 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
         int k = first + i;
         if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_EQB) {
             eqb_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, 1, eqb_labels[k], val[i] };
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, eqb_labels[k], val[i], { 0, 0 } };
+        } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_THEME) {
+            theme_row(sh, k, &it[i], lab[i], val[i]);
         } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT) {
             lab[i][0] = val[i][0] = 0;
             (void)sh->ops->about(sh->ops->ctx, k, lab[i], sizeof lab[i], val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], val[i][0] ? val[i] : 0 };
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], val[i][0] ? val[i] : 0, { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_KEYS) {
             keys_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0 };
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0, { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS) {
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro), set_labels[k], val[i] };
+            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro), set_labels[k], val[i], { 0, 0 } };
         } else {
             lab[i][0] = 0;
             val[i][0] = 0;
-            it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], 0 };
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], 0, { 0, 0 } };
             sh->ops->folder_item(sh->ops->ctx, k, &it[i], lab[i], sizeof lab[i], val[i], sizeof val[i]);
             it[i].label = lab[i];
             it[i].value = val[i][0] ? val[i] : 0;
@@ -458,6 +558,16 @@ static void go(struct ui_shell *sh, int scr)
 {
     if (scr != sh->scr) sh->prev = sh->scr;
     sh->scr = scr;
+    sh->dirty = UI_DIRTY_ALL;
+}
+
+void ui_shell_themes_changed(struct ui_shell *sh)
+{
+    sh->theme_bad = -1;
+    if (sh->scr != UI_SCR_SETTINGS || sh->sub != UI_SUB_THEME) return;
+    sh->sel[sh->scr] = theme_current(sh);
+    sh->first[sh->scr] = 0;
+    list_move(sh, 0, 1);
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -521,6 +631,12 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (sh->sub == UI_SUB_ABOUT) {
                 /* nothing to change */
+            } else if (sh->sub == UI_SUB_THEME) {        /* use it at once; the rows can have another height now */
+                if (ev != UI_EV_LEFT) {
+                    sh->theme_bad = theme_pick(sh, sh->sel[s]) ? -1 : sh->sel[s];
+                    list_move(sh, 0, 1);
+                }
+                sh->dirty = UI_DIRTY_ALL;
             } else if (sh->sub == UI_SUB_EQB) {
                 eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
                 sh->dirty = UI_DIRTY_ALL;
@@ -532,10 +648,18 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->sub = 0;
             sh->sel[s] = sh->sub_sel;
             sh->first[s] = sh->sub_first;
-            sh->dirty = UI_DIRTY_ALL;
+            list_move(sh, 0, 1);                 /* (in view: a theme chosen here can have other rows) */
         }
     } else if (s == UI_SCR_SETTINGS) {
-        if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
+        if (ev == UI_EV_OK && sh->sel[s] == UI_SET_THEME) {      /* the list of themes, at the one in use (S-6) */
+            sh->sub = UI_SUB_THEME;
+            sh->theme_bad = -1;
+            sh->sub_sel = sh->sel[s];
+            sh->sub_first = sh->first[s];
+            sh->first[s] = 0;
+            sh->sel[s] = theme_current(sh);
+            list_move(sh, 0, 1);
+        } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
             (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS ||
              (sh->sel[s] == ROW_ABOUT && sh->ops && sh->ops->about))) {
             sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : sh->sel[s] == ROW_KEYS ? UI_SUB_KEYS : UI_SUB_ABOUT;
@@ -584,7 +708,7 @@ static const char *title_of(struct ui_shell *sh)
     switch (sh->scr) {
     case UI_SCR_FOLDERS: return sh->ops && sh->ops->folder_title ? sh->ops->folder_title(sh->ops->ctx) : "Folders";
     case UI_SCR_SETTINGS: return sh->sub == UI_SUB_EQB ? "EQ bands" : sh->sub == UI_SUB_KEYS ? "Keys" :
-                                 sh->sub == UI_SUB_ABOUT ? "About" : "Settings";
+                                 sh->sub == UI_SUB_ABOUT ? "About" : sh->sub == UI_SUB_THEME ? "Theme" : "Settings";
     case UI_SCR_NOW: return "Now playing";
     default: return "MUNIX";
     }
@@ -663,6 +787,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
                      (uint32_t)(v->text_size && sh->large_ok) << 5 | (uint32_t)s << 8 |
                      (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12) |
                      (uint32_t)ui_font_gen() << 16;
+    if (sh->ext) epoch = ui_hash_u32(epoch, 0x100u + sh->ext_gen);   /* (a theme file: each one loaded its own) */
     ui_scene_begin(sc, epoch);
     switch (s) {
     case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;

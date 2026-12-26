@@ -64,17 +64,24 @@ int ui_thm_screens(const struct ui_thm *t, uint32_t n, ui_thm_crc crc)
     return 0;
 }
 
+int ui_thm_base(const struct ui_thm *t, const struct ui_theme *themes, int n)
+{
+    const char *b = t->f->base;
+    for (int i = 0; i < n; i++) {
+        const char *a = themes[i].name;
+        int k = 0;
+        while (a[k] && a[k] == b[k]) k++;
+        if (a[k] == b[k]) return themes[i].retro ? -1 : i;
+    }
+    return -1;
+}
+
 int ui_thm_theme(const struct ui_thm *t, const struct ui_theme *themes, int n, struct ui_theme *out)
 {
     const struct ui_thm_file *f = t->f;
     const uint16_t *c = f->col;
-    int i, k;
-    for (i = 0; i < n; i++) {
-        const char *a = themes[i].name;
-        for (k = 0; a[k] && a[k] == f->base[k]; k++) ;
-        if (a[k] == f->base[k]) break;
-    }
-    if (i == n || themes[i].retro) return -1;
+    int i = ui_thm_base(t, themes, n), k;
+    if (i < 0) return -1;
     *out = themes[i];
     out->bg = c[UI_THC_BG];
     out->surface = out->window = c[UI_THC_SURFACE];
@@ -88,6 +95,7 @@ int ui_thm_theme(const struct ui_thm *t, const struct ui_theme *themes, int n, s
     out->on_surface = c[UI_THC_ON_SURFACE];
     out->on_select = c[UI_THC_ON_SELECT];
     out->nowbar2 = c[UI_THC_NOWBAR];
+    out->on_nowbar = c[UI_THC_ON_NOWBAR];
     out->panel = c[UI_THC_PANEL];
     out->bars_on = !!(f->flags & UI_THMF_BARS);
     out->sel_on = !!(f->flags & UI_THMF_SEL);

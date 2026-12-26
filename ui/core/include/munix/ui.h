@@ -15,7 +15,9 @@
 #include "munix/ui_font.h"
 
 enum ui_icon { UI_ICON_FOLDER, UI_ICON_NOTE, UI_ICON_PLAY, UI_ICON_PAUSE, UI_ICON_SETTINGS, UI_ICON_LIBRARY,
-               UI_ICON_VOLUME, UI_ICON_MUTE, UI_ICON_CURSOR, UI_ICONS, UI_ICON_NONE = 0xFF };
+               UI_ICON_VOLUME, UI_ICON_MUTE, UI_ICON_CURSOR, UI_ICONS,
+               UI_ICON_SWATCH = 0xFE,            /* a list row's icon place: two colours (ui_item.swatch, S-6) */
+               UI_ICON_NONE = 0xFF };
 
 struct ui_metrics {                              /* ui.md § Tokens (generated) */
     uint8_t xs, s, m, l, xl;
@@ -43,7 +45,7 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
        cut at 1:4 (the pack's slope); seg_progress: the progress in segments as retro's, with the round handle;
        nb2_on: the now bar filled with nowbar2 under a 2 px hem of the surface */
     uint8_t bars_on, sel_on, band_cut, seg_progress, nb2_on;
-    uint16_t on_surface, on_select, nowbar2;
+    uint16_t on_surface, on_select, nowbar2, on_nowbar;   /* on_nowbar: the ink on nowbar2 (with bars_on) */
     uint16_t panel;                              /* raised panels that are not bars (the menu's tiles, the volume
                                                     overlay): the surface, unless a theme's bars take its colour */
     uint8_t dither;                              /* covers: 0 as decoded, 1 palette table (lut), 2 four tones (p4) */
@@ -60,11 +62,12 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 5u                     /* = the display page's tables_id; bumped with this struct
+#define UI_TABLES_VERSION 6u                     /* = the display page's tables_id; bumped with this struct
                                                     (2: struct ui_theme's icons_big, UI backlog L-4;
                                                     3: the volume and mute icons, L-9;
                                                     4: the Large text tables and a fourth row height, F-5;
-                                                    5: a theme's own parts, S-4 and S-5) */
+                                                    5: a theme's own parts, S-4 and S-5;
+                                                    6: on_nowbar, the now bar's own ink, S-5) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
@@ -94,6 +97,7 @@ extern const struct ui_tables ui_tables_board;
 #define ui_tab (&ui_tables_board)
 #endif
 
+struct ui_thm;
 struct ui {
     struct ui_canvas *c;
     const struct ui_theme *t;
@@ -104,6 +108,7 @@ struct ui {
     int inset_rows;
     int under;                                   /* the scene: the background under this paint is painted already */
     int batt_pct;                                /* the battery percentage beside its icon (UI backlog L-10) */
+    const struct ui_thm *thm;                    /* the theme file's marks (S-2, S-3; munix/ui_themefile.h), or NULL */
 };
 
 /* struct ui_box: munix/ui_font.h */
@@ -112,6 +117,7 @@ struct ui_item {
     uint8_t icon;                                /* enum ui_icon or UI_ICON_NONE */
     uint8_t enabled;
     const char *label, *value;                   /* value may be NULL */
+    uint16_t swatch[2];                          /* UI_ICON_SWATCH: a theme's ground and its colour (S-6) */
 };
 
 /* font_style: 0 smooth, 1 pixel, -1 the theme's own (a retro theme always draws pixel) */
@@ -157,6 +163,17 @@ void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int
 struct ui_nbgeom { int y, band, l, r, py, pl, pr; };   /* the now-playing bar: text band, progress line */
 void ui_now_bar_geom(const struct ui *u, struct ui_nbgeom *g);
 void ui_now_bar_surface(struct ui *u);
+/* the now bar's fill, and its ink: col, unless the theme has one ink for its bars (S-5) */
+static inline uint16_t ui_nb_fill(const struct ui_theme *t) { return t->nb2_on ? t->nowbar2 : t->surface; }
+static inline uint16_t ui_nb_ink(const struct ui_theme *t, uint16_t col)
+{
+    return !t->bars_on ? col : t->nb2_on ? t->on_nowbar : t->on_surface;
+}
+/* the quiet number on Now playing with the cover left (S-3): from the theme file, in the free zone at the foot of the
+   info column x..r (r: the content's right edge), its foot on the cover's (the row above foot); y: the row under the
+   last text. 1 and its box, 0 when there is none or no room */
+int ui_quiet_box(const struct ui *u, int x, int r, int y, int foot, struct ui_box *b);
+void ui_quiet(struct ui *u, const struct ui_box *b);
 void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char tm[32]);
 void ui_now_bar_title(const struct ui *u, const char *title, const char *artist, char out[128]);
 /* the progress line's state in pixels (retro: lit segments; modern: the end x): it changes far less often than the

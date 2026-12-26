@@ -3,6 +3,7 @@
 /* UI core components. See munix/ui.h; the layout rules are specs ui.md § Components and § Rules. */
 #include <stdint.h>
 #include "munix/ui.h"
+#include "munix/ui_themefile.h"
 
 #define TEXT_H(f) ((f)->ascent + (f)->descent)
 
@@ -35,13 +36,13 @@ void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int fo
     u->inset = inset;
     u->inset_rows = inset ? inset_rows : 0;
     u->batt_pct = ui_m.status_percent;            /* the product's default; the shell sets the user's (L-10) */
+    u->thm = 0;                                  /* (a theme file's marks: the shell sets them) */
 }
 
 /* a theme's own parts (UI backlog S-4, S-5): one ink for everything on its bars when it fills them with its colour;
-   the progress in segments (retro's, or a theme's choice); the now bar's fill */
+   the progress in segments (retro's, or a theme's choice). The now bar's own: ui_nb_fill, ui_nb_ink (ui.h) */
 #define BAR_INK(t, col) ((t)->bars_on ? (t)->on_surface : (col))
 #define SEGMENTED(t) ((t)->retro || (t)->seg_progress)
-#define NB_FILL(t) ((t)->nb2_on ? (t)->nowbar2 : (t)->surface)
 
 static int inset_of(const struct ui *u, int y)
 {
@@ -211,7 +212,9 @@ void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int o
     int lh = TEXT_H(lf), gap = ui_m.s, hint = it->value ? 1 + TEXT_H(u->ty->caption) : 0;
     int y = b.y0 + (h - isz - gap - lh - hint) / 2;
     uint16_t ink = on && t->sel_on ? t->on_select : 0;   /* (a tile in the theme's colour: its ink, S-5) */
-    ui_glyph_bg(u->c, b.x0 + (w - isz) / 2, y, f, it->icon, ink ? ink : it->enabled ? t->accent : t->text_dim, fill);
+    int own = it->icon == UI_ICON_PLAY && u->thm && ui_thm_has(u->thm, UI_THM_BIG);   /* the theme's glyph (S-2) */
+    ui_glyph_bg(u->c, b.x0 + (w - isz) / 2, y, own ? &u->thm->marks : f, own ? (unsigned)UI_THM_BIG : it->icon,
+                ink ? ink : it->enabled ? t->accent : t->text_dim, fill);
     int tw = ui_text_width(lf, it->label);
     ui_text_bg(u->c, b.x0 + (w - tw) / 2, y + isz + gap, it->label, lf, ink ? ink : it->enabled ? t->text : t->text_dim,
                fill);
@@ -435,8 +438,8 @@ void ui_now_bar_line(struct ui *u, const struct ui_nbgeom *g, int pos)
             ui_fill(c, xx, g->py, xx + ph - 1, c->h - 1, col);
         }
     } else {
-        ui_fill(c, g->pl, g->py + 1, g->pr, g->py + 2, t->bars_on ? NB_FILL(t) : t->divider);   /* (on a filled bar: */
-        ui_fill(c, g->pl, g->py + 1, pos, g->py + 2, BAR_INK(t, t->accent));                   /* its ink alone) */
+        ui_fill(c, g->pl, g->py + 1, g->pr, g->py + 2, t->bars_on ? ui_nb_fill(t) : t->divider);   /* (on a filled bar: */
+        ui_fill(c, g->pl, g->py + 1, pos, g->py + 2, ui_nb_ink(t, t->accent));                    /* its ink alone) */
     }
 }
 
@@ -444,7 +447,7 @@ void ui_now_bar_surface(struct ui *u)
 {
     struct ui_canvas *c = u->c;
     int y = c->h - ui_m.now_h;
-    ui_fill(c, 0, y, c->w - 1, c->h - 1, NB_FILL(u->t));
+    ui_fill(c, 0, y, c->w - 1, c->h - 1, ui_nb_fill(u->t));
     if (u->t->nb2_on)                            /* the second colour under a 2 px hem of the surface (S-5) */
         ui_fill(c, 0, y, c->w - 1, y + 1, u->t->surface);
     if (u->t->retro)
@@ -460,13 +463,13 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
     char tm[32], line[128];
     ui_now_bar_time(u, elapsed, length, tm);
     int tw = ui_text_width(u->bar->caption, tm);
-    vtext(u, g.r - tw, g.y, g.band, tm, u->bar->caption, BAR_INK(t, t->retro ? t->text : t->text_dim), NB_FILL(t));
+    vtext(u, g.r - tw, g.y, g.band, tm, u->bar->caption, ui_nb_ink(t, t->retro ? t->text : t->text_dim), ui_nb_fill(t));
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     if (playing >= 0)
-        ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->bars_on ? t->on_surface : t->retro ? t->icon_col[st] : t->accent, NB_FILL(t));
+        ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, ui_nb_ink(t, t->retro ? t->icon_col[st] : t->accent), ui_nb_fill(t));
     int x = g.l + ui_m.icon + ui_m.m;
     ui_now_bar_title(u, title, artist, line);
-    fit_text(u, x, g.y, g.band, line, u->bar->body, g.r - tw - ui_m.l - x, BAR_INK(t, t->text), NB_FILL(t));
+    fit_text(u, x, g.y, g.band, line, u->bar->body, g.r - tw - ui_m.l - x, ui_nb_ink(t, t->text), ui_nb_fill(t));
     /* the progress line: the bar's last rows; none while nothing is loaded (UI backlog L-6) */
     if (playing >= 0)
         ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));
@@ -495,7 +498,10 @@ void ui_volume_overlay(struct ui *u, unsigned vol)
     if (t->retro)
         b = ui_window(u, b);
     else
-        ui_round_rect(c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->panel);
+        ui_round_rect(c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->sel_on ? t->bg : t->panel);
+    if (t->sel_on)                               /* the panels' shade is also the empty cover's and the quiet number's */
+        ui_round_rect(c, b.x0 + ui_m.xs, b.y0 + ui_m.xs, b.x1 - ui_m.xs, b.y1 - ui_m.xs, ui_m.r_row - ui_m.xs,
+                      t->panel);                 /* under it: a rim of the ground keeps them apart (M-025) */
     unsigned lv = vol & 0xFFu, mx = (vol >> 16) & 0xFFu;
     int muted = (vol & UI_VOL_MUTED) != 0;
     char s[4];
@@ -585,10 +591,12 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
         ui_span(u, y, y + rh - 1, &sl, &sr);
         int x0 = sl + ui_m.s > la - ui_m.s ? sl + ui_m.s : la - ui_m.s;
         int x1 = ra + (scroll ? ui_m.scrollbar_w + ui_m.s : 0) - ui_m.xs;
-        if (t->band_cut) {                       /* (S-5) the right end cut at 1:4, the top the longer edge */
-            ui_round_rect(c, x0, y + 1, x1 - (rh - 3) / 4, y + rh - 2, ui_m.r_row, t->select);
+        if (t->band_cut) {                       /* (S-5) the right end cut at 1:4, the top the longer edge; it ends */
+            if (scroll) x1 = ra + ui_m.s - 1 - ui_m.xs;   /* before the scrollbar, which would hide the cut */
+            int xc = x1 - (rh - 3) / 4;          /* the foot's end; the rounded corners there are filled over (M-025) */
+            ui_round_rect(c, x0, y + 1, xc, y + rh - 2, ui_m.r_row, t->select);
             for (int k = 0; k <= rh - 3; k++)
-                ui_fill(c, x1 - (rh - 3) / 4, y + 1 + k, x1 - k / 4, y + 1 + k, t->select);
+                ui_fill(c, xc - ui_m.r_row, y + 1 + k, x1 - k / 4, y + 1 + k, t->select);
         } else {
             ui_round_rect(c, x0, y + 1, x1, y + rh - 2, ui_m.r_row, t->select);
         }
@@ -598,9 +606,19 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
     uint16_t col = on && t->sel_on ? t->on_select : item->enabled ? t->text : t->text_dim;
     int tx = tx0;
     if (item->icon != UI_ICON_NONE) {
-        uint16_t ic = t->retro ? (item->enabled ? t->icon_col[item->icon] : t->text_dim)
+        uint16_t ic = t->retro ? (item->enabled && item->icon < UI_ICONS ? t->icon_col[item->icon] : t->text_dim)
                                : (on ? (t->sel_on ? t->on_select : t->accent) : t->text_dim);
-        ui_icon(u, (enum ui_icon)item->icon, tx, y + (rh - ui_m.icon) / 2, ic, rowbg);
+        int iy = y + (rh - ui_m.icon) / 2;
+        if (item->icon == UI_ICON_SWATCH) {      /* a theme's two colours in a frame (S-6): its ground, its colour */
+            int m = ui_m.icon / 2, e = ui_m.icon - 1;
+            ui_fill(c, tx, iy, tx + e, iy + e, col);
+            ui_fill(c, tx + 1, iy + 1, tx + m - 1, iy + e - 1, item->swatch[0]);
+            ui_fill(c, tx + m, iy + 1, tx + e - 1, iy + e - 1, item->swatch[1]);
+        } else if (item->icon == UI_ICON_PLAY && u->thm && ui_thm_has(u->thm, UI_THM_LIST)) {
+            ui_glyph_bg(c, tx, iy, &u->thm->marks, UI_THM_LIST, ic, rowbg);   /* what is playing: the glyph (S-2) */
+        } else {
+            ui_icon(u, (enum ui_icon)item->icon, tx, iy, ic, rowbg);
+        }
         tx += ui_m.icon + ui_m.icon_gap;
     }
     char vb[32], lb[96];
@@ -800,6 +818,9 @@ int ui_word_mark(struct ui *u, int y, const char *word)
 }
 
 /* ---- covers ---- */
+/* the empty cover box: the selection's shade, unless that is the theme's colour (S-5): then the panels' (M-025: the note
+   icon, in the accent, had the box's own colour) */
+static uint16_t cover_fill(const struct ui_theme *t) { return t->sel_on ? t->panel : t->select; }
 void ui_cover_frame(struct ui *u, int x, int y, int s)
 {
     const struct ui_theme *t = u->t;
@@ -809,7 +830,7 @@ void ui_cover_frame(struct ui *u, int x, int y, int s)
         ui_fill(u->c, x, y, x + s - 1, y + s - 1, t->select);
     } else {
         ui_round_rect(u->c, x + 2, y + 3, x + s + 1, y + s + 2, ui_m.r_cover, t->shadow);
-        ui_round_rect(u->c, x, y, x + s - 1, y + s - 1, ui_m.r_cover, t->select);
+        ui_round_rect(u->c, x, y, x + s - 1, y + s - 1, ui_m.r_cover, cover_fill(t));
     }
 }
 
@@ -817,7 +838,7 @@ void ui_cover_placeholder(struct ui *u, int x, int y, int s)
 {
     const struct ui_theme *t = u->t;
     ui_icon(u, UI_ICON_NOTE, x + (s - ui_m.icon) / 2, y + (s - ui_m.icon) / 2,
-            t->retro ? t->icon_col[UI_ICON_NOTE] : t->accent, t->select);
+            t->retro ? t->icon_col[UI_ICON_NOTE] : t->accent, cover_fill(t));
 }
 
 void ui_cover_start(struct ui *u, struct ui_cover *cv, int x, int y, int s, int w, int h)
@@ -874,4 +895,25 @@ __attribute__((optimize("O2"))) int ui_cover_row(void *cover, uint32_t row, cons
         c->origin[x * c->xstep + y * c->ystep] = v;
     }
     return 0;
+}
+
+int ui_quiet_box(const struct ui *u, int x, int r, int y, int foot, struct ui_box *b)
+{
+    if (!u->thm || !ui_thm_has(u->thm, UI_THM_QUIET))
+        return 0;
+    /* by its ink: the right edge on the content's; a round figure passes its line by a pixel at both ends, so what is
+       over the whole grid step it stands on is shared, half below the foot */
+    const struct ui_glyph *g = &u->thm->f->mark[UI_THM_QUIET];
+    int over = (g->h % 4) / 2;
+    b->x1 = r - 1;
+    b->x0 = r - g->w;
+    b->y1 = foot - 1 + over;
+    b->y0 = b->y1 - g->h + 1;
+    return b->x0 >= x && b->y0 >= y + ui_m.s;    /* (a long title or Large text takes the room: no number) */
+}
+
+void ui_quiet(struct ui *u, const struct ui_box *b)
+{
+    const struct ui_glyph *g = &u->thm->f->mark[UI_THM_QUIET];
+    ui_glyph_bg(u->c, b->x0 - g->dx, b->y0 + g->top, &u->thm->marks, UI_THM_QUIET, u->thm->f->col[UI_THC_QUIET], u->t->bg);
 }

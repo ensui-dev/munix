@@ -46,17 +46,17 @@ static int fake_cover(void *ctx, struct ui *u, int x, int y, int s)
 static struct ui_now now_c;
 
 static const struct ui_item folder[] = {
-    { UI_ICON_FOLDER, 1, "Field Recordings", 0 }, { UI_ICON_FOLDER, 1, "Live 2019", 0 },
-    { UI_ICON_NOTE, 1, "01 Morning Light", "4:05" }, { UI_ICON_NOTE, 1, "02 Harbour at Dusk", "6:12" },
-    { UI_ICON_NOTE, 1, "03 Paper Boats", "3:48" }, { UI_ICON_NOTE, 1, "04 Long Weekend", "5:31" },
-    { UI_ICON_NOTE, 1, "05 The Quiet Field", "7:02" }, { UI_ICON_NOTE, 1, "06 Salt and Glass", "4:44" },
-    { UI_ICON_NOTE, 1, "07 Night Ferry", "5:09" },
+    { UI_ICON_FOLDER, 1, "Field Recordings", 0, { 0, 0 } }, { UI_ICON_FOLDER, 1, "Live 2019", 0, { 0, 0 } },
+    { UI_ICON_NOTE, 1, "01 Morning Light", "4:05", { 0, 0 } }, { UI_ICON_NOTE, 1, "02 Harbour at Dusk", "6:12", { 0, 0 } },
+    { UI_ICON_NOTE, 1, "03 Paper Boats", "3:48", { 0, 0 } }, { UI_ICON_NOTE, 1, "04 Long Weekend", "5:31", { 0, 0 } },
+    { UI_ICON_NOTE, 1, "05 The Quiet Field", "7:02", { 0, 0 } }, { UI_ICON_NOTE, 1, "06 Salt and Glass", "4:44", { 0, 0 } },
+    { UI_ICON_NOTE, 1, "07 Night Ferry", "5:09", { 0, 0 } },
 };
 static const struct ui_item settings[] = {
-    { UI_ICON_NONE, 1, "Theme", "Dark" }, { UI_ICON_NONE, 1, "Wheel", "Volume only" },
-    { UI_ICON_NONE, 1, "Screen off", "30 s" }, { UI_ICON_NONE, 1, "Backlight", "60 %" },
-    { UI_ICON_NONE, 1, "Row size", "Normal" }, { UI_ICON_NONE, 1, "EQ", "Off" },
-    { UI_ICON_NONE, 1, "Keys", "Default" }, { UI_ICON_NONE, 1, "About", 0 },
+    { UI_ICON_NONE, 1, "Theme", "Dark", { 0, 0 } }, { UI_ICON_NONE, 1, "Wheel", "Volume only", { 0, 0 } },
+    { UI_ICON_NONE, 1, "Screen off", "30 s", { 0, 0 } }, { UI_ICON_NONE, 1, "Backlight", "60 %", { 0, 0 } },
+    { UI_ICON_NONE, 1, "Row size", "Normal", { 0, 0 } }, { UI_ICON_NONE, 1, "EQ", "Off", { 0, 0 } },
+    { UI_ICON_NONE, 1, "Keys", "Default", { 0, 0 } }, { UI_ICON_NONE, 1, "About", 0, { 0, 0 } },
 };
 
 static void draw(struct ui *u, int scr)
@@ -189,6 +189,24 @@ int main(int argc, char **argv)
         CHECK(ui_scr_now_a_plan(&u, x, r, top - 2, bottom, "Morning Light", t1, t2, &al, &yr) == 2 && al && !yr &&
               strcmp(t1, "Morning") == 0 && strcmp(t2, "Light") == 0);
     }
+    for (int th = 0; th < UI_THEMES; th++)       /* cover on top: the progress line's cleared band (its handle is taller
+                                                    than the line) starts below the artist's descenders (M-025), and
+                                                    the info line ends on the panel, in every text set */
+        for (int k = 0; k < 4; k++) {
+            struct ui_canvas ca;
+            struct ui u;
+            ui_canvas_rows(&ca, a, W, H, W);
+            ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+            u.ty = k < 2 ? &ui_themes[th].type[k] : &ui_themes[th].type_large[k - 2];
+#define TH(f) ((f)->ascent + (f)->descent)
+            int text = ui_m.status_h + ui_m.l - ui_m.s + ui_m.cover_b + ui_m.l + TH(u.ty->heading) + ui_m.s +
+                       TH(u.ty->body);
+            struct ui_pgeom g;
+            ui_progress_geom(&u, ui_scr_now_progress_y(&u, 1), &g);
+            CHECK(g.y - ui_m.handle / 2 >= text);
+            int end = g.ty + 2 * TH(u.ty->caption) + ui_m.m;
+            CHECK(end <= H);
+        }
     char t[16];
     CHECK(strcmp(ui_fmt_time(t, 0), "0:00") == 0 && strcmp(ui_fmt_time(t, 245), "4:05") == 0 &&
           strcmp(ui_fmt_time(t, 3725), "1:02:05") == 0 && strcmp(ui_fmt_time(t, 36000), "10:00:00") == 0);

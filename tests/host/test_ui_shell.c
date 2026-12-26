@@ -52,7 +52,7 @@ static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     if (vs) snprintf(v, vs, "%d", 10 * i);
     return 1;
 }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0 };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -242,7 +242,7 @@ int main(void)
         ev(UI_EV_OK, 0);
         CHECK(step() == 2 && sh.scr == UI_SCR_SETTINGS);
         unsigned th0 = set.v.theme;
-        ev(UI_EV_OK, 0);                         /* the theme: the whole screen in the next theme */
+        ev(UI_EV_RIGHT, 0);                      /* the theme: the whole screen in the next theme */
         CHECK(step() == 2 && set.v.theme == (th0 + 1u) % 4u && set.user_dirty);
         ev(UI_EV_DOWN, 0);
         CHECK(step() == 1);

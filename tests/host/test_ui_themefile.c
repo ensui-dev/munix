@@ -62,7 +62,8 @@ int main(int argc, char **argv)
         SAME(text); SAME(text_dim); SAME(accent); SAME(on_accent); SAME(divider); SAME(border_out); SAME(border_in);
         SAME(shadow); SAME(cursor); SAME(icon_col); SAME(seg); SAME(word); SAME(eq); SAME(nseg); SAME(nword);
         SAME(bars_on); SAME(sel_on); SAME(band_cut); SAME(seg_progress); SAME(nb2_on); SAME(on_surface);
-        SAME(on_select); SAME(nowbar2); SAME(panel); SAME(dither); SAME(p4); SAME(lut); SAME(type); SAME(type_large);
+        SAME(on_select); SAME(nowbar2); SAME(on_nowbar); SAME(panel); SAME(dither); SAME(p4); SAME(lut); SAME(type);
+        SAME(type_large);
         SAME(icons); SAME(icons_big);
         CHECK(ui_thm_theme(&t, ui_themes, 0, &a) == -1);             /* no such base */
         strcpy((char *)b + 24, "retro");         /* a base that is not a smooth theme */

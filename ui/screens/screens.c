@@ -27,8 +27,8 @@ static void bars(struct ui *u, const char *title, const struct ui_now *now, int 
 void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
 {
     static const struct ui_item items[4] = {
-        { UI_ICON_PLAY, 1, "Now playing", 0 }, { UI_ICON_FOLDER, 1, "Folders", 0 },
-        { UI_ICON_LIBRARY, 0, "Library", "soon" }, { UI_ICON_SETTINGS, 1, "Settings", 0 },
+        { UI_ICON_PLAY, 1, "Now playing", 0, { 0, 0 } }, { UI_ICON_FOLDER, 1, "Folders", 0, { 0, 0 } },
+        { UI_ICON_LIBRARY, 0, "Library", "soon", { 0, 0 } }, { UI_ICON_SETTINGS, 1, "Settings", 0, { 0, 0 } },
     };
     int top, bot, big = ui_m.row_h[2];
     ui_content_area(u, &top, &bot);
@@ -180,7 +180,8 @@ int ui_scr_now_progress_y(struct ui *u, int layout)
     int top = ui_m.status_h + ui_m.l;
     if (layout == 0)
         return top + ui_m.cover_a + ui_m.xl;
-    return top - ui_m.s + ui_m.cover_b + ui_m.l + TEXT_H(u->ty->heading) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s;
+    return top - ui_m.s + ui_m.cover_b + ui_m.l + TEXT_H(u->ty->heading) + ui_m.s + TEXT_H(u->ty->body) +
+           ui_m.m;                               /* (the handle's band starts handle / 2 above the line: more than space.s) */
 }
 
 /* v in decimal, up to five digits (a folder holds up to 256 tracks) */
@@ -306,7 +307,9 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
             y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += line(u, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
         if (album) y += line(u, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
-        if (year) line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+        if (year) y += line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+        struct ui_box q;
+        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y, top + s, &q)) ui_quiet(u, &q);   /* the theme's number (S-3) */
         ui_eq_sprite(u, x, top + s - 10, now->eq);
         y = top + s + ui_m.xl;
     } else {
