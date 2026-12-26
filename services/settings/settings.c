@@ -35,8 +35,8 @@ static int band_ok(const struct set_band *b)
 
 /* the keys, in the order they are stored */
 static const uint16_t keys[] = { SET_K_VOLUME, SET_K_THEME, SET_K_WHEEL, SET_K_BACKLIGHT, SET_K_NP_LAYOUT,
-                                 SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT, SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ,
-                                 SET_K_RESUME, SET_K_RES_PATH };
+                                 SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT, SET_K_BATT_PCT, SET_K_TEXT_SIZE,
+                                 SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH };
 
 /* a single-byte field and its range */
 static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint32_t *hi)

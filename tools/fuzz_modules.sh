@@ -7,8 +7,9 @@
 #   tools/fuzz_modules.sh [SECONDS] [MODULE...]     default: 300 s each for wav flac mp3 dsd opus
 #
 # Needs clang with libFuzzer; ffmpeg (with libopus), flac and lame for the seed files. A module's sources and include
-# directories come from its component.toml, with those of the module parts it requires (the Opus module's CELT tables). Work files in build/fuzz/<module>/: the
-# fuzzer, the seed corpus (seeds/), the growing corpus (corpus/) and any crash (crash-*, with the input that caused
+# directories come from its component.toml, with those of the module parts it requires (the Opus module's CELT
+# tables). Work files in build/fuzz/<module>/: the fuzzer, the seed corpus (seeds/), the growing corpus (corpus/) and
+# any crash (crash-*, with the input that caused
 # it). The modules run one after another (one CPU-heavy job at a time).
 set -eu
 cd "$(dirname "$0")/.."
@@ -43,10 +44,6 @@ seeds() {
     lame --quiet --add-id3v2 --tt seed -b 96 -m j "$d/s16.wav" "$d/id3.mp3"
     lame --quiet --nores -b 160 "$d/s16.wav" "$d/nores.mp3"
     lame --quiet -t -b 128 "$d/s16.wav" "$d/bare.mp3"
-    # Opus: CELT-only (the module's mode) stereo and mono, and one the encoder makes SILK / hybrid (refused)
-    ffmpeg $q -f lavfi -i "sine=f=441:d=0.3" -ar 48000 -ac 2 -c:a libopus -application lowdelay -b:a 64k "$d/s64.opus"
-    ffmpeg $q -f lavfi -i "sine=f=441:d=0.3" -ar 48000 -ac 1 -c:a libopus -application lowdelay -b:a 48k "$d/m48.opus"
-    ffmpeg $q -f lavfi -i "sine=f=441:d=0.3" -ar 48000 -ac 1 -c:a libopus -application voip -b:a 24k "$d/h24.opus"
     python3 -I - "$d/bare.mp3" "$d/smpb.mp3" <<'PY'
 import struct, sys
 t = " 00000000 00000240 000003A0 0000000000001A28 00000000 00000000"
@@ -57,6 +54,19 @@ tag = b"ID3\x03\x00\x00" + bytes([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 1
 open(sys.argv[2], "wb").write(tag + open(sys.argv[1], "rb").read())
 PY
     touch "$d/.done"
+}
+
+# Opus seeds from ffmpeg (libopus): their own marker, so a seed folder made before them still gets them
+opus_seeds() {
+    d=$OUT/seedsrc
+    [ -f "$d/.opus" ] && return 0
+    mkdir -p "$d"
+    q="-hide_banner -loglevel error -y"
+    # CELT-only (the module's mode) stereo and mono, and one the encoder makes SILK / hybrid (refused)
+    ffmpeg $q -f lavfi -i "sine=f=441:d=0.3" -ar 48000 -ac 2 -c:a libopus -application lowdelay -b:a 64k "$d/s64.opus"
+    ffmpeg $q -f lavfi -i "sine=f=441:d=0.3" -ar 48000 -ac 1 -c:a libopus -application lowdelay -b:a 48k "$d/m48.opus"
+    ffmpeg $q -f lavfi -i "sine=f=441:d=0.3" -ar 48000 -ac 1 -c:a libopus -application voip -b:a 24k "$d/h24.opus"
+    touch "$d/.opus"
 }
 
 # DSD seeds from our own generator (tests/host/dsdgen.c): DSF in both bit orders, DSDIFF, mono, DSD128
@@ -101,6 +111,7 @@ PY
 }
 
 seeds
+opus_seeds
 dsd_seeds
 for m in $MODS; do
     [ -f "coreb/modules/$m/component.toml" ] || { echo "no module $m" >&2; exit 2; }
