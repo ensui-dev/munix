@@ -16,8 +16,12 @@ enum {
     K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B,
     K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
     K_TILE0, K_TILE3 = K_TILE0 + 3,              /* the main menu's tiles (modern) */
+    K_VOLUME,                                    /* the volume overlay (L-9) */
+    K_MSG0, K_MSG5 = K_MSG0 + 5,                 /* the failed player's message (L-12): UI_MSG_LINES keys */
     K_ROW0 = 64,
 };
+
+_Static_assert(K_MSG5 - K_MSG0 + 1 == UI_MSG_LINES, "a key per message line");
 
 static struct ui_box bx(int x0, int y0, int x1, int y1)
 {
@@ -41,11 +45,13 @@ static void n_fill(struct ui_scene *s, uint16_t key, struct ui_box b, uint16_t c
     f->col = col;
 }
 
-struct a_status { int playing; unsigned pct; };
+struct a_status { int playing, pct_on; unsigned pct, vol; };
 static void p_status(struct ui *u, const void *a)
 {
     const struct a_status *t = a;
-    ui_status_bar(u, ui_scene_str(a, sizeof *t, 0), t->playing, t->pct);
+    struct ui v = *u;                            /* (the paint from its arguments only: the setting is one) */
+    v.batt_pct = t->pct_on;
+    ui_status_bar(&v, ui_scene_str(a, sizeof *t, 0), t->playing, t->pct, t->vol);
 }
 static void n_status(struct ui_scene *s, struct ui *u, const char *title, const struct ui_now *now)
 {
@@ -53,6 +59,18 @@ static void n_status(struct ui_scene *s, struct ui *u, const char *title, const 
                                       p_status, 0, sizeof *t, &title, 1);
     t->playing = now->playing;
     t->pct = now->battery;
+    t->pct_on = u->batt_pct;
+    t->vol = now->volume;
+}
+
+/* the volume overlay (L-9): over the screen, its rounded corners showing what is under them (not opaque) */
+struct a_vol { unsigned vol; };
+static void p_vol(struct ui *u, const void *a) { ui_volume_overlay(u, ((const struct a_vol *)a)->vol); }
+void ui_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol)
+{
+    struct a_vol *v = ui_scene_add(s, K_VOLUME, ui_volume_overlay_box(u), 0, p_vol, 0, sizeof *v, 0, 0);
+    if (v)
+        v->vol = vol;
 }
 
 struct a_icon { int x, y; uint16_t col, bg; uint8_t id; };
@@ -401,6 +419,16 @@ static void now_track(struct ui_scene *s, struct ui *u, const struct ui_now *now
 void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int layout)
 {
     const struct ui_theme *t = u->t;
+    if (now->problem) {                          /* the player failed (L-12): as ui_scr_now */
+        n_fill(s, K_BG, bx(0, ui_m.status_h, u->c->w - 1, u->c->h - 1), t->bg);
+        struct ui_msg_line ln[UI_MSG_LINES];
+        int n = ui_scr_now_msg(u, now, ln);
+        for (int i = 0; i < n; i++)
+            ui_scene_text(s, (uint16_t)(K_MSG0 + i), ln[i].x, ln[i].y, ln[i].s, ln[i].f,
+                          ln[i].dim ? t->text_dim : t->text, t->bg);
+        n_status(s, u, "", now);
+        return;
+    }
     int top = ui_m.status_h + ui_m.l, y, l, r;
     /* the background, the cover and the track's texts: the same until the track (or its EQ sprite) changes; the
        layout is in the epoch */
@@ -434,5 +462,5 @@ void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int l
     in->y = y;
     in->has_l = now->format != 0;
     in->has_r = now->levels != 0;
-    n_status(s, u, "Now playing", now);
+    n_status(s, u, "", now);                      /* (no title: as ui_scr_now, L-9) */
 }

@@ -15,7 +15,7 @@
 #include "munix/ui_font.h"
 
 enum ui_icon { UI_ICON_FOLDER, UI_ICON_NOTE, UI_ICON_PLAY, UI_ICON_PAUSE, UI_ICON_SETTINGS, UI_ICON_LIBRARY,
-               UI_ICON_CURSOR, UI_ICONS, UI_ICON_NONE = 0xFF };
+               UI_ICON_VOLUME, UI_ICON_MUTE, UI_ICON_CURSOR, UI_ICONS, UI_ICON_NONE = 0xFF };
 
 struct ui_metrics {                              /* ui.md § Tokens (generated) */
     uint8_t xs, s, m, l, xl;
@@ -50,8 +50,9 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 2u                     /* = the display page's tables_id; bumped with this struct
-                                                    (2: struct ui_theme's icons_big, UI backlog L-4) */
+#define UI_TABLES_VERSION 3u                     /* = the display page's tables_id; bumped with this struct
+                                                    (2: struct ui_theme's icons_big, UI backlog L-4;
+                                                    3: the volume and mute icons, L-9) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
@@ -88,6 +89,7 @@ struct ui {
     const uint8_t *inset;                        /* the panel's corner insets per row from the edge (may be NULL) */
     int inset_rows;
     int under;                                   /* the scene: the background under this paint is painted already */
+    int batt_pct;                                /* the battery percentage beside its icon (UI backlog L-10) */
 };
 
 /* struct ui_box: munix/ui_font.h */
@@ -119,7 +121,16 @@ char *ui_fmt_time(char *b, unsigned secs);
 
 /* the components (ui.md § Components) */
 /* playing: 1 playing, 0 paused, < 0 nothing loaded (no play / pause icon; the now-playing bar has no progress line) */
-void ui_status_bar(struct ui *u, const char *title, int playing, unsigned battery_pct);
+/* the volume beside the battery (UI backlog L-9): vol = UI_VOL_ON | the level (0..255), | UI_VOL_MUTED when muted;
+   0 shows none (a zeroed struct ui_now shows no volume) */
+#define UI_VOL_ON 0x100u
+#define UI_VOL_MUTED 0x200u
+#define UI_VOL_RANGE(m) ((unsigned)(m) << 16)        /* the level's maximum (1..255): the overlay's meter */
+void ui_status_bar(struct ui *u, const char *title, int playing, unsigned battery_pct, unsigned vol);
+/* the volume overlay while the wheel turns (L-9): the level at the hero size above the segmented meter, in a panel
+   centred in the content band; its box */
+void ui_volume_overlay(struct ui *u, unsigned vol);
+struct ui_box ui_volume_overlay_box(struct ui *u);
 void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length);
 /* a retro window: frame, returns the inner box (a modern theme: the box unchanged, nothing drawn) */
 struct ui_box ui_window(struct ui *u, struct ui_box b);

@@ -48,7 +48,7 @@ static inline unsigned ui_eq_block_of(const struct set_values *v, uint8_t b[4u +
 static inline struct ui_prefs ui_prefs_from(const struct set_values *v)
 {
     struct ui_prefs p = { v->theme, v->font, v->density, v->np_layout, v->wheel, v->backlight, v->screen_off_s, 0,
-                          { 0 }, { 0 } };
+                          { 0 }, { 0 }, v->batt_pct };
     uint8_t b[4u + SET_EQ_BANDS * 9u];
     ui_eq_from_block(b, ui_eq_block_of(v, b), &p);
     ui_keymap_from_pairs(&v->keymap[0][0], 2u * (v->nkeymap <= SET_KEYMAP_MAX ? v->nkeymap : SET_KEYMAP_MAX),
@@ -64,6 +64,7 @@ static inline void ui_prefs_keep(struct settings *s, const struct ui_prefs *p, u
     s->v.density = p->density;
     s->v.np_layout = p->np_layout;
     s->v.wheel = p->wheel;
+    s->v.batt_pct = p->batt_pct;
     s->v.backlight = p->backlight;
     s->v.screen_off_s = p->screen_off_s;
     uint8_t km[2 * UI_KEYS];

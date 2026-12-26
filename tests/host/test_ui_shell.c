@@ -125,8 +125,8 @@ int main(void)
     ui_canvas_rows(&ca, fa, W, H, W);
     ui_canvas_rows(&cb, fb, W, H, W);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
-                           0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
+                           0, 0, UI_VOL_ON | 40u, 0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     set.v.theme = 2;                             /* the AP30 product's default: retro */
@@ -161,6 +161,17 @@ int main(void)
         ev(UI_EV_BATTERY, 0);
         now.battery = 40;
         CHECK(step() <= 1);                      /* (the icon may look the same: then nothing) */
+        now.volume = UI_VOL_ON | 39u;            /* the volume in the status bar (L-9; 40 from the start): changed, */
+        ev(UI_EV_VOLUME, 0);
+        CHECK(step() == 1);
+        now.volume = UI_VOL_ON | 41u;            /* changed again, then muted */
+        ev(UI_EV_VOLUME, 0);
+        CHECK(step() == 1);
+        now.volume |= UI_VOL_MUTED;
+        ev(UI_EV_VOLUME, 0);
+        CHECK(step() == 1);
+        ev(UI_EV_VOLUME, 0);
+        CHECK(step() == 0);                      /* nothing changed: nothing drawn */
         ev(UI_EV_PLAY, 0);                       /* Play anywhere: the owner toggles, then STATE */
         ev(UI_EV_STATE, 0);
         CHECK(plays == 1 && step() == 1);
@@ -178,6 +189,18 @@ int main(void)
         CHECK(skips == 1);
         ev(UI_EV_WHEEL, 3);
         CHECK(vol == 3);
+        CHECK(sh.vol_shown && step() == 1);      /* the volume overlay over Now playing (L-9) */
+        CHECK(ui_shell_time(&sh, clock_ms) != UI_WAKE_NEVER && ui_shell_time(&sh, clock_ms) <= UI_VOL_OVERLAY_MS);
+        CHECK(ui_shell_time(&sh, clock_ms + UI_VOL_OVERLAY_MS) == UI_WAKE_NEVER && !sh.vol_shown);
+        CHECK(step() == 1);                      /* its time up: the screen without it */
+        CHECK(ui_shell_time(&sh, clock_ms) == UI_WAKE_NEVER);
+        now.problem = "No storage could be read";   /* the player failed (L-12): the message instead of the track */
+        now.fix = "Restart the player. If it stays, check its storage on a computer";
+        ev(UI_EV_STATE, 0);
+        CHECK(step() >= 1);
+        now.problem = now.fix = 0;               /* and back */
+        ev(UI_EV_STATE, 0);
+        CHECK(step() >= 1);
         ev(UI_EV_TRACK, 0);
         CHECK(step() == 0);                      /* the same track: nothing differs, nothing drawn */
         ev(UI_EV_BACK, 0);
@@ -198,7 +221,11 @@ int main(void)
         CHECK(step() == 1);
         ev(UI_EV_OK, 0);                         /* font (enabled in a modern theme) */
         step();
-        for (int i = 0; i < 4; i++) { ev(UI_EV_DOWN, 0); step(); }
+        for (int i = UI_SET_FONT; i < UI_SET_BATT; i++) { ev(UI_EV_DOWN, 0); step(); }
+        unsigned bp = set.v.batt_pct;
+        ev(UI_EV_OK, 0);                         /* the battery percentage (L-10): the status bar changes with it */
+        CHECK(step() >= 1 && set.v.batt_pct == !bp && sh.u.batt_pct == !bp);   /* (the scene sends the bar alone) */
+        for (int i = UI_SET_BATT; i < UI_SET_SCREEN_OFF; i++) { ev(UI_EV_DOWN, 0); step(); }
         unsigned so = set.v.screen_off_s;
         ev(UI_EV_OK, 0);                         /* screen off: one row */
         CHECK(step() == 1 && set.v.screen_off_s != so);
@@ -208,15 +235,14 @@ int main(void)
         CHECK(set.v.wheel == 1);
         ev(UI_EV_WHEEL, -2);                     /* in a list: two rows down */
         step();
-        CHECK(sh.sel[UI_SCR_SETTINGS] == 6);     /* the wheel moved two rows (wheel -2 = down) */
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_WHEEL + 2);   /* the wheel moved two rows (wheel -2 = down) */
         ev(UI_EV_UP, 0); ev(UI_EV_UP, 0);
         step();
-        ev(UI_EV_UP, 0); step();
-        ev(UI_EV_UP, 0); step();
-        CHECK(sh.sel[UI_SCR_SETTINGS] == 2);
+        for (int i = UI_SET_WHEEL; i > UI_SET_DENSITY; i--) { ev(UI_EV_UP, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_DENSITY);
         ev(UI_EV_OK, 0);                         /* row size: large */
         CHECK(step() == 2 && set.v.density == 2);
-        for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
+        for (int i = UI_SET_DENSITY; i < UI_SET_ABOUT; i++) { ev(UI_EV_DOWN, 0); step(); }
         set.v.wheel = 0;
         set.v.density = 1;
         set.v.theme = 0;                         /* the second pass in dark, smooth */
@@ -325,8 +351,8 @@ int main(void)
         menu_go(3);
         ev(UI_EV_OK, 0); step();                 /* Settings */
         CHECK(sh.scr == UI_SCR_SETTINGS);
-        for (int i = 0; i < 8; i++) { ev(UI_EV_DOWN, 0); step(); }
-        CHECK(sh.sel[UI_SCR_SETTINGS] == 8);
+        for (int i = 0; i < UI_SET_EQB; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_EQB);
         ev(UI_EV_OK, 0);
         CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         ev(UI_EV_RIGHT, 0); step();              /* 60 Hz +1 dB: from Custom, the editor starts flat */
@@ -334,7 +360,7 @@ int main(void)
         for (int i = 0; i < 20; i++) { ev(UI_EV_RIGHT, 0); step(); }
         CHECK(sh.p.eq_g[0] == UI_EQ_GAIN_MAX);   /* held at the limit */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 8);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_EQB);
     }
     /* key remaps (UI backlog B-1): the pairs, the guard, the store, the Keys screen */
     {
@@ -367,7 +393,7 @@ int main(void)
         step();
         menu_go(3);                              /* Settings */
         ev(UI_EV_OK, 0); step();
-        for (int i = 0; i < 9; i++) { ev(UI_EV_DOWN, 0); step(); }
+        for (int i = 0; i < UI_SET_KEYS; i++) { ev(UI_EV_DOWN, 0); step(); }
         ev(UI_EV_OK, 0);
         CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the B row */
@@ -382,7 +408,7 @@ int main(void)
         ev(UI_EV_OK, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 9);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_KEYS);
     }
     /* Settings > About: the owner's rows, read only, Back to its row */
     {
@@ -393,15 +419,15 @@ int main(void)
         step();
         menu_go(3);                              /* Settings */
         ev(UI_EV_OK, 0); step();
-        for (int i = 0; i < 10; i++) { ev(UI_EV_DOWN, 0); step(); }
-        CHECK(sh.sel[UI_SCR_SETTINGS] == 10);
+        for (int i = 0; i < UI_SET_ABOUT; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
         ev(UI_EV_OK, 0);
         CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] < 3);      /* three rows (the list wraps) */
         ev(UI_EV_RIGHT, 0); step();              /* nothing to change */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == 10);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
     }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;

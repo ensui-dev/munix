@@ -56,7 +56,7 @@ static uint32_t last_us;
 static int last_kind;
 static struct ui_now now = {
     "Nothing playing", "", "", 0, 0, 0, 0, 0, 0, 78, "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 },
-    0, 0,
+    0, 0, UI_VOL_ON | UI_VOL_RANGE(100) | 40u, 0, 0,
 };
 
 static void put(char *d, unsigned n, const char *a, const char *b)
@@ -131,7 +131,15 @@ static void skip(void *c, int d)
     start((cur_track + d + 30) % 30);
     ui_shell_event(&sh, UI_EV_TRACK, 0, 0);
 }
-static void vol(void *c, int d) { (void)c; volume += d; if (volume < 0) volume = 0; if (volume > 100) volume = 100; }
+static void vol(void *c, int d)
+{
+    (void)c;
+    volume += d;
+    if (volume < 0) volume = 0;
+    if (volume > 100) volume = 100;
+    now.volume = UI_VOL_ON | UI_VOL_RANGE(100) | (unsigned)volume;   /* the status bar shows it (L-9) */
+    ui_shell_event(&sh, UI_EV_VOLUME, 0, 0);
+}
 static void prefs_keep(void *c, const struct ui_prefs *p);
 static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, vol, prefs_keep, 0 };
 
@@ -224,6 +232,7 @@ static void ui_entry(void *arg)
         int32_t w = input_wheel_take();
         if (w)
             ui_shell_event(&sh, UI_EV_WHEEL, (int)w, ms);
+        (void)ui_shell_time(&sh, ms);            /* the volume overlay's end (L-9) */
         if (port_now() >= next_sec) {            /* the fake player's second */
             next_sec += 1000u * MS;
             if (now.playing && cur_track >= 0) {

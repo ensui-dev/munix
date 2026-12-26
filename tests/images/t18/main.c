@@ -76,7 +76,7 @@ static int cover_cb(void *ctx, struct ui *u, int x, int y, int s)
 
 static const struct ui_now now = {
     "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 }, cover_cb, 0,
+    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 }, cover_cb, 0, 0, 0, 0,
 };
 static const struct ui_item folder[] = {
     { UI_ICON_FOLDER, 1, "Field Recordings", 0 }, { UI_ICON_FOLDER, 1, "Live 2019", 0 },

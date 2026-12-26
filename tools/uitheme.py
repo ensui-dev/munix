@@ -17,7 +17,7 @@ import strokefont  # noqa: E402
 from gen import display_insets as gen_insets  # noqa: E402  (the same corner insets as config.h)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ICONS = "FNPSGL"                                  # = enum ui_icon order; the sprites add C (cursor) last
+ICONS = "FNPSGLVM"                                # = enum ui_icon order; the sprites add C (cursor) last
 ROLES = ["caption", "body", "label", "title", "heading", "hero"]
 COLOURS = ["bg", "surface", "window", "select", "text", "text_dim", "accent", "on_accent", "divider", "border_out",
            "border_in", "shadow", "cursor"]
@@ -74,8 +74,8 @@ def gen(tokens, board):
     bsz = 2 * isz
     entries = []
     for ch in ICONS + "C":
-        if ch == "C":
-            entries.append(("C", bsz, strokefont.Gray(bsz + 2, bsz)))
+        if ch in "CVM":                          # only the menu's tiles use this size: the rest left empty
+            entries.append((ch, bsz, strokefont.Gray(bsz + 2, bsz)))
             continue
         adv, g, _ = ic.glyph(ch, bsz, "smooth", False)
         entries.append((ch, bsz, g))
@@ -134,7 +134,8 @@ def gen(tokens, board):
         styles = ("pixel", "pixel") if retro else ("smooth", "pixel")
         spc = th.get("sprite", {})
         sprite_cols = [rgb565(spc[k]) if k in spc else col["text"] for k in ("folder", "note", "play", "play", "gear",
-                                                                             "lib")] + [col["cursor"]]
+                                                                             "lib")] + [col["text"], col["text"],
+                                                                                        col["cursor"]]
         seg = [rgb565(v) for v in th.get("segments", [])] or [col["accent"]]
         word = [rgb565(v) for v in th.get("word", [])] or [col["text"]]
         eq = [rgb565(v) for v in th.get("eq", [])] or [col["accent"]]

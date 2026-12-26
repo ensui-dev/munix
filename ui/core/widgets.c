@@ -33,6 +33,7 @@ void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int fo
     u->ty = &t->type[font_style < 0 ? t->font_style : font_style ? 1 : 0];
     u->inset = inset;
     u->inset_rows = inset ? inset_rows : 0;
+    u->batt_pct = ui_m.status_percent;            /* the product's default; the shell sets the user's (L-10) */
 }
 
 static int inset_of(const struct ui *u, int y)
@@ -285,7 +286,7 @@ static const char *cased_value(const struct ui *u, const char *s, char *buf, uns
 }
 
 /* ---- components ---- */
-void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
+void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, unsigned vol)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
@@ -311,7 +312,7 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
         ui_fill(c, bx + 2, by + 2, bx + 2 + (int)((pct * (unsigned)(bw - 5) + 50u) / 100u) - 1, by + bh - 3, t->text);
     }
     int px = bx;
-    if (ui_m.status_percent) {
+    if (u->batt_pct) {                           /* (the user's setting, L-10; the product's token its default) */
         char b[8];
         unsigned n = 0;
         if (pct >= 100u) b[n++] = '1';
@@ -321,6 +322,23 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct)
         b[n] = 0;
         px = bx - ui_m.s - ui_text_width(u->ty->caption, b);
         vtext(u, px, 0, h, b, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
+    }
+    if (vol & UI_VOL_ON) {                       /* the volume (UI backlog L-9): its icon, space.s, the level, space.m
+                                                    before the battery's group (two groups: the gap between them is
+                                                    twice the gap inside, the least proximity separates) */
+        char b[4];
+        unsigned v = vol & 0xFFu, n = 0;
+        if (v >= 100u) b[n++] = (char)('0' + v / 100u);
+        if (v >= 10u) b[n++] = (char)('0' + v / 10u % 10u);
+        b[n++] = (char)('0' + v % 10u);
+        b[n] = 0;
+        int nw = ui_text_width(u->ty->caption, b);
+        enum ui_icon vi = (vol & UI_VOL_MUTED) ? UI_ICON_MUTE : UI_ICON_VOLUME;
+        int vx = px - ui_m.m - nw - ui_m.s - ui_m.icon;
+        ui_icon(u, vi, vx, (h - ui_m.icon) / 2, t->retro ? t->icon_col[vi] : t->text, t->surface);
+        vtext(u, vx + ui_m.icon + ui_m.s, 0, h, b, u->ty->caption, (vol & UI_VOL_MUTED) ? t->text_dim : t->text,
+              t->surface);
+        px = vx;
     }
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     if (playing >= 0)                            /* < 0: nothing loaded, no play / pause icon (UI backlog L-5) */
@@ -441,6 +459,48 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
     /* the progress line: the bar's last rows; none while nothing is loaded (UI backlog L-6) */
     if (playing >= 0)
         ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));
+}
+
+/* the volume overlay (UI backlog L-9). Built from parts that exist: the level in role hero (the size that reads at a
+   glance), the meter in the progress's segments (the segment pitch, its block, 30 blocks: two steps a block at the
+   player's 60), space.m between them, a space.l pad, the row radius (modern) or a retro window; centred in the content
+   band */
+#define VOL_BLOCKS 30
+struct ui_box ui_volume_overlay_box(struct ui *u)
+{
+    int mw = VOL_BLOCKS * ui_m.segment - ui_m.xs;
+    int w = mw + 2 * ui_m.l, h = ui_m.l + TEXT_H(u->ty->hero) + ui_m.m + (ui_m.segment - ui_m.xs) + ui_m.l;
+    if (u->t->retro) { w += 8; h += 8; }          /* (the window's frame) */
+    int top = ui_m.status_h, bot = u->c->h - ui_m.now_h;
+    int x0 = (u->c->w - w) / 2, y0 = top + (bot - top - h) / 2;
+    return (struct ui_box){ x0, y0, x0 + w - 1, y0 + h - 1 };
+}
+void ui_volume_overlay(struct ui *u, unsigned vol)
+{
+    const struct ui_theme *t = u->t;
+    struct ui_canvas *c = u->c;
+    struct ui_box b = ui_volume_overlay_box(u);
+    uint16_t bg = t->retro ? t->window : t->surface;
+    if (t->retro)
+        b = ui_window(u, b);
+    else
+        ui_round_rect(c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->surface);
+    unsigned lv = vol & 0xFFu, mx = (vol >> 16) & 0xFFu;
+    int muted = (vol & UI_VOL_MUTED) != 0;
+    char s[4];
+    unsigned n = 0;
+    if (lv >= 100u) s[n++] = (char)('0' + lv / 100u);
+    if (lv >= 10u) s[n++] = (char)('0' + lv / 10u % 10u);
+    s[n++] = (char)('0' + lv % 10u);
+    s[n] = 0;
+    const struct ui_font *f = u->ty->hero;
+    int y = b.y0 + ui_m.l;
+    ui_text_bg(c, (c->w - ui_text_width(f, s)) / 2, y, s, f, muted ? t->text_dim : t->text, bg);
+    int blk = ui_m.segment - ui_m.xs, mw = VOL_BLOCKS * ui_m.segment - ui_m.xs;
+    int x = (c->w - mw) / 2, my = y + TEXT_H(f) + ui_m.m;
+    int lit = mx ? (int)((lv * VOL_BLOCKS + mx / 2u) / mx) : 0;
+    for (int i = 0; i < VOL_BLOCKS; i++, x += ui_m.segment)
+        ui_fill(c, x, my, x + blk - 1, my + blk - 1, i < lit && !muted ? (t->retro ? t->seg[0] : t->accent) : t->divider);
 }
 
 struct ui_box ui_window(struct ui *u, struct ui_box b)

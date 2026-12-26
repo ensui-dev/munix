@@ -26,7 +26,7 @@ static int theme_index(unsigned v)
 void ui_prefs_defaults(struct ui_prefs *p)
 {
     *p = (struct ui_prefs){ .eq = 0, .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 0, .backlight = 60,
-                            .screen_off_s = 30 };
+                            .screen_off_s = 30, .batt_pct = ui_m.status_percent };
 }
 
 static const struct ui_prefs *vals(const struct ui_shell *sh) { return &sh->p; }
@@ -35,6 +35,7 @@ static void setup(struct ui_shell *sh)
 {
     const struct ui_prefs *v = vals(sh);
     ui_init(&sh->u, sh->c, &ui_themes[theme_index(v->theme)], v->font ? 1 : 0, sh->inset, sh->inset_rows);
+    sh->u.batt_pct = v->batt_pct;
 }
 
 void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
@@ -157,12 +158,12 @@ uint8_t ui_eq_match(const uint8_t *blk, unsigned len)
 }
 
 /* ---- settings screen ---- */
-#define NSET 11
+#define NSET UI_SET_ROWS
 /* Settings' sub-lists: UI_SUB_* (ui_shell.h) */
-#define ROW_ABOUT 10
+#define ROW_ABOUT UI_SET_ABOUT
 #define ABOUT_MAX 12
-#define ROW_EQB 8
-#define ROW_KEYS 9
+#define ROW_EQB UI_SET_EQB
+#define ROW_KEYS UI_SET_KEYS
 static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
@@ -173,12 +174,13 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
     const char *s = "";
     char num[8];
     switch (i) {
-    case 0: s = theme_labels[v->theme < 4 ? v->theme : 0]; break;
-    case 1: s = ui_themes[theme_index(v->theme)].retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
-    case 2: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
-    case 3: s = v->np_layout ? "Cover top" : "Cover left"; break;
-    case 4: s = v->wheel ? "Volume + lists" : "Volume only"; break;
-    case 5:
+    case UI_SET_THEME: s = theme_labels[v->theme < 4 ? v->theme : 0]; break;
+    case UI_SET_FONT: s = ui_themes[theme_index(v->theme)].retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
+    case UI_SET_DENSITY: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
+    case UI_SET_NOW: s = v->np_layout ? "Cover top" : "Cover left"; break;
+    case UI_SET_BATT: s = v->batt_pct ? "On" : "Off"; break;
+    case UI_SET_WHEEL: s = v->wheel ? "Volume + lists" : "Volume only"; break;
+    case UI_SET_SCREEN_OFF:
         if (!v->screen_off_s) { s = "Never"; break; }
         if (v->screen_off_s < 60u) {
             num[0] = (char)('0' + v->screen_off_s / 10u); num[1] = (char)('0' + v->screen_off_s % 10u);
@@ -189,7 +191,7 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
         }
         s = num;
         break;
-    case 6: {
+    case UI_SET_BACKLIGHT: {
         unsigned p = v->backlight, k = 0;
         if (p >= 100u) num[k++] = '1';
         if (p >= 10u) num[k++] = (char)('0' + p / 10u % 10u);
@@ -198,9 +200,9 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
         s = num;
         break;
     }
-    case 7: s = v->eq < UI_EQ_PRESETS ? ui_eq_presets[v->eq].name : v->eq == UI_EQ_BANDS ? "Bands" : "Custom"; break;
-    case 8: s = "Edit"; break;
-    case 9: {
+    case UI_SET_EQ: s = v->eq < UI_EQ_PRESETS ? ui_eq_presets[v->eq].name : v->eq == UI_EQ_BANDS ? "Bands" : "Custom"; break;
+    case UI_SET_EQB: s = "Edit"; break;
+    case UI_SET_KEYS: {
         int changed = 0;
         for (int k = 0; k < UI_KEYS; k++) changed |= v->keymap[k] != 0;
         s = changed ? "Remapped" : "Default";
@@ -213,8 +215,12 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
     b[k] = 0;
 }
 
-static const char *const set_labels[NSET] = { "Theme", "Font", "Row size", "Now playing", "Wheel", "Screen off",
-                                               "Backlight", "EQ", "EQ bands", "Keys", "About" };
+static const char *const set_labels[NSET] = {
+    [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Now playing",
+    [UI_SET_BATT] = "Battery %", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
+    [UI_SET_BACKLIGHT] = "Backlight", [UI_SET_EQ] = "EQ", [UI_SET_EQB] = "EQ bands", [UI_SET_KEYS] = "Keys",
+    [UI_SET_ABOUT] = "About",
+};
 
 /* the band editor's rows: a band's gain, "+3 dB" */
 static void eqb_value(const struct ui_shell *sh, int k, char *b, unsigned n)
@@ -311,33 +317,34 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
     struct ui_prefs *v = &sh->p;
     int all = 0;
     switch (i) {
-    case 0:                                      /* the next theme value the product has */
+    case UI_SET_THEME:                           /* the next theme value the product has */
         for (int k = 1; k <= 4; k++) {
             unsigned c = (v->theme + 4u + (unsigned)(dir * k)) % 4u;
             if (streq(ui_themes[theme_index(c)].name, theme_names[c])) { v->theme = (uint8_t)c; break; }
         }
         all = 1;
         break;
-    case 1:
+    case UI_SET_FONT:
         if (ui_themes[theme_index(v->theme)].retro) return 0;
         v->font ^= 1u;
         all = 1;
         break;
-    case 2: v->density = (uint8_t)((v->density + 3u + (unsigned)dir) % 3u); all = 1; break;
-    case 3: v->np_layout ^= 1u; break;
-    case 4: v->wheel ^= 1u; break;
-    case 5: {
+    case UI_SET_DENSITY: v->density = (uint8_t)((v->density + 3u + (unsigned)dir) % 3u); all = 1; break;
+    case UI_SET_NOW: v->np_layout ^= 1u; break;
+    case UI_SET_BATT: v->batt_pct ^= 1u; all = 1; break;   /* (the status bar on every screen) */
+    case UI_SET_WHEEL: v->wheel ^= 1u; break;
+    case UI_SET_SCREEN_OFF: {
         int k = 0;
         while (k < 5 && screen_off[k] != v->screen_off_s) k++;
         v->screen_off_s = screen_off[((k < 5 ? k : 1) + 5 + dir) % 5];
         break;
     }
-    case 6: {
+    case UI_SET_BACKLIGHT: {
         int b = v->backlight + dir * 20;
         v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)UI_BL_MIN ? 100 : b);
         break;
     }
-    case 7: {                                    /* Bands or Custom step to the first or the last preset */
+    case UI_SET_EQ: {                            /* Bands or Custom step to the first or the last preset */
         int e = v->eq < UI_EQ_PRESETS ? (int)v->eq : dir > 0 ? -1 : 0;
         v->eq = (uint8_t)((e + UI_EQ_PRESETS + dir) % UI_EQ_PRESETS);
         break;
@@ -441,6 +448,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     case UI_EV_TICK:
     case UI_EV_TRACK:
     case UI_EV_BATTERY:
+    case UI_EV_VOLUME:
         sh->dirty = UI_DIRTY_ALL;
         return;
     case UI_EV_WHEEL:
@@ -451,6 +459,9 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             list_move(sh, -arg * k, k > 1);      /* up = towards the top */
         } else if (o && o->volume) {
             o->volume(o->ctx, arg);
+            sh->vol_until = now_ms + UI_VOL_OVERLAY_MS;   /* the overlay (L-9): the level large while it turns */
+            sh->vol_shown = 1;
+            sh->dirty = UI_DIRTY_ALL;
         }
         return;
     default:
@@ -584,9 +595,23 @@ int ui_shell_draw(struct ui_shell *sh)
                     row_size(sh), sh->now);
         break;
     }
+    if (sh->vol_shown && (sh->now->volume & UI_VOL_ON))
+        ui_volume_overlay(u, sh->now->volume);
     sh->full++;
     drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
     return 2;
+}
+
+uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms)
+{
+    if (!sh->vol_shown)
+        return UI_WAKE_NEVER;
+    int32_t left = (int32_t)(sh->vol_until - now_ms);
+    if (left > 0)
+        return (uint32_t)left;
+    sh->vol_shown = 0;                           /* its time is up: the screen without it */
+    sh->dirty = UI_DIRTY_ALL;
+    return UI_WAKE_NEVER;
 }
 
 /* the same screens as ui_shell_draw, through a scene (ui/scene): the whole screen is rebuilt from the state on any
@@ -621,6 +646,8 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
                    row_size(sh), sh->now);
         break;
     }
+    if (sh->vol_shown && (sh->now->volume & UI_VOL_ON))
+        ui_sc_volume(sc, u, sh->now->volume);    /* last: over the screen (L-9) */
     int nr = ui_scene_commit(sc, u);
     for (int r = 0; r < nr; r++)
         drawn(sh, sc->rect[r]);
