@@ -55,12 +55,15 @@ void ogg_init(struct ogg *o, ogg_read_fn read, uint8_t *buf, const uint8_t *magi
     o->magic_len = magic_len;
     o->have_serial = 0;
     o->bad_pages = o->lost = 0;
-    ogg_reset(o);
+    ogg_reset(o, 0);
     o->lost_sync = 0;                            /* a file should start with a page: missing it counts */
 }
 
-void ogg_reset(struct ogg *o)
+void ogg_reset(struct ogg *o, uint32_t off)
 {
+    o->base = off;
+    o->got = 0;
+    o->page_off = off;
     o->in_page = 0;
     o->frag = 0;
     o->frag_total = 0;
@@ -75,6 +78,11 @@ void ogg_reset(struct ogg *o)
 }
 
 /* ---- the input: the look-ahead first, then the read function ------------------------------------------------ */
+uint32_t ogg_pos(const struct ogg *o)
+{
+    return o->base + o->got - (o->look_n - o->look_pos);
+}
+
 static uint32_t in_read(struct ogg *o, uint8_t *dst, uint32_t n)
 {
     uint32_t got = 0, a = o->look_n - o->look_pos;
@@ -89,6 +97,7 @@ static uint32_t in_read(struct ogg *o, uint8_t *dst, uint32_t n)
     while (got < n && !o->ended) {
         uint32_t want = n - got, r = o->read(dst + got, want);
         got += r;
+        o->got += r;
         if (r < want) o->ended = 1;
     }
     return got;
@@ -114,6 +123,7 @@ static int scan(struct ogg *o)
             mmove(LK(o), LK(o) + o->look_pos, a);
             o->look_pos = 0;
             uint32_t want = OGG_SCAN, r = o->read(LK(o) + a, want);
+            o->got += r;
             o->look_n = a + r;
             if (r < want) o->ended = 1;
         }
@@ -144,6 +154,7 @@ static int read_header(struct ogg *o)
 {
     uint8_t *h = HDR(o);
     for (;;) {
+        uint32_t start = ogg_pos(o);
         uint32_t got = in_read(o, h, 27u);
         if (got < 27u) {
             if (got && !o->lost_sync) o->bad_pages++;    /* a page cut by the end of the input */
@@ -168,6 +179,7 @@ static int read_header(struct ogg *o)
             continue;
         }
         o->lost_sync = 0;
+        o->page_off = start;
         o->page_serial = serial;
         o->page_seq = le32(h + 18);
         static const uint8_t zero[4];
@@ -238,6 +250,33 @@ static int body(struct ogg *o, uint8_t *dst, uint32_t keep, uint32_t n)
         if (in_read(o, HDR(o), k) < k) return 0;
         o->crc = ogg_crc(o->crc, HDR(o), k);
         left -= k;
+    }
+    return 1;
+}
+
+int ogg_page_in(const uint8_t *p, uint32_t avail, struct ogg_page_hdr *h)
+{
+    if (avail < 27u || p[0] != 'O' || p[1] != 'g' || p[2] != 'g' || p[3] != 'S' || p[4] != 0u || p[5] > 7u)
+        return 0;
+    uint32_t nseg = p[26], hl = 27u + nseg, bl = 0;
+    if (avail < hl) return 0;
+    for (uint32_t i = 0; i < nseg; i++) bl += p[27 + i];
+    h->serial = le32(p + 14);
+    h->seq = le32(p + 18);
+    h->gran_lo = le32(p + 6);
+    h->gran_hi = le32(p + 10);
+    h->hdr_len = hl;
+    h->body_len = bl;
+    h->flags = p[5];
+    h->nseg = (uint8_t)nseg;
+    h->crc_checked = 0;
+    if (avail - hl >= bl) {
+        static const uint8_t zero[4];
+        uint32_t c = ogg_crc(0, p, 22);
+        c = ogg_crc(c, zero, 4);
+        c = ogg_crc(c, p + 26, 1u + nseg + bl);
+        if (c != le32(p + 22)) return 0;
+        h->crc_checked = 1;
     }
     return 1;
 }

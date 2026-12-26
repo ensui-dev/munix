@@ -80,12 +80,31 @@ struct ogg {
     uint32_t look_pos, look_n;                   /* look-ahead bytes not yet consumed: L[look_pos .. look_n) */
     uint32_t bad_pages;                          /* CRC failures, lost sync, a page cut by the end of the input */
     uint32_t lost;                               /* packets dropped: missing pieces (RFC 7845 § 3), page gaps */
+    uint32_t base;                               /* the stream offset where the input (re)started */
+    uint32_t got;                                /* bytes taken from the read function since then */
+    uint32_t page_off;                           /* the stream offset of the current page's header */
+};
+
+/* A page header found in a buffer (ogg_page_in): the fields a seek needs. */
+struct ogg_page_hdr {
+    uint32_t serial, seq;
+    uint32_t gran_lo, gran_hi;                   /* both 0xFFFFFFFF: no packet completes on the page */
+    uint32_t hdr_len, body_len;                  /* the page is hdr_len + body_len bytes */
+    uint8_t flags, nseg;
+    uint8_t crc_checked;                         /* the whole page was in the buffer and its CRC is right */
+    uint8_t pad;
 };
 
 /* follow the first logical stream whose first page's body starts with magic[0 .. magic_len) (magic_len 0: any) */
 void ogg_init(struct ogg *o, ogg_read_fn read, uint8_t *buf, const uint8_t *magic, uint32_t magic_len);
-/* forget the position (after the input restarted elsewhere: a seek), keep the serial */
-void ogg_reset(struct ogg *o);
+/* forget the position (after the input restarted elsewhere: a seek), keep the serial; the input now starts at
+   stream offset `off` */
+void ogg_reset(struct ogg *o, uint32_t off);
+/* the stream offset of the next byte the reader will consume */
+uint32_t ogg_pos(const struct ogg *o);
+/* a page header at p (avail bytes there): 1 = a well-formed header, fully in the buffer (version 0, known flags),
+   *h filled; when the whole page is in the buffer its CRC is checked too (a wrong one gives 0). 0 = not a page. */
+int ogg_page_in(const uint8_t *p, uint32_t avail, struct ogg_page_hdr *h);
 /* the next complete packet of the stream: 1 = *pk filled (valid until the next call), 0 = the input ended */
 int ogg_next(struct ogg *o, struct ogg_packet *pk);
 /* the page CRC (exported for the tests) */
