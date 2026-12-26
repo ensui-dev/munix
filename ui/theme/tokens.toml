@@ -19,11 +19,14 @@ l = 12
 xl = 16
 
 [type]                         # text roles: size in px per font style (smooth / pixel), weight
-caption = { smooth = 11, pixel = 12, bold = false }    # times, values, format line
-body    = { smooth = 13, pixel = 14, bold = false }    # list labels, secondary lines
-label   = { smooth = 13, pixel = 14, bold = true }     # the selected row's label
+# large: the role's size with Settings > Text size = Large (UI backlog F-5, D-039): the content roles one step up
+# this scale, the bars' title and the word mark as they are (the pixel heading too: the next pixel size is the 32 px
+# word mark). A Large size the image has no table for comes from the image's font file (tools/fontfile.py --tokens)
+caption = { smooth = 11, pixel = 12, bold = false, large = { smooth = 13, pixel = 14 } }   # times, values, format line
+body    = { smooth = 13, pixel = 14, bold = false, large = { smooth = 17, pixel = 16 } }   # list labels, secondary lines
+label   = { smooth = 13, pixel = 14, bold = true, large = { smooth = 17, pixel = 16 } }    # the selected row's label
 title   = { smooth = 13, pixel = 14, bold = true }     # bar titles
-heading = { smooth = 17, pixel = 16, bold = true }     # track title on Now playing
+heading = { smooth = 17, pixel = 16, bold = true, large = { smooth = 24, pixel = 16 } }    # track title on Now playing
 hero    = { smooth = 24, pixel = 32, bold = true }     # the main menu's word mark (retro)
 
 [bars]
