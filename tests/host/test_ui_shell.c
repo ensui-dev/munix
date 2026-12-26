@@ -415,13 +415,17 @@ int main(void)
         CHECK(ui_keymap_ok(m) && ui_keymap_pairs(m, b) == 0);
         m[UI_KEY_PLAY - 1] = UI_KEY_B;           /* Play does Back */
         CHECK(ui_keymap_ok(m) && ui_keymap_pairs(m, b) == 2 && b[0] == UI_KEY_PLAY && b[1] == UI_KEY_B);
-        m[UI_KEY_B - 1] = UI_KEY_FN;             /* B does nothing: Back still on Play */
+        m[UI_KEY_B - 1] = UI_ACT_NONE;           /* B does nothing: Back still on Play */
         CHECK(ui_keymap_ok(m));
         m[UI_KEY_PLAY - 1] = 0;                  /* no key left for Back */
         CHECK(!ui_keymap_ok(m));
-        const uint8_t bad[4] = { UI_KEY_B, UI_KEY_FN, 9, 1 };   /* B -> nothing (no Back), a key 9: dropped */
+        const uint8_t bad[4] = { UI_KEY_B, UI_ACT_NONE, 9, 1 };   /* B -> nothing (no Back), a key 9: dropped */
         ui_keymap_from_pairs(bad, 4, m);
         CHECK(m[UI_KEY_B - 1] == 0 && m[8 - 1] == 0);
+        const uint8_t none[4] = { UI_KEY_FN, UI_ACT_NONE, UI_KEY_PLAY, 17 };   /* (17: no action known here) */
+        ui_keymap_from_pairs(none, 4, m);
+        CHECK(m[UI_KEY_FN - 1] == UI_ACT_NONE && m[UI_KEY_PLAY - 1] == 0);
+        CHECK(ui_keymap_pairs(m, b) == 2 && b[0] == UI_KEY_FN && b[1] == UI_ACT_NONE);
         const uint8_t sw[4] = { UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_RIGHT, UI_KEY_LEFT };
         ui_keymap_from_pairs(sw, 4, m);
         struct ui_prefs q = ui_prefs_from(&set.v);
@@ -449,8 +453,46 @@ int main(void)
             CHECK(ui_key_action(&sh.p, UI_KEY_B) == UI_KEY_B);   /* the only Back: it cannot move */
         }
         for (int i = 0; i < 2; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the Play row */
-        ev(UI_EV_RIGHT, 0); step();              /* Play: Play / pause -> Up */
+        ev(UI_EV_RIGHT, 0); step();              /* Play: Play / pause -> Nothing -> Up, and back again */
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NONE);
+        CHECK(set.v.nkeymap == 1 && set.v.keymap[0][0] == UI_KEY_PLAY && set.v.keymap[0][1] == UI_ACT_NONE);
+        ev(UI_EV_RIGHT, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_UP);
+        ev(UI_EV_LEFT, 0); step();
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NONE);
+        ev(UI_EV_LEFT, 0); step();
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
+        ev(UI_EV_LEFT, 0); step();               /* -> Now playing, Function's own action */
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_FN);
+        /* Now playing from a sub-list and back: the same list and row (F-010) */
+        {
+            int sel = sh.sel[UI_SCR_SETTINGS], first = sh.first[UI_SCR_SETTINGS];
+            ev(UI_EV_NOW, 0);
+            CHECK(step() == 2 && sh.scr == UI_SCR_NOW);
+            ev(UI_EV_NOW, 0);
+            CHECK(step() == 2 && sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_KEYS);
+            CHECK(sh.sel[UI_SCR_SETTINGS] == sel && sh.first[UI_SCR_SETTINGS] == first);
+            ev(UI_EV_NOW, 0); step();            /* Back leaves it the same way */
+            ev(UI_EV_BACK, 0); step();
+            CHECK(sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_KEYS && sh.sel[UI_SCR_SETTINGS] == sel);
+            /* the list got shorter meanwhile (a card pulled): the selection stays inside it */
+            ev(UI_EV_NOW, 0); step();
+            sh.sel[UI_SCR_SETTINGS] = 40; sh.first[UI_SCR_SETTINGS] = 38;
+            ev(UI_EV_NOW, 0); step();
+            CHECK(sh.sel[UI_SCR_SETTINGS] == UI_KEYS && sh.first[UI_SCR_SETTINGS] <= UI_KEYS);
+            sh.sel[UI_SCR_SETTINGS] = sel; sh.first[UI_SCR_SETTINGS] = first;
+            sh.dirty = UI_DIRTY_ALL; step();
+            /* from the menu and from the folders */
+            for (int scr = UI_SCR_MENU; scr <= UI_SCR_FOLDERS; scr++) {
+                int was = sh.sel[scr];
+                sh.scr = scr; sh.dirty = UI_DIRTY_ALL; step();
+                ev(UI_EV_NOW, 0); step();
+                CHECK(sh.scr == UI_SCR_NOW);
+                ev(UI_EV_NOW, 0); step();
+                CHECK(sh.scr == scr && sh.sel[scr] == was);
+            }
+            sh.scr = UI_SCR_SETTINGS; sh.dirty = UI_DIRTY_ALL; step();
+        }
         ev(UI_EV_DOWN, 0); step();               /* Reset to default */
         ev(UI_EV_OK, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
@@ -480,7 +522,8 @@ int main(void)
         ev(UI_EV_DOWN, 0); step();
         CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_POWER);
         static const struct { uint8_t e; int8_t arg; } no[] = { { UI_EV_UP, 0 }, { UI_EV_DOWN, 0 }, { UI_EV_LEFT, 0 },
-            { UI_EV_RIGHT, 0 }, { UI_EV_BACK, 0 }, { UI_EV_PLAY, 0 }, { UI_EV_WHEEL, 1 } };
+            { UI_EV_RIGHT, 0 }, { UI_EV_BACK, 0 }, { UI_EV_PLAY, 0 },
+            { UI_EV_NOW, 0 }, { UI_EV_WHEEL, 1 } };
         for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++) {
             sh.scr = UI_SCR_SETTINGS;
             sh.sel[UI_SCR_SETTINGS] = UI_SET_POWER;

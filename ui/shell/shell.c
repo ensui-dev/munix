@@ -288,7 +288,7 @@ static void eqb_step(struct ui_shell *sh, int k, int dir)
 /* the keys sub-list: a row per remappable key, then "Reset"; a key's value is the action it takes */
 static const char *const key_labels[UI_KEYS + 1] = { "Up", "Down", "Left", "Right", "A", "B", "Function", "Play",
                                                      "Reset to default" };
-static const char *const key_actions[UI_KEYS] = { "Up", "Down", "Left", "Right", "OK", "Back", "Nothing",
+static const char *const key_actions[UI_KEYS] = { "Up", "Down", "Left", "Right", "OK", "Back", "Now playing",
                                                   "Play / pause" };
 /* the map keeps a way to every action a UI cannot do without: Up, Down, OK and Back each on some key */
 int ui_keymap_ok(const uint8_t m[UI_KEYS])
@@ -313,7 +313,8 @@ void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS])
 {
     for (unsigned k = 0; k < UI_KEYS; k++) map[k] = 0;
     for (unsigned i = 0; i + 1 < n; i += 2)
-        if (b[i] >= 1u && b[i] <= UI_KEYS && b[i + 1] >= 1u && b[i + 1] <= UI_KEYS && b[i] != b[i + 1])
+        if (b[i] >= 1u && b[i] <= UI_KEYS && b[i] != b[i + 1] &&
+            ((b[i + 1] >= 1u && b[i + 1] <= UI_KEYS) || b[i + 1] == UI_ACT_NONE))
             map[b[i] - 1] = b[i + 1];
     if (!ui_keymap_ok(map))
         for (unsigned k = 0; k < UI_KEYS; k++) map[k] = 0;
@@ -321,7 +322,8 @@ void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS])
 
 static void keys_value(const struct ui_shell *sh, int k, char *b, unsigned n)
 {
-    const char *s = k < UI_KEYS ? key_actions[ui_key_action(vals(sh), (unsigned)k + 1u) - 1u] : "";
+    unsigned a = k < UI_KEYS ? ui_key_action(vals(sh), (unsigned)k + 1u) : 0u;
+    const char *s = a == UI_ACT_NONE ? "Nothing" : a ? key_actions[a - 1u] : "";
     unsigned i = 0;
     while (s[i] && i + 1 < n) { b[i] = s[i]; i++; }
     if (n) b[i] = 0;
@@ -336,9 +338,10 @@ static void keys_step(struct ui_shell *sh, int k, int dir)
         uint8_t m[UI_KEYS];
         for (int i = 0; i < UI_KEYS; i++) m[i] = v->keymap[i];
         unsigned a = ui_key_action(v, (unsigned)k + 1u);
-        for (int tries = 0; tries < UI_KEYS; tries++) {
-            a = (a - 1u + UI_KEYS + (unsigned)dir) % UI_KEYS + 1u;
-            m[k] = a == (unsigned)k + 1u ? 0u : (uint8_t)a;
+        if (a == UI_ACT_NONE) a = UI_KEYS + 1u;  /* (Nothing: last in the round) */
+        for (int tries = 0; tries <= UI_KEYS; tries++) {
+            a = (a + UI_KEYS + (unsigned)dir) % (UI_KEYS + 1u) + 1u;
+            m[k] = a == (unsigned)k + 1u ? 0u : a > UI_KEYS ? (uint8_t)UI_ACT_NONE : (uint8_t)a;
             if (ui_keymap_ok(m)) break;
         }
         if (!ui_keymap_ok(m)) return;
@@ -564,6 +567,14 @@ static void go(struct ui_shell *sh, int scr)
     sh->dirty = UI_DIRTY_ALL;
 }
 
+/* from Now playing back to the screen it was opened from, at its row (in view: an open list of themes can be shorter
+   now, a card pulled meanwhile) */
+static void now_leave(struct ui_shell *sh)
+{
+    go(sh, sh->prev == UI_SCR_NOW ? UI_SCR_MENU : sh->prev);
+    if (sh->scr == UI_SCR_SETTINGS) list_move(sh, 0, 1);
+}
+
 void ui_shell_themes_changed(struct ui_shell *sh)
 {
     sh->theme_bad = -1;
@@ -585,6 +596,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     switch (ev) {
     case UI_EV_PLAY:
         if (o && o->play_pause) o->play_pause(o->ctx);
+        return;
+    case UI_EV_NOW:
+        if (s == UI_SCR_NOW) now_leave(sh);
+        else go(sh, UI_SCR_NOW);
         return;
     case UI_EV_STATE:                            /* (the next draw finds what changed: ui_shell_draw_scene) */
     case UI_EV_TICK:
@@ -630,7 +645,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_OK) {
             if (o && o->play_pause) o->play_pause(o->ctx);
         } else if (ev == UI_EV_BACK) {
-            go(sh, sh->prev == UI_SCR_NOW ? UI_SCR_MENU : sh->prev);
+            now_leave(sh);
         }
     } else if (s == UI_SCR_SETTINGS && sh->sub) {   /* a sub-list: Left / Right (OK: forward) change the row */
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {

@@ -20,6 +20,7 @@
 
 enum ui_ev {
     UI_EV_UP = 1, UI_EV_DOWN, UI_EV_LEFT, UI_EV_RIGHT, UI_EV_OK, UI_EV_BACK, UI_EV_PLAY,
+    UI_EV_NOW,                                   /* open Now playing; there: back to the screen and row left (F-010) */
     UI_EV_WHEEL,                                 /* arg: detents, + = up / louder */
     UI_EV_TICK,                                  /* the play position moved (the owner updated now->elapsed) */
     UI_EV_TRACK,                                 /* a new track or new tags (now updated) */
@@ -45,7 +46,8 @@ struct ui_prefs {
                                                     gains below, UI_EQ_CUSTOM = bands set otherwise */
     int8_t eq_g[5];                              /* the band editor's gains, dB (UI_EQ_GAIN_MAX): ui_eq_bands */
     uint8_t keymap[8];                           /* per key (UI_KEY_UP .. UI_KEY_PLAY, index key - 1): the key whose
-                                                    action it takes, 0 = its own (the settings key's pairs) */
+                                                    action it takes (Function's: Now playing) or UI_ACT_NONE,
+                                                    0 = its own (the settings key's pairs) */
     uint8_t batt_pct;                            /* the battery percentage beside its icon (L-10), 0 off, 1 on */
     uint8_t text_size;                           /* 0 normal, 1 large (F-5; Large only while the image's Large
                                                     strikes are there: ui_shell_large_ok) */
@@ -65,14 +67,17 @@ enum ui_set_row {
 /* the keys a UI can remap (the app key codes, munix/app.h APP_KEY_*): the D-pad, A, B, Function, Play; never Power
    (the power and kill-chord key) nor the wheel (its own setting) */
 enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B, UI_KEY_FN, UI_KEY_PLAY, UI_KEYS = 8 };
+/* an action that is no key's own: the key does nothing. A code past the key codes, within the 1-31 the settings
+   service takes */
+#define UI_ACT_NONE 16u
 /* 1 when the map keeps Up, Down, OK (A) and Back (B) each on some key, so the UI stays usable */
 int ui_keymap_ok(const uint8_t map[UI_KEYS]);
 /* the map as the settings key's pairs (SETK_KEYMAP: n x {u8 from, u8 to}); returns the byte count */
 unsigned ui_keymap_pairs(const uint8_t map[UI_KEYS], uint8_t out[2 * UI_KEYS]);
-/* stored pairs into the map; a pair outside the remappable keys is skipped, a map without the needed actions is
+/* stored pairs into the map; a pair outside the remappable keys and actions is skipped, a map without the needed actions is
    dropped (all keys their own) */
 void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS]);
-/* the key whose action physical key k takes */
+/* the action physical key k takes: a key code (that key's own action) or UI_ACT_NONE */
 static inline unsigned ui_key_action(const struct ui_prefs *p, unsigned k)
 {
     return k >= 1u && k <= UI_KEYS && p->keymap[k - 1u] ? p->keymap[k - 1u] : k;

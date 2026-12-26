@@ -506,6 +506,7 @@ static void b_s(char *b, unsigned n, unsigned *k, const char *s)
     while (*s && *k + 1 < n) b[(*k)++] = *s++;
     b[*k] = 0;
 }
+/* (from the pages' copies, which the main loop keeps current while About is open: M-036) */
 static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)c;
@@ -514,11 +515,6 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     int has = ssp && SYSI_STATUS_HAS(ss.size, read_errs);
     if (i < 0 || i >= (int)(sizeof labs / sizeof labs[0])) return 0;
     if (!ls || !vs) return 1;
-    if (i == 0) {                                /* the pages as they are now (the copies follow only news) */
-        if (ssp) { struct sys_status n = ss; if (app_page_read(ssp, &n, sizeof n)) ss = n; }
-        if (plp) { struct pl_status n = pl; if (app_page_read(plp, &n, sizeof n)) pl = n; }
-        has = ssp && SYSI_STATUS_HAS(ss.size, read_errs);
-    }
     unsigned k = 0;
     b_s(l, ls, &k, labs[i]);
     k = 0;
@@ -928,6 +924,7 @@ static void input(uint32_t ms)
         case APP_KEY_RIGHT: ev = UI_EV_RIGHT; break;
         case APP_KEY_A: ev = UI_EV_OK; break;
         case APP_KEY_B: ev = UI_EV_BACK; break;
+        case APP_KEY_FN: ev = UI_EV_NOW; break;
         case APP_KEY_PLAY: ev = UI_EV_PLAY; break;
         default: break;
         }
@@ -1065,8 +1062,11 @@ int app_main(const struct app_start *st)
             }
         }
         player_news(ms);
+        if (sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_ABOUT) {   /* About: its values as they are now */
+            got |= APP_EV_SYSTEM;
+            sh.dirty = UI_DIRTY_ALL;
+        }
         if (got & APP_EV_SYSTEM) system_news(ms);
-        if (about) sh.dirty = UI_DIRTY_ALL;
         if (themes && vols_changed()) { browser_reopen(); sh.dirty = UI_DIRTY_ALL; }   /* (a card came or went) */
         if (folders && sh.scr == UI_SCR_FOLDERS && (vols_changed() || (entries == 0 && !vlist))) browser_reopen();
     }
