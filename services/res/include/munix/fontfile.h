@@ -17,8 +17,9 @@
 /* sector n (512 bytes) of the file into buf: 0, or < 0 (a read error) */
 typedef int (*ff_read_fn)(void *ctx, uint32_t n, uint8_t *buf);
 
-struct ff_strike { uint8_t size, bpp, style, weight, ascent, descent, line_h, mask_bits; uint32_t table, count; };
+struct ff_strike { uint8_t size, bpp, style, weight, ascent, descent, line_h, mask_bits, flags; uint32_t table, count; };
 enum { FF_SMOOTH = 0, FF_PIXEL = 1 };
+#define FF_COMPLETE 1u                           /* strike flags: it covers the built-in set too (D-039) */
 
 /* one cached sector */
 struct ff_sector { uint32_t n, used; uint8_t b[512]; };

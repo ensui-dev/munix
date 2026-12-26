@@ -6,6 +6,9 @@ built-in set, as strikes in the formats the UI's draw loop takes, for one board'
 
   fontfile.py build --board BOARD.toml --out FILE.mfnt [--unifont unifont.hex(.gz)] [--noto NOTO.otf --sizes 11,13,17]
                     [--chars FILE]   (only the characters in FILE, UTF-8: a smaller file, or a test's)
+                    [--stroke ui/fonts/munix-sans.strokes --tokens ui/theme/tokens.toml]
+                    (complete strikes of the image's own font for every Large text size the image has no table
+                    for, D-039, F-5: the tokens' `large` sizes less the built-in ones)
 
 GNU Unifont (16 px bitmaps) gives the pixel strike, 1 bpp; Noto Sans CJK JP (outlines) gives the smooth strikes,
 4-bit coverage, rendered here at each size. The output's glyph lines are made by tools/strokefont.py's glyph_lines,
@@ -16,7 +19,9 @@ File layout (little-endian):
   header   32 bytes: "MXFN", u16 version 1, u8 columns (1: lines are columns), u8 strikes, then per strike its
            entry offset (u32, up to 6 strikes)
   strike   32 bytes: u8 size, bpp, style (0 smooth, 1 pixel), weight, ascent, descent, line_h, mask_bits;
-           u32 offset of its block table; u32 glyph count; the rest zero
+           u32 offset of its block table; u32 glyph count; u8 flags (bit 0 COMPLETE: the strike covers the image's
+           built-in set too, so a size the image has no font for is drawn from it whole; D-039; 0 in older files,
+           which keep their meaning); the rest zero
   blocks   256 x u32: per block of 256 code points (U+0000-U+FFFF) the offset of its sector, 0 = none
   block    one 512-byte sector: 256 x u16 offsets of its glyph records from the sector's start (0 = no glyph),
            then the records: {u8 adv, i8 dx, i8 top, u8 w, u8 h, u8 pad, u16 len} and len bytes of lines,
@@ -33,6 +38,7 @@ import strokefont  # noqa: E402
 
 BUILTIN = set(range(0x20, 0x7F)) | {0x00B7, 0x2026, 0x2212, 0x2013}   # the image's own (D-023)
 STYLE_SMOOTH, STYLE_PIXEL = 0, 1
+FLAG_COMPLETE = 1                                # strike flags (D-039)
 
 
 def unifont_glyphs(path):
@@ -155,8 +161,8 @@ def pack(strikes, columns):
         table = len(out)
         out += bytes(256 * 4)
         e = entry_at[k]
-        struct.pack_into("<8BII", out, e, meta["size"], meta["bpp"], meta["style"], meta["weight"], meta["ascent"],
-                         meta["descent"], meta["line_h"], meta["mask_bits"], table, len(recs))
+        struct.pack_into("<8BIIB", out, e, meta["size"], meta["bpp"], meta["style"], meta["weight"], meta["ascent"],
+                         meta["descent"], meta["line_h"], meta["mask_bits"], table, len(recs), meta.get("flags", 0))
         blocks = {}
         for cp in recs:
             blocks.setdefault(cp >> 8, []).append(cp)
@@ -202,11 +208,34 @@ def build(args):
             strikes.append(({"size": size, "bpp": 4, "style": STYLE_SMOOTH, "weight": 0, "ascent": asc,
                              "descent": desc, "line_h": asc + desc, "mask_bits": 0}, recs))
             print(f"noto {size} px: {len(recs)} glyphs")
+    if args.stroke:                              # the image's own font at sizes it has no table for (D-039)
+        f = strokefont.Font(args.stroke)
+        if not args.tokens:
+            raise SystemExit("--stroke needs --tokens (the sizes come from the type tokens)")
+        need = sorted(set(strokefont.large_fonts_from_tokens(args.tokens)) -
+                      set(strokefont.fonts_from_tokens(args.tokens)))
+        for style, size, bold in need:
+            s, base, hgt = f.metrics(size)
+            glyphs, gbase = {}, base
+            for ch in strokefont.CHARS:          # the built-in set, drawn as cgen draws the image's tables
+                adv, g, gbase = f.glyph(ch, size, style, bold)
+                glyphs[ord(ch)] = (adv, g)
+            missing = BUILTIN - set(glyphs)
+            if missing:
+                raise SystemExit(f"--stroke: no glyph for {sorted(missing)} (a complete strike covers the built-in set)")
+            bpp = 4 if style == "smooth" else 1
+            recs, mb = strike(glyphs, bpp, columns, gbase)
+            strikes.append(({"size": size, "bpp": bpp, "style": STYLE_SMOOTH if style == "smooth" else STYLE_PIXEL,
+                             "weight": int(bold), "ascent": base, "descent": round(f.descent * s), "line_h": hgt,
+                             "mask_bits": mb, "flags": FLAG_COMPLETE}, recs))
+            print(f"stroke {style} {size} px{' bold' if bold else ''}: {len(recs)} glyphs, complete")
     if not strikes:
-        raise SystemExit("nothing to build: give --unifont and / or --noto")
+        raise SystemExit("nothing to build: give --unifont, --noto and / or --stroke")
     if len(strikes) > 6:
         raise SystemExit("at most 6 strikes")
     data = pack(strikes, columns)
+    if os.path.dirname(args.out):
+        os.makedirs(os.path.dirname(args.out), exist_ok=True)   # (a build's gen directory)
     with open(args.out, "wb") as fh:
         fh.write(data)
     print(f"{args.out}: {len(data)} bytes, {len(strikes)} strikes")
@@ -222,6 +251,8 @@ def main(argv=None):
     b.add_argument("--noto")
     b.add_argument("--sizes", default="11,13,17")
     b.add_argument("--chars")
+    b.add_argument("--stroke")
+    b.add_argument("--tokens")
     a = ap.parse_args(argv)
     if a.cmd == "build":
         build(a)

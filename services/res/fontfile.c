@@ -59,13 +59,14 @@ int ff_open(struct fontfile *f, ff_read_fn read, void *ctx, uint32_t sectors, st
     if (h[0] != 'M' || h[1] != 'X' || h[2] != 'F' || h[3] != 'N' || rd16(h + 4) != 1u || h[7] > FF_STRIKES) return -2;
     f->columns = h[6];
     for (unsigned k = 0; k < h[7]; k++) {
-        uint8_t e[16];
-        if (bytes(f, rd32(h + 8 + 4 * k), e, 16)) return -1;
+        uint8_t e[17];
+        if (bytes(f, rd32(h + 8 + 4 * k), e, 17)) return -1;
         struct ff_strike *s = &f->strike[k];
         s->size = e[0]; s->bpp = e[1]; s->style = e[2]; s->weight = e[3];
         s->ascent = e[4]; s->descent = e[5]; s->line_h = e[6]; s->mask_bits = e[7];
         s->table = rd32(e + 8);
         s->count = rd32(e + 12);
+        s->flags = e[16];
         if ((s->bpp != 1 && s->bpp != 4) || s->table % 512u) return -2;
     }
     f->nstrikes = h[7];

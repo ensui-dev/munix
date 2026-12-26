@@ -27,9 +27,9 @@ int main(int argc, char **argv)
     int e = ff_open(&ff, rd, 0, sectors, cache, 4);
     if (e) { printf("open %d\n", e); return 1; }
     for (unsigned k = 0; k < ff.nstrikes; k++)
-        printf("strike %u size %u bpp %u style %u ascent %u descent %u mask %u count %u\n", k, ff.strike[k].size,
-               ff.strike[k].bpp, ff.strike[k].style, ff.strike[k].ascent, ff.strike[k].descent, ff.strike[k].mask_bits,
-               (unsigned)ff.strike[k].count);
+        printf("strike %u size %u bpp %u style %u ascent %u descent %u mask %u count %u flags %u\n", k,
+               ff.strike[k].size, ff.strike[k].bpp, ff.strike[k].style, ff.strike[k].ascent, ff.strike[k].descent,
+               ff.strike[k].mask_bits, (unsigned)ff.strike[k].count, ff.strike[k].flags);
     printf("find pixel 14: %d, smooth 12: %d\n", ff_find(&ff, FF_PIXEL, 14), ff_find(&ff, FF_SMOOTH, 12));
     unsigned s = (unsigned)atoi(argv[2]);
     static uint8_t out[1024];

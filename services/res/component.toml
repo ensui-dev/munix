@@ -11,3 +11,10 @@ licence = "GPL-2.0-only"
 provides = ["res"]
 sources = ["res.c", "fontfile.c"]
 include = ["include"]
+
+# the image's font file (D-039, UI backlog F-5): the Large text sizes the image has no table for, as complete strikes
+# of its own font (the type tokens' `large` sizes less the built-in ones), for the slot's resource store
+[[generated]]
+files = ["large.mfnt"]
+command = "tools/fontfile.py build --board {board} --tokens {tokens} --stroke ui/fonts/munix-sans.strokes --out {out}/large.mfnt"
+deps = ["tools/fontfile.py", "tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix"]

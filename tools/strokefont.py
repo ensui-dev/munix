@@ -355,6 +355,20 @@ def fonts_from_tokens(tokens):
     return sorted(out)
 
 
+def large_fonts_from_tokens(tokens):
+    """every (style, size, bold) the text roles use at Large (a role's `large` sizes, else its own: F-5)"""
+    import tomllib
+    t = tomllib.load(open(tokens, "rb"))
+    out = set()
+    for th in t["theme"].values():
+        styles = {"smooth", "pixel"} if th["style"] == "modern" else {th["font"]}
+        for st in styles:
+            for role, spec in t["type"].items():
+                size = spec.get("large", spec)[st]
+                out.add((st, int(size), bool(spec["bold"]) or th.get("weight") == "bold"))
+    return sorted(out)
+
+
 def font_name(style, size, bold):
     return f"ui_font_{style}_{size}{'b' if bold else ''}"
 
