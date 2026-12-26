@@ -2,8 +2,11 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * The font service for apps (feature F-006, D-035; capability APP_CAP_FONT, permission MAPP_P_FONT; specs ui.md
- * § Text beyond ASCII): glyphs for the characters beyond an app's built-in font, from the MUNIX font files the
- * system finds on the internal user volume or the microSD (/MUNIX/FONTS/). A glyph comes in the formats ui/core's
+ * § Text beyond ASCII): glyphs for the characters beyond an app's built-in font, and for the sizes it has no built-in
+ * table for, from the MUNIX font files: the image's own (D-039: complete strikes, the built-in set at those sizes)
+ * and the one the system finds on the internal user volume or the microSD (/MUNIX/FONTS/). A strike index with
+ * FNT_ALL counts the whole list, the image's strikes first (a card swap changes only the indices after them);
+ * without it, the volume's file alone (what an app that knows nothing of complete strikes picks from). A glyph comes in the formats ui/core's
  * draw loop takes (munix/ui_font.h): per line a bit mask (1 bpp) or first, length and 4-bit coverage (4 bpp), in
  * the order of the device's frame buffer.
  */
@@ -15,7 +18,8 @@
 
 enum {
     /* w1 = strike index -> w1 = 1 if it exists (0 past the last), w2 = size | bpp << 8 | style << 16 | weight << 24,
-       w3 = ascent | descent << 8 | line height << 16, w4 = the font set's change counter (a card swap, new files:
+       w3 = ascent | descent << 8 | line height << 16 | flags << 24 (FNT_COMPLETE: it covers the built-in set too),
+       w4 = the font set's change counter (a card swap, new files:
        a glyph cache built under another value is stale). SYS_ESTATE: no font file (w4 still holds the counter) */
     FNT_INFO = 1,
     /* w1 = strike, w2 = up to FNT_MAX code points (u32 each, the caller's memory), w3 = their count, w4 = out
@@ -35,6 +39,8 @@ struct fnt_glyph {                               /* 16 bytes */
     uint16_t len, mask_bits;                     /* line bytes (a multiple of 4); 1 bpp: 16 or 32 */
 };
 #define FNT_MISSING 1u
+#define FNT_COMPLETE 1u                          /* FNT_INFO w3's flags: a strike that covers the built-in set too */
+#define FNT_ALL 0x80000000u                      /* in a strike index: the whole list, the image's file first */
 
 #if !defined(__wasm__)
 static inline int32_t fnt_info(uint32_t strike, sys_msg *m)

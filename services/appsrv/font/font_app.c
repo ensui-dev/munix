@@ -15,27 +15,44 @@ _Static_assert(sizeof(struct fnt_glyph) == sizeof(struct ff_glyph_hdr) &&
                FNT_MISSING == FF_MISSING && (int)FNT_SMOOTH == (int)FF_SMOOTH && (int)FNT_PIXEL == (int)FF_PIXEL,
                "fnt_glyph is ff_glyph_hdr");
 
+_Static_assert(FNT_COMPLETE == FF_COMPLETE, "the strike flags are the reader's");
+
+/* strike s: with FNT_ALL, of the whole list (the image's file first, then the volume's), else of the volume's file
+   alone (an app that does not ask for the image's complete strikes sees what it always saw); its file and its index
+   there; NULL past the last */
+static struct fontfile *strike_of(const struct fontapp *a, uint32_t s, unsigned *local)
+{
+    struct fontfile *img = s & FNT_ALL ? a->img : 0, *ff = a->ff;
+    uint32_t ni = img ? img->nstrikes : 0u;
+    s &= ~FNT_ALL;
+    if (s < ni) { *local = (unsigned)s; return img; }
+    if (ff && s - ni < ff->nstrikes) { *local = (unsigned)(s - ni); return ff; }
+    return 0;
+}
+
 static int32_t serve_one(struct fontapp *a, const struct appsrv_caller *c, k_msg_t *m)
 {
-    struct fontfile *ff = a->ff;
+    int any = a->ff || (a->img && (m->w[1] & FNT_ALL));
+    unsigned ls = 0;
     switch (m->w[0]) {
     case FNT_INFO: {
-        uint32_t s = m->w[1];
+        struct fontfile *f = strike_of(a, m->w[1], &ls);
         m->w[4] = a->gen;
-        if (!ff || s >= ff->nstrikes) {
+        if (!f) {
             m->w[1] = m->w[2] = m->w[3] = 0;
-            return ff ? APP_OK : SYS_ESTATE;
+            return any ? APP_OK : SYS_ESTATE;
         }
-        const struct ff_strike *st = &ff->strike[s];
+        const struct ff_strike *st = &f->strike[ls];
         m->w[1] = 1;
         m->w[2] = st->size | (uint32_t)st->bpp << 8 | (uint32_t)st->style << 16 | (uint32_t)st->weight << 24;
-        m->w[3] = st->ascent | (uint32_t)st->descent << 8 | (uint32_t)st->line_h << 16;
+        m->w[3] = st->ascent | (uint32_t)st->descent << 8 | (uint32_t)st->line_h << 16 | (uint32_t)st->flags << 24;
         return APP_OK;
     }
     case FNT_GLYPHS: {
-        uint32_t s = m->w[1], n = m->w[3], size = m->w[5];
-        if (!ff) return SYS_ESTATE;
-        if (s >= ff->nstrikes || !n || n > FNT_MAX) return SYS_EINVAL;
+        uint32_t n = m->w[3], size = m->w[5];
+        if (!any) return SYS_ESTATE;
+        struct fontfile *ff = strike_of(a, m->w[1], &ls);
+        if (!ff || !n || n > FNT_MAX) return SYS_EINVAL;
         if ((m->w[2] & 3u) || (m->w[4] & 3u) || !appsrv_range(c, m->w[2], n * 4u) || !appsrv_range(c, m->w[4], size))
             return SYS_EFAULT;
         uint32_t cps[FNT_MAX];                   /* copied first: the app may change them meanwhile */
@@ -44,7 +61,7 @@ static int32_t serve_one(struct fontapp *a, const struct appsrv_caller *c, k_msg
         uint8_t *out = (uint8_t *)(uintptr_t)m->w[4];
         uint32_t used = 0, done = 0;
         for (; done < n; done++) {
-            int r = ff_glyph(ff, s, cps[done], out + used, size - used);
+            int r = ff_glyph(ff, ls, cps[done], out + used, size - used);
             if (r < 0) {                         /* a read error: what is there, else the file is unusable */
                 if (!done) return SYS_ESTATE;
                 break;
@@ -79,6 +96,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 void fontapp_init(struct fontapp *a, struct appsrv *srv)
 {
     a->srv = srv;
+    a->img = 0;
     a->ff = 0;
     a->gen = 1;
     a->busy = 0;
@@ -86,6 +104,14 @@ void fontapp_init(struct fontapp *a, struct appsrv *srv)
     a->find = 0;
     a->find_ctx = 0;
     appsrv_add(srv, APP_CAP_FONT, serve, a);
+}
+
+void fontapp_set_image(struct fontapp *a, struct fontfile *img)
+{
+    uint32_t k = port_crit_enter();
+    a->img = img;
+    a->gen++;
+    port_crit_exit(k);
 }
 
 void fontapp_set(struct fontapp *a, struct fontfile *ff)

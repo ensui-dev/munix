@@ -10,6 +10,8 @@ _Static_assert((int)PL_C_NEXT == (int)PLAYER_NEXT && (int)PL_C_VOLUME == (int)PL
 _Static_assert(PL_DSP_ON == 1u, "player_dsp_info's flag");
 _Static_assert(PLAYER_VOL_DB_LOUD == PL_VOL_DB_LOUD && PLAYER_VOL_DB_QUIET == PL_VOL_DB_QUIET,
                "the app's volume range is the player's");
+_Static_assert(PLAYER_DSPOFF_NONE == PL_DSPOFF_NONE && PLAYER_DSPOFF_FORMAT == PL_DSPOFF_FORMAT &&
+               PLAYER_DSPOFF_BUDGET == PL_DSPOFF_BUDGET, "the app's dsp_off reasons are the player's");
 
 static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {

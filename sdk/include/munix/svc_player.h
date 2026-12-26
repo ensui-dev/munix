@@ -34,8 +34,8 @@ enum { PL_ST_STOPPED = 0, PL_ST_PLAYING, PL_ST_PAUSED, PL_ST_CARD_OUT, PL_ST_FAI
 enum { PL_FAIL_NONE = 0, PL_FAIL_COREB, PL_FAIL_NO_VOLUME };   /* COREB: core B, the module store or no module left */
 /* struct pl_status dsp_off: why the EQ runs fewer bands than chosen for the file playing, or none */
 enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
-       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD and Opus) */
-       PL_DSPOFF_BUDGET };              /* some left out for time (a high rate) */
+       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD) */
+       PL_DSPOFF_BUDGET };              /* some left out for time (a costlier decoder, today Opus; a high rate) */
 /* struct pl_status vol_db's range (the player clamps to it; the settings' SET_VOL_MIN / SET_VOL_MAX): a UI's step
    level is PL_VOL_DB_QUIET - vol_db, 0 = the quietest */
 #define PL_VOL_DB_LOUD  20u                      /* the least attenuation, the loudest */
