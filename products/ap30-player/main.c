@@ -364,7 +364,9 @@ static void settings_open_flash(void)
 static char resume_folder[FS_NAME_MAX + 1];
 static struct fs_entry resume_dir;
 static uint32_t play_path[SET_RES_DEPTH];        /* the playing folder's path, from the browser at PL_OPEN */
-static unsigned play_depth;
+static unsigned play_depth;                      /* 0: the root, when play_known */
+static int play_known;                           /* 0: no folder was chosen, the player looks for the default one */
+static const char default_folder[] = "MUSIC";
 static uint32_t folder_hash(const char *name)
 {
     char b[BR_NAMEC];
@@ -400,7 +402,9 @@ static void resume_lookup(int card)
         play_path[k] = want[k];
     }
     play_depth = depth;
-    if (depth) {
+    play_known = 1;
+    if (!depth) pcfg.folder = "";                /* the root, also with a default folder on the volume */
+    else {
         unsigned i = 0;
         for (; at.name[i] && i < FS_NAME_MAX; i++) resume_folder[i] = at.name[i];
         resume_folder[i] = 0;
@@ -434,9 +438,17 @@ static void resume_track(uint32_t t)
     int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
     last_t = tr;
     last_paused = player_st.paused;
-    settings_resume_path(&set, t, play_path, play_depth);
+    uint32_t own;                                /* the default folder, found by the player: in the root, or the root */
+    const uint32_t *path = play_path;
+    unsigned depth = play_depth;
+    if (!play_known) {
+        own = folder_hash(player_st.folder_name);
+        path = &own;
+        depth = player_st.folder_name[0] != 0;
+    }
+    settings_resume_path(&set, t, path, depth);
     settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
-                    play_depth ? play_path[play_depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
+                    depth ? path[depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
 }
 
 /* ---- the servers ---------------------------------------------------------------------------------------------- */
@@ -484,12 +496,13 @@ static void folder_again(void)
     struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;
     static struct fs_entry e;
     struct fs_entry at = { .cluster = 0 };
+    if (!play_known) { pcfg.folder_dir = 0; pcfg.folder = default_folder; return; }
     for (unsigned k = 0; k < play_depth; k++) {
         int found = 0;
         if (fs_opendir(&bvol, dp, &at) == 0)
             while (fs_readdir(dp, &e) > 0)
                 if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == play_path[k]) { found = 1; break; }
-        if (!found) { play_depth = 0; pcfg.folder_dir = 0; pcfg.folder = "MUSIC"; return; }
+        if (!found) { play_known = 0; pcfg.folder_dir = 0; pcfg.folder = default_folder; return; }
         at = e;
     }
     if (!play_depth) { pcfg.folder_dir = 0; pcfg.folder = ""; return; }   /* the root */
@@ -653,6 +666,7 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
     unsigned d = (unsigned)b->br.depth < SET_RES_DEPTH ? (unsigned)b->br.depth : SET_RES_DEPTH;
     for (unsigned i = 0; i < d; i++) play_path[i] = folder_hash(b->br.stack[i + 1].name);
     play_depth = d;
+    play_known = 1;
     port_crit_exit(k);
     return r;
 }
