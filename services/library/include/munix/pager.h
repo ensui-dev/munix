@@ -46,6 +46,11 @@ struct pg_slot {
 #define PG_FOLDER 128
 typedef int (*pg_keep_fn)(const struct fs_entry *e);
 
+/* a folder's id, equal for the player and the browser: its volume (0 the microSD, 1 the internal one) and its first
+   cluster (0: the volume's top, on every file system). Never 0 (no folder). Another card can give the same id to
+   another folder: good only while the volume stays */
+static inline uint32_t pg_folder_id(unsigned volume, uint32_t cluster) { return (uint32_t)volume << 31 | (cluster + 1u); }
+
 struct pager {
     /* set by the caller before pg_open / pg_open_first (the opens keep them): the file extensions the folder's walk
        lets through (fs_dir_filter: files of other extensions are left out before their names are built; the keep
@@ -94,6 +99,12 @@ int pg_open_first(struct pager *p, struct fs_vol *v, const struct fs_entry *fold
 /* the chunk holding position i (0 .. total - 1) into out[0 .. per_page - 1] in order: its entry count (0 past the
    end), its first position in *first; an fs error (< 0) */
 int pg_chunk(struct pager *p, uint32_t i, struct pg_slot *out, uint32_t *first, struct fs_dir *d, struct fs_entry *e);
+/* a chunk holding the entry whose name has this hash (pg_name_hash), for a reader that knows the name and not the
+   position (a file picked in a list, a resume point): one pass that finds it, up to it only, then one that reads the
+   chunk from its range's start (one more per chunk's worth of entries before it, when a range is larger than a
+   chunk). Its entry count (0: no such entry), its first position in *first; an fs error (< 0) */
+int pg_chunk_of(struct pager *p, uint32_t hash, struct pg_slot *out, uint32_t *first, struct fs_dir *d,
+                struct fs_entry *e);
 /* The chunk next to a known entry, for a reader that moves a screen at a time (the browser): going down the per_page
    entries after key k (the entry at position kpos), going up the per_page before it; one pass, no counts needed.
    Its entry count, its first position in *first; an fs error (< 0) */

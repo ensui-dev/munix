@@ -129,6 +129,18 @@ int main(int argc, char **argv)
             printf("A %d %c %08x %s\n", k, slot[k].key.dir ? 'd' : 'f', slot[k].key.hash, slot[k].name);
         shown = (uint32_t)n0;
     }
+    /* argv[5] = "FIND:HEX,...": the chunk holding the entry with each name hash (pg_chunk_of), its rows printed; each
+       chunk is preceded by "F first count" */
+    if (argc > 5 && strncmp(argv[5], "FIND:", 5) == 0) {
+        for (char *t = strtok(argv[5] + 5, ","); t; t = strtok(0, ",")) {
+            uint32_t first = 0;
+            int c = pg_chunk_of(&pg, (uint32_t)strtoul(t, 0, 16), slot, &first, &dir, &ent);
+            printf("F %u %d\n", first, c);
+            for (int k = 0; k < c; k++)
+                printf("A %u %c %08x %s\n", first + (uint32_t)k, slot[k].key.dir ? 'd' : 'f', slot[k].key.hash, slot[k].name);
+        }
+        return 0;
+    }
     /* argv[5] = "WALK:N:DROP": N steps from position 0 across the chunks as the player takes them (chunkwalk.h, its
        step_track), forward, then N back; DROP > 0: every entry whose hash divides by it is not kept (no room) */
     unsigned steps, drop;

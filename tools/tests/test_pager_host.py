@@ -119,6 +119,7 @@ class PagerHost(unittest.TestCase):
         if filt: env["PG_FILTER"] = "1"
         r = subprocess.run(args, capture_output=True, text=True, timeout=600, env=env)
         self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-2000:])
+        self.out = r.stdout
         lines = r.stdout.split("\n")
         head = lines[0].split()
         counts = dict(zip(head[0::2], head[1::2]))
@@ -195,6 +196,22 @@ class PagerHost(unittest.TestCase):
         for folder, per in (("Big", 64), ("Many", 128), ("Small", 64)):
             self.check_folder(folder, per, 4096, filt=True)
             self.check_folder(folder, per, 4096, first=True, filt=True)
+
+    def test_chunk_of_a_name(self):
+        """pg_chunk_of: the chunk holding a name's hash, at its true position, anywhere in the folder, with the counts
+        made or not, also when a range is larger than a chunk; no chunk for a name that is not there"""
+        for folder, per, first in (("Big", 128, False), ("Big", 128, True), ("Many", 64, False), ("Big", 5, False),
+                                   ("Small", 64, False)):
+            want, _ = self.listed(folder, 4096)
+            at = sorted({0, 1, len(want) // 3, len(want) // 2, len(want) - 2, len(want) - 1})
+            hs = [fnv(want[i][0]) for i in at] + [fnv("not there.flac")]
+            _, rows = self.run_pager(folder, per, 4096, extra="FIND:" + ",".join("%x" % h for h in hs), first=first)
+            self.check_rows(rows, want)
+            r = [ln.split()[1:] for ln in self.out.split("\n") if ln.startswith("F ")]
+            self.assertEqual(len(r), len(hs))
+            for i, (f, c) in zip(at, r):
+                self.assertTrue(int(f) <= i < int(f) + int(c), (folder, per, i, f, c))
+            self.assertEqual(r[-1], ["0", "0"])
 
     def test_walk_across_chunks(self):
         """Next and Previous as the player takes them from chunk to chunk (services/player/chunkwalk.h; M-024): every

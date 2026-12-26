@@ -592,17 +592,19 @@ static int keep_track(const struct fs_entry *e)
     return fmt_index(e->name);
 }
 
-/* the chunk holding position pos into tk[] and the pool (the details, the tag cache and the stage buffer start
-   over): its tracks, its first position in wbase */
-static int load_chunk(uint32_t pos)
+/* the chunk holding position pos (or, with a hash, the one holding the track named by it: pos is ignored) into tk[] and
+   the pool (the details, the tag cache and the stage buffer start over): its tracks, its first position in wbase; with
+   a hash, 0 and nothing changed when no track has it */
+static int read_chunk(uint32_t pos, uint32_t hash)
 {
     struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
     unsigned room = cfg->stage_sect * 512u / (unsigned)sizeof(struct pg_slot);
     if (room < pl_page) return -1;               /* (the stage buffer holds a chunk of slots) */
     uint32_t first = 0;
-    int c = pg_chunk(&ppg, pos, sl, &first, &dir, &ent);
+    int c = hash ? pg_chunk_of(&ppg, hash, sl, &first, &dir, &ent) : pg_chunk(&ppg, pos, sl, &first, &dir, &ent);
     tcache_grp = 0xFFFFFFFFu;                    /* the stage buffer held slots */
-    if (c < 0) return c;
+    if (c < 0 || (hash && !c)) return c;
+    if (hash) pos = first;
     det_begin();
     for (int i = 0; i < NDETAIL; i++) det[i] = (struct detail){ .t1 = 0 };
     det_end();
@@ -625,14 +627,30 @@ static int load_chunk(uint32_t pos)
     player_st.wbase = wbase;
     return n;
 }
+static int load_chunk(uint32_t pos) { return read_chunk(pos, 0); }
 
-static void scan_dir(const struct fs_entry *d, const char *label)
+/* the track named by hash h in tk[]: its index, -1 if none */
+static int find_hash(uint32_t h)
+{
+    for (int i = 0; h && i < ntrk; i++)
+        if (tk[i].hash == h) return i;
+    return -1;
+}
+
+/* the folder's list, with the chunk holding the track named by hash h in tk[] (find_hash gives its index), or the first
+   chunk when h is 0 or no track has it. The chunk is found by one directory pass, not by loading every chunk before
+   it (M-026: 4.5 s for the last of 2,100 tracks, their titles on the screen one after the other) */
+static void scan_dir(const struct fs_entry *d, const char *label, uint32_t h)
 {
     int i = 0;
     player_st.folder[i++] = '/';
     for (int k = 0; label && label[k] && i < 15; k++) player_st.folder[i++] = (char)up(label[k]);
     player_st.folder[i] = 0;
     ntrk = 0;
+    unsigned nl = d->cluster && label ? fs_utf8_fit(label, sizeof player_st.folder_name - 1u) : 0u;
+    for (unsigned k = 0; k < nl; k++) player_st.folder_name[k] = label[k];
+    player_st.folder_name[nl] = 0;
+    player_st.folder_id = pg_folder_id(cur_vol, d->cluster);
     page_cnt = 0;
     page_move = 0;
     read_fail_t = -1;
@@ -647,32 +665,15 @@ static void scan_dir(const struct fs_entry *d, const char *label)
     page_cnt = ppg.total > pl_page ? 2u : ppg.total ? 1u : 0u;
     player_st.left_out = ppg.left_out;
     player_st.wtotal = ppg.total;
-    if (page_cnt) (void)load_chunk(0);
-}
-
-/* the track named by hash h: the chunk in tk[] first, then every chunk in turn; its index there, -1 if none (the
-   first chunk is left in tk[] then) */
-static int find_hash(uint32_t h)
-{
-    for (int i = 0; h && i < ntrk; i++)
-        if (tk[i].hash == h) return i;
-    if (!h || page_cnt < 2) return -1;
-    uint32_t was = cw.first, was_n = cw.n;
-    for (uint32_t pos = 0; pos < ppg.total;) {
-        if (pos == was) { pos += was_n ? was_n : 1u; continue; }
-        if (load_chunk(pos) <= 0) break;
-        for (int i = 0; i < ntrk; i++)
-            if (tk[i].hash == h) return i;
-        pos = cw.first + cw.n;
-    }
+    if (!page_cnt) return;
+    if (page_cnt > 1 && h && read_chunk(0, h) > 0 && find_hash(h) >= 0) return;
     (void)load_chunk(0);
-    return -1;
 }
 
-static void scan(void)
+static void scan(uint32_t h)                    /* (h: as scan_dir) */
 {
     if (cfg->folder_dir && cfg->folder_dir->cluster) {
-        scan_dir(cfg->folder_dir, cfg->folder ? cfg->folder : "");
+        scan_dir(cfg->folder_dir, cfg->folder ? cfg->folder : "", h);
         return;
     }
     struct fs_entry root = { .cluster = 0 }, sub;
@@ -681,7 +682,7 @@ static void scan(void)
     if (want[0] && fs_opendir(&vol, &dir, &root) == 0)
         while (fs_readdir(&dir, &ent) > 0)
             if ((ent.attr & FS_ATTR_DIR) && name_cmp(ent.name, want) == 0) { sub = ent; have_sub = 1; break; }
-    scan_dir(have_sub ? &sub : &root, have_sub ? want : " (ROOT)");
+    scan_dir(have_sub ? &sub : &root, have_sub ? want : " (ROOT)", h);
 }
 
 uint32_t player_name_hash(const char *name)
@@ -1242,6 +1243,12 @@ int player_head(int *t, uint32_t *frame)
         return 1;
     }
     uint32_t played = player_st.played;
+    /* never past what core B has written: when it runs dry (a card read that waits for a card just pulled out) the
+       output goes on over silence, and that is not part of the track: a resume from there would skip it */
+    if (player_st.coreb_ok) {
+        uint32_t wr = CB->pcm_wr;
+        if ((int32_t)(played - wr) > 0) played = wr;
+    }
     for (int i = nseg - 1; i >= 0; i--)
         if ((int32_t)(played - seg[i].at) >= 0) {
             *t = seg[i].t;
@@ -1486,7 +1493,7 @@ void player_open_on(unsigned vol, const struct fs_entry *d, uint32_t name_hash)
     open_dir.contiguous = d->contiguous;
     open_dir.attr = FS_ATTR_DIR;
     int i = 0;
-    for (; d->name[i] && i < 15; i++) open_dir.name[i] = d->name[i];
+    for (int m = (int)fs_utf8_fit(d->name, sizeof player_st.folder_name - 1u); i < m; i++) open_dir.name[i] = d->name[i];
     open_dir.name[i] = 0;
     open_hash = name_hash;
     cmd_open = 1;
@@ -1628,9 +1635,9 @@ static void open_folder(void)
         if (v) { s->card_out = 0; card_lost = 0; }   /* the card's state is not this volume's */
     }
     k_time_t ts0 = k_now();
-    scan_dir(&d, d.name);
+    scan_dir(&d, d.name, h);
     s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
-    int t = find_hash(h);                        /* (on any page of the folder) */
+    int t = find_hash(h);
     if (t < 0) t = ntrk ? 0 : -1;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_str(&l, s->folder); l_str(&l, ": ");
@@ -1745,7 +1752,7 @@ static void card_in(void)
     k_time_t ts0 = k_now();
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
-    scan();
+    scan(resume_hash_c);
     player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     for (int i = 0; i < ntrk; i++) tk[i].flags &= (uint8_t)~TK_BAD;   /* (the scan cleared bad_tracks) */
     s->card_out = 0;
@@ -1906,7 +1913,7 @@ void player_task(void *arg)
         idle_forever();
     }
     k_time_t ts0 = k_now();
-    scan();
+    scan(cfg->resume_hash);
     player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     {
         struct line l; l_init(&l); l_str(&l, "FOLDER "); l_str(&l, player_st.folder); l_str(&l, ": "); l_dec(&l, (uint32_t)ntrk);

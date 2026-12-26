@@ -63,4 +63,5 @@ data_limit = 0x03011800                         # the player's folder tables are
 
 [options]
 "player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)
+"soc-rknanod-mshc.presence" = true               # a card pulled during a read ends it in ms, not after 200 ms
 "service-usb-msc.chunk_sectors" = 16            # two 8 KiB transfer buffers: the class state fits PMU-SRAM

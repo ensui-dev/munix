@@ -231,6 +231,7 @@ static int draw_lazy, draw_lo, draw_hi, draw_miss, draw_skip, win_bad, fast_seen
 static uint32_t fast_ms;
 static int entries;
 static char ftitle_s[BRS_NAMEC];
+static uint32_t list_id;                         /* the listed folder's id (BRS_ID), 0: none */
 #define PATH_MAX_DEPTH 8                         /* the browser's levels below the root */
 static uint32_t path[PATH_MAX_DEPTH];            /* the folders entered from the root, by name hash (kept, A-4) */
 static int path_n;                               /* > PATH_MAX_DEPTH: deeper than kept */
@@ -276,6 +277,7 @@ static void folder_info(void)
     }
     if (r == APP_OK) entries = (int)m.w[2];
     else { entries = 0; ftitle_s[0] = 0; }
+    list_id = r == APP_OK && brs_call(BRS_ID, 0, 0, 0, 0, &m) == APP_OK ? m.w[1] : 0u;
     if (!ftitle_s[0]) scpy(ftitle_s, sizeof ftitle_s, nvols > 1 ? vol_names[cur_v] : "Folders");
     win_first = -1;
     win_bad = 0;
@@ -308,7 +310,7 @@ static const struct brs_item *item_at(int i)
 static const char *f_title(void *c) { (void)c; return vlist ? "Folders" : ftitle_s; }
 static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
 /* the track the player has open is row i (S-2): its place among the folder's files (they are the list's last rows, in
-   the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder */
+   the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder's id (M-027) */
 static struct pl_status pl;
 static int same(const char *a, const char *b, unsigned max)      /* up to a's end; the whole of b unless a is cut */
 {
@@ -316,20 +318,11 @@ static int same(const char *a, const char *b, unsigned max)      /* up to a's en
     while (a[k] && a[k] == b[k]) k++;
     return !a[k] && (!b[k] || k + 4u > max);     /* (cut at a character: up to 3 bytes earlier) */
 }
-/* the player's folder label: '/' and the name in capitals (ASCII), its first 14 bytes. A volume's top:
-   "//", or "/ (ROOT)" after a start */
-static int same_folder(const char *a, const char *b)
-{
-    unsigned k = 0;
-    if (*a++ != '/') return 0;
-    while (a[k] && a[k] == (b[k] >= 'a' && b[k] <= 'z' ? b[k] - 32 : b[k])) k++;
-    return !a[k] && (!b[k] || k >= 14u);
-}
 static int is_playing(const struct brs_item *b, int i)
 {
-    if (!b || !pl.file[0] || (pl.state != PL_ST_PLAYING && pl.state != PL_ST_PAUSED)) return 0;
-    if (i != f_count(0) - (int)pl.tracks + (int)pl.track || !same(pl.file, b->name, sizeof pl.file - 1u)) return 0;
-    return path_n ? same_folder(pl.folder, ftitle_s) : same_folder(pl.folder, "/") || same_folder(pl.folder, " (ROOT)");
+    if (!b || (pl.state != PL_ST_PLAYING && pl.state != PL_ST_PAUSED)) return 0;
+    return pl.folder_id && pl.folder_id == list_id && i == f_count(0) - (int)pl.tracks + (int)pl.track &&
+           same(pl.file, b->name, sizeof pl.file - 1u);
 }
 static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {

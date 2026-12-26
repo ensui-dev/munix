@@ -71,7 +71,8 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         for (; cn && i < n; i++) {
             const struct pg_slot *it = br_at(br, (int)(first + i));   /* (in the chunk: no read) */
             if (!it) break;
-            struct brs_item o = { { 0 }, it->key.hash, it->size, it->key.dir ? BRS_FOLDER : BRS_FILE, { 0, 0, 0 } };
+            struct brs_item o = { { 0 }, it->key.hash, it->key.dir ? pg_folder_id(b->cur, it->cluster) : it->size,
+                                  it->key.dir ? BRS_FOLDER : BRS_FILE, { 0, 0, 0 } };
             for (int k = 0; k < PG_NAME && it->name[k]; k++) o.name[k] = it->name[k];
             out[i] = o;
         }
@@ -123,6 +124,9 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         m->w[1] = done;
         return APP_OK;
     }
+    case BRS_ID:
+        m->w[1] = pg_folder_id(b->cur, br->stack[br->depth].cluster);
+        return APP_OK;
     case BRS_INFO: {
         if (m->w[1]) {
             if (!appsrv_range(c, m->w[1], BRS_NAMEC)) return SYS_EFAULT;

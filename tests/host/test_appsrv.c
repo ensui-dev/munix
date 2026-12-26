@@ -273,6 +273,12 @@ int main(int argc, char **argv)
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 3);
     CHECK(strcmp(it[0].name, "Ambient") == 0 && it[0].kind == BRS_FOLDER && it[1].kind == BRS_FILE &&
           strcmp(it[1].name, "A song.flac") == 0 && it[1].hash == br_name_hash("A song.flac"));
+    /* folder ids: a row's and the listed folder's are the player's (pg_folder_id); a file's row keeps its size */
+    uint32_t row_id = it[0].size;
+    CHECK(row_id > 1u && it[1].size == bra.br.ch[0]->item[1].size);
+    m = msg(BRS_ID, 0, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &other, APP_CAP_MUSIC, &m) == SYS_ESTATE);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == pg_folder_id(0, 0));     /* the root */
     m = msg(BRS_READ, 0, 10, (uint32_t)(uintptr_t)(region + sizeof region - 100), 600, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == SYS_EFAULT);
     CHECK(call(&srv_io, &other, APP_CAP_MUSIC, &m) == SYS_ESTATE);    /* the session is the app's */
@@ -285,6 +291,8 @@ int main(int argc, char **argv)
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && m.w[2] == 2);
     m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && strcmp(title, "Ambient") == 0);
+    m = msg(BRS_ID, 0, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == row_id);
 
     /* player: PL_OPEN plays the caller's browser folder */
     m = msg(PL_OPEN, 1234, 0, 0, 0, 0);
@@ -293,12 +301,17 @@ int main(int argc, char **argv)
     CHECK(brapp_folder(&bra, &app, &here));
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && opens == 1 && open_hash == 1234 &&
           open_cluster == here.cluster && here.cluster != 0 && open_vol == 0);
+    CHECK(pg_folder_id(open_vol, open_cluster) == row_id);
     CHECK(brapp_folder(&bra, &app, &here) == 1);   /* 1 + the session's volume: the microSD */
     /* the internal user volume (here the same image as volume 1): a folder browsed there plays from volume 1 */
     brapp_volume(&bra, 1, &vol);
     m = msg(BRS_ROOT, 1, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 3);
     CHECK(brapp_folder(&bra, &app, &here) == 2);
+    m = msg(BRS_ID, 0, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == pg_folder_id(1, 0));
+    m = msg(BRS_READ, 0, 1, (uint32_t)(uintptr_t)region, sizeof *it, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && it[0].size == (row_id | 0x80000000u));
     m = msg(PL_OPEN, 77, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && opens == 2 && open_vol == 1 && open_hash == 77);
     brapp_volume(&bra, 1, 0);
@@ -356,6 +369,17 @@ int main(int argc, char **argv)
     strcpy(trk[0].artist, "The Lanterns");                             /* the tags arrive */
     plapp_update(&pla);
     CHECK(signalled == APP_EV_PLAYER && ps->c_tags == (uint16_t)(cg + 1u) && ps->c_track == ct);
+    /* the same track number and file name in another folder: another track */
+    signalled = 0;
+    strcpy(player_st.folder, "/CD1");
+    strcpy(player_st.folder_name, "Cd1");
+    player_st.folder_id = 0x80000007u;
+    plapp_update(&pla);
+    CHECK(signalled == APP_EV_PLAYER && ps->c_track == (uint16_t)(ct + 1u) && ps->folder_id == 0x80000007u &&
+          strcmp(ps->folder, "Cd1") == 0);
+    signalled = 0;
+    plapp_update(&pla);
+    CHECK(signalled == 0 && ps->c_track == (uint16_t)(ct + 1u));
     signalled = 0;
     player_st.paused = 1;
     plapp_update(&pla);

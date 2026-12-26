@@ -352,6 +352,39 @@ int pg_chunk_near(struct pager *p, const struct pg_key *k, uint32_t kpos, int do
     return c;
 }
 
+int pg_chunk_of(struct pager *p, uint32_t hash, struct pg_slot *out, uint32_t *first, struct fs_dir *d,
+                struct fs_entry *e)
+{
+    struct walk w;
+    struct view v;
+    struct pg_key k;                             /* the entry's, then the last one of the chunk read */
+    int r;
+    *first = 0;
+    if (!p->counted && (r = count_ranges(p, d, e)) != 0) return r;
+    if ((r = walk_start(&w, p, d, e)) != 0) return r;
+    while ((r = walk_next(&w, &v)) > 0)
+        if ((v.hash = pg_name_hash(v.full)) == hash) break;
+    if (r <= 0) return r;
+    key_of(&k, &v);
+    unsigned q = 0;                              /* its range, from position at */
+    uint32_t at = 0;
+    while (q < p->nsamp && key_cmp(&p->samp[q], &k) <= 0) at += p->count[q++];
+    const struct pg_key *lo = q ? &p->samp[q - 1] : 0, *after = 0;
+    for (;;) {
+        int c = collect(p, lo, 0, after, out, d, e);
+        if (c <= 0) return c;
+        for (int i = 0; i < c; i++)
+            if (out[i].key.hash == hash) {
+                *first = p->last_first = at;
+                p->last_n = (uint32_t)c;
+                return c;
+            }
+        at += (uint32_t)c;
+        k = out[c - 1].key;
+        after = &k;
+    }
+}
+
 int pg_chunk(struct pager *p, uint32_t i, struct pg_slot *out, uint32_t *first, struct fs_dir *d, struct fs_entry *e)
 {
     *first = i;

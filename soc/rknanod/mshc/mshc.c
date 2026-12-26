@@ -328,6 +328,22 @@ static void mshc_dma_stop(unsigned id)
     RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
 }
 
+#if MSHC_PRESENCE
+static int (*presence[2])(void);
+void mshc_set_presence(unsigned id, int (*present)(void)) { presence[id & 1u] = present; }
+/* 1 once the slot has read empty for 1 ms; *since: when it first did in this wait (0: it has a card) */
+static int slot_empty(unsigned id, k_time_t *since)
+{
+    int (*f)(void) = presence[id & 1u];
+    if (!f || f()) { *since = 0; return 0; }
+    k_time_t now = port_now();
+    if (!*since) { *since = now | 1u; return 0; }
+    return now > *since && now - *since >= 1u * MS;
+}
+#else
+#define slot_empty(id, since) ((void)(since), 0)
+#endif
+
 int mshc_cmd(unsigned id, struct mshc_cmd *c)
 {
     if (!mshc_allowed(c)) {
@@ -414,6 +430,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
         if (lim > 1000u)
             lim = 1000u;
         end = port_now() + lim * MS;
+        k_time_t out = 0;
         for (;;) {                               /* data transfer over and the DMAC done */
             st = RG(id, R_RINTSTS);
             if (st & I_DERR) {
@@ -425,7 +442,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
             if ((st & I_DTO) && !rk_dma_busy((unsigned)dma_ch[id]))
                 break;
             dma_wait_step(id, end);
-            if (port_now() > end) {
+            if (port_now() > end || slot_empty(id, &out)) {
                 c->rintsts = st;
                 mshc_dma_stop(id);
                 mshc_abort(id, multi);
@@ -451,6 +468,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
             lim = 1000u;
         end = port_now() + lim * MS;
         int multi = !c->app && c->idx == 18u;
+        k_time_t out = 0;
         for (;;) {
             st = RG(id, R_RINTSTS);
             if (st & I_DERR) {
@@ -458,7 +476,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
                 mshc_abort(id, multi);
                 return MSHC_EDATA;
             }
-            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu;
+            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu, some = n;
             while (n-- && left) {
                 *p++ = *fifo;
                 left--;
@@ -467,7 +485,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
                 RG(id, R_RINTSTS) = I_RXDR;
             if ((st & I_DTO) && !((RG(id, R_STATUS) >> 17) & 0x1FFFu))
                 break;
-            if (port_now() > end) {
+            if (port_now() > end || (!some && slot_empty(id, &out))) {
                 c->rintsts = st;
                 mshc_abort(id, multi);
                 return MSHC_ETIMEOUT;

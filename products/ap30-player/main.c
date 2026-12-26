@@ -304,9 +304,10 @@ static void settings_setup(int fresh, int on_flash)
     if (!on_flash) {
         /* the store is in PMU-SRAM: a commit costs no flash wear, so the resume point goes in every second (the
            defaults, 60 s and 2 s apart, are sized for the flash store): a reset resumes within about a second of
-           where it played, not up to a minute back (ap30emu, 2026-12-24) */
-        set.resume_every_ms = 1000;
-        set.min_gap_ms = 1000;
+           where it played, not up to a minute back (ap30emu, 2026-12-24). The base polls every 500 ms and the first
+           counts from the first poll after a save that finds the place moved: with 1000 a save came every 1.5 s */
+        set.resume_every_ms = 400;
+        set.min_gap_ms = 900;
     }
     if (fresh)
         set.v.theme = 2;                         /* the AP30 product's default: retro (D-029); a kept store keeps its own */
@@ -1167,6 +1168,7 @@ static void base_entry(void *arg)
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
     mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
     mshc_sleep_while_waiting(1);
+    mshc_set_presence(MSHC_SDMMC, slot_has_card);   /* a card pulled during a read: known in ms, not at its limit */
     bat_init(&bat, 0);
     k_sleep(200u * MS);                          /* the input service's battery average fills */
     if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present()))

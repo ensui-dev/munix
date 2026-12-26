@@ -53,9 +53,11 @@ struct pl_status {
     uint8_t bits, channels, dsp_on, fail;  /* fail: PL_FAIL_*, with PL_ST_FAILED */
     char title[32], artist[32], album[32];   /* UTF-8 from the tags, cut at a character; empty: none */
     char file[40];                      /* the file's name */
-    char folder[48];                    /* the folder's name */
+    char folder[48];                    /* the folder's name, cut at a character; empty at a volume's top */
     uint32_t underruns, skipped;        /* since boot: for a diagnostics screen */
     uint8_t dsp_off, pad2[3];           /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
+    uint32_t folder_id;                 /* which folder it is, as svc_browser.h's BRS_ID and folder rows give it (0:
+                                           none); c_track moves with it (since 2026-12-26: size tells a reader) */
 };
 
 #if !defined(__wasm__)

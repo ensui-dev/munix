@@ -14,6 +14,11 @@ requires = ["port-soc", "clk", "kernel", "dmac"]
 sources = ["mshc.c", "sdcard.c"]
 include = ["include", "../include"]
 
+[options.presence]
+type = "bool"
+default = false
+doc = "Data waits also look at the slot (mshc_set_presence): a read under way when the card is pulled ends within about 4 ms instead of at its limit, 200 ms and more. Off: no code for it."
+
 [options.writes]
 type = "bool"
 default = false

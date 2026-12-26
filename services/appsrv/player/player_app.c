@@ -103,6 +103,8 @@ void plapp_update(struct plapp *p)
     uint32_t skipped = player_st.bad_tracks;
     uint32_t ht = fnv(2166136261u, &t, sizeof t);
     if (cur) ht = fnv(ht, cur->name, PLAYER_NAMEC);
+    uint32_t dir = player_st.folder_id;
+    ht = fnv(ht, &dir, sizeof dir);              /* the same place and name in another folder is another track */
     uint32_t hg = cur ? fnv(fnv(fnv(2166136261u, cur->title, 32), cur->artist, 32), cur->album, 32) : 0u;
     if (cur) { uint32_t pk[2] = { cur->tags, cur->pic_len }; hg = fnv(hg, pk, sizeof pk); }   /* tags read later */
     uint8_t st4[4] = { state, (uint8_t)player_st.repeat, (uint8_t)player_st.muted, fail };
@@ -147,7 +149,8 @@ void plapp_update(struct plapp *p)
     scopy(g->artist, cur ? cur->artist : 0, sizeof g->artist);
     scopy(g->album, cur ? cur->album : 0, sizeof g->album);
     scopy(g->file, cur ? cur->name : 0, sizeof g->file);
-    scopy(g->folder, player_st.folder, sizeof g->folder);
+    scopy(g->folder, player_st.folder_name, sizeof g->folder);
+    g->folder_id = dir;
     g->underruns = player_st.underruns;
     g->skipped = skipped;
     __asm volatile("" ::: "memory");

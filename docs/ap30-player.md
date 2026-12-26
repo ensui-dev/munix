@@ -40,7 +40,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
   through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
 * **Card swaps:** the microSD can be pulled and put back (or swapped) at any time, with or without USB. Out: every
-  card read fails at once (no driver timeouts), the player holds its place (CARD OUT), the browser ends the app's
+  card read fails at once, one already waiting for data within about 4 ms (ap30emu, M-029: the driver looks at card
+  detect meanwhile), the player holds its place (CARD OUT), the browser ends the app's
   session, and USB reports the medium gone. In, once settled: the card is identified again inside the block
   server's task (every card access already runs there, so nothing overlaps), the browser's view is remounted once
   its requests have drained, the playing folder is found again by its path, the player picks up where it was
@@ -207,4 +208,4 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 48dda9706e1119bf9eb0906f2101cb7a23ce6a7e7d2ab7e8c5588d1dd4a245e7.
+Image sha256 11f4923e1bc00136a2636837a398b874e113912dec0cf6c314f318c12d12e594.

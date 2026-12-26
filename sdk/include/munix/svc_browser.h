@@ -30,6 +30,9 @@ enum {
     /* which volumes there are (no session needed, nothing read): a UI's list of volumes */
     BRS_VOLS = 8,       /* -> w1 = bit v set: volume v is there (BRS_ROOT's numbering), w2 = a counter that changes
                            whenever a volume goes or comes back (a card swap) */
+    /* folder ids: equal to struct pl_status folder_id when it is the folder playing; two folders of one name differ.
+       An id holds only while BRS_VOLS's counter stands: another card may give it to another folder */
+    BRS_ID = 9,         /* -> w1 = the id of the folder listed (never 0) */
 };
 #define BRS_MORE 32u                              /* requests from here up: other files of the volumes (svc_theme.h) */
 enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
@@ -37,6 +40,7 @@ enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
 #define BRS_MAX   4096                            /* entries a folder lists (2026-12-24: from 256, feature F-005) */
 #define BRS_NAMEC 48
 enum { BRS_FILE = 0, BRS_FOLDER = 1 };
+/* size: a file's bytes; a folder's id (see BRS_ID) */
 struct brs_item { char name[BRS_NAMEC]; uint32_t hash, size; uint8_t kind, pad[3]; };   /* 60 bytes */
 
 #if !defined(__wasm__)

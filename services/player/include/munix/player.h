@@ -180,7 +180,9 @@ struct player_stats {
     volatile uint32_t card_swaps, card_resumes; /* removals seen; insertions that found the same file again */
     volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;
     volatile uint32_t coreb_hz, out_fs, mclk_hz, in_wr, played;
-    char folder[16];
+    char folder[16];                            /* the folder as the log and the test pages show it: '/', capitals, cut */
+    char folder_name[48];                       /* its real name, cut at a whole character; "" at a volume's top */
+    volatile uint32_t folder_id;                /* which folder it is (pg_folder_id); 0: none */
     volatile uint32_t module_loads;
     volatile uint32_t reads, read_errs, read_us_max;
     volatile uint64_t read_bytes, read_us_sum;

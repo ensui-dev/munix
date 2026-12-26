@@ -24,6 +24,11 @@
 #include "config.h"
 #endif
 #endif
+#if defined(CFG_SOC_RKNANOD_MSHC_PRESENCE) && CFG_SOC_RKNANOD_MSHC_PRESENCE
+#define MSHC_PRESENCE 1
+#else
+#define MSHC_PRESENCE 0
+#endif
 #if defined(CFG_SOC_RKNANOD_MSHC_WRITES) && CFG_SOC_RKNANOD_MSHC_WRITES
 #define MSHC_WRITES 1
 #else
@@ -80,6 +85,13 @@ void mshc_use_dma_for(unsigned id, int channel);
 void mshc_sleep_while_waiting(int on);
 /* DMA burst for reads: 1 / 2 / 3 = 4 / 8 / 16 words (default 3, the stock value; design_review C6) */
 void mshc_set_burst(unsigned code);
+
+#if MSHC_PRESENCE
+/* present() = 0: no card in this controller's slot. Asked while a read waits for data (from the reading task, often:
+   a pin read, no blocking); when it says 0 for 1 ms the read ends with MSHC_ETIMEOUT. A contact that opens for less
+   ends nothing. NULL (default): not asked */
+void mshc_set_presence(unsigned id, int (*present)(void));
+#endif
 
 #if MSHC_WRITES
 #define MSHC_WRITE_MAX 8u                        /* sectors per mshc_write */
