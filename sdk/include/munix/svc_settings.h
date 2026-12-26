@@ -25,6 +25,8 @@ enum {
 #define SETK_NP_LAYOUT    0x0104u        /* u8: Now playing 0 cover left, 1 cover top */
 #define SETK_DENSITY      0x0105u        /* u8: rows 0 compact, 1 normal, 2 large */
 #define SETK_FONT         0x0107u        /* u8: 0 smooth, 1 pixel */
+#define SETK_BATT_PCT     0x0108u        /* u8: the battery percentage beside its icon, 0 off, 1 on */
+#define SETK_TEXT_SIZE    0x0109u        /* u8: text size, 0 normal, 1 large */
 #define SETK_SCREEN_OFF   0x0130u        /* u16 little-endian: seconds, 0 = never */
 #define SETK_BACKLIGHT    0x0131u        /* u8: percent, 5..100 */
 #define SETK_EQ           0x0110u        /* the EQ: the block PL_DSP_SET takes for PL_DSP_EQ (munix/svc_player.h) */

@@ -357,7 +357,25 @@ int main(int argc, char **argv)
     signalled = 0;
     player_st.paused = 1;
     plapp_update(&pla);
-    CHECK(signalled == APP_EV_PLAYER && ps->state == PL_ST_PAUSED);
+    CHECK(signalled == APP_EV_PLAYER && ps->state == PL_ST_PAUSED && ps->fail == PL_FAIL_NONE);
+    /* a player that could not start: PL_ST_FAILED and why, news once */
+    player_st.paused = 0;
+    uint16_t cst = ps->c_state;
+    signalled = 0;
+    player_st.state = -1;
+    plapp_update(&pla);
+    CHECK(signalled == APP_EV_PLAYER && ps->state == PL_ST_FAILED && ps->fail == PL_FAIL_COREB &&
+          ps->c_state == (uint16_t)(cst + 1u));
+    signalled = 0;
+    plapp_update(&pla);
+    CHECK(signalled == 0 && ps->c_state == (uint16_t)(cst + 1u));
+    player_st.state = -2;
+    plapp_update(&pla);
+    CHECK(signalled == APP_EV_PLAYER && ps->state == PL_ST_FAILED && ps->fail == PL_FAIL_NO_VOLUME &&
+          ps->c_state == (uint16_t)(cst + 2u));
+    player_st.state = 1;
+    plapp_update(&pla);
+    CHECK(ps->state == PL_ST_PLAYING && ps->fail == PL_FAIL_NONE);
     struct pl_status copy;
     CHECK(app_page_read(ps, &copy, sizeof copy) && copy.pos_ms == ps->pos_ms);
 
