@@ -107,14 +107,30 @@ int main(int argc, char **argv)
         b_on = 1;
         argc = 5;                                /* A in order */
     }
-    if (pg_open(&pg, &vol, &at, keep, per, max, samp, count, SAMP, heap, &dir, &ent)) {
+    /* PG_FILTER set: the file system's filter on the playable extensions (fs_dir_filter; the same lines expected) */
+    static const char *const exts[] = { "wav", "FLAC", "mp3", "DSF", "dff" };
+    if (getenv("PG_FILTER")) { pg.exts = exts; pg.nexts = 5; }
+    /* PG_FIRST set: pg_open_first, its top printed as a chunk at 0, then the rest as below (the same lines expected) */
+    int first_mode = getenv("PG_FIRST") != 0;
+    int n0 = 0;
+    if (first_mode) {
+        n0 = pg_open_first(&pg, &vol, &at, keep, per, max, samp, count, SAMP, heap, &dir, &ent, slot);
+        if (n0 < 0) { printf("pg_open_first failed %d\n", n0); return 1; }
+    } else if (pg_open(&pg, &vol, &at, keep, per, max, samp, count, SAMP, heap, &dir, &ent)) {
         printf("pg_open failed %d\n", pg.err);
         return 1;
     }
     printf("total %u dirs %u left_out %u nsamp %u\n", pg.total, pg.dirs, pg.left_out, pg.nsamp);
+    uint32_t shown = 0;                          /* positions printed so far, in order (chunks may overlap) */
+    if (first_mode) {
+        if ((unsigned)n0 > per || (uint32_t)n0 != (pg.total < per ? pg.total : per)) { printf("top bad %d\n", n0); return 1; }
+        for (int k = 0; k < n0; k++)
+            printf("A %d %c %08x %s\n", k, slot[k].key.dir ? 'd' : 'f', slot[k].key.hash, slot[k].name);
+        shown = (uint32_t)n0;
+    }
     /* the chunks in order, or (argv[5]) the chunk of each listed position */
     char *list = argc > 5 ? argv[5] : 0;
-    uint32_t pos = 0;
+    uint32_t pos = first_mode && !list ? shown : 0;
     char *tok = list ? strtok(list, ",") : 0;
     for (;;) {
         if (list) { if (!tok) break; pos = (uint32_t)strtoul(tok, 0, 10); tok = strtok(0, ","); }
@@ -126,9 +142,11 @@ int main(int argc, char **argv)
             printf("chunk %u bad: first %u count %d\n", pos, first, c);
             return 1;
         }
-        for (int k = 0; k < c; k++)
+        for (int k = 0; k < c; k++) {
+            if (!list && first + (uint32_t)k < shown) continue;   /* printed already: chunks may overlap */
             printf("A %u %c %08x %s\n", first + (uint32_t)k, slot[k].key.dir ? 'd' : 'f', slot[k].key.hash, slot[k].name);
-        if (!list) pos = first + (uint32_t)c;
+        }
+        if (!list) { pos = first + (uint32_t)c; if (pos > shown) shown = pos; }
     }
     return 0;
 }
