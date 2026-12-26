@@ -174,6 +174,30 @@ int main(int argc, char **argv)
         printf("chunks %d\n", chunks);
         return 0;
     }
+    /* argv[5] = "EARLY:BACK:SLOTS": the folder played forward from its first chunk, each next chunk loaded during the
+       last track of the one before (player.c early_chunk): SLOTS entries after the key of the entry BACK + 1 from the
+       chunk's end, in one pass; the last track must be in it, BACK - 1 entries in, and the step goes on from there */
+    unsigned back, slots;
+    if (argc > 5 && sscanf(argv[5], "EARLY:%u:%u", &back, &slots) == 2) {
+        uint32_t first = 0;
+        int c = pg_chunk(&pg, 0, slot, &first, &dir, &ent);
+        if (c <= 0) return 1;
+        for (int k = 0; k < c; k++) printf("W %u %08x\n", first + (uint32_t)k, slot[k].key.hash);
+        while (first + (uint32_t)c < pg.total) {
+            struct pg_key key = slot[(unsigned)c - back - 1u].key;
+            uint32_t kpos = first + (uint32_t)c - back - 1u, last = slot[c - 1].key.hash, end = first + (uint32_t)c;
+            uint16_t whole = pg.per_page;
+            pg.per_page = (uint16_t)slots;
+            c = pg_chunk_near(&pg, &key, kpos, 1, slot, &first, &dir, &ent);
+            pg.per_page = whole;
+            if (c <= (int)back || first + back != end || slot[back - 1u].key.hash != last) {
+                printf("early: %d from %u, old end %u\n", c, first, end);
+                return 1;
+            }
+            for (int k = (int)back; k < c; k++) printf("W %u %08x\n", first + (uint32_t)k, slot[k].key.hash);
+        }
+        return 0;
+    }
     /* the chunks in order, or (argv[5]) the chunk of each listed position */
     char *list = argc > 5 ? argv[5] : 0;
     uint32_t pos = first_mode && !list ? shown : 0;

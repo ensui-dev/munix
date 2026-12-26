@@ -152,6 +152,26 @@ int player_count(void);
 /* the folder-wide number of track 0 of the page in the player's list (0 for a folder of one page) */
 int player_base(void);
 int player_track(int i, struct player_track *out);
+/* What plays now, from one state of the player: the track at the play head (player_head's frame, player_track's copy)
+   and its place in the whole folder. The player renumbers its tracks when it takes another part of a large folder, also
+   while a track plays, so a track number from one call may not be the same track in the next: a reader outside the
+   player's task uses this. 1; 0 = nothing plays; -1 = the numbers are changing: keep what was read before, ask again
+   at the next poll. */
+extern volatile uint32_t player_tracks_seq;      /* odd while the numbers change */
+static inline int player_now(int *place, uint32_t *frame, struct player_track *x)
+{
+    for (int tries = 0; tries < 4; tries++) {
+        uint32_t s = player_tracks_seq;
+        __asm volatile("" ::: "memory");
+        if (s & 1u) return -1;
+        int t = -1;
+        int on = player_head(&t, frame) && t >= 0 && player_track(t, x) == 0;
+        *place = on ? t + player_base() : -1;
+        __asm volatile("" ::: "memory");
+        if (player_tracks_seq == s) return on;
+    }
+    return -1;
+}
 /* a DSP stage's settings changed (its core-A half calls this): every stage's parameters are rebuilt and sent to core
    B within a poll while the output runs (at once at the next output start otherwise) */
 void player_dsp_changed(void);

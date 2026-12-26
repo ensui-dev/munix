@@ -81,6 +81,37 @@ int main(void)
     CHECK((e & BAT_EV_LEVEL) && b.level == 53);
     CHECK(!b.off);
 
+    /* started on USB power (M-033): a level from the first sample, not 0; unplugged: the relaxed one after 3 s */
+    bat_init(&b, 0);
+    t = 0;
+    CHECK(bat_sample(&b, 4000, 1, t) == (BAT_EV_CHARGER | BAT_EV_LEVEL) && b.level == 81);
+    t += 100;
+    CHECK(run(&b, &t, 10000, 3990, 1, 0, 0) == 0 && b.level == 81);    /* never down while charging */
+    CHECK(bat_sample(&b, 3900, 0, t) == BAT_EV_CHARGER && b.level == 81);
+    t += 100;
+    CHECK((run(&b, &t, 3500, 3900, 0, 0, 0) & BAT_EV_LEVEL) && b.level == 69);
+
+    /* plugged in at 53 %: charging lifts the reading by 120 mV, the level stays, then rises with the cell to 100 % */
+    bat_init(&b, 0);
+    t = 0;
+    (void)run(&b, &t, 1000, 3800, 0, 0, 0);
+    CHECK(run(&b, &t, 20000, 3920, 1, 0, 0) == BAT_EV_CHARGER && b.level == 53);
+    unsigned last = b.level;
+    for (uint32_t mv = 3920; mv <= 4300; mv++) {
+        (void)run(&b, &t, 1000, mv, 1, 0, 0);
+        CHECK(b.level >= last && b.level <= bat_level_of(mv - 120u) && b.level + 3u > bat_level_of(mv - 120u));
+        last = b.level;
+    }
+    CHECK(b.level == 100);
+    /* a cable that drops out for a second keeps the lift it knew */
+    bat_init(&b, 0);
+    t = 0;
+    (void)run(&b, &t, 1000, 3800, 0, 0, 0);
+    (void)run(&b, &t, 5000, 3920, 1, 0, 0);
+    (void)run(&b, &t, 1000, 3850, 0, 0, 0);
+    (void)run(&b, &t, 9000, 3920, 1, 0, 0);
+    CHECK(b.level == 53);
+
     /* the warning comes again only after the voltage rose 50 mV above warn_mv */
     bat_init(&b, 0);
     t = 0;

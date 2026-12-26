@@ -14,6 +14,8 @@
  *  - warn once when it stays below warn_mv for warn_ms; again only after it has risen 50 mV above warn_mv;
  *  - with USB power present nothing is decided (the charge current inflates the reading, and the supply does not
  *    depend on the cell); for settle_ms after USB goes away the readings are ignored while the cell relaxes;
+ *  - on USB power the level is shown from the first sample and only rises: the reading, less what charging added to it
+ *    when USB came (not known if the player started on USB: then the level may read high until USB goes away);
  *  - at boot without USB power: refuse below boot_mv (stock 3299 mV);
  *  - the level (0-100 %) from a Li-po open-circuit table [est], moved only by steps of 3 % or more (no flicker).
  */
@@ -36,8 +38,9 @@ struct bat {
     uint8_t level;                  /* shown level, % */
     uint8_t charging;               /* USB power present */
     uint8_t warned, off;            /* the warning was given / power-off was asked for */
-    uint8_t settling;               /* USB just went away: readings ignored until settle_at */
+    uint8_t settling;               /* USB just came or went: readings ignored until settle_at */
     uint8_t fresh;                  /* no level shown yet */
+    uint16_t rest_mv, lift_mv;      /* the reading before USB came (0 = unknown); how far charging lifts it */
     uint32_t settle_at;
     uint32_t below_warn, below_off, below_floor;   /* since when (ms + 1; 0 = not below) */
 };

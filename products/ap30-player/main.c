@@ -412,20 +412,12 @@ static void resume_lookup(int card)
     pcfg.resume_frame = v->res_frame;
     pcfg.resume_paused = !(v->res_flags & SET_RESUME_PLAYING);
 }
-/* every half second while something is (or was) playing: the place, the state, the volume */
+/* every half second: the volume (also set before the first track, or with no card); while something is (or was)
+   playing: the place and the state */
 static void resume_track(uint32_t t)
 {
     static int last_t = -1, last_paused = -1, last_vol = -1;
-    int tr = -1;
-    uint32_t f = 0;
-    static struct player_track x;                /* off the stack */
-    if (player_st.state != 1 || !player_head(&tr, &f) || tr < 0 || player_track(tr, &x)) return;
-    int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
-    last_t = tr;
-    last_paused = player_st.paused;
-    settings_resume_path(&set, t, play_path, play_depth);
-    settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
-                    play_depth ? play_path[play_depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
+    if (!player_st.state) return;                /* the player has not taken the stored volume yet */
     if (player_st.vol_db != last_vol) {
         last_vol = player_st.vol_db;
         if (set.v.volume != (uint8_t)player_st.vol_db) {
@@ -435,6 +427,16 @@ static void resume_track(uint32_t t)
             settings_changed(&set, t);
         }
     }
+    int tr = -1;                                 /* its place in the folder */
+    uint32_t f = 0;
+    static struct player_track x;                /* off the stack */
+    if (player_st.state != 1 || player_now(&tr, &f, &x) <= 0) return;
+    int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
+    last_t = tr;
+    last_paused = player_st.paused;
+    settings_resume_path(&set, t, play_path, play_depth);
+    settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
+                    play_depth ? play_path[play_depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
 }
 
 /* ---- the servers ---------------------------------------------------------------------------------------------- */
@@ -661,7 +663,7 @@ static int playing_pic(void *ctx, struct brapp_pic *p)
     int t = -1;
     uint32_t f = 0;
     static struct player_track x;                /* off the browser task's stack */
-    if (!player_head(&t, &f) || t < 0 || player_track(t, &x) || !x.pic_kind || !x.pic_len) return -1;
+    if (player_now(&t, &f, &x) <= 0 || !x.pic_kind || !x.pic_len) return -1;
     p->file = (struct fs_entry){ .attr = 0, .contiguous = x.contiguous, .cluster = x.cluster, .size = x.size };
     p->off = x.pic_off;
     p->len = x.pic_len;

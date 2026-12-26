@@ -408,14 +408,24 @@ static volatile uint32_t det_seq, det_clock;    /* det_seq odd while the player 
 /* Folders larger than a chunk (feature F-005): tk[] holds one chunk of the folder in name order (munix/pager.h),
  * its tracks numbered 0 .. ntrk - 1 as before; the folder's other chunks are reached through the pager (about one
  * directory pass each, its slots in the stage buffer). Next / previous past the chunk's edge moves to the chunk
- * after / before it (at once for a skip; after the track has played out at a track's end: a short gap at each chunk
- * boundary, the gapless join there is not kept yet). */
+ * after / before it: at once for a skip; at a track's end the next chunk is loaded while the chunk's last track is
+ * still being fed, with that track in it (early_chunk), so the next one follows without a gap. Where that cannot be
+ * done (round the folder's end, a stage buffer too small), it is loaded once the track has played out: a short gap. */
 static struct pager ppg;
 static struct pg_key psamp_def[2];               /* without player_cfg.page_keys: two samples */
 static uint16_t pcount_def[3];
 static uint16_t pheap[PLAYER_CHUNK];             /* the pager's heap: the player's own (the browser has its own) */
 static unsigned page_cnt, wbase;                 /* page_cnt > 1: the folder is larger than a chunk; tk[0]'s position */
 static struct chunkwalk cw;                     /* the chunk in tk[], for the move to the next one */
+#define EARLY_BACK 16u                          /* the entries of a chunk that the one loaded early begins with */
+#define EARLY_SLOTS 64u                         /* the most entries of a chunk loaded early */
+#define EARLY_IO 8u                             /* the fewest sectors of the stage buffer left for the feed meanwhile */
+static struct pg_key early_key;                  /* the key of the entry before those EARLY_BACK, */
+static uint32_t early_pos;                       /* its position, */
+static int early_ok;                             /* and whether the chunk in tk[] has one and is not the last */
+static int early_on;                             /* a chunk is being loaded early: vol_read keeps the playback going */
+static uint8_t *io;                              /* the stage buffer's part for the feed and the tag cache: all of */
+static uint32_t io_sect;                         /* it, but its end while a chunk is loaded early */
 static volatile int page_move;                   /* a track's end reached the chunk's last: the next, once played */
 static int read_fail_t = -1;                     /* a track given up on for read errors: the main loop moves on;
                                                     -1 again whenever playback moves elsewhere (a jump, a pause, a
@@ -439,9 +449,11 @@ static struct detail *det_find(int t)
 
 static unsigned cur_vol;                         /* the mounted volume: 0 the card's, 1 cfg->read2's */
 static int vol_rd(uint32_t lba, uint32_t n, void *dst) { return cur_vol ? cfg->read2(lba, n, dst) : cfg->read(lba, n, dst); }
+static int early_service(void);
 static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
+    if (early_on && early_service()) return -1;  /* (a command came: it goes first) */
     k_time_t t0 = port_now();
     int e = vol_rd(lba, n, dst);
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
@@ -549,8 +561,8 @@ static struct detail *dt(int t)
     struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
     uint32_t total = 0;
     int ok = 0;
-    tcache = cfg->stage;                        /* free between feed steps: each one reads and copies at once */
-    tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
+    tcache = io;                                /* free between feed steps: each one reads and copies at once */
+    tgroup = io_sect < TAG_GROUP ? (io_sect ? io_sect : 1u) : TAG_GROUP;
     tcache_grp = 0xFFFFFFFFu;
     tx = truns;
     if (!(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)) {
@@ -592,6 +604,44 @@ static int keep_track(const struct fs_entry *e)
     return fmt_index(e->name);
 }
 
+/* the track numbers change (odd) from a chunk taken into tk[] until everything that names a track by its number names it
+   by the new one: at once for a chunk loaded early, at the end of the jump (or of the main loop's round) for the others
+   (player_now) */
+volatile uint32_t player_tracks_seq;
+static void numbers_change(void) { player_tracks_seq |= 1u; __asm volatile("" ::: "memory"); }
+static void numbers_settled(void) { __asm volatile("" ::: "memory"); if (player_tracks_seq & 1u) player_tracks_seq++; }
+
+/* c slots, the chunk from position first on, loaded for position pos, into tk[] and the pool; a slot's pad: the flags and
+   the reason (tk.flags, tk.fw >> 3) its track starts with */
+static int take_chunk(const struct pg_slot *sl, int c, uint32_t first, uint32_t pos)
+{
+    numbers_change();
+    pool_n = 0;
+    chunkwalk_load(&cw, first, (uint32_t)c, pos);
+    int n = 0;
+    for (int i = 0; i < c && n < (int)tk_max; i++) {
+        unsigned j = 0;
+        while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
+        if (pool_n + j + 1u > pool_max) { player_st.left_out++; continue; }
+        tk[n] = (struct tk){ sl[i].cluster, sl[i].size, sl[i].key.hash, (uint16_t)pool_n,
+                             (uint8_t)(sl[i].kind | sl[i].pad[1] << 3),
+                             (uint8_t)((sl[i].contiguous ? TK_CONTIG : 0) | sl[i].pad[0]) };
+        for (unsigned k = 0; k < j; k++) pool[pool_n++] = sl[i].name[k];
+        pool[pool_n++] = 0;
+        n++;
+        chunkwalk_keep(&cw, (uint32_t)i);
+    }
+    ntrk = n;
+    wbase = first;
+    player_st.wbase = wbase;
+    early_ok = (uint32_t)c > EARLY_BACK && first + (uint32_t)c < ppg.total;
+    if (early_ok) {
+        early_key = sl[(uint32_t)c - EARLY_BACK - 1u].key;
+        early_pos = first + (uint32_t)c - EARLY_BACK - 1u;
+    }
+    return n;
+}
+
 /* the chunk holding position pos (or, with a hash, the one holding the track named by it: pos is ignored) into tk[] and
    the pool (the details, the tag cache and the stage buffer start over): its tracks, its first position in wbase; with
    a hash, 0 and nothing changed when no track has it */
@@ -608,24 +658,8 @@ static int read_chunk(uint32_t pos, uint32_t hash)
     det_begin();
     for (int i = 0; i < NDETAIL; i++) det[i] = (struct detail){ .t1 = 0 };
     det_end();
-    pool_n = 0;
-    chunkwalk_load(&cw, first, (uint32_t)c, pos);
-    int n = 0;
-    for (int i = 0; i < c && n < (int)tk_max; i++) {
-        unsigned j = 0;
-        while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
-        if (pool_n + j + 1u > pool_max) { player_st.left_out++; continue; }
-        tk[n] = (struct tk){ sl[i].cluster, sl[i].size, sl[i].key.hash, (uint16_t)pool_n, sl[i].kind,
-                             (uint8_t)(sl[i].contiguous ? TK_CONTIG : 0) };
-        for (unsigned k = 0; k < j; k++) pool[pool_n++] = sl[i].name[k];
-        pool[pool_n++] = 0;
-        n++;
-        chunkwalk_keep(&cw, (uint32_t)i);
-    }
-    ntrk = n;
-    wbase = first;
-    player_st.wbase = wbase;
-    return n;
+    for (int i = 0; i < c; i++) sl[i].pad[0] = sl[i].pad[1] = 0;
+    return take_chunk(sl, c, first, pos);
 }
 static int load_chunk(uint32_t pos) { return read_chunk(pos, 0); }
 
@@ -880,8 +914,8 @@ static int read_at_answer(int refuse)
                  ((dst >= COREB_DATA_SLOT(0) && dst - COREB_DATA_SLOT(0) <= COREB_DATA_SIZE - n) ||
                   (dst >= COREB_DATA_SLOT(1) && dst - COREB_DATA_SLOT(1) <= COREB_DATA_SIZE - n));
     if (!refuse && dst_ok && t >= 0 && t < ntrk && !player_st.card_out && off < tk[t].size) {
-        tcache = cfg->stage;
-        tgroup = cfg->stage_sect < TAG_GROUP ? (cfg->stage_sect ? cfg->stage_sect : 1u) : TAG_GROUP;
+        tcache = io;
+        tgroup = io_sect < TAG_GROUP ? (io_sect ? io_sect : 1u) : TAG_GROUP;
         tcache_grp = 0xFFFFFFFFu;
         if (n > tk[t].size - off) n = tk[t].size - off;
         int have = 0;
@@ -912,6 +946,7 @@ static int read_at_answer(int refuse)
     return 1;
 }
 
+static void early_chunk(void);
 /* one read of the file being fed into the input ring; 1 = did something */
 static int feed_step(void)
 {
@@ -922,6 +957,7 @@ static int feed_step(void)
            so at most one stream waits ahead of the one playing */
         if (opens_ahead)
             return 0;
+        early_chunk();                           /* (a track fed whole before the main loop came to it) */
         fd.active = 0;
         int nt = player_st.repeat && !tk_bad(fd.t) ? fd.t : next_from(fd.t, 1);
         if (nt == NEXT_PAGE) page_move = 1;      /* once this track has played out (the main loop) */
@@ -941,14 +977,14 @@ static int feed_step(void)
     if (want > space) want = space;
     if (want > 16384u) want = 16384u;                                /* keep the loop short at 192 kHz */
     uint32_t ns = (o + want + 511u) / 512u;
-    if (ns > cfg->stage_sect) ns = cfg->stage_sect;
+    if (ns > io_sect) ns = io_sect;
     if (ns > left) ns = left;
     k_time_t t0 = port_now();
-    int e = vol_rd(lba, ns, cfg->stage);
+    int e = vol_rd(lba, ns, io);
     for (unsigned k = 1; e && k < READ_TRIES; k++) {
         player_st.read_errs++;                   /* every failed attempt counts */
         if (!cur_vol && cfg->card_present && !cfg->card_present()) break;   /* gone: no use trying again */
-        e = vol_rd(lba, ns, cfg->stage);
+        e = vol_rd(lba, ns, io);
     }
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     player_st.reads++;
@@ -972,14 +1008,14 @@ static int feed_step(void)
             read_fail_pcm = CB->pcm_wr;
             return 1;
         }
-        uint8_t *z = (uint8_t *)cfg->stage + o;
+        uint8_t *z = io + o;
         for (uint32_t i = 0; i < n; i++) z[i] = 0;
         struct line l; l_init(&l); l_str(&l, "READ LOST AT "); l_dec(&l, fd.fpos); l_str(&l, " BYTES "); l_dec(&l, n);
         log_line(&l);
     } else {
         lost_run = 0;
     }
-    ringcopy_in((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, cfg->stage + o, n);   /* words (ringcopy.h) */
+    ringcopy_in((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, io + o, n);   /* words (ringcopy.h) */
     cpu_dsb();
     in_wr += n;
     CB->in_wr = in_wr;
@@ -1234,8 +1270,16 @@ static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
 static int pause_t;                              /* the paused position: resume starts here */
 static uint32_t pause_f;
 
+static int jumping, jump_t = -1;                 /* playback moves, or moved last, to track jump_t at jump_f (jump) */
+static uint32_t jump_f;
+
 int player_head(int *t, uint32_t *frame)
 {
+    if (jumping) {                               /* where it goes, from the first (not nothing, nor the old place) */
+        *t = jump_t;
+        *frame = jump_f;
+        return 1;
+    }
     if (player_st.paused && pause_t >= 0 && pause_t < ntrk) {   /* paused: where resume will start (the output
                                                                    keeps running, so played would drift) */
         *t = pause_t;
@@ -1270,6 +1314,13 @@ int player_head(int *t, uint32_t *frame)
     if (fd.active && fd.t >= 0 && fd.t < ntrk) {
         *t = fd.t;
         *frame = pending_seek_frame && pending_seek_id == fd.id ? pending_seek_frame : 0u;
+        return 1;
+    }
+    /* the card went while that track was being opened or its first bytes read: the place is still where playback was
+       going (card_out keeps it for the card's return) */
+    if (card_lost && jump_t >= 0 && jump_t < ntrk) {
+        *t = jump_t;
+        *frame = jump_f;
         return 1;
     }
     return 0;
@@ -1326,16 +1377,23 @@ static void handle_event(const struct coreb_rec *r)
             d->bits = (uint8_t)COREB_SEG_BITS(r->w[5]);
             det_end();
         }
-        push_seg(r->w[1], r->w[0], r->w[2]);
-        if (pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0) {
+        int seeks = pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0;
+        /* a stream to seek in: its segment starts at the target from the first, so player_head never says frame 0 while
+           the seek is under way, nor until the segment after it arrives */
+        push_seg(r->w[1], r->w[0], seeks ? pending_seek_frame : r->w[2]);
+        if (seeks) {
             uint32_t target = pending_seek_frame, w[6] = { target, 0, 0, 0, 0, 0 };
             struct coreb_rec x;
             pending_seek_frame = 0;
             if (player_st.out_on) play_poll();
-            if (call(COREB_R_SEEK, w, &x) == 0 && !x.w[3]) {
-                /* the segment just pushed now starts at the target: player_head says so until the segment after
-                   the seek arrives (not frame 0) */
-                if (nseg > 0 && seg[nseg - 1].id == r->w[0]) seg[nseg - 1].frame0 = target;
+            int ok = call(COREB_R_SEEK, w, &x) == 0 && !x.w[3];
+            if (!ok && nseg > 0 && seg[nseg - 1].id == r->w[0]) seg[nseg - 1].frame0 = 0;   /* it plays from its start */
+            if (ok) {
+                /* a segment queued before the reply is from before the seek: core B posts the start again when the open
+                   took longer than its lead (a slow card, a large cover). Taken after the seek's own segment it set
+                   the position back to 0 for good (M-035) */
+                for (uint32_t q = evq_t; q != evq_h; q++)
+                    if (evq[q % EVQ].type == COREB_E_SEGMENT && evq[q % EVQ].w[0] == r->w[0]) evq[q % EVQ].type = 0;
                 fd = (struct feed){ 1, t, r->w[0], x.w[0], tk[t].size };
                 in_wr = x.w[2];                  /* = core B's input position after the flush */
                 CB->in_wr = in_wr;
@@ -1370,6 +1428,9 @@ static void dsp_place(void);
 static void jump(int t, uint32_t frame)
 {
     if (t < 0) return;
+    jump_t = t;
+    jump_f = frame;
+    jumping = 1;
     if (!player_st.coreb_ok && coreb_dead && !coreb_retried) {   /* the user starts playback: one more try */
         coreb_retried = 1;
         if (coreb_start() == 0) {
@@ -1386,7 +1447,7 @@ static void jump(int t, uint32_t frame)
     struct coreb_rec x;
     unmute_armed = 0;
     if (player_st.out_on) play_poll();          /* core B places its silent lead from a fresh position */
-    if (call(COREB_R_FLUSH, 0, &x)) { log_msg("FLUSH FAILED"); return; }
+    if (call(COREB_R_FLUSH, 0, &x)) { log_msg("FLUSH FAILED"); jumping = 0; return; }
     in_wr = x.w[0];
     CB->in_wr = in_wr;
     fd.active = 0;
@@ -1397,10 +1458,12 @@ static void jump(int t, uint32_t frame)
     nseg = 0;
     fmt_wait = 0;
     evq_t = evq_h;                               /* events of the dropped streams no longer matter */
-    (void)open_from(t, 1);
+    if (open_from(t, 1) == 0) jump_t = fd.t;    /* (the tracks before it could not be opened) */
     pending_seek_id = next_id;
     pending_seek_frame = frame;
     unmute_at_seg = 1;
+    jumping = 0;
+    numbers_settled();
 }
 
 /* ---- DSP stages (module ABI 1.4; services.md § 10) ---------------------------------------------------- */
@@ -1652,6 +1715,113 @@ static void open_folder(void)
     jump(t, 0);
 }
 
+/* the wheel, also with nothing playing, the card out or the player unable to start (M-034): the DAC takes the new volume
+   now if it runs, else with its set-up at the first output start (dac_start) */
+static void volume_cmd(void)
+{
+    uint32_t k = port_crit_enter();
+    int w = cmd_vol;
+    cmd_vol = 0;
+    port_crit_exit(k);
+    if (w) {
+        int v = player_st.vol_db - w;
+        if (v < (int)PLAYER_VOL_DB_LOUD) v = (int)PLAYER_VOL_DB_LOUD;
+        if (v > (int)PLAYER_VOL_DB_QUIET) v = (int)PLAYER_VOL_DB_QUIET;
+        if (v != player_st.vol_db) {
+            player_st.vol_db = v;
+            if (dac_up) (void)cs43198_set_volume(&dac, vol_code());
+        }
+    }
+}
+
+/* before each card read of a chunk loaded early: what the main loop does for the stream being fed (its bytes, its
+   read_at requests, the play position, the volume). 1: a command that moves playback is waiting, so the load stops */
+static int early_service(void)
+{
+    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause) return 1;
+    play_poll();
+    ring_data();
+    for (int k = 0; k < 4; k++) {
+        read_at_answer(0);
+        if (!fd.active || fd.fpos >= fd.fend || !feed_step()) break;
+    }
+    volume_cmd();
+    return 0;
+}
+
+/* The next chunk, loaded while the last track of the one in tk[] still plays (its stream is fd, core B has started it),
+ * so the track after it is opened right behind it as everywhere else in the folder: gapless across the chunks of a large
+ * folder. The chunk begins EARLY_BACK entries before the end of the old one: the tracks still in flight are in it and
+ * keep their streams, details and place on the screen under their new numbers (nothing changes when one is not: then the
+ * chunk is loaded after the track, as before). One directory pass, its slots in the first part of the stage buffer,
+ * the feed in the rest (vol_read, early_service). The file system's buffer is the pass's own meanwhile: the feed
+ * reads through its runs only. Tried once a stream, again if a command stopped it. */
+static uint32_t early_id;                        /* the stream it was last tried for */
+static void early_chunk(void)
+{
+    if (!early_ok || page_cnt < 2 || early_id == fd.id || player_st.repeat || fd.t < 0 || !player_st.out_on ||
+        player_st.paused || player_st.card_out || opens_ahead || fmt_wait || unmute_at_seg || unmute_armed ||
+        pending_seek_frame || read_fail_t >= 0 || next_from(fd.t, 1) != NEXT_PAGE)
+        return;
+    unsigned n = pl_page < EARLY_SLOTS ? pl_page : EARLY_SLOTS;
+    uint32_t used = (n * (unsigned)sizeof(struct pg_slot) + 511u) / 512u;
+    early_id = fd.id;
+    if (n <= EARLY_BACK || used + EARLY_IO > cfg->stage_sect) return;
+    struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
+    uint32_t first = 0;
+    uint16_t per = ppg.per_page;
+    io = cfg->stage + used * 512u;
+    io_sect = cfg->stage_sect - used;
+    ppg.per_page = (uint16_t)n;
+    early_on = 1;
+    int c = pg_chunk_near(&ppg, &early_key, early_pos, 1, sl, &first, &dir, &ent);
+    early_on = 0;
+    ppg.per_page = per;
+    io = cfg->stage;
+    io_sect = cfg->stage_sect;
+    tcache_grp = 0xFFFFFFFFu;
+    if (c <= 0) {
+        if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause) early_id = fd.id - 1u;
+        return;
+    }
+    /* where each track went: moved[old] = its new number + 1 (chunkwalk.h) */
+    uint8_t moved[PLAYER_CHUNK];
+    int kept = 0, o = 0;
+    uint32_t room = 0;
+    for (int i = 0; i < ntrk; i++) moved[i] = 0;
+    for (int i = 0; i < c; i++) {
+        unsigned j = 0;
+        while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
+        sl[i].pad[0] = sl[i].pad[1] = 0;
+        int k = o;
+        while (k < ntrk && !(tk[k].cluster == sl[i].cluster && tk[k].hash == sl[i].key.hash)) k++;
+        int fits = room + j + 1u <= pool_max && kept < (int)tk_max;   /* (as take_chunk) */
+        if (k < ntrk) {
+            o = k + 1;
+            sl[i].pad[0] = tk[k].flags & TK_BAD;
+            sl[i].pad[1] = tk[k].fw >> 3;
+            if (fits) moved[k] = (uint8_t)(kept + 1);
+        }
+        if (fits) { room += j + 1u; kept++; }
+    }
+    int ht; uint32_t hf;
+    if (read_fail_t >= 0 || card_lost || !player_st.coreb_ok) return;   /* (the main loop's: they name a track) */
+    if (fd.t >= ntrk || !moved[fd.t] || (player_head(&ht, &hf) && (ht < 0 || ht >= ntrk || !moved[ht]))) return;
+#define MOVED(t) ((t) >= 0 && (t) < was ? (int)moved[t] - 1 : -1)
+    int was = ntrk;
+    (void)take_chunk(sl, c, first, first + (uint32_t)c - 1u);
+    fd.t = MOVED(fd.t);
+    for (int i = 0; i < 16; i++) id_track[i] = MOVED(id_track[i]);
+    for (int i = 0; i < nseg; i++) seg[i].t = MOVED(seg[i].t);
+    det_begin();
+    for (int i = 0; i < NDETAIL; i++) det[i].t1 = MOVED(det[i].t1 - 1) + 1;
+    det_end();
+    numbers_settled();
+#undef MOVED
+    struct line l; l_init(&l); l_str(&l, "NEXT PART FROM "); l_dec(&l, first + 1u); l_str(&l, ", ");
+    l_dec(&l, (uint32_t)c); l_str(&l, " FILES"); log_line(&l);
+}
+
 static void commands(void)
 {
     int t; uint32_t f;
@@ -1680,16 +1850,6 @@ static void commands(void)
         if (!player_st.paused) (void)cs43198_mute(&dac, player_st.muted);
         log_msg(player_st.muted ? "DAC MUTE ON" : "DAC MUTE OFF");
     }
-    uint32_t k = port_crit_enter();
-    int w = cmd_vol;
-    cmd_vol = 0;
-    port_crit_exit(k);
-    if (w && dac_up) {
-        int v = player_st.vol_db - w;
-        if (v < (int)PLAYER_VOL_DB_LOUD) v = (int)PLAYER_VOL_DB_LOUD;
-        if (v > (int)PLAYER_VOL_DB_QUIET) v = (int)PLAYER_VOL_DB_QUIET;
-        if (v != player_st.vol_db) { player_st.vol_db = v; (void)cs43198_set_volume(&dac, vol_code()); }
-    }
 }
 
 /* ---- card swaps ----------------------------------------------------------------------------------- */
@@ -1714,6 +1874,8 @@ static void card_out(void)
     } else if (s->paused) {
         t = pause_t;
         f = pause_f;
+    } else if (!player_head(&t, &f)) {           /* (the first track, not heard yet) */
+        t = -1;
     }
     struct coreb_rec x;
     if (call(COREB_R_FLUSH, 0, &x) == 0) {
@@ -1750,6 +1912,7 @@ static void card_in(void)
         return;
     }
     k_time_t ts0 = k_now();
+    numbers_change();                            /* the status page keeps the track's name until it is found again */
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
     scan(resume_hash_c);
@@ -1793,7 +1956,14 @@ static void card_poll(void)
 }
 
 /* ---- the task ------------------------------------------------------------------------------------- */
-static void idle_forever(void) { for (;;) k_sleep(1000u * MS); }
+static void idle_forever(void)                   /* (the volume still follows the wheel) */
+{
+    for (;;) {
+        uint32_t got;
+        (void)k_wait(EV_CMD, 1000u * MS, &got);
+        volume_cmd();
+    }
+}
 
 /* ---- core B gone wrong (a module that hangs, a fault, no answer): restart it, skip the track ------------------------
  * Core B is power-cycled through coreb_start(), as at boot: its CRU reset stops it whatever it does. The PCM ring is
@@ -1902,6 +2072,8 @@ void player_task(void *arg)
         idle_forever();
 #endif
     }
+    io = cfg->stage;
+    io_sect = cfg->stage_sect;
     pl_page = tk_max < PLAYER_CHUNK ? tk_max : PLAYER_CHUNK;
 
     phase(0x11);
@@ -1924,6 +2096,8 @@ void player_task(void *arg)
     }
     int first = 0, resume = 0;
     if (cfg->resume_hash) { int i = find_hash(cfg->resume_hash); if (i >= 0) { first = i; resume = 1; } }
+    jump_t = first;
+    jump_f = resume ? cfg->resume_frame : 0u;
     if (cfg->start_idle && !resume) {
         player_st.paused = 1;                    /* nothing plays until player_open (or Play) */
         pause_t = 0;
@@ -1945,6 +2119,7 @@ void player_task(void *arg)
         struct line l; l_init(&l); l_str(&l, "RESUME "); l_up(&l, tk_name(first), 24); l_str(&l, " @");
         l_dec(&l, cfg->resume_frame); log_line(&l);
     }
+    numbers_settled();
     player_st.state = 1;
 
     phase(0x20);
@@ -1953,8 +2128,13 @@ void player_task(void *arg)
     for (;;) {
         /* events from core B */
         struct coreb_rec r;
-        while (evq_t != evq_h) { r = evq[evq_t++ % EVQ]; handle_event(&r); }
-        while (s->coreb_ok && coreb_ring_pop(&CB->evt, &r) == 1) handle_event(&r);
+        /* in the order core B posted them: an event may make a call, which queues the events it finds before its reply;
+           those are older than what is in the ring then, so the queue goes first each time (M-035) */
+        for (;;) {
+            if (evq_t != evq_h) r = evq[evq_t++ % EVQ];
+            else if (!s->coreb_ok || coreb_ring_pop(&CB->evt, &r) != 1) break;
+            handle_event(&r);
+        }
         if (coreb_fault) {
             coreb_fault = 0;
             if (s->coreb_ok) {                   /* (its domain is up: the fault details can be read) */
@@ -2041,13 +2221,15 @@ void player_task(void *arg)
             if (nt >= 0) jump(nt, 0);
             else { stop_streams(); log_msg("NO PLAYABLE TRACK LEFT"); }
         }
-        /* the page's last track has played out: the next page, from its first track */
+        /* the page's last track has played out and the next page was not loaded early: now, from its first track */
         if (page_move && !fd.active && !fmt_wait && last_end_id == next_id &&
             (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
             page_move = 0;
             int nt = step_track(ntrk - 1, 1);
             if (nt >= 0) jump(nt, 0);
         }
+        if (s->coreb_ok && fd.active && in_wr - CB->in_rd >= COREB_IN_SIZE * 3u / 4u)
+            early_chunk();                       /* with the input ring well filled */
         for (int k = 0; s->coreb_ok && !s->card_out && k < 4 && feed_step(); k++)
             read_at_answer(0);                   /* core B may be waiting on one: not behind four card reads */
         if (now_ms() - t_int >= 500u && dac_up) {
@@ -2055,12 +2237,14 @@ void player_task(void *arg)
             if (cs43198_read(&dac, CS43198_INT_STATUS2, &v) == 0) { s->int2_acc |= v; s->soak_int2 |= v; }
             t_int = now_ms();
         }
+        volume_cmd();
         if (!s->card_out)
             commands();
         if (!s->card_out && s->paused && pause_t >= 0 && pause_t < ntrk && !det_find(pause_t))
             (void)dt(pause_t);                   /* the paused track's tags: what a UI shows while paused */
         if (dsp_dirty && s->out_on)
             dsp_send(s->out_fs);
+        numbers_settled();
         s->loops++;
         /* with the output off and no stream open there is nothing to feed or play: sleep until core B rings, a
            command comes, or the card needs a look (design review P5); otherwise the 2 ms poll the ring needs */

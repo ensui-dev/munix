@@ -48,19 +48,30 @@ static uint32_t held(uint32_t *since, int cond, uint32_t now)
 unsigned bat_sample(struct bat *b, uint32_t mv, int vbus, uint32_t now_ms)
 {
     unsigned ev = 0;
+    uint32_t before = b->mv;
     b->mv = mv;
     vbus = vbus ? 1 : 0;
     if (vbus != b->charging) {
         b->charging = (uint8_t)vbus;
         ev |= BAT_EV_CHARGER;
-        if (!vbus) {                            /* the reading was inflated: let the cell relax */
-            b->settling = 1;
-            b->settle_at = now_ms + b->c.settle_ms;
-        }
+        b->rest_mv = vbus && !b->fresh && !b->settling ? (uint16_t)before : 0u;
+        b->settling = 1;                        /* charging lifts the reading; without it the cell relaxes */
+        b->settle_at = now_ms + b->c.settle_ms;
     }
-    if (vbus || b->off) {
+    if (vbus || b->off) {                       /* nothing to decide on USB power, or already decided */
         b->below_warn = b->below_off = b->below_floor = 0;
-        return ev;                              /* nothing to decide on USB power, or already decided */
+        if (b->off) return ev;
+        if (b->settling && (int32_t)(now_ms - b->settle_at) >= 0) {
+            b->settling = 0;
+            if (b->rest_mv) b->lift_mv = (uint16_t)(mv > b->rest_mv ? mv - b->rest_mv : 0u);
+        }
+        unsigned up = bat_level_of(mv > b->lift_mv ? mv - b->lift_mv : 0u);
+        if (b->fresh || (!b->settling && (up >= b->level + 3u || (up == 100u && b->level < 100u)))) {
+            b->level = (uint8_t)up;
+            b->fresh = 0;
+            ev |= BAT_EV_LEVEL;
+        }
+        return ev;
     }
     if (b->settling) {
         if ((int32_t)(now_ms - b->settle_at) < 0)

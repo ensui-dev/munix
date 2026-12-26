@@ -81,9 +81,24 @@ static struct player_track trk[3];
 static int ntrk, head_t = -1, cmds, last_cmd, last_arg, opens;
 static uint32_t head_f, open_cluster, open_hash;
 void player_cmd(enum player_cmd c, int arg) { cmds++; last_cmd = (int)c; last_arg = arg; }
-int player_head(int *t, uint32_t *f) { *t = head_t; *f = head_f; return head_t >= 0; }
+/* move_in >= 0: the player takes another part of the folder just after that many more head reads: the same track plays
+   on, its number one less and its table entry moved, the part starting one place later */
+volatile uint32_t player_tracks_seq;
+static int base, move_in = -1;
+int player_head(int *t, uint32_t *f)
+{
+    *t = head_t; *f = head_f;
+    int on = head_t >= 0;
+    if (move_in >= 0 && move_in-- == 0) {
+        for (int i = 0; i + 1 < ntrk; i++) trk[i] = trk[i + 1];
+        trk[ntrk - 1] = (struct player_track){ .name = "OTHER.WAV" };
+        head_t--; base++;
+        player_tracks_seq += 2;
+    }
+    return on;
+}
 int player_count(void) { return ntrk; }
-int player_base(void) { return 0; }
+int player_base(void) { return base; }
 int player_track(int i, struct player_track *o) { if (i < 0 || i >= ntrk) return -1; *o = trk[i]; return 0; }
 static unsigned open_vol = 9;
 void player_open_on(unsigned v, const struct fs_entry *d, uint32_t h)
@@ -369,6 +384,35 @@ int main(int argc, char **argv)
     strcpy(trk[0].artist, "The Lanterns");                             /* the tags arrive */
     plapp_update(&pla);
     CHECK(signalled == APP_EV_PLAYER && ps->c_tags == (uint16_t)(cg + 1u) && ps->c_track == ct);
+    /* the player takes the folder's next part during the track, between the reads of the head and of the track: the
+       page shows the same track at the same place, no news; while the numbers change it stays as it was */
+    static struct player_track was[3];
+    memcpy(was, trk, sizeof was);
+    trk[2] = trk[1];
+    trk[1] = trk[0];
+    strcpy(trk[0].name, "00 before.flac");
+    strcpy(trk[2].name, "02 b.flac");
+    ntrk = 3; head_t = 1;
+    plapp_update(&pla);
+    uint16_t cr = ps->c_track;
+    CHECK(ps->track == 1 && strcmp(ps->file, "01 a.flac") == 0);
+    signalled = 0;
+    move_in = 0;
+    plapp_update(&pla);
+    CHECK(move_in == -1 && head_t == 0 && base == 1 && signalled == 0 && ps->track == 1 && ps->c_track == cr &&
+          strcmp(ps->file, "01 a.flac") == 0);
+    plapp_update(&pla);
+    CHECK(signalled == 0 && ps->track == 1 && ps->c_track == cr);
+    uint32_t sq = ps->seq;
+    player_tracks_seq++;
+    head_t = 2;
+    plapp_update(&pla);
+    CHECK(signalled == 0 && ps->seq == sq && ps->track == 1 && strcmp(ps->file, "01 a.flac") == 0);
+    player_tracks_seq++;
+    memcpy(trk, was, sizeof was);
+    ntrk = 2; head_t = 0; base = 0;
+    plapp_update(&pla);
+    ct = ps->c_track;
     /* the same track number and file name in another folder: another track */
     signalled = 0;
     strcpy(player_st.folder, "/CD1");

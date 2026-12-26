@@ -227,6 +227,17 @@ class PagerHost(unittest.TestCase):
             fwd = [keep[k % len(keep)] for k in range(steps + 1)]
             self.assertEqual(got, fwd + fwd[-2::-1], (folder, per, drop))
 
+    def test_next_chunk_during_its_last_track(self):
+        """The next chunk as the player loads it while the last track of a chunk plays (gapless across chunks): that
+        track is in it, and the folder comes out whole and in order"""
+        for folder, per, slots in (("Big", 128, 64), ("Many", 128, 64), ("Big", 61, 61), ("Big", 64, 17)):
+            want, _ = self.listed(folder, 4096)
+            r = subprocess.run([self.exe, self.img, folder, str(per), "4096", "EARLY:16:%d" % slots],
+                               capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-2000:])
+            got = [ln.split()[1:] for ln in r.stdout.split("\n") if ln.startswith("W ")]
+            self.assertEqual(got, [[str(i), "%08x" % fnv(n)] for i, (n, _) in enumerate(want)], (folder, per, slots))
+
     def test_cap_and_small(self):
         self.check_folder("Many", 64, 4096)              # 4200 entries: the first 4096 listed, 104 left out
         self.check_folder("Small", 64, 4096)

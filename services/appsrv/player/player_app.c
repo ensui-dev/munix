@@ -91,17 +91,18 @@ static uint32_t ms_of(uint32_t frames, uint32_t rate)
 void plapp_update(struct plapp *p)
 {
     struct pl_status *g = &p->page;
-    int n = player_count(), t = -1;
+    int n = player_count(), at = -1;             /* at: the track's place in the whole folder (F-005) */
     uint32_t f = 0;
     static struct player_track one;              /* 200 bytes: off the caller's stack */
-    int playing = player_head(&t, &f) && t >= 0 && player_track(t, &one) == 0;
+    int playing = player_now(&at, &f, &one);
+    if (playing < 0) return;                     /* the player is renumbering its tracks: the page stays as it is */
     const struct player_track *cur = playing ? &one : 0;
     int st = player_st.state;                    /* < 0: failed at start (-2: no volume mounted) */
     uint8_t fail = st >= 0 ? PL_FAIL_NONE : st == -2 ? PL_FAIL_NO_VOLUME : PL_FAIL_COREB;
     uint8_t state = fail ? PL_ST_FAILED : player_st.card_out ? PL_ST_CARD_OUT : player_st.paused ? PL_ST_PAUSED
                   : playing ? PL_ST_PLAYING : PL_ST_STOPPED;
     uint32_t skipped = player_st.bad_tracks;
-    uint32_t ht = fnv(2166136261u, &t, sizeof t);
+    uint32_t ht = fnv(2166136261u, &at, sizeof at);
     if (cur) ht = fnv(ht, cur->name, PLAYER_NAMEC);
     uint32_t dir = player_st.folder_id;
     ht = fnv(ht, &dir, sizeof dir);              /* the same place and name in another folder is another track */
@@ -137,7 +138,7 @@ void plapp_update(struct plapp *p)
     g->repeat = (uint8_t)player_st.repeat;
     g->muted = (uint8_t)player_st.muted;
     g->vol_db = vol;
-    g->track = (uint16_t)(t < 0 ? 0 : t + player_base());   /* (in the whole folder: F-005) */
+    g->track = (uint16_t)(at < 0 ? 0 : at);
     g->tracks = (uint16_t)n;
     g->pos_ms = cur ? ms_of(f, cur->rate) : 0u;
     g->len_ms = cur ? ms_of(cur->frames, cur->rate) : 0u;
