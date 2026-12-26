@@ -53,10 +53,11 @@ struct ui_prefs {
                                                     one, shown while the file is not there */
 };
 /* Settings' rows, in their order: the look first (theme, font, text size, rows, Now playing, the battery percentage), then the
-   controls, the sound, the keys and About */
+   controls, the sound, the keys, About, and Power off (only with ui_shell_ops.power_off) */
 enum ui_set_row {
     UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
-    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT, UI_SET_ROWS
+    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT,
+    UI_SET_POWER, UI_SET_ROWS
 };
 /* a list row's value, bytes with its NUL: the longest is the EQ row with its note (L-13), "Loudness \u00b7 fewer bands
    for this file" (38), with room for a longer format name */
@@ -113,7 +114,8 @@ struct ui_shell_ops {
     int (*folder_count)(void *ctx);
     void (*folder_item)(void *ctx, int i, struct ui_item *it, char *label, unsigned lsz, char *value, unsigned vsz);
     int (*folder_open)(void *ctx, int i);        /* 0 nothing, 1 entered a folder, 2 started playing */
-    int (*folder_up)(void *ctx);                 /* 0 = already at the top */
+    int (*folder_up)(void *ctx);                 /* 0 = already at the top, else 1 + the row to select: the folder
+                                                    just left (1: the first row, when it is not known) */
     /* playback; the owner updates the ui_now and sends UI_EV_STATE / UI_EV_TRACK */
     void (*play_pause)(void *ctx);
     void (*skip)(void *ctx, int dir);            /* +1 next, -1 previous */
@@ -129,6 +131,8 @@ struct ui_shell_ops {
     int (*theme_item)(void *ctx, int i, char *lab, unsigned ls, uint16_t sw[2]);
     /* use file i: the owner reads it and gives it to ui_shell_theme_file; 0: it cannot be used (nothing changed) */
     int (*theme_load)(void *ctx, int i);
+    /* Settings > Power off, pressed twice: switch the player off (returns only when it cannot); NULL: no such row */
+    void (*power_off)(void *ctx);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
@@ -145,6 +149,7 @@ struct ui_shell {
     struct ui_now *now;
     int scr, prev;
     int sel[UI_SCRS], first[UI_SCRS];
+    int off_ask;                                 /* Power off was pressed once: the next OK does it */
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */

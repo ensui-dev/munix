@@ -22,9 +22,9 @@ static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
 /* a fake library: the root has 3 folders, each folder 20 tracks */
-static int depth, folder, played = -1, plays, skips, vol;
+static int root_n = 3, depth, folder, played = -1, plays, skips, vol;
 static const char *ftitle(void *c) { (void)c; return depth ? "Ambient" : "MUSIC"; }
-static int fcount(void *c) { (void)c; return depth ? 20 : 3; }
+static int fcount(void *c) { (void)c; return depth ? 20 : root_n; }
 static void fitem(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)c;
@@ -38,7 +38,7 @@ static void fitem(void *c, int i, struct ui_item *it, char *l, unsigned ls, char
     }
 }
 static int fopen_(void *c, int i) { (void)c; if (!depth) { depth = 1; folder = i; return 1; } played = i; return 2; }
-static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1; } return 0; }
+static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1 + folder; } return 0; }
 static struct ui_now now;
 static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
@@ -52,7 +52,9 @@ static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     if (vs) snprintf(v, vs, "%d", 10 * i);
     return 1;
 }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0 };
+static int offs;
+static void off(void *c) { (void)c; offs++; }
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -308,6 +310,24 @@ int main(void)
         CHECK(sh.sel[UI_SCR_FOLDERS] == 4);
         ui_shell_event(&sh, UI_EV_WHEEL, -1, t + 100); step();     /* 70 ms: 2 rows */
         CHECK(sh.sel[UI_SCR_FOLDERS] == 6);
+        /* Back selects the folder just left, its neighbours in view, at every place in the list (M-032) */
+        for (root_n = 1; root_n <= 40; root_n += 13)
+            for (int k = 0; k < root_n; k++) {
+                depth = 1;
+                folder = k;
+                sh.sel[UI_SCR_FOLDERS] = 11;
+                sh.first[UI_SCR_FOLDERS] = 8;
+                ev(UI_EV_BACK, 0);
+                int f = sh.first[UI_SCR_FOLDERS];
+                CHECK(!depth && sh.scr == UI_SCR_FOLDERS && sh.sel[UI_SCR_FOLDERS] == k);
+                CHECK(f >= 0 && f <= k && k < f + rows && (f == 0 || f + rows <= root_n));
+                CHECK((k == 0 || f < k) && (k == root_n - 1 || k + 1 < f + rows));
+            }
+        root_n = 3;
+        depth = 1;                               /* a list grown shorter meanwhile: its first row */
+        folder = 50;
+        ev(UI_EV_BACK, 0);
+        CHECK(sh.sel[UI_SCR_FOLDERS] == 0 && sh.first[UI_SCR_FOLDERS] == 0);
         clock_ms = t + 2000;
     }
 
@@ -455,6 +475,42 @@ int main(void)
         ev(UI_EV_RIGHT, 0); step();              /* nothing to change */
         ev(UI_EV_BACK, 0);
         CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
+        /* Power off, the last row: two presses of OK with nothing between; any other key takes the question back */
+        char b[UI_VAL_MAX];
+        ev(UI_EV_DOWN, 0); step();
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_POWER);
+        static const struct { uint8_t e; int8_t arg; } no[] = { { UI_EV_UP, 0 }, { UI_EV_DOWN, 0 }, { UI_EV_LEFT, 0 },
+            { UI_EV_RIGHT, 0 }, { UI_EV_BACK, 0 }, { UI_EV_PLAY, 0 }, { UI_EV_WHEEL, 1 } };
+        for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++) {
+            sh.scr = UI_SCR_SETTINGS;
+            sh.sel[UI_SCR_SETTINGS] = UI_SET_POWER;
+            sh.first[UI_SCR_SETTINGS] = UI_SET_POWER - 2;
+            sh.dirty = UI_DIRTY_ALL;
+            step();
+            ev(UI_EV_OK, 0);
+            CHECK(step() >= 1);
+            ui_shell_setting_value(&sh, UI_SET_POWER, b, sizeof b);
+            CHECK(!strcmp(b, "Press again") && !offs);
+            ev(UI_EV_TICK, 0);                   /* (time passing does not answer) */
+            CHECK(sh.off_ask);
+            ev((enum ui_ev)no[i].e, no[i].arg); step();
+            ui_shell_setting_value(&sh, UI_SET_POWER, b, sizeof b);
+            CHECK(!b[0] && !sh.off_ask && !offs);
+        }
+        sh.scr = UI_SCR_SETTINGS;
+        sh.sel[UI_SCR_SETTINGS] = UI_SET_POWER;
+        ev(UI_EV_RIGHT, 0);
+        CHECK(!sh.off_ask);
+        ev(UI_EV_OK, 0); step();
+        ev(UI_EV_OK, 0); step();
+        CHECK(offs == 1 && !sh.off_ask);         /* (it came back: the row as before) */
+        struct ui_shell_ops none = ops;          /* an owner that cannot: no row, About is the last */
+        none.power_off = 0;
+        sh.ops = &none;
+        sh.sel[UI_SCR_SETTINGS] = 0;
+        ev(UI_EV_UP, 0); step();
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
+        sh.ops = &ops;
     }
     {   /* Settings > Text size (F-5): refused while the image's Large strikes are missing; with them, the Large roles
            and the next row height, and back */

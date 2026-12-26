@@ -108,7 +108,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -234,6 +234,7 @@ static char ftitle_s[BRS_NAMEC];
 static uint32_t list_id;                         /* the listed folder's id (BRS_ID), 0: none */
 #define PATH_MAX_DEPTH 8                         /* the browser's levels below the root */
 static uint32_t path[PATH_MAX_DEPTH];            /* the folders entered from the root, by name hash (kept, A-4) */
+static uint16_t path_row[PATH_MAX_DEPTH];        /* and the row each was entered from: Back selects it (M-032) */
 static int path_n;                               /* > PATH_MAX_DEPTH: deeper than kept */
 
 /* the volumes (BRS_ROOT's: 0 the microSD, 1 the internal user volume): with both, the folder screen's top is a
@@ -388,7 +389,10 @@ static int f_open(void *c, int i)
     if (m.w[1]) {
         want_v = cur_v;                          /* (a move on the other volume: now the chosen one) */
         lost = 0;
-        if (path_n < PATH_MAX_DEPTH) path[path_n] = hash;
+        if (path_n < PATH_MAX_DEPTH) {
+            path[path_n] = hash;
+            path_row[path_n] = (uint16_t)i;
+        }
         path_n++;
         folder_info();
         return 1;
@@ -410,13 +414,13 @@ static int f_up(void *c)
         if (nvols < 2) return 0;
         vlist = 1;                               /* a volume's root: the list of volumes */
         path_n = 0;
-        return 1;
+        return nvols > 1 && vols[1] == cur_v ? 2 : 1;
     }
     want_v = cur_v;
     lost = 0;
     if (path_n) path_n--;
     folder_info();
-    return 1;
+    return path_n < PATH_MAX_DEPTH ? path_row[path_n] + 1 : 1;
 }
 
 /* the kept folder entered again from the root, level by level: 1 = all of it (a folder gone or renamed stops there) */
@@ -431,6 +435,7 @@ static int path_enter(int n)
             path_n = k;
             return 0;
         }
+        path_row[k] = (uint16_t)found;
         folder_info();
     }
     path_n = n;
@@ -554,6 +559,14 @@ _Static_assert(sizeof eq_note >= sizeof "fewer bands for this file" + 6, "the EQ
 static void p_pp(void *c) { (void)c; (void)pl_cmd(PL_C_PAUSE, 0); }
 static void p_skip(void *c, int d) { (void)c; (void)pl_cmd(d > 0 ? PL_C_NEXT : PL_C_PREV, 0); }
 static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
+static void p_off(void *c)                       /* Settings > Power off: the system saves and switches off; it comes back
+                                                    only where it cannot */
+{
+    (void)c;
+    sys_msg m = { { SYSI_POWER_OFF, 0, 0, 0, 0, 0 } };
+    (void)app_req(APP_CAP_SYSTEM, &m);
+    logs("UI: NO POWER OFF");
+}
 
 static void fourcc_name(char *d, uint32_t f)
 {
@@ -846,7 +859,8 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     kept = *p;
 }
 
-static const struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load };
+static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
+                                   0 };             /* (power_off: set where the system can) */
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
 #define STATE_MAGIC 0x32534955u                  /* "UIS2": with the folder path */
@@ -993,6 +1007,7 @@ int app_main(const struct app_start *st)
     now_from_page();
     now.battery = ss.battery_pct;
     pic_refresh();
+    if (ssp && SYSI_STATUS_HAS(ss.size, can) && (ss.can & SYSI_CAN_POWER_OFF)) ops.power_off = p_off;
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
     ui_shell_large_ok(&sh, large_ok());          /* (Large only while the image's strikes are there: F-5) */

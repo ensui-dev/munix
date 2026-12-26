@@ -238,6 +238,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
         s = changed ? "Remapped" : "Default";
         break;
     }
+    case UI_SET_POWER: s = sh->off_ask ? "Press again" : ""; break;
     default: s = "MUNIX"; break;
     }
     unsigned k = 0;
@@ -256,7 +257,7 @@ static const char *const set_labels[NSET] = {
     [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_TEXT] = "Text size", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Now playing",
     [UI_SET_BATT] = "Battery %", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
     [UI_SET_BACKLIGHT] = "Backlight", [UI_SET_EQ] = "EQ", [UI_SET_EQB] = "EQ bands", [UI_SET_KEYS] = "Keys",
-    [UI_SET_ABOUT] = "About",
+    [UI_SET_ABOUT] = "About", [UI_SET_POWER] = "Power off",
 };
 
 /* the band editor's rows: a band's gain, "+3 dB" */
@@ -489,7 +490,8 @@ static int list_total(struct ui_shell *sh)
     }
     if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_THEME) return theme_rows(sh);
     if (sh->scr == UI_SCR_SETTINGS)
-        return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS ? UI_KEYS + 1 : NSET;
+        return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS ? UI_KEYS + 1
+               : NSET - !(sh->ops && sh->ops->power_off);
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
 
@@ -514,7 +516,8 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0, { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS) {
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro), set_labels[k], val[i], { 0, 0 } };
+            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro), set_labels[k],
+                                      val[i][0] ? val[i] : 0, { 0, 0 } };
         } else {
             lab[i][0] = 0;
             val[i][0] = 0;
@@ -574,7 +577,11 @@ void ui_shell_themes_changed(struct ui_shell *sh)
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms)
 {
     const struct ui_shell_ops *o = sh->ops;
-    int s = sh->scr;
+    int s = sh->scr, ask = sh->off_ask;
+    if (ev <= UI_EV_WHEEL && ask) {              /* any key answers the question: only OK with yes */
+        sh->off_ask = 0;
+        sh->dirty = UI_DIRTY_ALL;
+    }
     switch (ev) {
     case UI_EV_PLAY:
         if (o && o->play_pause) o->play_pause(o->ctx);
@@ -659,6 +666,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->first[s] = 0;
             sh->sel[s] = theme_current(sh);
             list_move(sh, 0, 1);
+        } else if (sh->sel[s] == UI_SET_POWER && (ev == UI_EV_OK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
+            if (ev == UI_EV_OK && ask) o->power_off(o->ctx);
+            else sh->off_ask = ev == UI_EV_OK;   /* (Up from the first row lands here: one press is not enough) */
+            sh->dirty = UI_DIRTY_ALL;
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
             (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS ||
              (sh->sel[s] == ROW_ABOUT && sh->ops && sh->ops->about))) {
@@ -693,8 +704,13 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
                 go(sh, UI_SCR_NOW);
             }
         } else if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
-            if (o && o->folder_up && o->folder_up(o->ctx)) {
-                sh->sel[s] = sh->first[s] = 0;
+            int r = o && o->folder_up ? o->folder_up(o->ctx) : 0;
+            if (r > 0) {                         /* the folder just left, in the middle of the page (M-032) */
+                int total = list_total(sh), rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
+                int sel = r <= total ? r - 1 : 0, f = sel - rows / 2;
+                if (f > total - rows) f = total - rows;
+                sh->sel[s] = sel;
+                sh->first[s] = f > 0 ? f : 0;
                 sh->dirty = UI_DIRTY_ALL;
             } else {
                 go(sh, UI_SCR_MENU);
