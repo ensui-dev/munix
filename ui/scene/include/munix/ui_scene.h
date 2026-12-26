@@ -50,6 +50,9 @@
                                    it paints). One background fill under a list instead of one per row: on a
                                    column-ordered frame buffer a row's band is a run per column. Still opaque for the
                                    diff and the scroll */
+#define UI_NODE_OVER      0x10u /* drawn over the screen as it is (an overlay): when it appears, nothing under it is
+                                   repainted, only it and the nodes after it in its box; when it goes, its box is
+                                   damaged as any node's. For a node whose pixels are its own wherever it paints */
 #define UI_NODE_KEPT      0x40u /* (the scene's own: copied by a memo, its hash already made) */
 #define UI_NODE_TEXT      0x80u /* (the scene's own: a ui_scene_text node) */
 

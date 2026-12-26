@@ -16,7 +16,7 @@ enum {
     K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B,
     K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
     K_TILE0, K_TILE3 = K_TILE0 + 3,              /* the main menu's tiles (modern) */
-    K_VOLUME,                                    /* the volume overlay (L-9) */
+    K_VOLUME, K_VOLUME_CORE,                                    /* the volume overlay (L-9) */
     K_MSG0, K_MSG5 = K_MSG0 + 5,                 /* the failed player's message (L-12): UI_MSG_LINES keys */
     K_ROW0 = 64,
 };
@@ -63,12 +63,23 @@ static void n_status(struct ui_scene *s, struct ui *u, const char *title, const 
     t->vol = now->volume;
 }
 
-/* the volume overlay (L-9): over the screen, its rounded corners showing what is under them (not opaque) */
+/* the volume overlay (L-9), in two nodes, so that a detent repaints the overlay alone and never what is under it
+   (a cover's decode, which also flushes the glyph cache). The frame, its whole box with the rounded corners showing
+   what is under them, is drawn over the screen as it is (UI_NODE_OVER) and leaves the level out of its arguments,
+   so it stays the same while the level changes; the core, the box less its corner rows, paints every pixel there
+   and holds the level (its paint is the whole overlay, clipped to it). Only the overlay's end repaints under it */
 struct a_vol { unsigned vol; };
 static void p_vol(struct ui *u, const void *a) { ui_volume_overlay(u, ((const struct a_vol *)a)->vol); }
 void ui_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol)
 {
-    struct a_vol *v = ui_scene_add(s, K_VOLUME, ui_volume_overlay_box(u), 0, p_vol, 0, sizeof *v, 0, 0);
+    struct ui_box b = ui_volume_overlay_box(u), core = b;
+    int r = u->t->retro ? 0 : ui_m.r_row;        /* (the retro window paints its whole box) */
+    core.y0 += r;
+    core.y1 -= r;
+    struct a_vol *f = ui_scene_add(s, K_VOLUME, b, UI_NODE_OVER, p_vol, 0, sizeof *f, 0, 0);
+    if (f)
+        f->vol = vol & ~(0xFFu | UI_VOL_MUTED);  /* (the level is in the core, which hides the frame's there) */
+    struct a_vol *v = ui_scene_add(s, K_VOLUME_CORE, core, UI_NODE_OPAQUE, p_vol, 0, sizeof *v, 0, 0);
     if (v)
         v->vol = vol;
 }

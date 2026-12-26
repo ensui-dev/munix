@@ -71,6 +71,16 @@ static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
 /* draw what the events left; then the same state drawn whole on the second canvas must give the same pixels */
 static uint16_t before[W * H];
 
+/* a cover that counts the scene's paints of it (a decode on the device; the full-redraw reference's don't count) */
+static int covers;
+static int cover_cb(void *ctx, struct ui *u, int x, int y, int sz)
+{
+    (void)ctx;
+    if (u->c != &cb) covers++;
+    ui_fill(u->c, x, y, x + sz - 1, y + sz - 1, 0x4a69);
+    return 0;
+}
+
 static int step(void)
 {
     memcpy(before, fa, sizeof fa);
@@ -187,13 +197,30 @@ int main(void)
         CHECK(plays == 2 && step() == 1);
         ev(UI_EV_RIGHT, 0);
         CHECK(skips == 1);
+        now.cover = cover_cb;                    /* with a cover, which the overlay covers in part */
+        covers = 0;
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() >= 1 && covers == 1);
+        covers = 0;
         ev(UI_EV_WHEEL, 3);
         CHECK(vol == 3);
         CHECK(sh.vol_shown && step() == 1);      /* the volume overlay over Now playing (L-9) */
+        unsigned v0 = now.volume;
+        for (int i = 0; i < 3; i++) {            /* detents, and a mute: the overlay alone, the cover never again */
+            now.volume = i == 2 ? v0 | UI_VOL_MUTED : (v0 & ~0xFFu) | ((v0 & 0xFFu) + 1u + (unsigned)i);
+            ev(UI_EV_VOLUME, 0);
+            ev(UI_EV_WHEEL, 3);
+            CHECK(step() == 1);
+        }
+        CHECK(covers == 0);
         CHECK(ui_shell_time(&sh, clock_ms) != UI_WAKE_NEVER && ui_shell_time(&sh, clock_ms) <= UI_VOL_OVERLAY_MS);
         CHECK(ui_shell_time(&sh, clock_ms + UI_VOL_OVERLAY_MS) == UI_WAKE_NEVER && !sh.vol_shown);
-        CHECK(step() == 1);                      /* its time up: the screen without it */
+        CHECK(step() == 1 && covers == 1);       /* its time up: the screen without it (the cover under it once) */
         CHECK(ui_shell_time(&sh, clock_ms) == UI_WAKE_NEVER);
+        now.volume = v0;
+        now.cover = 0;
+        ev(UI_EV_TRACK, 0);
+        step();
         now.problem = "No storage could be read";   /* the player failed (L-12): the message instead of the track */
         now.fix = "Restart the player. If it stays, check its storage on a computer";
         ev(UI_EV_STATE, 0);
