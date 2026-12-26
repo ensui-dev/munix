@@ -46,6 +46,8 @@ struct player_dsp_env {
     uint32_t fs;                                /* the output rate */
     uint32_t coreb_hz;                          /* core B's clock */
     int heavy;                                  /* 1: core B decodes DSD and has little time left (design review A5) */
+    uint32_t dsp_permille;                      /* the share of core B the stages may take, chosen by the player from
+                                                   the decoder's cost (Opus: less); 0: the stage's own default */
 };
 struct player_dsp {
     uint32_t id;                                /* its FourCC (= the module's), as apps name it (PL_DSP_*) */
@@ -56,7 +58,15 @@ struct player_dsp {
        0 taken (the stage calls player_dsp_changed), < 0 refused; may be NULL (apps cannot set it) */
     int (*set)(const void *p, uint32_t len);
     uint16_t set_max;                           /* the longest block set takes (PL_DSP_INFO) */
+    /* how many of its settings the last params() left out for want of core B's time (0: none); may be NULL. The
+       player tells apps why (player_stats.dsp_off) */
+    uint32_t (*cut)(void);
 };
+/* player_stats.dsp_off: why the stages run less than chosen. The app ABI's PL_DSPOFF_* (munix/svc_player.h) are the
+   same numbers, checked where both are seen (the player's app service) */
+#define PLAYER_DSPOFF_NONE   0u                 /* all that is chosen runs */
+#define PLAYER_DSPOFF_FORMAT 1u                 /* this file's format leaves no time for them (DSD) */
+#define PLAYER_DSPOFF_BUDGET 2u                 /* some left out for time (a costlier decoder: Opus; a high rate) */
 /* for the app servers: stage i's id, its settings' size and whether it runs (PL_DSP_ON); -1 past the last */
 int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags);
 /* settings for the stage with this id: 0 taken, -1 no such stage (or it takes none), -2 refused */

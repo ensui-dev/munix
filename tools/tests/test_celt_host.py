@@ -4,6 +4,7 @@
 on the host, under ASan + UBSan, through tests/host/test_celt.c:
 
 * the generated tables are current (celt_gen_tables.py's output equals celt_tables_gen.h);
+* V(n, k) (closed forms and table) and the codeword decoder against § 4.3.4.2's recursion, row by row;
 * the codebook costs against V(N, K) computed here from § 4.3.4.2's recursion (opus_celt.md A1), and A3's lambda
   and l against their formulas, B2's e8 and sequency orders against their rules;
 * the fixed-point helpers against libm, the IMDCT against S1's direct cosine sum (every block size), the
@@ -117,6 +118,9 @@ class CeltHost(unittest.TestCase):
                 row = [(-1) ** bin(k & j).count("1") for j in range(s)]
                 want.append(s - 1 - sum(1 for j in range(s - 1) if row[j] != row[j + 1]))
             self.assertEqual(got, want, s)
+
+    def test_pvq_codewords_against_the_recursion(self):
+        self.assertIn("pvq ok", self.run_mode("pvq"))
 
     def test_fixed_point_helpers(self):
         self.assertIn("tab maxrel", self.run_mode("tables"))

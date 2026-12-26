@@ -82,10 +82,9 @@ def pvq_sizes():
     return sorted(s)
 
 
-def fft_factors(h):
-    """the radix order of celt_mdct.c: 5 and 3 first (their stage needs no twiddles), then 4s, then a 2 if needed"""
-    f = [5, 3]
-    r = h // 15
+def col_factors(p):
+    """the radices of celt_mdct.c's column FFT of p = h / 15 points, first stage first: 4s, then a 2 if needed"""
+    f, r = [], p
     while r % 4 == 0:
         f.append(4)
         r //= 4
@@ -96,15 +95,32 @@ def fft_factors(h):
     return f
 
 
-def fft_perm(factors):
+def digit_perm(factors):
     """the input order of an in-place decimation-in-time FFT whose stages use these radices, first stage first:
        perm[s*m + p] = s + r*perm_m[p], r the last stage's radix and perm_m the order of the stages before it"""
     perm = [0]
-    m = 1
     for r in factors:
         perm = [s + r * p for s in range(r) for p in perm]
-        m *= r
     return perm
+
+
+def pfa_maps(h):
+    """celt_mdct.c's h-point FFT, h = 15 p (p = 4 .. 32, coprime to 15): the prime-factor split. The buffer is p rows
+       of 15: position 15 r + t, t = 5 a + b. Input j = (p n1 + 15 n2) mod h goes to n1 = (5 a + 3 b) mod 15 (the
+       15-point DFT's own 3 x 5 split) and n2 = the column FFT's input order at row r. Output p' = (p (p^-1 mod 15) k1
+       + 15 (15^-1 mod p) k2) mod h comes out at row k2, t = 5 ka + kb, k1 = (10 ka + 6 kb) mod 15. Returns the
+       position of each input j and of each output p'."""
+    p = h // 15
+    cp = digit_perm(col_factors(p))
+    ipos, opos = [None] * h, [None] * h
+    A, B = p * pow(p, -1, 15), 15 * pow(15, -1, p)
+    for r in range(p):
+        for t in range(15):
+            a, b = divmod(t, 5)
+            ipos[(p * ((5 * a + 3 * b) % 15) + 15 * cp[r]) % h] = 15 * r + t
+            opos[(A * ((10 * a + 6 * b) % 15) + B * r) % h] = 15 * r + t
+    assert None not in ipos and None not in opos
+    return ipos, opos
 
 
 CELT_MAXK = 128                                  # K(q_max) of a vector of 2 or more bins (checked in main)
@@ -145,22 +161,26 @@ def main():
     o.append(emit("celt_pvq_qmax", "uint8_t", qmax, 12))
     o.append(emit("celt_pvq_cost_off", "uint16_t", off, 12))
     o.append(emit("celt_pvq_cost", "uint16_t", allc, 16))
-    maxnk = max(n * pulses(qm) for n, qm in zip(sizes, qmax) if n > 1)
     maxk = max(pulses(qm) for n, qm in zip(sizes, qmax) if n > 1)
     assert maxk == CELT_MAXK
     o.append("#define CELT_PVQ_MAX_K %d          /* the largest K(q_max(N)) of a vector longer than 1 */" % maxk)
-    o.append("#define CELT_PVQ_MAX_NK %d       /* the largest N * K: the row work of one codeword */" % maxnk)
     o.append("")
 
-    # exact division by d = 2^s d' (d' odd) of a multiple of d whose quotient fits 32 bits: (x >> s) * inv(d') mod 2^32
-    inv, shf = [0], [0]
-    for d in range(1, CELT_MAXK + 2):
-        sh = (d & -d).bit_length() - 1
-        inv.append(pow(d >> sh, -1, 1 << 32))
-        shf.append(sh)
-    o.append("/* celt_bands.c: exact division by d = 2^s d' (d' odd): inverse of d' mod 2^32 and s, d = 0 .. %d */" % (CELT_MAXK + 1))
-    o.append(emit("celt_exact_inv", "uint32_t", inv, 6, "%du"))
-    o.append(emit("celt_exact_shift", "uint8_t", shf, 16))
+    # A1 / § 4.3.4.2: V(n, k) for the codewords: a row per n = 6 .. 176 holding k = 3 .. the last k <= 128 with
+    # V(n, k) < 2^32; k <= 2 and n <= 5 have closed forms (celt_bands.c)
+    vt, voff = [], []
+    for n in range(6, 177):
+        row = []
+        for k in range(3, CELT_MAXK + 1):
+            v = pvq_count(n, k)
+            if v >= 1 << 32:
+                break
+            row.append(v)
+        voff.append(len(vt) - 3)                 # the entry of (n, k) is voff[n - 6] + k
+        vt += row
+    o.append("/* A1: V(n, k) < 2^32 for n >= 6, 3 <= k <= 128: celt_pvq_v[celt_pvq_v_off[n - 6] + k] */")
+    o.append(emit("celt_pvq_v_off", "int16_t", voff, 12))
+    o.append(emit("celt_pvq_v", "uint32_t", vt, 6, "%du"))
     o.append("")
 
     # B2: the angle resolution's e8 and the sequency orders
@@ -188,34 +208,41 @@ def main():
     o.append(emit("celt_rsqrt_seed", "uint32_t", [q(1 / math.sqrt((i + 0.5) / 64)) for i in range(16, 64)], 6, "%du"))
     o.append("")
 
-    # S1 via a DCT-IV of n bins: pre- and post-twiddles exp(-i pi (j + 1/8) / n), j < n/2, for n = 120 .. 960
+    # S1 via a DCT-IV of n bins: pre- and post-twiddles exp(-i pi (j + 1/8) / n), j < n/2, for n = 120 .. 960, as
+    # the three constants of a three-product complex multiply: cos, cos - sin, cos + sin
     tw, toff = [], []
     for n in (120, 240, 480, 960):
-        toff.append(len(tw) // 2)
+        toff.append(len(tw) // 3)
         for j in range(n // 2):
             a = math.pi * (j + 0.125) / n
-            tw += [q(math.cos(a)), q(math.sin(a))]
-    o.append("/* celt_mdct.c: cos, sin of pi (j + 1/8) / n for j < n/2; n = 120, 240, 480, 960 from the offsets; Q30 */")
+            tw += [q(math.cos(a)), q(math.cos(a)) - q(math.sin(a)), q(math.cos(a)) + q(math.sin(a))]
+    o.append("/* celt_mdct.c: c, c - s, c + s for c, s = cos, sin of pi (j + 1/8) / n, j < n/2; n = 120, 240, 480, 960 from")
+    o.append("   the offsets; Q30 */")
     o.append(emit("celt_dct_tw_off", "uint16_t", toff))
-    o.append(emit("celt_dct_tw", "int32_t", tw))
+    o.append(emit("celt_dct_tw", "int32_t", tw, 6))
     ft = []
-    for k in range(480):
-        a = 2 * math.pi * k / 480
-        ft += [q(math.cos(a)), q(math.sin(a))]
-    o.append("/* celt_mdct.c: cos, sin of 2 pi k / 480, k < 480 (the FFT twiddles exp(-2 pi i k / 480)); Q30 */")
-    o.append(emit("celt_fft_tw", "int32_t", ft))
-    o.append("/* celt_mdct.c: the radix-5 and radix-3 butterfly constants, Q30 */")
-    for name, v in (("C5_1", math.cos(2 * math.pi / 5)), ("C5_2", math.cos(4 * math.pi / 5)),
-                    ("S5_1", math.sin(2 * math.pi / 5)), ("S5_2", math.sin(4 * math.pi / 5)),
+    for k in range(19):
+        a = 2 * math.pi * k / 32
+        ft += [q(math.cos(a)), q(math.cos(a)) - q(math.sin(a)), q(math.cos(a)) + q(math.sin(a))]
+    o.append("/* celt_mdct.c: the column FFT's twiddles exp(-2 pi i k / 32), k < 19, as c, c - s, c + s; Q30 */")
+    o.append(emit("celt_fft_tw", "int32_t", ft, 6))
+    o.append("/* celt_mdct.c: the 3- and 5-point DFT constants, Q30 */")
+    c1, c2 = math.cos(2 * math.pi / 5), math.cos(4 * math.pi / 5)
+    s1, s2 = math.sin(2 * math.pi / 5), math.sin(4 * math.pi / 5)
+    for name, v in (("K5", (c1 - c2) / 2), ("S5_2", s2), ("S5_D", s1 - s2), ("S5_S", s1 + s2),
                     ("S3_1", math.sin(2 * math.pi / 3))):
         o.append("#define CELT_FFT_%s (%d)" % (name, q(v)))
-    perm, poff = [], []
+    ip, opp, poff = [], [], []
     for h in (60, 120, 240, 480):
-        poff.append(len(perm))
-        perm += fft_perm(fft_factors(h))
-    o.append("/* celt_mdct.c: the FFT's input order for 60, 120, 240, 480 points (radices 5, 3, then 4s, then 2) */")
+        poff.append(len(ip))
+        i_, o_ = pfa_maps(h)
+        ip += i_
+        opp += [o_[k] | o_[h - 1 - k] << 16 for k in range(h // 2)]
+    o.append("/* celt_mdct.c: the FFT's buffer position of each input, and of the outputs p and h - 1 - p (low and high")
+    o.append("   half), for 60, 120, 240, 480 points (offsets: the inputs' at h, the pairs' at h / 2) */")
     o.append(emit("celt_fft_perm_off", "uint16_t", poff))
-    o.append(emit("celt_fft_perm", "uint16_t", perm, 16))
+    o.append(emit("celt_fft_ipos", "uint16_t", ip, 16))
+    o.append(emit("celt_fft_opair", "uint32_t", opp, 8, "0x%08xu"))
     o.append("")
 
     # sqrt(n_i), n_i = w_i 2^LM, Q24: B2's fold output scale

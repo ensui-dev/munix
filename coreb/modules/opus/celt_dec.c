@@ -17,7 +17,6 @@
 #include "opus_packet.h"
 
 #define Q24(x) ((int32_t)((x) * (1 << 24)))
-#define TIME_LIM (1 << 30)                       /* Q11 samples are held within +-2^30 (+-524288 LSB) */
 #define DEEMPH_Q15 27853                         /* 0.8500061035 (§ 4.3.7.2) */
 
 /* Scratch, by lifetime:
@@ -133,6 +132,11 @@ CELT_HOT static void denormalise(const struct celt_frame *f, int c, int s, const
                 for (int k = lo; k < hi; k++) out[k] = 0;
             continue;
         }
+        if (sh >= 33 && mode != 2) {            /* the usual case: the high word, then a 32-bit shift (exact) */
+            const int32_t r = 1 << (sh - 33), s2 = sh - 32;
+            for (int k = lo; k < hi; k++) out[k] = ((int32_t)(((int64_t)X[k] * m) >> 32) + r) >> s2;
+            continue;
+        }
         if (sh < 1) sh = 1;                      /* not reached: s keeps sh >= 28 */
         int64_t rnd = (int64_t)1 << (sh - 1);
         for (int k = lo; k < hi; k++) {
@@ -142,31 +146,47 @@ CELT_HOT static void denormalise(const struct celt_frame *f, int c, int s, const
     }
 }
 
-/* S2 over samples [from, to) of y (y[-1024 ..] is history), fading from set a to set b over the first 120 */
+/* S2's tap sum G (g0 p[0] + g1 (p[1] + p[-1]) + g2 (p[2] + p[-2])), rounded: below 0.75 2^30 in modulus (G <= 3/4,
+   g0 + 2 g1 + 2 g2 <= 1); the samples are within [-2^30, 2^30), so each pair sum fits 32 bits */
+CELT_HOT static inline int32_t pf_taps(const int32_t *p, const int32_t *c)
+{
+    int64_t t = (int64_t)c[0] * p[0] + (int64_t)c[1] * (p[1] + p[-1]) + (int64_t)c[2] * (p[2] + p[-2]) + (1 << 29);
+    return (int32_t)(t >> 30);
+}
+
+/* S2 over samples [from, to) of y (y[-1024 ..] is history), fading from set a to set b over the first 120:
+   (1 - w) T_a + w T_b = T_a + w (T_b - T_a) */
 CELT_HOT static void comb(int32_t *y, int from, int to, const struct celt_pf_set *a, const struct celt_pf_set *b, int fade)
 {
     int az = !a->c[0] && !a->c[1] && !a->c[2], bz = !b->c[0] && !b->c[1] && !b->c[2];
     if (bz && (az || !fade)) return;
-    for (int n = from; n < to; n++) {
-        int64_t tb = 0, ta = 0;
-        const int32_t *p = y + n - b->period;
-        if (!bz)
-            tb = (int64_t)b->c[0] * p[0] + (int64_t)b->c[1] * ((int64_t)p[1] + p[-1]) +
-                 (int64_t)b->c[2] * ((int64_t)p[2] + p[-2]);
-        tb = (tb + (1 << 29)) >> 30;
-        int64_t term = tb;
-        if (fade) {
-            if (!az) {
-                p = y + n - a->period;
-                ta = (int64_t)a->c[0] * p[0] + (int64_t)a->c[1] * ((int64_t)p[1] + p[-1]) +
-                     (int64_t)a->c[2] * ((int64_t)p[2] + p[-2]);
-                ta = (ta + (1 << 29)) >> 30;
+    if (!fade) {                                 /* the steady part: one set, two taps (tapsets 1 and 2) or three */
+        const int32_t *p = y - b->period, c0 = b->c[0], c1 = b->c[1], c2 = b->c[2];
+        /* two samples a pass, the taps sliding in registers (the period is at least 15: no tap reads the pair) */
+        int n = from;
+        if (!c2)
+            for (; n + 1 < to; n += 2) {
+                int32_t a = p[n - 1], b = p[n], c = p[n + 1], e = p[n + 2];
+                int64_t t0 = (int64_t)c0 * b + (int64_t)c1 * (a + c) + (1 << 29);
+                int64_t t1 = (int64_t)c0 * c + (int64_t)c1 * (b + e) + (1 << 29);
+                y[n] = celt_sat_time(y[n] + (int32_t)(t0 >> 30));
+                y[n + 1] = celt_sat_time(y[n + 1] + (int32_t)(t1 >> 30));
             }
-            int64_t w = celt_window_sq[n - from];
-            term = (ta * (CELT_Q30_ONE - w) + tb * w + (1 << 29)) >> 30;
-        }
-        int64_t v = (int64_t)y[n] + term;
-        y[n] = (int32_t)(v > TIME_LIM ? TIME_LIM : v < -TIME_LIM ? -TIME_LIM : v);
+        else
+            for (; n + 1 < to; n += 2) {
+                int32_t a = p[n - 2], b = p[n - 1], c = p[n], e = p[n + 1], g = p[n + 2], h = p[n + 3];
+                int64_t t0 = (int64_t)c0 * c + (int64_t)c1 * (b + e) + (int64_t)c2 * (a + g) + (1 << 29);
+                int64_t t1 = (int64_t)c0 * e + (int64_t)c1 * (c + g) + (int64_t)c2 * (b + h) + (1 << 29);
+                y[n] = celt_sat_time(y[n] + (int32_t)(t0 >> 30));
+                y[n + 1] = celt_sat_time(y[n + 1] + (int32_t)(t1 >> 30));
+            }
+        for (; n < to; n++) y[n] = celt_sat_time(y[n] + pf_taps(p + n, b->c));
+        return;
+    }
+    for (int n = from; n < to; n++) {
+        int32_t ta = az ? 0 : pf_taps(y + n - a->period, a->c), tb = bz ? 0 : pf_taps(y + n - b->period, b->c);
+        int32_t term = ta + (int32_t)(((int64_t)(tb - ta) * celt_window_sq[n - from] + (1 << 29)) >> 30);
+        y[n] = celt_sat_time(y[n] + term);
     }
 }
 
@@ -185,9 +205,15 @@ CELT_HOT static void output_channel(struct celt_decoder *d, int ch, int N, int l
                            int16_t *pcm, int och)
 {
     int32_t *line = work.line, *y = line + CELT_PF_HIST;
-    for (int t = 0; t < CELT_PF_HIST; t++) line[t] = d->pf_buf[ch][t];
+    /* the history the post-filter reads (back to the longest period in use + 2), and at least the part that stays
+       history after this frame (the copy back below) */
+    int need = N < CELT_PF_HIST ? CELT_PF_HIST - N : 0;
+    const struct celt_pf_set *sets[3] = {&d->pf_old, &d->pf_cur, pnew};
+    for (int k = 0; k < 3; k++)
+        if ((sets[k]->c[0] | sets[k]->c[1] | sets[k]->c[2]) && sets[k]->period + 2 > need) need = sets[k]->period + 2;
+    __builtin_memcpy(y - need, d->pf_buf[ch] + CELT_PF_HIST - need, (uint32_t)need * sizeof(int32_t));
     for (int t = 0; t < CELT_OVERLAP; t++) {
-        y[t] = (int32_t)celt_clamp(celt_sat32((int64_t)y[t] + d->overlap[ch][t]), TIME_LIM);
+        y[t] = celt_sat_time(y[t] + d->overlap[ch][t]);
         d->overlap[ch][t] = y[N + t];
     }
     comb(y, 0, CELT_OVERLAP, &d->pf_old, &d->pf_cur, 1);
@@ -197,13 +223,15 @@ CELT_HOT static void output_channel(struct celt_decoder *d, int ch, int N, int l
     }
     int32_t mem = d->deemph[ch];
     for (int t = 0; t < N; t++) {
-        int64_t o = (int64_t)y[t] + (((int64_t)DEEMPH_Q15 * mem + (1 << 14)) >> 15);
-        mem = (int32_t)(o > TIME_LIM ? TIME_LIM : o < -TIME_LIM ? -TIME_LIM : o);
+        /* 0.85 mem rounded, (DEEMPH mem + 2^14) >> 15, as the high word of (2 mem) (DEEMPH 2^16) plus the low
+           word's top bit (exact: |2 mem| < 2^31) */
+        int64_t q = (int64_t)(int32_t)((uint32_t)mem << 1) * (DEEMPH_Q15 << 16);
+        mem = celt_sat_time(y[t] + (int32_t)(q >> 32) + (int32_t)((uint32_t)q >> 31));
         int32_t v = (mem + (1 << 10)) >> 11;
-        pcm[t * och + ch] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+        pcm[t * och + ch] = (int16_t)celt_sat16(v);
     }
     d->deemph[ch] = mem;
-    for (int t = 0; t < CELT_PF_HIST; t++) d->pf_buf[ch][t] = line[N + t];
+    __builtin_memcpy(d->pf_buf[ch], line + N, sizeof d->pf_buf[ch]);
 }
 
 /* the inverse MDCT of spec (all blocks; bins from nz up are zero) into the line's frame part */
@@ -211,12 +239,14 @@ static void inverse_transform(const struct celt_frame *f, const int32_t *spec, i
 {
     const int N = 120 * f->M;
     int32_t *y = work.line + CELT_PF_HIST;
-    for (int t = 0; t < N + CELT_OVERLAP; t++) y[t] = 0;
-    if (f->silent) return;
+    if (f->silent) {
+        for (int t = 0; t < N + CELT_OVERLAP; t++) y[t] = 0;
+        return;
+    }
     if (f->B > 1)
-        for (int b = 0; b < f->B; b++) celt_imdct_add(spec + b, f->B, 120, nz - b, s, y + 120 * b, work.line);
+        for (int b = 0; b < f->B; b++) celt_imdct_add(spec + b, f->B, 120, nz - b, s, y + 120 * b, work.line, b > 0);
     else
-        celt_imdct_add(spec, 1, N, nz, s, y, work.line);
+        celt_imdct_add(spec, 1, N, nz, s, y, work.line, 0);
 }
 
 static void synthesise(struct celt_decoder *d, struct celt_frame *f, int16_t *pcm, int och)
@@ -261,8 +291,7 @@ int celt_decode_frame(struct celt_decoder *d, struct ec_dec *ec, uint32_t nbytes
         end > CELT_NBANDS || start >= end || nbytes > 1275u)
         return -1;
     struct celt_frame fr, *f = &fr;
-    uint8_t *z = (uint8_t *)f;
-    for (uint32_t i = 0; i < sizeof fr; i++) z[i] = 0;
+    __builtin_memset(f, 0, sizeof fr);
     f->ec = ec;
     f->T = (int32_t)nbytes * 8;
     f->lm = lm;

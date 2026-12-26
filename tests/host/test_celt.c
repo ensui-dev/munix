@@ -15,6 +15,8 @@
      logs                       A3's lambda(0 .. 23) and l(band 0 .. 20): two lines of numbers
      angles                     B2's e8 (a line), then the sequency orders for s = 2, 4, 8, 16 (a line each)
      tables                     a few computed values (exp2, rsqrt, sincos) against libm: "tab maxrel"
+     pvq                        V(n, k) and the codeword decoder against § 4.3.4.2's recursion row by row, every
+                                vector length and pulse count, edge and random indices: "pvq ok N"
    Floating point appears in this test only. */
 #include <math.h>
 #include <stdio.h>
@@ -191,7 +193,7 @@ static int mode_imdct(void)
                 xd[k] = X[k] / ldexp(1, s);
             }
             for (int u = 0; u < n + 120; u++) y[u] = 0;
-            celt_imdct_add(X, 1, n, n, s, y, tmp);
+            celt_imdct_add(X, 1, n, n, s, y, tmp, 0);
             for (int u = 0; u < n + 120; u++) {
                 double acc = 0;
                 for (int k = 0; k < n; k++)
@@ -372,6 +374,78 @@ static int mode_tables(void)
     return maxrel > 1e-6;
 }
 
+/* the codeword of index i by § 4.3.4.2 directly: the rows V(n - j, .) from the recursion V(n, k) = V(n - 1, k) +
+   V(n, k - 1) + V(n - 1, k - 1), in 64 bits */
+static void pvq_reference(int n, uint32_t K, uint64_t i, int32_t *iy)
+{
+    static uint64_t V[177][130];
+    for (int k = 0; k <= (int)K; k++) V[0][k] = k == 0;
+    for (int m = 1; m <= n; m++) {
+        V[m][0] = 1;
+        for (int k = 1; k <= (int)K; k++) V[m][k] = V[m - 1][k] + V[m][k - 1] + V[m - 1][k - 1];
+    }
+    uint64_t k = K;
+    for (int j = 0; j < n; j++) {
+        int m = n - j - 1;
+        if (!k) {
+            iy[j] = 0;
+            continue;
+        }
+        uint64_t a = V[m][k], p = a + ((V[m + 1][k] - a) >> 1);
+        int sgn = 1;
+        if (i >= p) {
+            sgn = -1;
+            i -= p;
+        }
+        uint64_t k0 = k;
+        p -= a;
+        while (p > i && k > 0) {
+            k--;
+            p -= V[m][k];
+        }
+        iy[j] = sgn * (int32_t)(k0 - k);
+        i -= p;
+    }
+}
+
+static int mode_pvq(void)
+{
+    static int32_t got[176], want[176];
+    long checked = 0;
+    for (int n = 2; n <= 176; n++) {
+        if (celt_pvq_index[n] == 255) continue;
+        for (int q = 1; q <= celt_pvq_qmax_of(n); q++) {
+            uint32_t K = celt_pvq_pulses(q), v = pvq_v((uint32_t)n, K);
+            for (int t = 0; t < 64; t++) {
+                uint32_t i = t == 0 ? 0 : t == 1 ? v - 1 : t == 2 ? v / 2 : t == 3 ? v / 2 - 1 : (rnd() ^ rnd() << 16) % v;
+                pvq_vector(n, K, i, got);
+                pvq_reference(n, K, i, want);
+                for (int j = 0; j < n; j++)
+                    if (got[j] != want[j]) {
+                        printf("pvq n %d K %u i %u: bin %d %d want %d\n", n, K, i, j, got[j], want[j]);
+                        return 1;
+                    }
+                checked++;
+            }
+        }
+    }
+    /* V(n, k) itself over every entry the decoder can reach (V(n, k) < 2^32, k <= 128) */
+    static uint64_t row[130], nrow[130];
+    for (int k = 0; k <= 128; k++) row[k] = k == 0;
+    for (int n = 1; n <= 176; n++) {
+        nrow[0] = 1;
+        for (int k = 1; k <= 128; k++) nrow[k] = row[k] + nrow[k - 1] + row[k - 1];
+        for (int k = 0; k <= 128 && nrow[k] < (1ull << 32); k++)
+            if (pvq_v((uint32_t)n, (uint32_t)k) != nrow[k]) {
+                printf("V(%d, %d) = %u want %llu\n", n, k, pvq_v((uint32_t)n, (uint32_t)k), (unsigned long long)nrow[k]);
+                return 1;
+            }
+        for (int k = 0; k <= 128; k++) row[k] = nrow[k];
+    }
+    printf("pvq ok %ld\n", checked);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) return 2;
@@ -386,5 +460,6 @@ int main(int argc, char **argv)
     if (!strcmp(argv[1], "logs")) return mode_logs();
     if (!strcmp(argv[1], "angles")) return mode_angles();
     if (!strcmp(argv[1], "tables")) return mode_tables();
+    if (!strcmp(argv[1], "pvq")) return mode_pvq();
     return 2;
 }

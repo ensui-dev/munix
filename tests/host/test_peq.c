@@ -10,6 +10,7 @@
  *   test_peq stage                                  the stage through its struct coreb_dsp against peq_run, presets
  *                                                   built by eq_params: "same", then the configure() results
  *   test_peq budget FS HZ HEAVY PRE10 [TYPE F0 GAIN10 Q100]...   eq_params: bands sent, left out, length, preamp
+ *                                                   (PEQ_PERMILLE: the player's share of core B, env.dsp_permille)
  *   test_peq block                                  eq_set_block (the PL_DSP_SET / settings form) against eq_set:
  *                                                   "same", then the results for the refused blocks
  */
@@ -138,7 +139,7 @@ int main(int argc, char **argv)
         if (d->magic != COREB_DSP_MAGIC || d->abi != COREB_MOD_ABI || d->id != PEQ_ID) { printf("entry\n"); return 1; }
         static int32_t a[2 * 4096], b[2 * 4096];
         struct peq_params pp;
-        struct player_dsp_env env = { 48000u, 200000000u, 0 };      /* budget for all ten bands */
+        struct player_dsp_env env = { 48000u, 200000000u, 0, 0 };      /* budget for all ten bands */
         int res[12], nres = 0, same = 1;
         d->reset();
         peq_init(&q);
@@ -185,7 +186,7 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "block")) {
         static const struct eq_band b[3] = { { EQ_LOWSHELF, 120, 60, 70 }, { EQ_PEAK, 1000, -35, 141 },
                                              { EQ_HIGHSHELF, 8000, 40, 70 } };
-        struct player_dsp_env env = { 48000u, 200000000u, 0 };
+        struct player_dsp_env env = { 48000u, 200000000u, 0, 0 };
         struct peq_params pa, pb;
         uint8_t blk[4 + 3 * 9];
         blk[0] = 1; blk[1] = 3; blk[2] = (uint8_t)(uint16_t)-60; blk[3] = (uint8_t)((uint16_t)-60 >> 8);
@@ -222,12 +223,15 @@ int main(int argc, char **argv)
         struct eq_band bb[PEQ_BANDS];
         int n = bands_from(argv, argc, 6, bb);
         eq_set(bb, (unsigned)n, (int16_t)atoi(argv[5]));
-        struct player_dsp_env env = { (uint32_t)atoi(argv[2]), (uint32_t)atoi(argv[3]), atoi(argv[4]) };
+        struct player_dsp_env env = { (uint32_t)atoi(argv[2]), (uint32_t)atoi(argv[3]), atoi(argv[4]), 0 };
+        if (getenv("PEQ_PERMILLE")) env.dsp_permille = (uint32_t)atoi(getenv("PEQ_PERMILLE"));   /* the player's share */
         struct peq_params pp;
         int len = eq_params(&env, &pp, sizeof pp);
         printf("%u %u %d %d", eq_st.bands, eq_st.skipped, len, pp.pre);
         for (unsigned i = 0; i < pp.nbands; i++) printf(" %d", pp.c[i].b0);
+        uint32_t cut = eq_cut();                 /* (of the first call: the second below recomputes it the same) */
         printf(" small %d\n", eq_params(&env, &pp, sizeof pp - 1u));
+        if (getenv("PEQ_CUT")) printf("cut %u\n", cut);   /* the bands left out for time (player_dsp cut) */
         return 0;
     }
     return 2;

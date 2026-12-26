@@ -242,6 +242,8 @@ static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
 static uint32_t playing_fmt;                    /* format of the stream core B decodes now (from its SEGMENT) */
 static volatile int dsp_dirty;                  /* a stage's settings changed: send its parameters to core B */
 static int dsp_heavy;                           /* core B decodes DSD: little time left (design review A5) */
+static uint32_t dsp_permille;                   /* the share of core B the stages may take; 0: their own default */
+#define DSP_PERMILLE_OPUS 240u                  /* Opus: 24 % (four EQ bands at 48 kHz, ap30emu: 23.4 %) */
 static uint8_t dsp_ok;                          /* bit per placed stage */
 static volatile uint8_t dsp_run;                 /* bit per stage core B runs (its last CONFIG: not an identity) */
 
@@ -1289,10 +1291,13 @@ static void handle_event(const struct coreb_rec *r)
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
         playing_fmt = tk_fmt(t);
-        {   /* DSD and Opus take most of core B (ap30emu at 100 MHz: DSD64 about 80 %; Opus 63 % at 88 kbit/s, 70 % at
-               129, 92 % at 225, too slow above about 240, bug M-019): the stages are told (the EQ stays off) */
-            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF || playing_fmt == FMT_OPUS;
-            if (heavy != dsp_heavy) { dsp_heavy = heavy; dsp_dirty = 1; }
+        {   /* DSD takes most of core B (ap30emu at 100 MHz: DSD64 about 80 %): the stages are told, the EQ stays off.
+               Opus leaves less than the PCM formats (ap30emu at 100 MHz: 34 % at 88 kbit/s, 44 % at 257, 48 % at 513,
+               62 % for the costliest file seen, a VBR of steady tones; M-019): the stages may take DSP_PERMILLE_OPUS,
+               which keeps that file near 85 % with the EQ's four bands */
+            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
+            uint32_t pm = playing_fmt == FMT_OPUS ? DSP_PERMILLE_OPUS : 0u;
+            if (heavy != dsp_heavy || pm != dsp_permille) { dsp_heavy = heavy; dsp_permille = pm; dsp_dirty = 1; }
         }
         {
             struct detail *d = dt(t);
@@ -1433,10 +1438,12 @@ static void dsp_place(void)
 static void dsp_send(uint32_t fs)
 {
     dsp_dirty = 0;
-    struct player_dsp_env env = { fs, player_st.coreb_hz, dsp_heavy };
+    struct player_dsp_env env = { fs, player_st.coreb_hz, dsp_heavy, dsp_permille };
+    uint32_t cut = 0;                            /* settings the stages left out for want of time */
     for (unsigned i = 0; i < COREB_DSP_STAGES; i++) {
         if (!(dsp_ok & (1u << i)) || !cfg->dsp[i]->params) continue;
         int len = cfg->dsp[i]->params(&env, (void *)(uintptr_t)COREB_DSP_PARAM, COREB_DSP_PARAM_MAX);
+        if (cfg->dsp[i]->cut) cut += cfg->dsp[i]->cut();
         if (len < 0) continue;
         struct coreb_rec r;
         uint32_t w[6] = { COREB_DSP_CONFIG, i, (uint32_t)len, fs, 2, 0 };
@@ -1445,6 +1452,9 @@ static void dsp_send(uint32_t fs)
         else dsp_run &= (uint8_t)~(1u << i);
         player_st.dsp_sends++;
     }
+    /* why less runs than was chosen, for the apps (pl_status.dsp_off): no time at all for this format, or some left
+       out for time */
+    player_st.dsp_off = (uint8_t)(!cut ? PLAYER_DSPOFF_NONE : dsp_heavy ? PLAYER_DSPOFF_FORMAT : PLAYER_DSPOFF_BUDGET);
 }
 
 /* ---- commands ----------------------------------------------------------------------------------- */

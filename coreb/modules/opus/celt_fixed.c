@@ -47,7 +47,13 @@ CELT_HOT void celt_renorm(int32_t *v, int n, int32_t g)
     int32_t gm = (int32_t)(((uint64_t)(uint32_t)g * m) >> 31);    /* g / sqrt(e) * 2^(sh - 31) */
     int s = sh - 27;                                               /* to Q26: 4 .. 35 */
     int64_t rnd = (int64_t)1 << (s - 1);
-    for (int i = 0; i < n; i++) v[i] = (int32_t)(((int64_t)v[i] * gm + rnd) >> s);
+    if (s < 32)                                                    /* the 64-bit shift as two 32-bit ones */
+        for (int i = 0; i < n; i++) {
+            uint64_t t = (uint64_t)((int64_t)v[i] * gm + rnd);
+            v[i] = (int32_t)((uint32_t)t >> s | (uint32_t)(t >> 32) << (32 - s));
+        }
+    else
+        for (int i = 0; i < n; i++) v[i] = (int32_t)(((int64_t)v[i] * gm + rnd) >> s);
 }
 
 /* Taylor series in Horner form, to theta^13 / 13! (below 1e-11 at pi/4); 1/(k (k + 1)) in Q30 */
@@ -67,8 +73,8 @@ void celt_sincos(int32_t th, int32_t *c, int32_t *s)
 
 uint32_t celt_isqrt(uint32_t v)
 {
-    uint32_t r = 0, bit = 1u << 30;
-    while (bit > v) bit >>= 2;
+    if (!v) return 0;
+    uint32_t r = 0, bit = 1u << ((31 - __builtin_clz(v)) & ~1);   /* the highest power of 4 <= v */
     while (bit) {
         if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
         else r >>= 1;
