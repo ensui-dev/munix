@@ -115,9 +115,17 @@ region = "SYSRAM1"
 base = 0x03088000
 size = 0x900
 
+# the browser's second folder chunk (F-004: a screen across a chunk border reads nothing), in the boot loader's data
+# area (NOLOAD; the browser writes it before it reads it)
+[[buffer]]
+name = "ap30_player_brchunk"
+region = "SYSRAM1"
+base = 0x03089000
+size = 0x2000
+
 # the browser's state, its folder list and directory window, in the boot loader's data area too (NOLOAD: brapp_init
 # clears it). In SYSRAM, so the card reads into its window go by DMA and the task sleeps through them (in PMU-SRAM
-# they went by PIO, spinning through each read's card time). 0x03089000-0x0308AFFF is kept for a second folder chunk
+# they went by PIO, spinning through each read's card time)
 [[buffer]]
 name = "ap30_player_brapp"
 region = "SYSRAM1"

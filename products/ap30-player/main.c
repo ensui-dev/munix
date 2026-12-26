@@ -433,6 +433,7 @@ static struct inapp ina;
 static struct plapp pla;
 #define bra (*(struct brapp *)CFG_BUF_AP30_PLAYER_BRAPP_BASE)   /* in LOADER_DATA (NOLOAD: brapp_init clears it) */
 _Static_assert(CFG_BUF_AP30_PLAYER_BRAPP_SIZE >= sizeof(struct brapp), "browser");
+_Static_assert(CFG_BUF_AP30_PLAYER_BRCHUNK_SIZE >= sizeof(struct br_chunk), "the browser's second chunk");
 static struct setapp seta;
 static struct sysapp sysa;
 static volatile uint32_t backlight_pct = 60, screen_off_s = 30;
@@ -1189,6 +1190,7 @@ static void base_entry(void *arg)
     if (!(ivol_ok && font_try(&ivol, 1)) && !card_err) (void)font_try(&bvol, 0);   /* before the browser serves */
     fontapp_finder(&fnta, font_find, 0);
     brapp_pictures(&bra, playing_pic, 0);
+    br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     phase(0x11);
     (void)start_app();
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
