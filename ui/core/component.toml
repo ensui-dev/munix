@@ -12,7 +12,7 @@ layer = "sdk"
 origin = "own"
 licence = "MIT"
 provides = ["ui-core"]
-sources = ["text.c", "widgets.c"]
+sources = ["text.c", "widgets.c", "themefile.c"]
 include = ["include"]
 
 [[generated]]
