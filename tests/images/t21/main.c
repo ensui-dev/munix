@@ -101,6 +101,7 @@ static struct ui_shell sh;
 static struct ui_scene scene;
 static struct ui_canvas cv;
 static int path;
+static uint32_t empty;                          /* full redraws that drew nothing: the script missed its screens */
 
 static void step(int kind)
 {
@@ -117,6 +118,7 @@ static void step(int kind)
         disp_touch_rect(b->x0, b->y0, b->x1, b->y1);
         a->px += (uint32_t)(b->x1 - b->x0 + 1) * (uint32_t)(b->y1 - b->y0 + 1);
     }
+    if (!path && !sh.ndrawn) empty++;
     if (sh.ndrawn) {
         disp_flush();
         disp_wait();
@@ -145,7 +147,9 @@ static void script(void)
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0 };
     step(SCREEN);
-    for (int i = 0; i < 3; i++) nav(i & 1 ? UI_EV_UP : UI_EV_DOWN);
+    nav(UI_EV_DOWN);
+    nav(UI_EV_UP);
+    nav(sh.u.t->retro ? UI_EV_DOWN : UI_EV_RIGHT);   /* to Folders: below in retro's list, beside in the tiles */
     ticks(5);
     ev(UI_EV_OK); step(SCREEN);
     nav(UI_EV_DOWN);
@@ -201,8 +205,12 @@ static void report(void)
     while (*s) *q++ = *s++;
     s = con_dec(b, (uint32_t)sizeof scene, 0);
     while (*s) *q++ = *s++;
+    s = "  EMPTY STEPS ";
+    while (*s) *q++ = *s++;
+    s = con_dec(b, empty, 0);
+    while (*s) *q++ = *s++;
     *q = 0;
-    disp_text(4, y, line, 0xC618u, 0, 1);
+    disp_text(4, y, line, empty ? 0xF800u : 0xC618u, 0, 1);
     disp_flush();
     disp_wait();
 }
