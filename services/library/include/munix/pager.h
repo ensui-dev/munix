@@ -8,8 +8,12 @@
  *   open    pass 1: the entries kept, the folders among them, each group's common name prefix. A folder that fits
  *           one chunk stops there. Otherwise pass 2 samples keys (reservoir, a fixed seed: the same folder gives the
  *           same samples), sorted; pass 3 counts the entries of each range between neighbouring samples.
- *   chunk   the range holding a position, in order: one pass that keeps the range's entries (a heap over the slots).
- *           A range larger than per_page is read in pieces in order (a pass each; rare: about two samples per chunk).
+ *   chunk   a full chunk around a position, in order, anchored on the range holding it: the per_page entries from
+ *           the range's start (going down), or ending at its end (going up, i before the last chunk given: read
+ *           with the heap reversed), so a chunk extends the way the reader moves and is always full (a range is
+ *           about half a chunk: about two samples per chunk). One pass keeps the entries (a heap over the slots).
+ *           Chunks may overlap: the caller keeps them by position. A range larger than per_page is read in pieces
+ *           in order (a pass each; rare).
  *
  * So any position of a 4096-entry folder is one pass away, the end as much as the start.
  *
@@ -43,6 +47,11 @@ struct pg_slot {
 typedef int (*pg_keep_fn)(const struct fs_entry *e);
 
 struct pager {
+    /* set by the caller before pg_open / pg_open_first (the opens keep them): the file extensions the folder's walk
+       lets through (fs_dir_filter: files of other extensions are left out before their names are built; the keep
+       function still decides); NULL: every file */
+    const char *const *exts;
+    uint32_t nexts;
     struct fs_vol *vol;
     struct fs_entry folder;
     pg_keep_fn keep;
@@ -51,6 +60,11 @@ struct pager {
     uint16_t lcp[2];                             /* the common prefix in bytes: [0] files, [1] folders */
     uint16_t per_page;                           /* a chunk's most entries (the caller's slots) */
     uint16_t nsamp, cap;                         /* samples in use; the caller's room for them */
+    uint8_t counted;                             /* count[] is filled (0: pg_open_first left pass 3 for later) */
+    uint8_t pad8;
+    uint32_t top_n;                              /* pg_open_first: the entries of its top, and the last one's key */
+    struct pg_key top_last;
+    uint32_t last_first, last_n;                 /* the last chunk given: which way the reader moves */
     int err;                                     /* the last pass's fs error (0 = none) */
     struct pg_key *samp;                         /* the caller's: cap sorted samples (range r: samp[r-1] <= key < samp[r]) */
     uint16_t *count;                             /* the caller's: cap + 1 entries per range */
@@ -68,9 +82,23 @@ struct pager {
 int pg_open(struct pager *p, struct fs_vol *v, const struct fs_entry *folder, pg_keep_fn keep, unsigned per_page,
             uint32_t max, struct pg_key *samp, uint16_t *count, unsigned cap, uint16_t *heap, struct fs_dir *d,
             struct fs_entry *e);
+/* As pg_open, for a list that shows its top first (the browser, F-004): pass 1, then one pass that collects the
+   first per_page entries in order into out (positions 0 .. n - 1: the same as pg_chunk gives them) and samples the
+   keys; the ranges' counts (pass 3) are made when pg_chunk is first asked for a position past the top, in the same
+   pass as that chunk when it is the end or the chunk right after the top (anywhere else, a pass before it). So a
+   large folder's top is two passes away instead of four, and its end or next chunk one more. Returns n (0 for an
+   empty folder), or an fs error */
+int pg_open_first(struct pager *p, struct fs_vol *v, const struct fs_entry *folder, pg_keep_fn keep,
+                  unsigned per_page, uint32_t max, struct pg_key *samp, uint16_t *count, unsigned cap,
+                  uint16_t *heap, struct fs_dir *d, struct fs_entry *e, struct pg_slot *out);
 /* the chunk holding position i (0 .. total - 1) into out[0 .. per_page - 1] in order: its entry count (0 past the
    end), its first position in *first; an fs error (< 0) */
 int pg_chunk(struct pager *p, uint32_t i, struct pg_slot *out, uint32_t *first, struct fs_dir *d, struct fs_entry *e);
+/* The chunk next to a known entry, for a reader that moves a screen at a time (the browser): going down the per_page
+   entries after key k (the entry at position kpos), going up the per_page before it; one pass, no counts needed.
+   Its entry count, its first position in *first; an fs error (< 0) */
+int pg_chunk_near(struct pager *p, const struct pg_key *k, uint32_t kpos, int down, struct pg_slot *out,
+                  uint32_t *first, struct fs_dir *d, struct fs_entry *e);
 /* the hash a slot's key carries (FNV-1a of the name in capitals; = player_name_hash, br_name_hash) */
 uint32_t pg_name_hash(const char *name);
 

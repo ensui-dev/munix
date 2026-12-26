@@ -111,10 +111,13 @@ class PagerHost(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_pager(self, folder, per, mx, positions=None, extra=None):
+    def run_pager(self, folder, per, mx, positions=None, extra=None, first=False, filt=False):
         args = [self.exe, self.img, folder, str(per), str(mx)] + ([",".join(map(str, positions))] if positions else [])
         args += [extra] if extra else []
-        r = subprocess.run(args, capture_output=True, text=True, timeout=600)
+        env = {k: v for k, v in os.environ.items() if k not in ("PG_FIRST", "PG_FILTER")}
+        if first: env["PG_FIRST"] = "1"
+        if filt: env["PG_FILTER"] = "1"
+        r = subprocess.run(args, capture_output=True, text=True, timeout=600, env=env)
         self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-2000:])
         lines = r.stdout.split("\n")
         head = lines[0].split()
@@ -136,9 +139,9 @@ class PagerHost(unittest.TestCase):
             self.assertEqual((r[3], r[1]), (shown(n), k), "position %d" % i)
             self.assertEqual(int(r[2], 16), fnv(n), "hash at %d" % i)
 
-    def check_folder(self, folder, per, mx):
+    def check_folder(self, folder, per, mx, first=False, filt=False):
         want, out = self.listed(folder, mx)
-        counts, rows = self.run_pager(folder, per, mx)
+        counts, rows = self.run_pager(folder, per, mx, first=first, filt=filt)
         self.assertEqual(int(counts["total"]), len(want))
         self.assertEqual(int(counts["left_out"]), out)
         self.assertEqual(int(counts["dirs"]), sum(1 for _, k in want if k == "d"))
@@ -167,6 +170,31 @@ class PagerHost(unittest.TestCase):
         self.check_rows(rows, want_a)
         self.assertGreater(len(self.b_rows), 1000)
         self.check_rows(self.b_rows, want_b)
+
+    def test_open_with_the_top(self):
+        """pg_open_first (the browser): the top from the sampling pass, the counts when a chunk past it is asked for;
+        the same entries at the same positions, the same samples, as pg_open"""
+        for folder, per in (("Big", 64), ("Big", 61), ("Many", 128), ("Small", 64)):
+            eager = self.check_folder(folder, per, 4096)
+            lazy = self.check_folder(folder, per, 4096, first=True)
+            self.assertEqual(lazy, eager, folder)
+        want, _ = self.listed("Big", 4096)
+        last = len(want) - 1
+        _, rows = self.run_pager("Big", 64, 4096, [last, 0, last // 2, 63, 64], first=True)
+        self.check_rows(rows, want)
+        # the chunk right after the top, and the end, read in the counting pass (no counts needed for them): first,
+        # then the other positions as usual
+        for order in ([64, last, last // 2, 0], [last, last - 70, 64, 130], [100, 64, last]):
+            _, rows = self.run_pager("Big", 64, 4096, order, first=True)
+            self.check_rows(rows, want)
+            self.assertEqual(sorted({int(r[0]) for r in rows} & set(order)), sorted(set(order)), order)
+
+    def test_with_the_file_systems_filter(self):
+        """fs_dir_filter on the playable extensions (the browser's): files of other kinds left out before their names
+        are built; the same entries in the same positions, as eager and as pg_open_first"""
+        for folder, per in (("Big", 64), ("Many", 128), ("Small", 64)):
+            self.check_folder(folder, per, 4096, filt=True)
+            self.check_folder(folder, per, 4096, first=True, filt=True)
 
     def test_cap_and_small(self):
         self.check_folder("Many", 64, 4096)              # 4200 entries: the first 4096 listed, 104 left out

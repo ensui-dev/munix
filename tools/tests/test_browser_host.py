@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fsimage  # noqa: E402
 
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
-PLAY = (".wav", ".flac", ".mp3", ".dsf", ".dff")
+PLAY = (".wav", ".flac", ".mp3", ".dsf", ".dff", ".opus")
 
 
 def fnv(name):
@@ -90,6 +90,56 @@ class BrowserHost(unittest.TestCase):
             f.add_label("MY MUSIC")
             f.finish()
             self.run_on(img, f.stored, "MY MUSIC")
+
+    def test_chunks_in_ram(self):
+        self.chunks_in_ram([])
+        self.chunks_in_ram(["two"])                  # with a second chunk, as a product with the room gives one
+
+    def chunks_in_ram(self, extra):
+        # two chunks kept (F-004): a screen scrolled back and forth over a chunk border reads nothing once the two
+        # chunks are in RAM; a third replaces the least recently used; the pager's groups of ranges fill a chunk
+        with tempfile.TemporaryDirectory() as tmp:
+            img = os.path.join(tmp, "c.img")
+            x = fsimage.ExFat(1 << 16, spc_shift=3)              # 4 KiB clusters: the folder spans several
+            raw = b""
+            for i in range(200):
+                c = x.alloc(1, chain=False)
+                x.put(c, b"data")
+                raw += fsimage._file_set("Artist - Album - %03d Track number %d.flac" % ((i * 37) % 200, i), 0x20,
+                                         c[0], 4, True)
+            cs = x.alloc(x.ncl(len(raw)), chain=True)
+            x.put(cs, raw)
+            x.finish([fsimage._file_set("Big", 0x10, cs[0], len(cs) * x.spc * 512, False)])
+            with open(img, "wb") as fh:
+                fh.write(x.img)
+            exe = os.path.join(tmp, "t")
+            r = subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
+                                "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                                "-Iservices/storage/include", "-Iservices/browser/include",
+                                "-Iservices/library/include", "tests/host/test_browser.c",
+                                "services/browser/browser.c", "services/storage/fs.c", "services/library/pager.c",
+                                "-o", exe], cwd=ROOT, capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run([exe, img, "border", *extra], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            out = dict(line.split(" ", 1) for line in r.stdout.splitlines())
+            self.assertEqual(out["TOPFREE"], "0")    # the top came with the folder's open (pg_open_first)
+            self.assertEqual(out["NCHUNKS"], "2" if extra else "1")
+            # a screen moved back and forth over a border 20 times: the pager's chunks are anchored on the range of
+            # the row asked for, so once read, one chunk holds the whole screen (fixed chunk borders took 40 reads)
+            self.assertLessEqual(int(out["ACROSS"]), 0 if extra else 2)
+            if extra:                                # two chunks kept
+                self.assertEqual(out["PROBE"], "2")
+                self.assertLessEqual(int(out["THREE"]), 2)   # a third chunk replaces the least recently used
+            self.assertEqual(out["BAD"], "0 N 200")
+            # scrolling a screen through all 200 rows, down then up: a chunk read about every 48 rows (64 less the
+            # margin), never a read for each redraw at a chunk's edge
+            self.assertLessEqual(int(out["SCROLLDOWN"]), 6, out["SCROLLDOWN"])
+            self.assertLessEqual(int(out["SCROLLUP"]), 6, out["SCROLLUP"])
+            na, nb = map(int, out["SIZES"].split())
+            # the chunks are full (64 entries) wherever they are anchored
+            self.assertEqual((na, nb), (64, 64))
+            print("chunks of %d and %d entries" % (na, nb))
 
     @unittest.skipUnless(shutil.which("mkfs.fat"), "needs mkfs.fat")
     def test_fat32_no_label(self):
