@@ -43,7 +43,7 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | # | Image | Answers | Time | Needs | Page |
 |---|---|---|---|---|---|
 | 1 | **M3b** | DMAC1 reach into HIGHRAM and PMU-SRAM; which IRQ lines reach core B (T1 steps 5-6); the audio ring played from HIGHRAM1 under core-B load (AU-A13, risk R2 for M8b) | 50 min (soak matrix 4 × 10 min) | earphones | [m3b.md](m3b.md): **R1 pass 2026-12-22**; **R2 to run** (3 min): the test reruns during 192 kHz playback without an underrun (DMA priorities, C7) |
-| 2 | **T10** | timing calibration on both cores at 48 / 200 MHz (emulator accuracy); VOP CON write after a store (display Q18); I2S frame alignment after an underrun (audio A16) | 10 min | earphones; listening (A16) | [t10.md](t10.md): **R1 pass 2026-12-21**; **R2 pass 2026-12-22** |
+| 2 | **T10** | timing calibration on both cores at 48 / 200 MHz (emulator accuracy); VOP CON write after a store (display Q18); I2S frame alignment after an underrun (audio A16) | 10 min | earphones; listening (A16) | [t10.md](t10.md): **R1 pass 2026-12-21**; **R2 pass 2026-12-22**; **R3 queued** (5 min, nothing needed): page 6, the CPU on PMU-SRAM against SYSRAM0, for the AP30 player's folder tables |
 | 3 | **M8a** | WAV playback on core A from the microSD, gapless joins, keys, read times; the 30-minute soak (AU-A4, still open from M7) | 45 min | card with `M8A` | [m8a.md](m8a.md) |
 | 4 | **M8b** | the two-core audio engine: WAV, FLAC and MP3 modules on core B, gapless across codecs, seek / skip / pause, decode load at 200 / 100 MHz, the re-clock time per phase (M9 target < 30 ms), 30-minute soak | 50 min | card with `M8B`; M3b passed (setting a) | [m8b.md](m8b.md) |
 | 5 | **M10a** | user tasks: an unprivileged app's crashes (faults, stack overrun, hangs, bad syscalls) end only the app; the heartbeat and the watchdog keep going; the no-MPU limit shown | 10 min | nothing | [m10a.md](m10a.md): **R1 pass 2026-12-21**; **R2 queued**: the stack check on every system call (mode 5 reset in the current build before it) |
@@ -78,6 +78,7 @@ M8a before M8b: the same card logic on one core, so an M8b problem can be told a
 
 ### What to bring back from each run
 * **M3b:** pages 2, 3, 4 at the start; page 1 after each of the four soak settings; pages 2, 3 after Play long.
+* **T10 R3:** pages 1, 5 and 6 once page 1 says DONE.
 * **T10:** page 1 (timing) and page 4 (raw ticks); page 3 (Q18 squares, twice); page 2 after the nine A16 answers,
   then page 4 again.
 * **M8a:** pages 3 and 2 after one loop; page 2 after the keys; page 1 at the highest rate; page 1 at

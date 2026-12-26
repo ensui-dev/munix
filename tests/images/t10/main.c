@@ -10,6 +10,8 @@
  *     (d) two IRQs pended at once (tail-chaining); (e) taken branches, 16 / 32-bit, aligned / unaligned targets;
  *     (f) core A loads and stores to HIGHRAM0 / HIGHRAM1; (g) core B loads and stores to its own HIGHRAM1, to
  *     SYSRAM0, and to APB registers (COREB_R_TIME). Results in cycles of the core that runs the loop.
+ *     Page 5 adds per-instruction items for ap30emu (H); page 6 word and byte loads and stores and dependent
+ *     loads in SYSRAM0, SYSRAM1 and PMU-SRAM (J).
  *  2. Q18 (page 3, at 200 MHz, drawn when the page opens): VOP CON write right after a store, at the slowest bus
  *     timing (15 / 63 / 31): reference square, (a) RAMWR on the bus then CON = 0x002 at once, (b) the same with a
  *     data byte queued behind RAMWR. Read by eye: red, blue or nothing.
@@ -225,6 +227,8 @@ uint32_t t10_mrsbp(uint32_t, uint32_t, uint32_t, uint32_t);
 uint32_t t10_cpsie(uint32_t, uint32_t, uint32_t, uint32_t);
 uint32_t t10_pushpop(uint32_t, uint32_t, uint32_t, uint32_t);
 uint32_t t10_spin(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_ldrb(uint32_t, uint32_t, uint32_t, uint32_t);
+uint32_t t10_strb(uint32_t, uint32_t, uint32_t, uint32_t);
 
 #define ITERS 512u                               /* x 8 = 4096 operations per run */
 #define OPS (ITERS * 8u)
@@ -274,8 +278,21 @@ static const struct item items[] = {
     { "H8", "APB STORE UART",         K_STORE, COREB_TIME_UART_SCR, 0 },
     { "H9", "PUSH+POP 8 REGS",   K_FN,    0, t10_pushpop },
     { "H10", "SPIN BODY S0",      K_FNA,   CFG_BUF_T10_S0_BASE + 0xB0u, t10_spin },
+    /* page 6 (added 2026-12-26: the AP30 player's folder tables in PMU-SRAM): the memories side by side, words and bytes */
+    { "J1", "SYSRAM0 LDRB",      K_FNA,   CFG_BUF_T10_S0_BASE + 0xC0u, t10_ldrb },
+    { "J2", "SYSRAM0 STRB",      K_FNA,   CFG_BUF_T10_S0_BASE + 0xC4u, t10_strb },
+    { "J3", "SYSRAM1 LDR",       K_LOAD,  CFG_BUF_T10_S1_BASE + 0x40u, 0 },
+    { "J4", "SYSRAM1 LDRB",      K_FNA,   CFG_BUF_T10_S1_BASE + 0x40u, t10_ldrb },
+    { "J5", "SYSRAM1 STRB",      K_FNA,   CFG_BUF_T10_S1_BASE + 0x44u, t10_strb },
+    { "J6", "SYSRAM1 CHASE",     K_CHASE, CFG_BUF_T10_S1_BASE + 0x80u, t10_chase },
+    { "J7", "PMU-SRAM LDR",      K_LOAD,  CFG_BUF_T10_PM_BASE, 0 },
+    { "J8", "PMU-SRAM STR",      K_STORE, CFG_BUF_T10_PM_BASE + 0x40u, 0 },
+    { "J9", "PMU-SRAM LDRB",     K_FNA,   CFG_BUF_T10_PM_BASE, t10_ldrb },
+    { "J10", "PMU-SRAM STRB",    K_FNA,   CFG_BUF_T10_PM_BASE + 0x44u, t10_strb },
+    { "J11", "PMU-SRAM CHASE",   K_CHASE, CFG_BUF_T10_PM_BASE + 0x80u, t10_chase },
 };
-#define NIT1 20u                                 /* page 1: A-G; page 5: the H items */
+#define NIT1 20u                                 /* page 1: A-G; page 5: the H items; page 6: the J items */
+#define NIT2 (NIT - 11u)
 #define NIT (sizeof items / sizeof items[0])
 
 struct res { uint32_t ticks, base, hz; int32_t c100; uint8_t done; int8_t err; };
@@ -743,7 +760,7 @@ static void stack_rows(void)
     row(&l, GREY);
 }
 
-#define NPAGES 5
+#define NPAGES 6
 static int page;
 
 /* Q18: a 24 x 24 square at (x, y), variant 0 reference, 1 RAMWR on the bus then CON at once, 2 the same with a
@@ -818,7 +835,7 @@ static void draw_timing(unsigned from, unsigned to)
         }
         row(&l, WHITE);
     }
-    if (from) {
+    if (from == NIT1) {
         l_init(&l); l_str(&l, "B START US MIN/MAX: >1ST INSN >READY >A SEES"); row(&l, CYAN);
         for (unsigned k = 0; k < 3; k++) {
             const struct split *sp = &splits[k];
@@ -892,14 +909,15 @@ static void draw_page(void)
     struct line l;
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     row_y = 4;
-    static const char *const names[NPAGES] = { "TIMING", "A16 I2S", "Q18 VOP", "LOG", "TIMING 2" };
+    static const char *const names[NPAGES] = { "TIMING", "A16 I2S", "Q18 VOP", "LOG", "TIMING 2", "MEMORY" };
     l_init(&l); l_str(&l, "T10 "); l_str(&l, names[page]); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
-    l_str(&l, "/5  FN: PAGE"); row(&l, YELLOW);
+    l_str(&l, "/6  FN: PAGE"); row(&l, YELLOW);
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);
     l_str(&l, " BOOT "); l_dec(&l, boots, 1); l_str(&l, " CLK "); l_dec(&l, rk_clk_sys_hz() / 1000000u, 1);
     l_str(&l, " MHZ"); row(&l, prev_code ? RED : GREEN);
     if (page == 0) draw_timing(0, NIT1);
-    else if (page == 4) draw_timing(NIT1, NIT);
+    else if (page == 4) draw_timing(NIT1, NIT2);
+    else if (page == 5) draw_timing(NIT2, NIT);
     else if (page == 1) draw_a16();
     else if (page == 2) draw_q18();
     else {

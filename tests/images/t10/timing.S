@@ -54,6 +54,8 @@
 
     T8 t10_ldr, "ldr r5, [r0]"              /* (a) APB, (b) SYSRAM0 / SYSRAM1, (f) HIGHRAM loads */
     T8 t10_str, "str r3, [r0]"              /* (b) SYSRAM0, (f) HIGHRAM stores (a DSB ends the loop) */
+    T8 t10_ldrb, "ldrb r5, [r0]"            /* page 6: bytes */
+    T8 t10_strb, "strb r3, [r0]"
     T8 t10_nop, "nop"                       /* the baseline */
     T8 t10_svc, "svc #0", 0                 /* (c) SVC entry + return (handler: BX LR) */
 
