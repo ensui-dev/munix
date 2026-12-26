@@ -16,7 +16,7 @@ enum {
     K_LINE0, K_LINE1, K_LINE2, K_LINE3, K_EQ, K_PBAND, K_PBAR, K_PEL, K_PREM, K_INFO, K_SBAR, K_LINE0B,
     K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
     K_TILE0, K_TILE3 = K_TILE0 + 3,              /* the main menu's tiles (modern) */
-    K_VOLUME, K_VOLUME_CORE,                                    /* the volume overlay (L-9) */
+    K_VOLUME, K_VOLUME_CORE,                     /* the volume overlay (L-9) */
     K_MSG0, K_MSG5 = K_MSG0 + 5,                 /* the failed player's message (L-12): UI_MSG_LINES keys */
     K_ROW0 = 64,
 };

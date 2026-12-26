@@ -456,6 +456,33 @@ int main(void)
         ev(UI_EV_BACK, 0);
         CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
     }
+    {   /* the EQ row's note (L-13): the player's reason after a chosen preset, never after Off, and never cut: every
+           preset (and Bands, Custom) with each reason and format name, "this file" when the format has none */
+        char b[UI_VAL_MAX], want[64];
+        uint8_t eq0 = sh.p.eq;
+        static const char *const notes[] = { "off for DSD", "fewer bands for OPUS", "fewer bands for FLAC",
+                                             "fewer bands for this file" };
+        for (unsigned e = 1; e <= UI_EQ_CUSTOM; e++)
+            for (unsigned k = 0; k < sizeof notes / sizeof notes[0]; k++) {
+                if (e >= UI_EQ_PRESETS && e != UI_EQ_BANDS && e != UI_EQ_CUSTOM) continue;
+                sh.p.eq = (uint8_t)e;
+                sh.eq_note = notes[k];
+                ui_shell_setting_value(&sh, UI_SET_EQ, b, sizeof b);
+                snprintf(want, sizeof want, "%s \xc2\xb7 %s",
+                         e < UI_EQ_PRESETS ? ui_eq_presets[e].name : e == UI_EQ_BANDS ? "Bands" : "Custom", notes[k]);
+                CHECK(strcmp(b, want) == 0);
+            }
+        sh.p.eq = 0;
+        sh.eq_note = notes[0];
+        ui_shell_setting_value(&sh, UI_SET_EQ, b, sizeof b);
+        CHECK(strcmp(b, "Off") == 0);
+        sh.p.eq = 1;
+        sh.eq_note = "";
+        ui_shell_setting_value(&sh, UI_SET_EQ, b, sizeof b);
+        CHECK(strcmp(b, "Bass") == 0);
+        sh.eq_note = 0;
+        sh.p.eq = eq0;
+    }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;
 }

@@ -216,6 +216,17 @@ static void bench(void)
 #define WIN 12
 static struct brs_item win[WIN];
 static int win_first = -1, win_n;
+/* the list is drawn without reading (UI backlog C-9): while a frame is drawn, a row outside the window draws empty
+   and the page's rows are noted; the main loop reads the window after the frame is sent and draws again. So a key
+   moves the selection at once, and the names follow when the card has read them (one pass of a large folder takes
+   about 0.24 s, and a page across two chunks two passes). A page just read is drawn before the keys that came
+   during its read. While a key repeats or the wheel turns, frames read as they draw, as before: a held key pages
+   through the list, and each page must show its names (drawn empty, each was off screen before its read ended).
+   The fill never repeats itself: after a failed read (until the folder changes), or when the page did not fit in
+   one window, frames read as they draw too */
+#define FAST_MS 300u                             /* a repeat (every 120 ms) or a detent this recent: keys come fast */
+static int draw_lazy, draw_lo, draw_hi, draw_miss, draw_skip, win_bad, fast_seen;
+static uint32_t fast_ms;
 static int entries;
 static char ftitle_s[BRS_NAMEC];
 #define PATH_MAX_DEPTH 8                         /* the browser's levels below the root */
@@ -265,6 +276,7 @@ static void folder_info(void)
     else { entries = 0; ftitle_s[0] = 0; }
     if (!ftitle_s[0]) scpy(ftitle_s, sizeof ftitle_s, nvols > 1 ? vol_names[cur_v] : "Folders");
     win_first = -1;
+    win_bad = 0;
 }
 static const struct brs_item *item_at(int i)
 {
@@ -302,10 +314,35 @@ static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
         if (vs) v[0] = 0;
         return;
     }
-    const struct brs_item *b = item_at(i);
+    const struct brs_item *b;
+    if (draw_lazy && !win_bad) {                 /* (in a frame: no read, C-9) */
+        if (i < draw_lo) draw_lo = i;
+        if (i > draw_hi) draw_hi = i;
+        b = win_first >= 0 && i >= win_first && i < win_first + win_n ? &win[i - win_first] : 0;
+        if (!b && i >= 0 && i < entries) {       /* not read yet: an empty row */
+            draw_miss = 1;
+            it->icon = UI_ICON_NONE;
+            if (ls) l[0] = 0;
+            if (vs) v[0] = 0;
+            return;
+        }
+    } else {
+        b = item_at(i);
+    }
     it->icon = b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : UI_ICON_NOTE;
     scpy(l, ls, b ? b->name : "?");
     if (vs) v[0] = 0;
+}
+/* after a frame with rows not read: the window from the page's first row (two above it, as item_at reads), so the
+   whole page is in it; 1 when it was read */
+static int fill_page(void)
+{
+    if (!draw_miss) return 0;
+    draw_miss = 0;
+    win_first = -1;
+    if (!item_at(draw_lo)) win_bad = 1;         /* a failed read: frames read as before (and show "?") */
+    else if (draw_hi >= win_first + win_n) draw_skip = 1;   /* (chunks shorter than the page: the next frame reads) */
+    return 1;
 }
 static int f_open(void *c, int i)
 {
@@ -487,6 +524,8 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 
 /* ---- the player ----------------------------------------------------------------------------------------------- */
 static char n_title[40], n_artist[33], n_album[33], n_format[40], n_levels[16];
+static char eq_note[32];                         /* why the file playing runs fewer EQ bands, or none (L-13) */
+_Static_assert(sizeof eq_note >= sizeof "fewer bands for this file" + 6, "the EQ note and a longer format name");
 
 static void p_pp(void *c) { (void)c; (void)pl_cmd(PL_C_PAUSE, 0); }
 static void p_skip(void *c, int d) { (void)c; (void)pl_cmd(d > 0 ? PL_C_NEXT : PL_C_PREV, 0); }
@@ -540,6 +579,14 @@ static void now_from_page(void)
     /* the info line's right side: the processing state (EQ on, or empty: the path bit-perfect); the volume is in
        the status bar on every screen (UI backlog L-9), one form in one place */
     scpy(n_levels, sizeof n_levels, pl.dsp_on ? "EQ" : "");
+    /* the EQ row's note (L-13), in the player's words: its format leaves no time for the bands, or for some; the
+       count is the player's to know (its limits change as decoders get faster) */
+    struct buf e = { { 0 }, 0 };
+    if (pl.dsp_off == PL_DSPOFF_FORMAT || pl.dsp_off == PL_DSPOFF_BUDGET) {
+        b_str(&e, pl.dsp_off == PL_DSPOFF_FORMAT ? "off for " : "fewer bands for ");
+        b_str(&e, fn[0] ? fn : "this file");
+    }
+    scpy(eq_note, sizeof eq_note, e.s);
     now.title = n_title;
     now.artist = n_artist;
     now.album = n_album;
@@ -735,9 +782,13 @@ static void input(uint32_t ms)
     struct app_event e;
     while (app_input_get(&e) == 1) {
         if (e.key == APP_KEY_WHEEL) {
-            if (e.type == APP_IN_TURN && e.detents) ui_shell_event(&sh, UI_EV_WHEEL, e.detents, ms);
+            if (e.type == APP_IN_TURN && e.detents) {
+                ui_shell_event(&sh, UI_EV_WHEEL, e.detents, ms);
+                fast_ms = ms; fast_seen = 1;     /* (C-9: lists read as they draw meanwhile) */
+            }
             continue;
         }
+        if (e.type == APP_IN_REPEAT) { fast_ms = ms; fast_seen = 1; }
         if (e.type != APP_IN_PRESS && e.type != APP_IN_REPEAT) continue;
         enum ui_ev ev = 0;
         switch (ui_key_action(&sh.p, e.key)) {   /* the action the key takes (Settings > Keys) */
@@ -764,6 +815,7 @@ static void player_news(uint32_t ms)
     int state = n.c_state != pl.c_state;
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
     int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT);   /* a card swap, as the player saw it */
+    int dsp = n.c_dsp != pl.c_dsp;                /* the EQ runs or not, or fewer bands (M-022, L-13) */
     pl = n;
     if (card) browser_reopen();
     now_from_page();
@@ -771,7 +823,7 @@ static void player_news(uint32_t ms)
         pic_refresh();
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
     }
-    if (state) ui_shell_event(&sh, UI_EV_STATE, 0, ms);
+    if (state || (dsp && !track)) ui_shell_event(&sh, UI_EV_STATE, 0, ms);   /* (the info line's EQ, the EQ row) */
     if (vol && !track) ui_shell_event(&sh, UI_EV_VOLUME, 0, ms);
     if (sec && !track) ui_shell_event(&sh, UI_EV_TICK, 0, ms);
 }
@@ -811,6 +863,7 @@ int app_main(const struct app_start *st)
     now.battery = ss.battery_pct;
     pic_refresh();
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
+    sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
     state_load();
     ui_scene_init(&scene, &cost);
     logs("UI: RUNNING");
@@ -819,8 +872,17 @@ int app_main(const struct app_start *st)
            comes back draws it (the panel kept its picture meanwhile) */
         if (!ssp || ss.screen_on) {
             (void)app_gfx_sync(&lease);
+            draw_lazy = !draw_skip && !(fast_seen && sys_time_ms() - fast_ms < FAST_MS);
+            draw_skip = 0;
+            draw_lo = 0x7fffffff;
+            draw_hi = -1;
             ui_shell_draw_scene(&sh, &scene);
+            draw_lazy = 0;
             (void)flush_rects();
+        }
+        if (fill_page()) {                       /* the rows the frame left empty (C-9): that frame again first, */
+            sh.dirty = UI_DIRTY_ALL;             /* before the keys that came during the read */
+            continue;
         }
         state_save();
         /* sleep until news, or the next second of the play position */

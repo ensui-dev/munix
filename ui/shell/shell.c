@@ -168,7 +168,7 @@ static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
 
-static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
+void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
 {
     const struct ui_prefs *v = vals(sh);
     const char *s = "";
@@ -212,6 +212,13 @@ static void setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
     }
     unsigned k = 0;
     while (s[k] && k + 1 < n) { b[k] = s[k]; k++; }
+    /* the EQ row: why the file playing runs fewer bands than chosen, or none (UI backlog L-13), after the preset:
+       "Bass \u00b7 off for DSD" */
+    if (i == UI_SET_EQ && v->eq && sh->eq_note && sh->eq_note[0]) {
+        static const char sep[] = " \xc2\xb7 ";
+        for (const char *t = sep; *t && k + 1 < n; t++) b[k++] = *t;
+        for (const char *t = sh->eq_note; *t && k + 1 < n; t++) b[k++] = *t;
+    }
     b[k] = 0;
 }
 
@@ -373,7 +380,7 @@ static int list_total(struct ui_shell *sh)
 
 static int row_size(const struct ui_shell *sh) { return vals(sh)->density; }
 
-static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], char val[][24], int first, int n)
+static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], char val[][UI_VAL_MAX], int first, int n)
 {
     for (int i = 0; i < n; i++) {
         int k = first + i;
@@ -388,8 +395,8 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             keys_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0 };
         } else if (sh->scr == UI_SCR_SETTINGS) {
-            setting_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == 1 && sh->u.t->retro), set_labels[k], val[i] };
+            ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
+            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro), set_labels[k], val[i] };
         } else {
             lab[i][0] = 0;
             val[i][0] = 0;
@@ -581,7 +588,7 @@ int ui_shell_draw(struct ui_shell *sh)
     struct ui *u = &sh->u;
     int s = sh->scr;
     struct ui_item it[16];
-    char lab[16][64], val[16][24];
+    char lab[16][64], val[16][UI_VAL_MAX];
     int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
     int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
     if (rows > 16) rows = 16;
@@ -625,7 +632,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     const struct ui_prefs *v = vals(sh);
     int s = sh->scr, layout = v->np_layout;
     struct ui_item it[16];
-    char lab[16][64], val[16][24];
+    char lab[16][64], val[16][UI_VAL_MAX];
     int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
     int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
     if (rows > 16) rows = 16;
