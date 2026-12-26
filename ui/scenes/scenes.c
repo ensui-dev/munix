@@ -132,8 +132,9 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     char tm[32], line[128], fitted[96];
     ui_now_bar_time(u, now->elapsed, now->length, tm);
     int tw = ui_text_width(cap, tm);
-    ui_scene_text(s, K_NB_TIME, g.r - tw, g.y + (g.band - TEXT_H(cap)) / 2, tm, cap, t->retro ? t->text : t->text_dim,
-                  t->surface);
+    uint16_t nbf = t->nb2_on ? t->nowbar2 : t->surface;   /* (the bar's fill and ink, S-5: as ui_now_bar) */
+    ui_scene_text(s, K_NB_TIME, g.r - tw, g.y + (g.band - TEXT_H(cap)) / 2, tm, cap,
+                  t->bars_on ? t->on_surface : t->retro ? t->text : t->text_dim, nbf);
     enum ui_icon st = now->playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     int iy = g.y + (g.band - ui_m.icon) / 2;
     /* the icon and the fitted title: the same while the track plays (the time beside them changes each second) */
@@ -142,12 +143,14 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
         if (now->playing >= 0) {                 /* nothing loaded: no icon, no progress line (UI backlog L-5, L-6) */
             struct a_icon *ic = ui_scene_add(s, K_NB_ICON, bx(g.l, iy, g.l + ui_m.icon - 1, iy + ui_m.icon - 1), 0,
                                              p_icon, 0, sizeof *ic, 0, 0);
-            *ic = (struct a_icon){ g.l, iy, t->retro ? t->icon_col[st] : t->accent, t->surface, (uint8_t)st };
+            *ic = (struct a_icon){ g.l, iy, t->bars_on ? t->on_surface : t->retro ? t->icon_col[st] : t->accent, nbf,
+                                   (uint8_t)st };
         }
         int x = g.l + ui_m.icon + ui_m.m;
         ui_now_bar_title(u, now->title, now->artist, line);
         ui_text_fit(body, line, g.r - tw - ui_m.l - x, fitted, sizeof fitted);
-        ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body, t->text, t->surface);
+        ui_scene_text(s, K_NB_TITLE, x, g.y + (g.band - TEXT_H(body)) / 2, fitted, body,
+                      t->bars_on ? t->on_surface : t->text, nbf);
         ui_scene_memo_end(s);
     }
     if (now->playing < 0) return;
@@ -351,10 +354,16 @@ static void p_pbar(struct ui *u, const void *a)
     const struct a_pbar *p = a;
     ui_progress_bar(u, &p->g, p->pos);
 }
-static struct ui_box pbar_box(const struct ui_pgeom *g, int retro)
+/* the progress's box: segments (retro, and a theme's choice: S-4, with the handle), or the modern bar and handle */
+static struct ui_box pbar_box(const struct ui_pgeom *g, const struct ui_theme *t)
 {
-    if (retro)
+    if (t->retro)
         return bx(g->l, g->y, g->r, g->y + ui_m.prog_h + 1);
+    if (t->seg_progress) {
+        int d = ui_m.handle, cy = g->y + (ui_m.prog_h + 2) / 2;
+        return bx(g->l - d / 2, mini(g->y, cy - d / 2), maxi(g->r, ui_progress_handle_x(g, g->nseg) - d / 2 + d - 1),
+                  maxi(g->y + ui_m.prog_h + 1, cy - d / 2 + d - 1));
+    }
     int d = ui_m.handle, cy = g->y + ui_m.prog_h / 2;
     return bx(g->l - d / 2, mini(g->y, cy - d / 2), g->r - d / 2 + d - 1, maxi(g->y + ui_m.prog_h - 1, cy - d / 2 + d - 1));
 }
@@ -365,10 +374,14 @@ static int d_pbar(struct ui *u, const void *oa, const void *na, struct ui_box ou
     if (!same(&o->g, &n->g, sizeof o->g)) return -1;
     int lo = mini(o->pos, n->pos), hi = maxi(o->pos, n->pos);
     if (lo == hi) return 0;
-    struct ui_box b = pbar_box(&n->g, u->t->retro);
+    struct ui_box b = pbar_box(&n->g, u->t);
     if (u->t->retro) {
         int pitch = ui_m.segment;
         out[0] = bx(n->g.l + lo * pitch, b.y0, n->g.l + (hi - 1) * pitch + pitch - 3, b.y1);
+    } else if (u->t->seg_progress) {             /* the segments between, and the handle at both ends */
+        int d = ui_m.handle;
+        out[0] = bx(maxi(b.x0, mini(n->g.l + lo * ui_m.segment, ui_progress_handle_x(&n->g, lo) - d / 2)), b.y0,
+                    mini(b.x1, ui_progress_handle_x(&n->g, hi) - d / 2 + d - 1), b.y1);
     } else {
         int e = ui_m.handle + ui_m.r_track;      /* the handle and the bar's rounded end at both places */
         out[0] = bx(maxi(b.x0, lo - e), b.y0, mini(b.x1, hi + e), b.y1);
@@ -457,7 +470,7 @@ void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int l
     /* ui_progress clears its band first, over whatever the rows above drew into it */
     n_fill(s, K_PBAND, bx(g.l - ui_m.handle, g.y - ui_m.handle / 2, g.r0 + ui_m.handle, g.ty + TEXT_H(u->ty->caption) - 1),
            t->bg);
-    struct a_pbar *pb = ui_scene_add(s, K_PBAR, pbar_box(&g, t->retro), 0, p_pbar, d_pbar, sizeof *pb, 0, 0);
+    struct a_pbar *pb = ui_scene_add(s, K_PBAR, pbar_box(&g, t), 0, p_pbar, d_pbar, sizeof *pb, 0, 0);
     pb->g = g;
     pb->pos = ui_progress_pos(u, &g, now->elapsed, now->length);
     char a[16], b[20];

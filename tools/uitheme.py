@@ -146,6 +146,15 @@ def gen(tokens, board):
                  f"{0 if th['font'] == 'smooth' else 1},\n")
         c.append("      " + ", ".join(f".{k} = 0x{v:04x}" for k, v in col.items()) + ",\n")
         c.append("      .icon_col = { " + ", ".join(f"0x{v:04x}" for v in sprite_cols) + " },\n")
+        # a theme's own parts (S-4, S-5): only where the theme names them; without, the theme draws as before
+        own = {"bars_on": int("on_surface" in th), "sel_on": int("on_select" in th),
+               "band_cut": int(th.get("band_cut", False)), "seg_progress": int(th.get("progress") == "segmented"),
+               "nb2_on": int("nowbar" in th)}
+        c.append("      " + ", ".join(f".{k} = {v}" for k, v in own.items()) + ", "
+                 f".on_surface = 0x{rgb565(th.get('on_surface', '#000000')):04x}, "
+                 f".on_select = 0x{rgb565(th.get('on_select', '#000000')):04x}, "
+                 f".nowbar2 = 0x{rgb565(th.get('nowbar', '#000000')):04x}, "
+                 f".panel = 0x{rgb565(th['panel']) if 'panel' in th else col['surface']:04x},\n")
         c.append(f"      .seg = {{ {', '.join(f'0x{v:04x}' for v in (seg * 3)[:3])} }}, .nseg = {min(3, len(seg))}, "
                  f".word = {{ {', '.join(f'0x{v:04x}' for v in (word * 5)[:5])} }}, .nword = {min(5, len(word))}, "
                  f".eq = {{ {', '.join(f'0x{v:04x}' for v in (eq * 4)[:4])} }},\n")

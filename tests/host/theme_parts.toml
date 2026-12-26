@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# A theme with every part a theme may bring (UI backlog S-4, S-5), for the host tests: the UI runners put it in
+# place of [theme.dark] in ui/theme/tokens.toml and run the screens, the scene and the shell again, so each part is
+# drawn and the scene's partial redraws are checked against full ones. Neutral values (amber bars on a warm ground),
+# not any shipped theme's.
+[theme.dark]
+style = "modern"
+font = "smooth"
+bg = "#14110b"
+surface = "#e0a030"
+select = "#e0a030"
+text = "#f2ede4"
+text_dim = "#a89f8e"
+accent = "#e0a030"
+on_accent = "#14110b"
+divider = "#332b1c"
+shadow = "#000000"
+on_surface = "#14110b"
+on_select = "#14110b"
+band_cut = true
+progress = "segmented"
+nowbar = "#dcd6cc"
+panel = "#2a2316"

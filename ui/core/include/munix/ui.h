@@ -37,6 +37,15 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
     uint16_t icon_col[UI_ICONS];                 /* retro: a colour per sprite */
     uint16_t seg[3], word[5], eq[4];
     uint8_t nseg, nword;
+    /* a theme's own parts (UI backlog S-4, S-5): set by a theme that has them; the built-in four set none and draw as
+       before. bars_on: everything on the status bar and the now bar in on_surface (a theme that fills its bars with its
+       colour); sel_on: the selected row's label, value and icon in on_select; band_cut: the selection band's right end
+       cut at 1:4 (the pack's slope); seg_progress: the progress in segments as retro's, with the round handle;
+       nb2_on: the now bar filled with nowbar2 under a 2 px hem of the surface */
+    uint8_t bars_on, sel_on, band_cut, seg_progress, nb2_on;
+    uint16_t on_surface, on_select, nowbar2;
+    uint16_t panel;                              /* raised panels that are not bars (the menu's tiles, the volume
+                                                    overlay): the surface, unless a theme's bars take its colour */
     uint8_t dither;                              /* covers: 0 as decoded, 1 palette table (lut), 2 four tones (p4) */
     uint16_t p4[4];                              /* dither 2: the tones, darkest first */
     const uint16_t *lut;                         /* dither 1: 512 entries, r3 << 6 | g3 << 3 | b3 -> palette colour */
@@ -51,10 +60,11 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 4u                     /* = the display page's tables_id; bumped with this struct
+#define UI_TABLES_VERSION 5u                     /* = the display page's tables_id; bumped with this struct
                                                     (2: struct ui_theme's icons_big, UI backlog L-4;
                                                     3: the volume and mute icons, L-9;
-                                                    4: the Large text tables and a fourth row height, F-5) */
+                                                    4: the Large text tables and a fourth row height, F-5;
+                                                    5: a theme's own parts, S-4 and S-5) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
@@ -167,6 +177,8 @@ struct ui_pgeom { int y, l, r0, r, nseg, ty; };    /* Now playing's progress: ba
 void ui_progress_geom(const struct ui *u, int y, struct ui_pgeom *g);
 int ui_progress_pos(const struct ui *u, const struct ui_pgeom *g, unsigned elapsed, unsigned length);
 void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos);
+/* a segmented modern progress's handle (S-4): its centre's x for pos lit segments */
+int ui_progress_handle_x(const struct ui_pgeom *g, int pos);
 void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, char a[16], char b[20]);
 /* Now playing's progress and times at row y (their band cleared first, so it can be redrawn alone); returns the row
    below the times */

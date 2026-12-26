@@ -37,6 +37,12 @@ void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int fo
     u->batt_pct = ui_m.status_percent;            /* the product's default; the shell sets the user's (L-10) */
 }
 
+/* a theme's own parts (UI backlog S-4, S-5): one ink for everything on its bars when it fills them with its colour;
+   the progress in segments (retro's, or a theme's choice); the now bar's fill */
+#define BAR_INK(t, col) ((t)->bars_on ? (t)->on_surface : (col))
+#define SEGMENTED(t) ((t)->retro || (t)->seg_progress)
+#define NB_FILL(t) ((t)->nb2_on ? (t)->nowbar2 : (t)->surface)
+
 static int inset_of(const struct ui *u, int y)
 {
     int d = y < u->c->h - 1 - y ? y : u->c->h - 1 - y;
@@ -196,7 +202,7 @@ struct ui_box ui_menu_tile_box(const struct ui *u, int i)
 void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int on, uint16_t bg)
 {
     const struct ui_theme *t = u->t;
-    uint16_t fill = on ? t->select : t->surface;
+    uint16_t fill = on ? t->select : t->panel;
     ui_fill(u->c, b.x0, b.y0, b.x1, b.y1, bg);
     ui_round_rect(u->c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, fill);
     const struct ui_font *f = t->icons_big;
@@ -204,14 +210,16 @@ void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int o
     const struct ui_font *lf = on ? u->ty->label : u->ty->body;
     int lh = TEXT_H(lf), gap = ui_m.s, hint = it->value ? 1 + TEXT_H(u->ty->caption) : 0;
     int y = b.y0 + (h - isz - gap - lh - hint) / 2;
-    ui_glyph_bg(u->c, b.x0 + (w - isz) / 2, y, f, it->icon, it->enabled ? t->accent : t->text_dim, fill);
+    uint16_t ink = on && t->sel_on ? t->on_select : 0;   /* (a tile in the theme's colour: its ink, S-5) */
+    ui_glyph_bg(u->c, b.x0 + (w - isz) / 2, y, f, it->icon, ink ? ink : it->enabled ? t->accent : t->text_dim, fill);
     int tw = ui_text_width(lf, it->label);
-    ui_text_bg(u->c, b.x0 + (w - tw) / 2, y + isz + gap, it->label, lf, it->enabled ? t->text : t->text_dim, fill);
+    ui_text_bg(u->c, b.x0 + (w - tw) / 2, y + isz + gap, it->label, lf, ink ? ink : it->enabled ? t->text : t->text_dim,
+               fill);
     if (it->value) {                             /* a hint under the label ("soon"), in the caption role */
         const struct ui_font *cf = u->ty->caption;
         int vw = ui_text_width(cf, it->value), vy = y + isz + gap + lh + 1;
         if (vy + TEXT_H(cf) <= b.y1 - ui_m.xs)
-            ui_text_bg(u->c, b.x0 + (w - vw) / 2, vy, it->value, cf, t->text_dim, fill);
+            ui_text_bg(u->c, b.x0 + (w - vw) / 2, vy, it->value, cf, ink ? ink : t->text_dim, fill);
     }
 }
 
@@ -303,14 +311,14 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
        tip, filled by level (retro: 3 segments) */
     int bw = ui_m.icon + 6, bh = (ui_m.icon + 8) / 2, seg = (bw - 3) / 3;
     int bx = r - bw - 2, by = (h - bh) / 2;
-    frame(c, bx, by, bx + bw - 1, by + bh - 1, 1, t->text);
-    ui_fill(c, bx + bw, by + bh / 2 - 2, bx + bw + 1, by + bh / 2 + 1, t->text);
+    frame(c, bx, by, bx + bw - 1, by + bh - 1, 1, BAR_INK(t, t->text));
+    ui_fill(c, bx + bw, by + bh / 2 - 2, bx + bw + 1, by + bh / 2 + 1, BAR_INK(t, t->text));
     if (pct > 100u) pct = 100u;
     if (t->retro) {
         for (unsigned i = 0; i < (pct + 33u) / 34u && i < 3u; i++)
-            ui_fill(c, bx + 2 + (int)i * seg, by + 2, bx + seg + (int)i * seg, by + bh - 3, t->text);
+            ui_fill(c, bx + 2 + (int)i * seg, by + 2, bx + seg + (int)i * seg, by + bh - 3, BAR_INK(t, t->text));
     } else if (pct) {
-        ui_fill(c, bx + 2, by + 2, bx + 2 + (int)((pct * (unsigned)(bw - 5) + 50u) / 100u) - 1, by + bh - 3, t->text);
+        ui_fill(c, bx + 2, by + 2, bx + 2 + (int)((pct * (unsigned)(bw - 5) + 50u) / 100u) - 1, by + bh - 3, BAR_INK(t, t->text));
     }
     int px = bx;
     if (u->batt_pct) {                           /* (the user's setting, L-10; the product's token its default) */
@@ -322,7 +330,7 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
         b[n++] = '%';
         b[n] = 0;
         px = bx - ui_m.s - ui_text_width(u->bar->caption, b);
-        vtext(u, px, 0, h, b, u->bar->caption, t->retro ? t->text : t->text_dim, t->surface);
+        vtext(u, px, 0, h, b, u->bar->caption, BAR_INK(t, t->retro ? t->text : t->text_dim), t->surface);
     }
     if (vol & UI_VOL_ON) {                       /* the volume (UI backlog L-9): its icon, space.s, the level, space.m
                                                     before the battery's group (two groups: the gap between them is
@@ -336,20 +344,20 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
         int nw = ui_text_width(u->bar->caption, b);
         enum ui_icon vi = (vol & UI_VOL_MUTED) ? UI_ICON_MUTE : UI_ICON_VOLUME;
         int vx = px - ui_m.m - nw - ui_m.s - ui_m.icon;
-        ui_icon(u, vi, vx, (h - ui_m.icon) / 2, t->retro ? t->icon_col[vi] : t->text, t->surface);
-        vtext(u, vx + ui_m.icon + ui_m.s, 0, h, b, u->bar->caption, (vol & UI_VOL_MUTED) ? t->text_dim : t->text,
+        ui_icon(u, vi, vx, (h - ui_m.icon) / 2, t->bars_on ? t->on_surface : t->retro ? t->icon_col[vi] : t->text, t->surface);
+        vtext(u, vx + ui_m.icon + ui_m.s, 0, h, b, u->bar->caption, BAR_INK(t, (vol & UI_VOL_MUTED) ? t->text_dim : t->text),
               t->surface);
         px = vx;
     }
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     if (playing >= 0)                            /* < 0: nothing loaded, no play / pause icon (UI backlog L-5) */
-        ui_icon(u, st, l, (h - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+        ui_icon(u, st, l, (h - ui_m.icon) / 2, t->bars_on ? t->on_surface : t->retro ? t->icon_col[st] : t->accent, t->surface);
     int half = c->w / 2, a = half - (l + ui_m.icon + ui_m.l), b2 = (px - ui_m.l) - half;
     char buf[64], fitted[96];
     const char *ct = cased(u, title, buf, sizeof buf);
     int tw = ct ? ui_text_width(u->bar->title, ct) : 0;
     if (tw <= 2 * (a < b2 ? a : b2)) {           /* centred on the screen */
-        vtext(u, (c->w - tw) / 2, 0, h, ct ? ct : "", u->bar->title, t->text, t->surface);
+        vtext(u, (c->w - tw) / 2, 0, h, ct ? ct : "", u->bar->title, BAR_INK(t, t->text), t->surface);
         return;
     }
     /* too wide for that: the whole span between the icon and the battery, centred in it, and in the caption font
@@ -357,7 +365,7 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
     int x0 = l + ui_m.icon + ui_m.l, x1 = px - ui_m.l;
     const struct ui_font *f = tw <= x1 - x0 ? u->bar->title : u->bar->caption;
     int fw = ui_text_fit(f, ct, x1 - x0, fitted, sizeof fitted);
-    vtext(u, x0 + (x1 - x0 - fw) / 2, 0, h, fitted, f, t->text, t->surface);
+    vtext(u, x0 + (x1 - x0 - fw) / 2, 0, h, fitted, f, BAR_INK(t, t->text), t->surface);
 }
 
 void ui_now_bar_geom(const struct ui *u, struct ui_nbgeom *g)
@@ -427,8 +435,8 @@ void ui_now_bar_line(struct ui *u, const struct ui_nbgeom *g, int pos)
             ui_fill(c, xx, g->py, xx + ph - 1, c->h - 1, col);
         }
     } else {
-        ui_fill(c, g->pl, g->py + 1, g->pr, g->py + 2, t->divider);
-        ui_fill(c, g->pl, g->py + 1, pos, g->py + 2, t->accent);
+        ui_fill(c, g->pl, g->py + 1, g->pr, g->py + 2, t->bars_on ? NB_FILL(t) : t->divider);   /* (on a filled bar: */
+        ui_fill(c, g->pl, g->py + 1, pos, g->py + 2, BAR_INK(t, t->accent));                   /* its ink alone) */
     }
 }
 
@@ -436,7 +444,9 @@ void ui_now_bar_surface(struct ui *u)
 {
     struct ui_canvas *c = u->c;
     int y = c->h - ui_m.now_h;
-    ui_fill(c, 0, y, c->w - 1, c->h - 1, u->t->surface);
+    ui_fill(c, 0, y, c->w - 1, c->h - 1, NB_FILL(u->t));
+    if (u->t->nb2_on)                            /* the second colour under a 2 px hem of the surface (S-5) */
+        ui_fill(c, 0, y, c->w - 1, y + 1, u->t->surface);
     if (u->t->retro)
         ui_fill(c, 0, y, c->w - 1, y, u->t->border_in);
 }
@@ -450,13 +460,13 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
     char tm[32], line[128];
     ui_now_bar_time(u, elapsed, length, tm);
     int tw = ui_text_width(u->bar->caption, tm);
-    vtext(u, g.r - tw, g.y, g.band, tm, u->bar->caption, t->retro ? t->text : t->text_dim, t->surface);
+    vtext(u, g.r - tw, g.y, g.band, tm, u->bar->caption, BAR_INK(t, t->retro ? t->text : t->text_dim), NB_FILL(t));
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     if (playing >= 0)
-        ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
+        ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->bars_on ? t->on_surface : t->retro ? t->icon_col[st] : t->accent, NB_FILL(t));
     int x = g.l + ui_m.icon + ui_m.m;
     ui_now_bar_title(u, title, artist, line);
-    fit_text(u, x, g.y, g.band, line, u->bar->body, g.r - tw - ui_m.l - x, t->text, t->surface);
+    fit_text(u, x, g.y, g.band, line, u->bar->body, g.r - tw - ui_m.l - x, BAR_INK(t, t->text), NB_FILL(t));
     /* the progress line: the bar's last rows; none while nothing is loaded (UI backlog L-6) */
     if (playing >= 0)
         ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));
@@ -481,11 +491,11 @@ void ui_volume_overlay(struct ui *u, unsigned vol)
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
     struct ui_box b = ui_volume_overlay_box(u);
-    uint16_t bg = t->retro ? t->window : t->surface;
+    uint16_t bg = t->retro ? t->window : t->panel;
     if (t->retro)
         b = ui_window(u, b);
     else
-        ui_round_rect(c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->surface);
+        ui_round_rect(c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->panel);
     unsigned lv = vol & 0xFFu, mx = (vol >> 16) & 0xFFu;
     int muted = (vol & UI_VOL_MUTED) != 0;
     char s[4];
@@ -575,14 +585,21 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
         ui_span(u, y, y + rh - 1, &sl, &sr);
         int x0 = sl + ui_m.s > la - ui_m.s ? sl + ui_m.s : la - ui_m.s;
         int x1 = ra + (scroll ? ui_m.scrollbar_w + ui_m.s : 0) - ui_m.xs;
-        ui_round_rect(c, x0, y + 1, x1, y + rh - 2, ui_m.r_row, t->select);
-        ui_round_rect(c, x0 + ui_m.xs, y + ui_m.s + 1, x0 + ui_m.xs + 2, y + rh - ui_m.s - 2, 1, t->accent);
+        if (t->band_cut) {                       /* (S-5) the right end cut at 1:4, the top the longer edge */
+            ui_round_rect(c, x0, y + 1, x1 - (rh - 3) / 4, y + rh - 2, ui_m.r_row, t->select);
+            for (int k = 0; k <= rh - 3; k++)
+                ui_fill(c, x1 - (rh - 3) / 4, y + 1 + k, x1 - k / 4, y + 1 + k, t->select);
+        } else {
+            ui_round_rect(c, x0, y + 1, x1, y + rh - 2, ui_m.r_row, t->select);
+        }
+        if (!t->sel_on)                          /* (a band in the theme's colour needs no marker: it is the mark) */
+            ui_round_rect(c, x0 + ui_m.xs, y + ui_m.s + 1, x0 + ui_m.xs + 2, y + rh - ui_m.s - 2, 1, t->accent);
     }
-    uint16_t col = item->enabled ? t->text : t->text_dim;
+    uint16_t col = on && t->sel_on ? t->on_select : item->enabled ? t->text : t->text_dim;
     int tx = tx0;
     if (item->icon != UI_ICON_NONE) {
         uint16_t ic = t->retro ? (item->enabled ? t->icon_col[item->icon] : t->text_dim)
-                               : (on ? t->accent : t->text_dim);
+                               : (on ? (t->sel_on ? t->on_select : t->accent) : t->text_dim);
         ui_icon(u, (enum ui_icon)item->icon, tx, y + (rh - ui_m.icon) / 2, ic, rowbg);
         tx += ui_m.icon + ui_m.icon_gap;
     }
@@ -593,7 +610,7 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
     fit_text(u, tx, y, rh, cased(u, item->label, lb, sizeof lb), lf, ra - ui_m.pad - vw - ui_m.value_gap - tx, col,
              rowbg);
     if (v)
-        vtext(u, ra - ui_m.pad - vw, y, rh, v, u->ty->caption, on || t->retro ? t->text : t->text_dim, rowbg);
+        vtext(u, ra - ui_m.pad - vw, y, rh, v, u->ty->caption, on && t->sel_on ? t->on_select : on || t->retro ? t->text : t->text_dim, rowbg);
     if (!t->retro && i < n - 1 && !on && i + 1 != sel)
         ui_fill(c, tx, y + rh - 1, ra - ui_m.pad, y + rh - 1, t->divider);
 }
@@ -664,7 +681,7 @@ void ui_progress_geom(const struct ui *u, int y, struct ui_pgeom *g)
     g->y = y;
     g->r = g->r0;
     g->nseg = 0;
-    if (u->t->retro) {
+    if (SEGMENTED(u->t)) {
         g->nseg = (g->r0 - g->l + 2) / ui_m.segment;
         g->r = g->l + g->nseg * ui_m.segment - 2;
     }
@@ -674,9 +691,15 @@ void ui_progress_geom(const struct ui *u, int y, struct ui_pgeom *g)
 int ui_progress_pos(const struct ui *u, const struct ui_pgeom *g, unsigned elapsed, unsigned length)
 {
     unsigned frac1000 = length ? (elapsed >= length ? 1000u : elapsed * 1000u / length) : 0u;
-    if (u->t->retro)
+    if (SEGMENTED(u->t))
         return (int)(((unsigned)g->nseg * frac1000 + 500u) / 1000u);
     return g->l + (int)((unsigned)(g->r - g->l) * frac1000 / 1000u);
+}
+
+int ui_progress_handle_x(const struct ui_pgeom *g, int pos)
+{
+    int x = g->l + pos * ui_m.segment - 3;       /* the played end: the last lit block's right edge */
+    return x < g->l ? g->l : x;
 }
 
 void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos)
@@ -684,17 +707,21 @@ void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos)
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
     int y = g->y;
-    if (t->retro) {
+    if (SEGMENTED(t)) {
         int pitch = ui_m.segment;
         for (int i = 0; i < g->nseg; i++) {
             int xx = g->l + i * pitch;
             if (i < pos) {
                 int k = i * 10 < g->nseg * 5 ? 0 : i * 10 < g->nseg * 8 ? 1 : 2;
                 ui_fill(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, t->seg[k < t->nseg ? k : t->nseg - 1]);
-            } else {
+            } else if (t->retro) {
                 frame(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, 1, t->divider);
+            } else {                             /* (a modern theme's segments, S-4: the unplayed ones filled) */
+                ui_fill(c, xx, y, xx + pitch - 3, y + ui_m.prog_h + 1, t->divider);
             }
         }
+        if (!t->retro)                           /* the engine's own handle, at the played end (S-4) */
+            disc(c, ui_progress_handle_x(g, pos), y + (ui_m.prog_h + 2) / 2, ui_m.handle, t->text);
     } else {
         ui_round_rect(c, g->l, y, g->r, y + ui_m.prog_h - 1, ui_m.r_track, t->divider);
         ui_round_rect(c, g->l, y, pos, y + ui_m.prog_h - 1, ui_m.r_track, t->accent);

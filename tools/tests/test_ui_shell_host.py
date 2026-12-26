@@ -14,12 +14,31 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 
 
+def parts_tokens(tmp):
+    """The tokens with tests/host/theme_parts.toml (every part a theme may bring) in place of the dark theme."""
+    with open(os.path.join(ROOT, "ui/theme/tokens.toml")) as f:
+        text = f.read()
+    with open(os.path.join(ROOT, "tests/host/theme_parts.toml")) as f:
+        part = f.read()
+    a, b = text.index("\n[theme.dark]") + 1, text.index("\n[theme.light]") + 1
+    path = os.path.join(tmp, "tokens_parts.toml")
+    with open(path, "w") as f:
+        f.write(text[:a] + part[part.index("\n[theme.dark]") + 1:].rstrip("\n") + "\n\n" + text[b:])
+    return path
+
+
 @unittest.skipUnless(CC, "needs a host C compiler")
 class UiShellHost(unittest.TestCase):
     def test_shell(self):
+        self.run_shell(parts=False)
+
+    def test_shell_theme_parts(self):
+        self.run_shell(parts=True)
+
+    def run_shell(self, parts):
         with tempfile.TemporaryDirectory() as tmp:
             gen = os.path.join(tmp, "gen")
-            tok, board = "ui/theme/tokens.toml", "boards/ap30/board.toml"
+            tok, board = parts_tokens(tmp) if parts else "ui/theme/tokens.toml", "boards/ap30/board.toml"
             for tool, c, h in (("strokefont.py", "fonts_gen.c", "ui_fonts_gen.h"),
                                ("uitheme.py", "theme_gen.c", "ui_theme_gen.h")):
                 args = [sys.executable, "-I", os.path.join("tools", tool)] + (["cgen"] if tool == "strokefont.py" else [])
