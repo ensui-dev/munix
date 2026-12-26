@@ -45,18 +45,22 @@ int eq_set_block(const void *block, uint32_t len)
     return 0;
 }
 
-/* Core B's time for the EQ: at most EQ_BUDGET_PCT of its clock. A biquad costs about EQ_CYCLES per sample and channel
- * (five 64-bit multiply-accumulates: measured in ap30emu, M12a; to be calibrated by the device runs, T10). With more
- * bands than that at the current rate, the bands with the smallest gain are left out (eq_st.skipped). DSD leaves no
- * time: no bands. */
-#define EQ_BUDGET_PCT 25u
-#define EQ_CYCLES 48u
+/* Core B's time for the EQ: at most EQ_BUDGET_PERMILLE of its clock. A biquad costs about EQ_CYCLES per sample and
+ * channel (five 64-bit multiply-accumulates), and the stage EQ_FIXED_PERMILLE whatever its bands: ap30emu measured
+ * five bands at 48 kHz stereo at 28.6 % of core B at 100 MHz, about 54 cycles a band, sample and channel plus 2.4 %
+ * (the earlier 48 cycles in a 25 % budget had five bands overrun it); to be calibrated by the device runs (T10).
+ * 30 % keeps five bands at 44.1 and 48 kHz. With more bands than fit at the current rate, the bands with the
+ * smallest gain are left out (eq_st.skipped). DSD and Opus leave no time (env->heavy): no bands. */
+#define EQ_BUDGET_PERMILLE 300u
+#define EQ_FIXED_PERMILLE 24u
+#define EQ_CYCLES 54u
 static unsigned eq_max_bands(const struct player_dsp_env *env)
 {
     if (env->heavy)
         return 0;
     uint64_t per_band = (uint64_t)EQ_CYCLES * 2u * env->fs;
-    uint64_t m = per_band ? ((uint64_t)env->coreb_hz * EQ_BUDGET_PCT / 100u) / per_band : 0u;
+    uint64_t m = per_band ? ((uint64_t)env->coreb_hz * (EQ_BUDGET_PERMILLE - EQ_FIXED_PERMILLE) / 1000u) / per_band
+                          : 0u;
     return m > PEQ_BANDS ? PEQ_BANDS : (unsigned)m;
 }
 
@@ -89,7 +93,10 @@ int eq_params(const struct player_dsp_env *env, void *out, uint32_t max)
         used++;
     }
     p->nbands = used;
-    p->pre = used || pre ? eq_preamp(pre) : PEQ_ONE;
+    /* the preamp makes room for the bands' boosts; a stream that leaves no time for any band (DSD, Opus: env->heavy)
+       gets none either, so it is not made quieter for an EQ that does not run (ap30emu: Loudness took 5.1 dB off
+       an Opus file) */
+    p->pre = used || (pre && !env->heavy) ? eq_preamp(pre) : PEQ_ONE;
     eq_st.bands = used;
     eq_st.skipped = skipped;
     return (int)PEQ_PARAMS_LEN(used);

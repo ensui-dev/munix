@@ -247,6 +247,22 @@ static volatile uint8_t dsp_run;                 /* bit per stage core B runs (i
 
 static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
+/* M-017: a module the placer or the executive refuses (a damaged or foreign container: its CRC, size or format; the
+   executive's own checks) is left out for good, so one bad module costs only its formats (their tracks then say NO
+   DECODER), not the player. A store read that failed or core B not answering is not the module's fault: those stay
+   errors. */
+static int mod_refused(int e)
+{
+    return e == RK_COREB_EVERIFY || e == RK_COREB_ESIZE || e == RK_COREB_EFORMAT || (e <= -21 && e >= -29);
+}
+
+static void refuse(int k, int e)
+{
+    struct line l; l_init(&l); l_str(&l, "MODULE "); l_up(&l, cat[k].name, 4); l_str(&l, " REFUSED ");
+    l_dec(&l, (uint32_t)-e); l_str(&l, ": ITS FORMATS ARE LEFT OUT"); log_line(&l);
+    cat[k].fmt[0] = cat[k].fmt[1] = 0;
+}
+
 static int place_in(unsigned slot, int k)
 {
     struct coreb_rec r;
@@ -259,7 +275,8 @@ static int place_in(unsigned slot, int k)
     uint32_t len = cat[k].size;
     if (!blob) {
         /* from the store: straight into the code slot it goes to, then placed where it lies (the placer checks the
-           CRC first, moves the code down to the slot's start and reads the relocations from behind it) */
+           CRC first, leaves the code where it lies (64 bytes into the slot) and reads the relocations from behind
+           it) */
         uint32_t n = (len + 511u) & ~511u;
         if (!cfg->mod_read || n > COREB_CODE_SIZE(slot)) return -30;
         k_time_t t0 = k_now();
@@ -268,12 +285,19 @@ static int place_in(unsigned slot, int k)
         blob = (const uint8_t *)(uintptr_t)COREB_CODE_SLOT(slot);
     }
     int e = rk_coreb_module_place(slot, blob, len, &cat[k].placed);
-    if (e) return e;
+    if (e) {
+        if (mod_refused(e)) refuse(k, e);
+        return e;
+    }
     w[1] = cat[k].placed.entry;
     w[2] = cat[k].placed.formats[0];
     w[3] = cat[k].placed.formats[1];
     if (call(COREB_R_MODULE, w, &r)) return -10;
-    if (r.w[1]) return -20 - (int)r.w[1];
+    if (r.w[1]) {
+        e = -20 - (int)r.w[1];
+        if (mod_refused(e)) refuse(k, e);
+        return e;
+    }
     slot_owner[slot] = k;
     player_st.module_loads++;
     struct line l; l_init(&l); l_str(&l, "MODULE "); l_up(&l, cat[k].placed.name, 12); l_str(&l, " IN SLOT ");
@@ -323,8 +347,16 @@ static int load_modules(void)
         for (unsigned c = 0; c < 4u; c++) cat[i].name[c] = (char)h[12 + c];
         cat[i].name[4] = 0;
     }
-    int e = ncat > 0 ? place_in(0, 0) : -1;     /* the first two to start with; the others when a track needs them */
-    return e || ncat < 2 ? e : place_in(1, 1);
+    /* the first two that can be placed to start with; the others when a track needs them. A refused module is left
+       out (M-017); only core B or the store failing, or no module left, stops the player */
+    int e = -1;
+    unsigned slot = 0;
+    for (int k = 0; k < ncat && slot < 2u; k++) {
+        e = place_in(slot, k);
+        if (!e) slot++;
+        else if (!mod_refused(e)) return e;
+    }
+    return slot ? 0 : e;
 }
 
 /* ---- the folder ------------------------------------------------------------------------------------------ */
@@ -790,6 +822,28 @@ static int open_feed(int t)
     return 0;
 }
 
+/* open track nt, or the first after it that opens: one that cannot is marked bad on the way (M-017: its format left
+   out; a file too fragmented or with a broken chain), so playback goes on past it instead of stopping there. A
+   refusal by core B is not the track's fault: that ends the search. now: a skip, whose page moves happen at once
+   (step_track); else the end of a track, whose move to the next page waits until it has played out (page_move).
+   At most every track of the folder once (a track marked bad is not offered again): the folder's count, not the
+   chunk's, so a run of bad tracks longer than a chunk is passed too. */
+static int open_from(int nt, int now)
+{
+    int limit = page_cnt > 1 ? (int)ppg.total : ntrk;
+    for (int k = 0; nt >= 0 && k <= limit; k++) {
+        if (!open_feed(nt)) return 0;
+        if (!tk_bad(nt)) return -1;
+        if (now) {
+            nt = step_track(nt, 1);
+        } else {
+            nt = next_from(nt, 1);
+            if (nt == NEXT_PAGE) { page_move = 1; return -1; }
+        }
+    }
+    return -1;
+}
+
 static void ring_data(void) { rk_mbox_ring(COREB_DB_DATA, COREB_DB_DATA, in_wr); }
 
 /* ---- read_at (module ABI 1.5, protocol 3.1) ------------------------------------------------------------------------
@@ -857,7 +911,7 @@ static int feed_step(void)
         fd.active = 0;
         int nt = player_st.repeat && !tk_bad(fd.t) ? fd.t : next_from(fd.t, 1);
         if (nt == NEXT_PAGE) page_move = 1;      /* once this track has played out (the main loop) */
-        else if (nt >= 0) (void)open_feed(nt);
+        else if (nt >= 0) (void)open_from(nt, 0);
         return 1;
     }
     uint32_t rd = CB->in_rd;
@@ -950,23 +1004,46 @@ static void meas_restart(void)
     player_st.meas_fs_x100 = player_st.meas_min_x100 = player_st.meas_max_x100 = 0;
 }
 
-static void play_poll(void)
+/* The play position: frames played so far (player_st.played), from the output DMA's source address, and core B's
+ * view of it (CB->pcm_rd: the slots behind it are played and may be written again). Called from the DMA's block
+ * interrupt once per ring block (RING_BLOCKS a lap: every 11.6 ms at 44.1 kHz, 2.7 ms at 192 kHz), so core B's view
+ * is fresh whatever the player task does, and from the task with interrupts off (play_poll), so the two never
+ * interleave on pos_last. The address is read once and used for both; it is the next fetch address, so every frame
+ * below it has been read into the DMA's FIFO: publishing it exactly is safe for core B. The ring's end reads as its
+ * start; a late or merged interrupt only makes one larger step (a hold-off of a whole ring would alias, as before). */
+static void pos_update(void)
 {
     uint32_t a = rk_dma_src_now(DMA_CH) - COREB_PCM_RING;
-    k_time_t now = port_now();
-    if (a >= COREB_PCM_FRAMES * 8u)
+    if (a > COREB_PCM_FRAMES * 8u)
         return;
-    uint32_t pos = a / 8u;
-    if (now - meas_last > 30u * MS && !player_st.paused) {
-        player_st.gaps++;                        /* the ring (43 ms at 192 kHz) may have wrapped unseen */
-        uint32_t us = (uint32_t)((now - meas_last) / K_TICKS_PER_US);
-        if (us > player_st.gap_us_max) player_st.gap_us_max = us;
-    }
-    meas_last = now;
+    uint32_t pos = (a / 8u) % COREB_PCM_FRAMES;
     uint32_t played = player_st.played + (pos + COREB_PCM_FRAMES - pos_last) % COREB_PCM_FRAMES;
     player_st.played = played;
     pos_last = pos;
     if (player_st.coreb_ok) CB->pcm_rd = played;
+}
+
+/* IRQ 6 (rk_dma_on_block): set only while the ring runs, from the end of stream_start() to the start of
+   stream_stop(), so it never runs across a core-B restart (which stops the ring first) */
+static void on_block(unsigned ch)
+{
+    (void)ch;
+    pos_update();
+}
+
+static void play_poll(void)
+{
+    k_time_t now = port_now();
+    if (now - meas_last > 30u * MS && !player_st.paused) {
+        player_st.gaps++;                        /* a pass of the loop this late (the position no longer depends on it) */
+        uint32_t us = (uint32_t)((now - meas_last) / K_TICKS_PER_US);
+        if (us > player_st.gap_us_max) player_st.gap_us_max = us;
+    }
+    meas_last = now;
+    uint32_t k = port_crit_enter();
+    pos_update();
+    port_crit_exit(k);
+    uint32_t played = player_st.played;
     if (now - meas_t0 >= 10000u * MS && !player_st.paused) {
         uint64_t fr = played - meas_f0;
         if (meas_windows++) {
@@ -1029,11 +1106,13 @@ static int stream_start(void)
     meas_restart();
     player_st.out_fs = rates[cur].fs;
     player_st.out_on = 1;
+    rk_dma_on_block(DMA_CH, on_block);           /* from here the DMA publishes the position */
     return 0;
 }
 
 static void stream_stop(void)
 {
+    rk_dma_on_block(DMA_CH, 0);                  /* first: no position update while the ring stops */
     player_st.out_on = 0;
     rk_i2s1_stop();
     rk_i2s1_dma(0, 0);
@@ -1128,6 +1207,7 @@ static uint32_t pending_seek_id, pending_seek_frame;
 static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
 static uint32_t fmt_rate, last_end_pcm;
 static uint32_t last_seg_id, last_end_id;        /* an underrun counts only while a started stream has not ended */
+static uint32_t play_logged;                     /* the stream whose PLAY line was logged */
 static int in_underrun;
 
 static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
@@ -1209,8 +1289,9 @@ static void handle_event(const struct coreb_rec *r)
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
         playing_fmt = tk_fmt(t);
-        {   /* DSD takes most of core B (DSD64 about 80 % at 100 MHz): the stages are told (the EQ stays off) */
-            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
+        {   /* DSD and Opus take most of core B (ap30emu at 100 MHz: DSD64 about 80 %; Opus 63 % at 88 kbit/s, 70 % at
+               129, 92 % at 225, too slow above about 240, bug M-019): the stages are told (the EQ stays off) */
+            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF || playing_fmt == FMT_OPUS;
             if (heavy != dsp_heavy) { dsp_heavy = heavy; dsp_dirty = 1; }
         }
         {
@@ -1239,7 +1320,8 @@ static void handle_event(const struct coreb_rec *r)
             return;                              /* the SEGMENT after the seek unmutes */
         }
         if (unmute_at_seg) { unmute_at_seg = 0; unmute_armed = 1; unmute_frame = r->w[1]; }
-        {
+        if (r->w[0] != play_logged) {            /* once a stream: core B posts a segment again after a resync (M-018) */
+            play_logged = r->w[0];
             struct line l; l_init(&l); l_str(&l, "PLAY "); l_up(&l, tk_name(t), 26); l_str(&l, " @"); l_dec(&l, r->w[2]);
             log_line(&l);
         }
@@ -1292,7 +1374,7 @@ static void jump(int t, uint32_t frame)
     nseg = 0;
     fmt_wait = 0;
     evq_t = evq_h;                               /* events of the dropped streams no longer matter */
-    if (open_feed(t)) { int nt = step_track(t, 1); if (nt >= 0) (void)open_feed(nt); }
+    (void)open_from(t, 1);
     pending_seek_id = next_id;
     pending_seek_frame = frame;
     unmute_at_seg = 1;
@@ -1576,8 +1658,8 @@ static void commands(void)
     port_crit_exit(k);
     if (w && dac_up) {
         int v = player_st.vol_db - w;
-        if (v < 20) v = 20;
-        if (v > 80) v = 80;
+        if (v < (int)PLAYER_VOL_DB_LOUD) v = (int)PLAYER_VOL_DB_LOUD;
+        if (v > (int)PLAYER_VOL_DB_QUIET) v = (int)PLAYER_VOL_DB_QUIET;
         if (v != player_st.vol_db) { player_st.vol_db = v; (void)cs43198_set_volume(&dac, vol_code()); }
     }
 }
@@ -1753,7 +1835,8 @@ void player_task(void *arg)
 {
     cfg = (const struct player_cfg *)arg;
     me = k_self();
-    player_st.vol_db = cfg->vol_db < 20 ? 20 : cfg->vol_db > 80 ? 80 : cfg->vol_db;
+    player_st.vol_db = cfg->vol_db < (int)PLAYER_VOL_DB_LOUD ? (int)PLAYER_VOL_DB_LOUD
+                     : cfg->vol_db > (int)PLAYER_VOL_DB_QUIET ? (int)PLAYER_VOL_DB_QUIET : cfg->vol_db;
     player_st.folder[0] = '-';
     /* the audio lines GPIO2_1, GPIO2_2, GPIO2_14, GPIO1_4 and GPIO0_12 as GPIO; driven only by this task */
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x003Cu, 0u);
@@ -1809,8 +1892,9 @@ void player_task(void *arg)
         player_st.resumed = 1;
         struct line l; l_init(&l); l_str(&l, "RESUME PAUSED "); l_up(&l, tk_name(first), 24); l_str(&l, " @");
         l_dec(&l, cfg->resume_frame); log_line(&l);
-    } else if (ntrk && open_feed(first) == 0 && resume && cfg->resume_frame) {
-        /* the resume point: the SEGMENT of the stream just opened seeks to the frame (as after a skip) */
+    } else if (ntrk && open_from(first, 1) == 0 && fd.t == first && resume && cfg->resume_frame) {
+        /* the resume point: the SEGMENT of the stream just opened seeks to the frame (as after a skip); only if the
+           track itself opened, not one after it */
         pending_seek_id = next_id;
         pending_seek_frame = cfg->resume_frame;
         player_st.resumed = 1;
@@ -1940,11 +2024,13 @@ void player_task(void *arg)
             uint32_t got;
             (void)k_wait(EV_MB0 | EV_CMD, IDLE_WAIT_MS * MS, &got);
         } else {
-            /* the 2 ms poll the ring needs, cut short by a read_at request: core B waits for each answer, so a
-               module's reads in a gapless change cost microseconds each, not up to 2 ms (ap30emu: 60 requests had
-               delayed the next track by 66 ms) */
+            /* playing: the DMA's block interrupt keeps the position fresh (pos_update), so the loop only feeds
+               core B's input ring and watches: every 10 ms (it was 2: ap30emu, core A busy 13-26 % lower at 44.1 to
+               192 kHz and DSD64, the audio sample-identical, the 192 kHz input ring's low point 4-9 KB lower: 46-48 KB
+               of 64 left), woken at
+               once by a read_at request (core B waits for each answer), a command or core B's events */
             uint32_t got;
-            (void)k_wait(EV_RD, 2u * MS, &got);
+            (void)k_wait(EV_RD | EV_CMD | EV_MB0, 10u * MS, &got);
         }
     }
 }

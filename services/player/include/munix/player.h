@@ -140,6 +140,11 @@ void player_open_on(unsigned vol, const struct fs_entry *dir, uint32_t name_hash
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 
+/* The volume's range, as attenuation in dB (vol_db): the loudest and the quietest. The app ABI's PL_VOL_DB_LOUD and
+   PL_VOL_DB_QUIET (munix/svc_player.h) are the same numbers, checked where both are seen (the player's app service). */
+#define PLAYER_VOL_DB_LOUD  20u
+#define PLAYER_VOL_DB_QUIET 80u
+
 struct player_stats {
     volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log) */
     volatile int resumed;                       /* 1: started at the configured resume point */
