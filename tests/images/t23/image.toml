@@ -22,6 +22,8 @@ ui_tokens = "ui/theme/tokens.toml"
 [[resource]]
 name = "ui.mapp"
 app = "ui"
+arena = "t23_arena"            # it is placed there: the build checks that it fits (tools/appfit.py)
+arena_reserve = 128           # main.c's two 64-byte guards
 
 # data + bss end below the sector buffer
 [image]

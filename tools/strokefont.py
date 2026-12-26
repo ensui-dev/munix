@@ -405,13 +405,15 @@ def glyph_lines(g, bb, bpp, columns, mask_bytes):
     return bytes(data)
 
 
-def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None):
+def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None, metrics_only=False):
     """one ui_font in C from rendered glyphs: entries = [(label, adv, Gray)], images with the pen at column 1 and the
     baseline at row `base`. Returns (header line, C text). The formats are chosen for the draw loop on a Cortex-M3
     (D-030), per glyph, along the board's major axis (columns when the frame buffer keeps screen columns contiguous):
      - 1 bpp: one mask per line, bit k = the k-th pixel along it (16 or 32 bits): the loop visits only the set bits;
      - 4 bpp: per line one byte for the first inked pixel, one for the inked length, then that span's coverage, two
-       pixels a byte (high nibble first), each line starting on a byte."""
+       pixels a byte (high nibble first), each line starting on a byte.
+    metrics_only: the glyph records without their lines (bits NULL): a Large size the image draws from its font file
+    (D-039), measured here without a fetch."""
     glyphs, data = [], bytearray()
     minor_max = 0
 
@@ -449,7 +451,9 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
     if max((gl[5] for gl in glyphs), default=0) > 0xFFFF:
         raise SystemExit(f"{name}: offsets do not fit 16 bits")
     c = [f"\n/* {name}: {label}; {'one mask per line' if bpp == 1 else 'per line: first, length, 4-bit coverage'} */\n"]
-    if bpp == 1:
+    if metrics_only:
+        c[0] = f"\n/* {name}: {label}; metrics only: its lines come from the image's font file (D-039) */\n"
+    elif bpp == 1:
         words = [int.from_bytes(data[k:k + mask_bytes], "little") for k in range(0, len(data), mask_bytes)]
         c.append(f"static const {'uint16_t' if mask_bytes == 2 else 'uint32_t'} {name}_bits[{max(1, len(words))}] = {{\n")
         for k in range(0, len(words), 12):
@@ -458,7 +462,8 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
         c.append(f"static const uint8_t {name}_bits[{max(1, len(data))}] = {{\n")
         for k in range(0, len(data), 16):
             c.append("    " + ", ".join(f"0x{v:02x}" for v in data[k:k + 16]) + ",\n")
-    c.append("};\n")
+    if not metrics_only:
+        c.append("};\n")
     c.append(f"static const struct ui_glyph {name}_glyphs[{len(entries)}] = {{\n")
     for (lab, *_), (adv, dx, top, w, hh, off) in zip(entries, glyphs):
         c.append(f"    {{ {adv}, {dx}, {top}, {w}, {hh}, {off} }},  /* {lab} */\n")
@@ -466,10 +471,12 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
     mb = mask_bytes * 8 if bpp == 1 else 0
     # the ascent the layout uses: the font's own, raised to the tallest glyph's top so no ink lies above the text box
     asc = max([ascent if ascent is not None else base] + [gl[2] for gl in glyphs if gl[4]])
+    bits = "0" if metrics_only else f"{name}_bits"
     c.append(f"const struct ui_font {name} = {{ {size}, {bpp}, {asc}, {desc}, {hgt}, {columns}, {mb}, "
-             f"{name}_glyphs, {{ .{'m' + str(mb) if bpp == 1 else 'b'} = {name}_bits }} }};\n")
-    nbytes = len(data)
-    return f"extern const struct ui_font {name};    /* {label}, {nbytes} bytes of glyphs */\n", "".join(c)
+             f"{name}_glyphs, {{ .{'m' + str(mb) if bpp == 1 else 'b'} = {bits} }} }};\n")
+    nbytes = 0 if metrics_only else len(data)
+    what = "metrics only" if metrics_only else f"{nbytes} bytes of glyphs"
+    return f"extern const struct ui_font {name};    /* {label}, {what} */\n", "".join(c)
 
 
 def cgen(src, tokens, columns=0):
@@ -481,7 +488,9 @@ def cgen(src, tokens, columns=0):
            "order). Do not edit. */\n")
     h = [hdr, "#ifndef MUNIX_UI_FONTS_GEN_H\n#define MUNIX_UI_FONTS_GEN_H\n\n#include \"munix/ui_font.h\"\n\n"]
     c = [hdr, "#include <stdint.h>\n#include \"munix/ui_fonts_gen.h\"\n"]
-    for style, size, bold in fonts_from_tokens(tokens):
+    built = fonts_from_tokens(tokens)
+    large_only = sorted(set(large_fonts_from_tokens(tokens)) - set(built))
+    for style, size, bold in built + large_only:
         name = font_name(style, size, bold)
         s, base, hgt = f.metrics(size)
         entries = []
@@ -491,7 +500,8 @@ def cgen(src, tokens, columns=0):
             lab = f"U+{ord(ch):04X}" if ord(ch) > 0x7E else repr(ch).replace("*/", "* /")
             entries.append((lab, adv, g))
         hl, cl = font_c(name, entries, 4 if style == "smooth" else 1, columns, size, gbase, round(f.descent * s), hgt,
-                        f"{style} {size} px{' bold' if bold else ''}", ascent=base)
+                        f"{style} {size} px{' bold' if bold else ''}", ascent=base,
+                        metrics_only=(style, size, bold) in large_only)
         h.append(hl)
         c.append(cl)
     h.append("\n#endif\n")

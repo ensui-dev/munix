@@ -34,8 +34,19 @@ static const struct ui_prefs *vals(const struct ui_shell *sh) { return &sh->p; }
 static void setup(struct ui_shell *sh)
 {
     const struct ui_prefs *v = vals(sh);
-    ui_init(&sh->u, sh->c, &ui_themes[theme_index(v->theme)], v->font ? 1 : 0, sh->inset, sh->inset_rows);
+    const struct ui_theme *t = &ui_themes[theme_index(v->theme)];
+    ui_init(&sh->u, sh->c, t, v->font ? 1 : 0, sh->inset, sh->inset_rows);
+    if (v->text_size && sh->large_ok)            /* Large text (F-5): the roles one step up the type scale */
+        sh->u.ty = &t->type_large[sh->u.ty == &t->type[1]];
     sh->u.batt_pct = v->batt_pct;
+}
+
+void ui_shell_large_ok(struct ui_shell *sh, int ok)
+{
+    if (!!ok == sh->large_ok) return;
+    sh->large_ok = !!ok;
+    setup(sh);
+    sh->dirty = UI_DIRTY_ALL;
 }
 
 void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
@@ -176,6 +187,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     switch (i) {
     case UI_SET_THEME: s = theme_labels[v->theme < 4 ? v->theme : 0]; break;
     case UI_SET_FONT: s = ui_themes[theme_index(v->theme)].retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
+    case UI_SET_TEXT: s = v->text_size && sh->large_ok ? "Large" : "Normal"; break;
     case UI_SET_DENSITY: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
     case UI_SET_NOW: s = v->np_layout ? "Cover top" : "Cover left"; break;
     case UI_SET_BATT: s = v->batt_pct ? "On" : "Off"; break;
@@ -223,7 +235,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
 }
 
 static const char *const set_labels[NSET] = {
-    [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Now playing",
+    [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_TEXT] = "Text size", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Now playing",
     [UI_SET_BATT] = "Battery %", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
     [UI_SET_BACKLIGHT] = "Backlight", [UI_SET_EQ] = "EQ", [UI_SET_EQB] = "EQ bands", [UI_SET_KEYS] = "Keys",
     [UI_SET_ABOUT] = "About",
@@ -336,6 +348,11 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
         v->font ^= 1u;
         all = 1;
         break;
+    case UI_SET_TEXT:                            /* (no Large strikes: it stays Normal, as Font does in retro) */
+        if (!sh->large_ok) return 0;
+        v->text_size ^= 1u;
+        all = 1;
+        break;
     case UI_SET_DENSITY: v->density = (uint8_t)((v->density + 3u + (unsigned)dir) % 3u); all = 1; break;
     case UI_SET_NOW: v->np_layout ^= 1u; break;
     case UI_SET_BATT: v->batt_pct ^= 1u; all = 1; break;   /* (the status bar on every screen) */
@@ -378,7 +395,8 @@ static int list_total(struct ui_shell *sh)
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
 
-static int row_size(const struct ui_shell *sh) { return vals(sh)->density; }
+/* the row height index: the row size, one step up with Large text (F-5: the larger text keeps its spacing) */
+static int row_size(const struct ui_shell *sh) { return vals(sh)->density + (vals(sh)->text_size && sh->large_ok); }
 
 static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], char val[][UI_VAL_MAX], int first, int n)
 {
@@ -638,10 +656,11 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
-    /* what changes the whole look: the theme, the font, the row size (lists), the layout (Now playing), the screen,
-       and the font set (the same text can draw other glyphs at the same places: the scene's text diff compares
-       code points) */
-    uint32_t epoch = (uint32_t)theme_index(v->theme) | (uint32_t)v->font << 4 | (uint32_t)s << 8 |
+    /* what changes the whole look: the theme, the font, the text size as drawn (F-5: every role's size and the
+       rows), the row size (lists), the layout (Now playing), the screen, and the font set (the same text can draw
+       other glyphs at the same places: the scene's text diff compares code points) */
+    uint32_t epoch = (uint32_t)theme_index(v->theme) | (uint32_t)v->font << 4 |
+                     (uint32_t)(v->text_size && sh->large_ok) << 5 | (uint32_t)s << 8 |
                      (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12) |
                      (uint32_t)ui_font_gen() << 16;
     ui_scene_begin(sc, epoch);

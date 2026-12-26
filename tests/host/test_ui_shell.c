@@ -456,6 +456,44 @@ int main(void)
         ev(UI_EV_BACK, 0);
         CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
     }
+    {   /* Settings > Text size (F-5): refused while the image's Large strikes are missing; with them, the Large roles
+           and the next row height, and back */
+        char b[UI_VAL_MAX];
+        struct ui_prefs r;
+        ui_prefs_defaults(&r);
+        ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        ui_scene_init(&scene, &cost);
+        step();
+        menu_go(3);
+        ev(UI_EV_OK, 0); step();                 /* Settings */
+        for (int i = 0; i < UI_SET_TEXT; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_TEXT);
+        const struct ui_type *ty0 = sh.u.ty;
+        ev(UI_EV_OK, 0);
+        step();
+        ui_shell_setting_value(&sh, UI_SET_TEXT, b, sizeof b);
+        CHECK(sh.p.text_size == 0 && strcmp(b, "Normal") == 0 && sh.u.ty == ty0);   /* no strikes: stays Normal */
+        ui_shell_large_ok(&sh, 1);                /* (Normal still: nothing on the screen changes) */
+        step();
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2);                      /* the whole screen in the larger text */
+        ui_shell_setting_value(&sh, UI_SET_TEXT, b, sizeof b);
+        CHECK(sh.p.text_size == 1 && strcmp(b, "Large") == 0);
+        CHECK(sh.u.ty == &sh.u.t->type_large[0] || sh.u.ty == &sh.u.t->type_large[1]);
+        CHECK(sh.u.ty->body->size > ty0->body->size && sh.u.ty->title == ty0->title);   /* (the bars keep theirs) */
+        ui_shell_large_ok(&sh, 0);               /* the strikes gone (a damaged image file): Normal, setting kept */
+        step();
+        ui_shell_setting_value(&sh, UI_SET_TEXT, b, sizeof b);
+        CHECK(sh.p.text_size == 1 && strcmp(b, "Normal") == 0 && sh.u.ty == ty0);
+        ui_shell_large_ok(&sh, 1);
+        step();
+        CHECK(sh.u.ty != ty0);
+        ev(UI_EV_OK, 0);                         /* back to Normal */
+        step();
+        CHECK(sh.p.text_size == 0 && sh.u.ty == ty0);
+        ui_shell_large_ok(&sh, 0);
+        step();
+    }
     {   /* the EQ row's note (L-13): the player's reason after a chosen preset, never after Off, and never cut: every
            preset (and Bands, Custom) with each reason and format name, "this file" when the format has none */
         char b[UI_VAL_MAX], want[64];

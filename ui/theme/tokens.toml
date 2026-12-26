@@ -37,7 +37,7 @@ now_h = 24                     # now-playing bar, its progress line included
 progress_h = 4                 # the now-playing bar's progress line (continuous) or segment (segmented)
 
 [list]
-row_h = [20, 24, 28]           # by row size: compact / normal / large (D-026)
+row_h = [20, 24, 28, 32]       # by row size: compact / normal / large (D-026); Large text takes the next one (F-5)
 icon = 16                      # icon box (UI backlog L-8, was 12); the retro sprites' 8 x 8 art at 2x in it
 icon_gap = 8                   # icon to label
 pad = 12                       # list text column to the content edge

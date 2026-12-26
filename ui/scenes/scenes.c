@@ -128,7 +128,7 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     struct ui_nbgeom g;
     ui_now_bar_geom(u, &g);
     ui_scene_add(s, K_NB_SURF, bx(0, g.y, c->w - 1, c->h - 1), UI_NODE_OPAQUE, p_nbsurf, 0, 0, 0, 0);
-    const struct ui_font *cap = u->ty->caption, *body = u->ty->body;
+    const struct ui_font *cap = u->bar->caption, *body = u->bar->body;
     char tm[32], line[128], fitted[96];
     ui_now_bar_time(u, now->elapsed, now->length, tm);
     int tw = ui_text_width(cap, tm);
@@ -282,7 +282,7 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
 void ui_sc_list(struct ui_scene *s, struct ui *u, const char *title, const struct ui_item *items, int n, int sel,
                 int first, int total, int row_size, const struct ui_now *now)
 {
-    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], y0, rows, boxed;
+    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], y0, rows, boxed;
     struct ui_box outer, inner;
     ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
     n_bg(s, u, 0);
@@ -400,16 +400,16 @@ static void now_track(struct ui_scene *s, struct ui *u, const struct ui_now *now
         int x = l + sz + ui_m.xl;
         y = top - 2;
         char t1[96], t2[96];
-        int below = ui_m.m + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->caption);
-        if (ui_scr_title2(u, x, r, y, below, top + sz - 10, now->title, t1, t2) == 2) {   /* UI backlog L-3 */
+        int album, year;                         /* (as ui_scr_now: the title is cut last) */
+        if (ui_scr_now_a_plan(u, x, r, y, top + sz - 10, now->title, t1, t2, &album, &year) == 2) {   /* L-3 */
             ui_scene_text(s, K_LINE0, x, y, t1, u->ty->heading, t->text, t->bg);
             y += TEXT_H(u->ty->heading);
             y += n_line(s, u, K_LINE0B, x, y, r, t2, u->ty->heading, t->text, 0) + ui_m.m;
         } else
             y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += n_line(s, u, K_LINE1, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
-        y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
-        n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+        if (album) y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
+        if (year) n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
         int ey = top + sz - 10;
         struct a_eq *e = ui_scene_add(s, K_EQ, bx(x, ey, x + 10, ey + 9), 0, p_eq, 0, sizeof *e, 0, 0);
         e->x = x; e->y = ey;

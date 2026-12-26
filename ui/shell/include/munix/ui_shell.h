@@ -46,11 +46,13 @@ struct ui_prefs {
     uint8_t keymap[8];                           /* per key (UI_KEY_UP .. UI_KEY_PLAY, index key - 1): the key whose
                                                     action it takes, 0 = its own (the settings key's pairs) */
     uint8_t batt_pct;                            /* the battery percentage beside its icon (L-10), 0 off, 1 on */
+    uint8_t text_size;                           /* 0 normal, 1 large (F-5; Large only while the image's Large
+                                                    strikes are there: ui_shell_large_ok) */
 };
-/* Settings' rows, in their order: the look first (theme, font, rows, Now playing, the battery percentage), then the
+/* Settings' rows, in their order: the look first (theme, font, text size, rows, Now playing, the battery percentage), then the
    controls, the sound, the keys and About */
 enum ui_set_row {
-    UI_SET_THEME, UI_SET_FONT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
+    UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
     UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT, UI_SET_ROWS
 };
 /* a list row's value, bytes with its NUL: the longest is the EQ row with its note (L-13), "Loudness \u00b7 fewer bands
@@ -140,6 +142,7 @@ struct ui_shell {
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
+    int large_ok;                                /* the image's Large strikes can be drawn (F-5): the owner says so */
     const char *eq_note;                         /* (may be NULL) why the file playing runs fewer EQ bands than chosen,
                                                     or none: shown after the EQ row's preset (L-13); the owner's */
     uint32_t full, partial;                      /* draws, for the report */
@@ -168,6 +171,9 @@ int ui_shell_draw(struct ui_shell *sh);
    overlay's time is up, and returns the ms until it next will (UI_WAKE_NEVER: nothing pending), for the owner's wait */
 #define UI_WAKE_NEVER 0xFFFFFFFFu
 uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms);
+/* the owner found (1) or lost (0) the image's Large strikes (F-5, D-039): Large text shows only while they are
+   there, Normal otherwise (the setting is kept); redraws when it changes */
+void ui_shell_large_ok(struct ui_shell *sh, int ok);
 /* the same, through a scene (ui/scene, ui/scenes): any change rebuilds the screen's nodes, and only the pixels that
    differ from the last build are painted; the rectangles go to sh->drawn as above (at most UI_SCENE_RECTS) */
 struct ui_scene;

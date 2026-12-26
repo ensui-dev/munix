@@ -55,7 +55,7 @@ int ui_next_cp_any(const char **s, uint32_t *cpo)
     return 1;
 }
 
-static int builtin_index(uint32_t cp)
+int ui_builtin_index(uint32_t cp)
 {
     if (cp >= 0x20u && cp <= 0x7Eu)
         return (int)(cp - 0x20u);
@@ -70,7 +70,7 @@ int ui_next_char(const char **s, unsigned *index)
     uint32_t cp;
     if (!ui_next_cp(s, &cp))
         return 0;
-    int i = builtin_index(cp);
+    int i = ui_builtin_index(cp);
     *index = i >= 0 ? (unsigned)i : (unsigned)('?' - 0x20);
     return 1;
 }
@@ -84,13 +84,17 @@ unsigned ui_font_gen(void) { return font_gen; }
 void ui_text_prefetch(const struct ui_font *f, const char *s)
 {
     if (!font_ext || !font_ext->prefetch) return;
+    if (!f->bits.b) {                            /* a Large size (F-5): every character comes from the fallback */
+        if (*s) font_ext->prefetch(font_ext->ctx, f, s);
+        return;
+    }
     for (const unsigned char *p = (const unsigned char *)s; *p; p++)
         if (*p >= 0x80u) { font_ext->prefetch(font_ext->ctx, f, s); return; }
 }
 
 struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp)
 {
-    int i = builtin_index(cp);
+    int i = ui_builtin_index(cp);
     if (i >= 0)
         return (struct ui_gl){ f, &f->glyph[i] };
     const struct ui_font *as;
@@ -241,6 +245,29 @@ static int text(struct ui_canvas *c, int x, int y, const char *s, const struct u
     ui_text_prefetch(f, s);
     while (ui_next_cp(&s, &cp)) {
         struct ui_gl gl = ui_glyph_lookup(f, cp);
+        if (gl.f == f && !f->bits.b) {           /* metrics only (a Large size, F-5): the lines from the fallback's
+                                                    strike of this size, the advance still from f */
+            const struct ui_font *as;
+            const struct ui_glyph *g;
+            int adv = ui_gl_adv(f, gl);
+            if (gl.g && gl.g->w) {
+                if (font_ext && font_ext->glyph(font_ext->ctx, f, cp, &as, &g)) gl = (struct ui_gl){ as, g };
+                else gl.g = 0;                   /* (no strike: the replacement box) */
+            }
+            if (gl.g && gl.g->w) {
+                glyph_fn *fx = gl.f->columns && c->ystep == 1 ? glyph_cols1
+                             : !gl.f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+                fx(c, x, base, gl.f, gl.g, color, gl.f->mask_bits ? 0 : lut);
+            } else if (!gl.g) {
+                struct ui_box b = ui_gl_box(f, x, base);
+                rect(c, b.x0, b.y0, b.x1, b.y0, color);
+                rect(c, b.x0, b.y1, b.x1, b.y1, color);
+                rect(c, b.x0, b.y0, b.x0, b.y1, color);
+                rect(c, b.x1, b.y0, b.x1, b.y1, color);
+            }
+            x += adv;
+            continue;
+        }
         if (!gl.g) {                             /* the replacement box */
             struct ui_box b = ui_gl_box(f, x, base);
             rect(c, b.x0, b.y0, b.x1, b.y0, color);
@@ -284,7 +311,7 @@ void ui_glyph_bg(struct ui_canvas *c, int x, int y, const struct ui_font *f, uns
                  uint16_t bg)
 {
     const struct ui_glyph *gl = &f->glyph[index];
-    if (!gl->w)
+    if (!gl->w || !f->bits.b)                    /* (icons are always built in; a metrics-only font draws nothing) */
         return;
     uint16_t lut[16];
     uint32_t fs = spread(color);

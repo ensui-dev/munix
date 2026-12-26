@@ -31,6 +31,7 @@ void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int fo
     u->c = c;
     u->t = t;
     u->ty = &t->type[font_style < 0 ? t->font_style : font_style ? 1 : 0];
+    u->bar = u->ty;
     u->inset = inset;
     u->inset_rows = inset ? inset_rows : 0;
     u->batt_pct = ui_m.status_percent;            /* the product's default; the shell sets the user's (L-10) */
@@ -320,8 +321,8 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
         b[n++] = (char)('0' + pct % 10u);
         b[n++] = '%';
         b[n] = 0;
-        px = bx - ui_m.s - ui_text_width(u->ty->caption, b);
-        vtext(u, px, 0, h, b, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
+        px = bx - ui_m.s - ui_text_width(u->bar->caption, b);
+        vtext(u, px, 0, h, b, u->bar->caption, t->retro ? t->text : t->text_dim, t->surface);
     }
     if (vol & UI_VOL_ON) {                       /* the volume (UI backlog L-9): its icon, space.s, the level, space.m
                                                     before the battery's group (two groups: the gap between them is
@@ -332,11 +333,11 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
         if (v >= 10u) b[n++] = (char)('0' + v / 10u % 10u);
         b[n++] = (char)('0' + v % 10u);
         b[n] = 0;
-        int nw = ui_text_width(u->ty->caption, b);
+        int nw = ui_text_width(u->bar->caption, b);
         enum ui_icon vi = (vol & UI_VOL_MUTED) ? UI_ICON_MUTE : UI_ICON_VOLUME;
         int vx = px - ui_m.m - nw - ui_m.s - ui_m.icon;
         ui_icon(u, vi, vx, (h - ui_m.icon) / 2, t->retro ? t->icon_col[vi] : t->text, t->surface);
-        vtext(u, vx + ui_m.icon + ui_m.s, 0, h, b, u->ty->caption, (vol & UI_VOL_MUTED) ? t->text_dim : t->text,
+        vtext(u, vx + ui_m.icon + ui_m.s, 0, h, b, u->bar->caption, (vol & UI_VOL_MUTED) ? t->text_dim : t->text,
               t->surface);
         px = vx;
     }
@@ -346,15 +347,15 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
     int half = c->w / 2, a = half - (l + ui_m.icon + ui_m.l), b2 = (px - ui_m.l) - half;
     char buf[64], fitted[96];
     const char *ct = cased(u, title, buf, sizeof buf);
-    int tw = ct ? ui_text_width(u->ty->title, ct) : 0;
+    int tw = ct ? ui_text_width(u->bar->title, ct) : 0;
     if (tw <= 2 * (a < b2 ? a : b2)) {           /* centred on the screen */
-        vtext(u, (c->w - tw) / 2, 0, h, ct ? ct : "", u->ty->title, t->text, t->surface);
+        vtext(u, (c->w - tw) / 2, 0, h, ct ? ct : "", u->bar->title, t->text, t->surface);
         return;
     }
     /* too wide for that: the whole span between the icon and the battery, centred in it, and in the caption font
        when the title font still does not fit (UI backlog L-2: the corners leave little room at the top) */
     int x0 = l + ui_m.icon + ui_m.l, x1 = px - ui_m.l;
-    const struct ui_font *f = tw <= x1 - x0 ? u->ty->title : u->ty->caption;
+    const struct ui_font *f = tw <= x1 - x0 ? u->bar->title : u->bar->caption;
     int fw = ui_text_fit(f, ct, x1 - x0, fitted, sizeof fitted);
     vtext(u, x0 + (x1 - x0 - fw) / 2, 0, h, fitted, f, t->text, t->surface);
 }
@@ -448,14 +449,14 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
     ui_now_bar_surface(u);
     char tm[32], line[128];
     ui_now_bar_time(u, elapsed, length, tm);
-    int tw = ui_text_width(u->ty->caption, tm);
-    vtext(u, g.r - tw, g.y, g.band, tm, u->ty->caption, t->retro ? t->text : t->text_dim, t->surface);
+    int tw = ui_text_width(u->bar->caption, tm);
+    vtext(u, g.r - tw, g.y, g.band, tm, u->bar->caption, t->retro ? t->text : t->text_dim, t->surface);
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
     if (playing >= 0)
         ui_icon(u, st, g.l, g.y + (g.band - ui_m.icon) / 2, t->retro ? t->icon_col[st] : t->accent, t->surface);
     int x = g.l + ui_m.icon + ui_m.m;
     ui_now_bar_title(u, title, artist, line);
-    fit_text(u, x, g.y, g.band, line, u->ty->body, g.r - tw - ui_m.l - x, t->text, t->surface);
+    fit_text(u, x, g.y, g.band, line, u->bar->body, g.r - tw - ui_m.l - x, t->text, t->surface);
     /* the progress line: the bar's last rows; none while nothing is loaded (UI backlog L-6) */
     if (playing >= 0)
         ui_now_bar_line(u, &g, ui_now_bar_pos(u, &g, elapsed, length));

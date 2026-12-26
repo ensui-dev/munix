@@ -684,6 +684,7 @@ static void prefs_load(struct ui_prefs *p)
     p->theme = (uint8_t)get_u(SETK_THEME, p->theme, 1);
     p->wheel = (uint8_t)get_u(SETK_WHEEL, p->wheel, 1);
     p->batt_pct = (uint8_t)get_u(SETK_BATT_PCT, p->batt_pct, 1);
+    p->text_size = (uint8_t)get_u(SETK_TEXT_SIZE, p->text_size, 1);
     p->np_layout = (uint8_t)get_u(SETK_NP_LAYOUT, p->np_layout, 1);
     p->density = (uint8_t)get_u(SETK_DENSITY, p->density, 1);
     p->font = (uint8_t)get_u(SETK_FONT, p->font, 1);
@@ -703,6 +704,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     if (p->theme != kept.theme) put_u8(SETK_THEME, p->theme);
     if (p->wheel != kept.wheel) put_u8(SETK_WHEEL, p->wheel);
     if (p->batt_pct != kept.batt_pct) put_u8(SETK_BATT_PCT, p->batt_pct);
+    if (p->text_size != kept.text_size) put_u8(SETK_TEXT_SIZE, p->text_size);
     if (p->np_layout != kept.np_layout) put_u8(SETK_NP_LAYOUT, p->np_layout);
     if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
     if (p->font != kept.font) put_u8(SETK_FONT, p->font);
@@ -838,6 +840,21 @@ static void system_news(uint32_t ms)
     if (bat) ui_shell_event(&sh, UI_EV_BATTERY, 0, ms);
 }
 
+/* Large text can be drawn (F-5): every metrics-only font of the Large roles has its complete strike in the list (the
+   image's font file, D-039). Without it the shell keeps Normal */
+static int large_ok(void)
+{
+    if (!gc_on) return 0;
+    for (unsigned t = 0; t < ui_tab->nthemes; t++)   /* (the shared tables' count: MUNIX_APP) */
+        for (unsigned st = 0; st < 2; st++) {
+            const struct ui_type *ty = &ui_themes[t].type_large[st];
+            const struct ui_font *r[6] = { ty->caption, ty->body, ty->label, ty->title, ty->heading, ty->hero };
+            for (unsigned k = 0; k < 6; k++)
+                if (!r[k]->bits.b && !gc_complete(&gcache, r[k])) return 0;
+        }
+    return 1;
+}
+
 int app_main(const struct app_start *st)
 {
     if (lease_take()) return 1;
@@ -864,6 +881,7 @@ int app_main(const struct app_start *st)
     pic_refresh();
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
+    ui_shell_large_ok(&sh, large_ok());          /* (Large only while the image's strikes are there: F-5) */
     state_load();
     ui_scene_init(&scene, &cost);
     logs("UI: RUNNING");
@@ -908,9 +926,11 @@ int app_main(const struct app_start *st)
             if (!gc_on) {
                 gc_on = gc_init(&gcache, 0, jwork, sizeof jwork) == 0;
                 if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); sh.dirty = UI_DIRTY_ALL; }
+                ui_shell_large_ok(&sh, large_ok());
             } else if (gc_check(&gcache)) {
                 ui_font_changed();               /* (the scene starts over: the same names, other glyphs) */
                 sh.dirty = UI_DIRTY_ALL;
+                ui_shell_large_ok(&sh, large_ok());
             }
         }
         player_news(ms);
