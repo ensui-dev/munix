@@ -484,8 +484,8 @@ static void b_s(char *b, unsigned n, unsigned *k, const char *s)
 static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)c;
-    static const char *const labs[] = { "MUNIX", "Player", "Uptime", "Battery", "Underruns", "Skipped files",
-                                        "Read errors" };
+    static const char *const labs[] = { "MUNIX", "Player", "Uptime", "Battery", "Voltage", "Underruns",
+                                        "Skipped files", "Read errors" };
     int has = ssp && SYSI_STATUS_HAS(ss.size, read_errs);
     if (i < 0 || i >= (int)(sizeof labs / sizeof labs[0])) return 0;
     if (!ls || !vs) return 1;
@@ -510,14 +510,18 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     }
     case 3:
         if (!ssp) { b_s(v, vs, &k, "?"); break; }
-        b_num(v, vs, &k, ss.battery_mv / 1000u); b_s(v, vs, &k, ".");
-        b_num(v, vs, &k, ss.battery_mv / 100u % 10u); b_num(v, vs, &k, ss.battery_mv / 10u % 10u);
-        b_s(v, vs, &k, " V, "); b_num(v, vs, &k, ss.battery_pct); b_s(v, vs, &k, " %");
+        b_num(v, vs, &k, ss.battery_pct); b_s(v, vs, &k, " %");
         if (ss.charging) b_s(v, vs, &k, ", charging");
         break;
-    case 4: b_num(v, vs, &k, plp ? pl.underruns : 0u); break;
-    case 5: b_num(v, vs, &k, plp ? pl.skipped : 0u); break;
-    case 6: b_num(v, vs, &k, has ? ss.read_errs : 0u); break;
+    case 4:                                      /* (a row of its own: with the level it cut "Battery", M-023) */
+        if (!ssp) { b_s(v, vs, &k, "?"); break; }
+        b_num(v, vs, &k, ss.battery_mv / 1000u); b_s(v, vs, &k, ".");
+        b_num(v, vs, &k, ss.battery_mv / 100u % 10u); b_num(v, vs, &k, ss.battery_mv / 10u % 10u);
+        b_s(v, vs, &k, " V");
+        break;
+    case 5: b_num(v, vs, &k, plp ? pl.underruns : 0u); break;
+    case 6: b_num(v, vs, &k, plp ? pl.skipped : 0u); break;
+    case 7: b_num(v, vs, &k, has ? ss.read_errs : 0u); break;
     }
     return 1;
 }
