@@ -31,6 +31,8 @@
 #define SET_K_DENSITY     0x0105u                /* u8: list rows 0 compact (18 px), 1 normal (22 px), 2 large (26 px) */
 #define SET_K_ACCENT      0x0106u                /* u8: accent colour 0..SET_ACCENTS-1 (0 teal) */
 #define SET_K_FONT        0x0107u                /* u8: font style 0 smooth, 1 pixel (D-027) */
+#define SET_K_BATT_PCT    0x0108u                /* u8: the battery percentage beside its icon, 0 off, 1 on */
+#define SET_K_TEXT_SIZE   0x0109u                /* u8: text size, 0 normal, 1 large (the UI maps it to its fonts) */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
@@ -57,6 +59,7 @@ struct set_band {                                /* = struct eq_band's fields (m
 struct set_values {
     uint8_t volume, theme, wheel, backlight;
     uint8_t np_layout, density, accent, font;
+    uint8_t batt_pct, text_size;
     uint16_t screen_off_s;
     uint8_t nkeymap, keymap[SET_KEYMAP_MAX][2];
     uint8_t eq_on, eq_n;

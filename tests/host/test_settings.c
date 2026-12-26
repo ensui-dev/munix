@@ -40,7 +40,7 @@ int main(void)
 
     /* every field round trip */
     s.v.volume = 55; s.v.theme = 1; s.v.wheel = 1; s.v.backlight = 80; s.v.screen_off_s = 0;
-    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1;
+    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1;
     s.v.nkeymap = 1; s.v.keymap[0][0] = 8; s.v.keymap[0][1] = 6;
     s.v.eq_on = 1; s.v.eq_n = 2; s.v.eq_preamp_db10 = -35;
     s.v.eq[0] = (struct set_band){ 1, 80, 40, 71 };
@@ -51,7 +51,7 @@ int main(void)
     reopen();
     CHECK(s.v.volume == 55 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
-    CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1);
+    CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 && s.v.text_size == 1);
     CHECK(s.v.eq_on == 1 && s.v.eq_n == 2 && s.v.eq_preamp_db10 == -35 && s.v.eq[0].f0 == 80 && s.v.eq[1].gain_db10 == -25 &&
           s.v.eq[1].q100 == 140 && s.v.eq[0].type == 1);
     CHECK(s.v.res_volume == 1 && s.v.res_folder == 0x1111 && s.v.res_name == 0x2222 && s.v.res_frame == 44100 &&
@@ -162,6 +162,13 @@ int main(void)
     v8 = 200;                                    /* out of range: refused, unchanged */
     CHECK(settings_put_key(&s, SET_K_VOLUME, &v8, 1, 800000) == SET_EINVAL && s.v.volume == 55);
     CHECK(settings_put_key(&s, SET_K_VOLUME, kb, 2, 800000) == SET_EINVAL);
+    v8 = 1;                                      /* the UI's on / off keys: 0-1 */
+    CHECK(settings_put_key(&s, SET_K_BATT_PCT, &v8, 1, 800000) == 0 && s.v.batt_pct == 1);
+    CHECK(settings_put_key(&s, SET_K_TEXT_SIZE, &v8, 1, 800000) == 0 && s.v.text_size == 1);
+    v8 = 2;
+    CHECK(settings_put_key(&s, SET_K_BATT_PCT, &v8, 1, 800000) == SET_EINVAL && s.v.batt_pct == 1);
+    CHECK(settings_put_key(&s, SET_K_TEXT_SIZE, &v8, 1, 800000) == SET_EINVAL && s.v.text_size == 1);
+    CHECK(settings_get_key(&s, SET_K_TEXT_SIZE, kb, sizeof kb) == 1 && kb[0] == 1);
     CHECK(settings_put_key(&s, SET_K_RESUME, kb, 14, 800000) == SET_EKEY);   /* the player's */
     CHECK(settings_put_key(&s, SET_K_RES_PATH, kb, 1, 800000) == SET_EKEY);
     uint8_t eq[4 + 9] = { 1, 1, 0xF6, 0xFF, 0, 0xE8, 0x03, 0, 0, 0x1E, 0, 0x46, 0 };   /* on, 1 band, -1.0 dB */
@@ -172,7 +179,7 @@ int main(void)
     CHECK(settings_put_key(&s, SET_K_EQ, eq, sizeof eq, 800000) == SET_EINVAL && s.v.eq[0].gain_db10 == 30);
     CHECK(settings_poll(&s, 900000, 0) == 1);
     reopen();
-    CHECK(s.v.volume == 55 && s.v.eq_n == 1 && s.v.eq[0].gain_db10 == 30);
+    CHECK(s.v.volume == 55 && s.v.eq_n == 1 && s.v.eq[0].gain_db10 == 30 && s.v.batt_pct == 1 && s.v.text_size == 1);
 
     /* a read-only store: nothing tried */
     st.rdonly = 1;
