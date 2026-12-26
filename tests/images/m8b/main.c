@@ -123,6 +123,26 @@ static struct sd_card card;
 static struct k_task t_main, t_player, t_ui;
 #define CB (rk_coreb_ctrl())
 
+/* What the page shows of core B's control block. The block is in core B's power domain, and the player task may
+   restart core B (power it off) at any time: so it is copied in one go, with interrupts off (no task switch, so no
+   restart in between), and only while the player says core B is up (as M12a does). */
+struct cb_snap {
+    int ok;
+    uint32_t pcm_wr, in_rd, dec_us_sum, dec_us_max, in_waits, pcm_resyncs;
+};
+static void cb_snap(struct cb_snap *c)
+{
+    uint32_t o = port_crit_enter();
+    *c = (struct cb_snap){ 0 };
+    c->ok = player_st.coreb_ok;
+    if (c->ok) {
+        const volatile struct coreb_ctrl *b = CB;
+        c->pcm_wr = b->pcm_wr; c->in_rd = b->in_rd; c->dec_us_sum = b->dec_us_sum; c->dec_us_max = b->dec_us_max;
+        c->in_waits = b->in_waits; c->pcm_resyncs = b->pcm_resyncs;
+    }
+    port_crit_exit(o);
+}
+
 /* the player is the card's only reader here: no lock needed */
 static int card_read(uint32_t lba, uint32_t n, void *dst) { return sd_read(&card, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
@@ -255,20 +275,22 @@ static void draw_page_rows(void)
         l_init(&l); l_str(&l, "VOLUME -"); l_dec(&l, (uint32_t)P->vol_db, 1); l_str(&l, " DB");
         l_str(&l, P->muted ? " MUTED" : ""); l_str(&l, P->repeat ? " REPEAT ONE" : ""); row(&l, WHITE);
         uint32_t fs = P->out_fs ? P->out_fs : 44100u, played = P->played;
-        uint32_t fill = P->coreb_ok ? CB->pcm_wr - played : 0u;
+        struct cb_snap c;
+        cb_snap(&c);
+        uint32_t fill = c.ok ? c.pcm_wr - played : 0u;
         if (fill > COREB_PCM_FRAMES) fill = 0;
-        uint32_t infill = P->coreb_ok ? P->in_wr - CB->in_rd : 0u;
+        uint32_t infill = c.ok ? P->in_wr - c.in_rd : 0u;
         l_init(&l); l_str(&l, "PCM "); l_ms(&l, fill, fs); l_str(&l, " OF "); l_ms(&l, COREB_PCM_FRAMES, fs);
         l_str(&l, "  INPUT "); l_dec(&l, infill > COREB_IN_SIZE ? 0u : infill / 1024u, 1); l_str(&l, " KB"); row(&l, WHITE);
-        uint32_t now = now_ms(), dsum = P->coreb_ok ? CB->dec_us_sum : 0u;
+        uint32_t now = now_ms(), dsum = c.dec_us_sum;
         if (now - ui_t_last >= 1000u) {
             ui_load_pct = (dsum - ui_dec_last) / ((now - ui_t_last) * 10u);
             ui_dec_last = dsum; ui_t_last = now;
         }
         l_init(&l); l_str(&l, "CORE B DECODE "); l_dec(&l, ui_load_pct, 1); l_str(&l, "% MAX ");
-        l_dec(&l, P->coreb_ok ? CB->dec_us_max : 0u, 1); l_str(&l, "US WAITS "); l_dec(&l, P->coreb_ok ? CB->in_waits : 0u, 1);
+        l_dec(&l, c.dec_us_max, 1); l_str(&l, "US WAITS "); l_dec(&l, c.in_waits, 1);
         row(&l, WHITE);
-        uint32_t res = P->coreb_ok ? CB->pcm_resyncs : 0u;
+        uint32_t res = c.pcm_resyncs;
         l_init(&l); l_str(&l, "UNDERRUNS A "); l_dec(&l, P->underruns, 1); l_str(&l, "+"); l_dec(&l, P->i2s_underruns, 1);
         l_str(&l, " B "); l_dec(&l, res, 1); l_str(&l, " STOPS "); l_dec(&l, P->ring_stops, 1); l_str(&l, " GAPS "); l_dec(&l, P->gaps, 1);
         row(&l, P->underruns || res || P->ring_stops ? RED : WHITE);

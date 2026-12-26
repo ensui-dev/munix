@@ -124,7 +124,7 @@ class PeqHost(unittest.TestCase):
         self.assertEqual(self.run_("block"), ["same", "kept", "-1", "-1", "-1", "-1", "0", "8", "0", "1"])
 
     def test_budget(self):
-        # 44.1 kHz, core B at 100 MHz: five bands fit in 25 %; the five smallest gains go (10, then four of 20)
+        # 44.1 kHz, core B at 100 MHz: five bands fit in 30 %; the five smallest gains go (10, then four of 20)
         out = self.run_("budget", 44100, 100000000, 0, -60, *self.TEN)
         self.assertEqual(out[:3], ["5", "5", str(8 + 5 * 20)])
         self.assertLessEqual(abs(int(out[3]) - self.PRE_M6), 2)
@@ -133,9 +133,9 @@ class PeqHost(unittest.TestCase):
         self.assertEqual(ten[:3], ["10", "0", str(8 + 10 * 20)])
         kept = [int(x) for x in out[4:-2]]
         self.assertEqual(kept, [int(ten[4 + i]) for i in (0, 1, 4, 7, 9)])   # the kept bands, in their order
-        # DSD: no bands, the preamp stays
+        # DSD or Opus (heavy): no bands, and no preamp either (unity: the stream is not made quieter for nothing)
         heavy = self.run_("budget", 44100, 100000000, 1, -60, *self.TEN)
-        self.assertEqual(heavy[:3], ["0", "10", "8"])
+        self.assertEqual(heavy[:4], ["0", "10", "8", str(2 ** 28)])
         # a band at or above fs / 2 is left out; flat is unity
         self.assertEqual(self.run_("budget", 44100, 100000000, 0, 0, PEAK, 25000, 60, 100)[:4], ["0", "1", "8", str(2 ** 28)])
 
