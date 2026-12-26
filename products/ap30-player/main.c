@@ -64,6 +64,7 @@
 #include "munix/appsrv_input.h"
 #include "munix/appsrv_player.h"
 #include "munix/appsrv_browser.h"
+#include "munix/appsrv_theme.h"
 #include "munix/appsrv_settings.h"
 #include "munix/appsrv_system.h"
 #include "munix/pm.h"
@@ -440,6 +441,8 @@ static struct inapp ina;
 static struct plapp pla;
 #define bra (*(struct brapp *)CFG_BUF_AP30_PLAYER_BRAPP_BASE)   /* in LOADER_DATA (NOLOAD: brapp_init clears it) */
 _Static_assert(CFG_BUF_AP30_PLAYER_BRAPP_SIZE >= sizeof(struct brapp), "browser");
+static struct thmapp thma;                       /* theme files: requests of the browser's service (its volumes, its task) */
+_Static_assert(CFG_BUF_AP30_PLAYER_THEMES_SIZE >= THM_MAX * sizeof(struct thmapp_ref), "theme list");
 _Static_assert(CFG_BUF_AP30_PLAYER_BRCHUNK_SIZE >= sizeof(struct br_chunk), "the browser's second chunk");
 static struct setapp seta;
 static struct sysapp sysa;
@@ -1197,6 +1200,7 @@ static void base_entry(void *arg)
     if (!(ivol_ok && font_try(&ivol, 1)) && !card_err) (void)font_try(&bvol, 0);   /* before the browser serves */
     fontapp_finder(&fnta, font_find, 0);
     brapp_pictures(&bra, playing_pic, 0);
+    thmapp_init(&thma, &bra, (struct thmapp_ref *)CFG_BUF_AP30_PLAYER_THEMES_BASE, THM_MAX, BOARD_DISPLAY_FB_COLUMNS_RTL);
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     phase(0x11);
     (void)start_app();

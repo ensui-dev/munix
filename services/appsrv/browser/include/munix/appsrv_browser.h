@@ -23,6 +23,8 @@ struct brapp {
     uint32_t vol_gen;                            /* BRS_VOLS's counter: brapp_volume adds one */
     int (*playing_pic)(void *ctx, struct brapp_pic *p);   /* BRS_PIC (NULL: no pictures); 0 = filled */
     void *pic_ctx;
+    appsrv_fn more;                              /* requests from BRS_MORE up (NULL: none) */
+    void *more_ctx;
     struct brapp_pic pic;                        /* the one BRS_PIC_READ serves, and its file's first extents */
     struct fs_extent pic_run[8];
     uint32_t pic_nrun, pic_sect_lba;
@@ -39,6 +41,9 @@ void brapp_volume(struct brapp *b, unsigned v, struct fs_vol *vol);
 int brapp_busy(const struct brapp *b);
 /* pictures of the playing track for BRS_PIC / BRS_PIC_READ, read from the volume playing_pic names */
 void brapp_pictures(struct brapp *b, int (*playing_pic)(void *ctx, struct brapp_pic *p), void *ctx);
+/* requests from BRS_MORE up, served by another component on the browser's task (munix/appsrv_theme.h), inside its busy
+   flag: it may read the volumes in vol, and use br.dir, br.ent and pic_sect (then pic_sect_lba = 0). After brapp_init */
+void brapp_more(struct brapp *b, appsrv_fn more, void *ctx);
 /* the folder t's session lists, for player_open_on: 1 + its volume (1 the microSD, 2 the internal user volume),
    0 = t has no session */
 int brapp_folder(struct brapp *b, const struct k_task *t, struct fs_entry *dir);

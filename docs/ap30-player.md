@@ -82,13 +82,18 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store).
-* **Memory:** data and bss use 54 748 of their 55 296 bytes (2026-12-26). PMU-SRAM holds the rarely used state, USB,
+* **Memory:** data and bss use 54 788 of their 55 296 bytes (2026-12-26). PMU-SRAM holds the rarely used state, USB,
   the internal volume's mount (4.4 KB) and, since 2026-12-26, the player's folder tables (13 KB: the pager's keys, one
   chunk of 128 tracks with their names, the playing file's extents; `player.own_tables` off, main.c gives them).
   **The app arena is 95 KB since then** (97 408 bytes usable; 77 KB from 2026-12-24, 66 KB before), for the themes.
   The emulator times PMU-SRAM as SYSRAM0; T10's page 6 measures it on the device. Per 192 kHz minute the player loads
   about 24 000 times from these tables, 455 000 times for a file in 203 pieces (ap30emu), so a slower PMU-SRAM costs
   little.
+* **Theme files (UI backlog S-1):** `.mthm` files in `MUNIX/THEMES` on the internal volume and the card, at most 32,
+  listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
+  (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
+  files on an exFAT card during playback: 26 ms for the first list, then from RAM, and about 1 ms to read a theme. The
+  chosen name is a setting (0x010A), so like the others it is kept in RAM until the flash store is on.
 * **Folders:** up to 4096 playable files, 128 of them held at a time (F-005), names cut at 39 characters.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
@@ -202,4 +207,4 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 9477f852ddce1f3009ce903f4d1f80fbbb3294b901a49102413be6ec32eadd50.
+Image sha256 242c562be0840d65277711867b157bc01e343264cf7ed44c521d283a9b8cf568.

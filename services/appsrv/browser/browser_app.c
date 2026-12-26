@@ -43,6 +43,7 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         counts(br, m, 1);
         return APP_OK;
     }
+    if (m->w[0] >= BRS_MORE) return b->more ? b->more(b->more_ctx, c, m) : SYS_EINVAL;   /* (no session needed) */
     if (c->task != b->owner) return SYS_ESTATE;   /* no session: BRS_ROOT first */
     switch (m->w[0]) {
     case BRS_ENTER: {
@@ -156,6 +157,12 @@ void brapp_pictures(struct brapp *b, int (*playing_pic)(void *ctx, struct brapp_
 {
     b->playing_pic = playing_pic;
     b->pic_ctx = ctx;
+}
+
+void brapp_more(struct brapp *b, appsrv_fn more, void *ctx)
+{
+    b->more_ctx = ctx;
+    b->more = more;
 }
 
 void brapp_reset(struct brapp *b) { b->owner = 0; }

@@ -33,6 +33,7 @@
 #define SET_K_FONT        0x0107u                /* u8: font style 0 smooth, 1 pixel (D-027) */
 #define SET_K_BATT_PCT    0x0108u                /* u8: the battery percentage beside its icon, 0 off, 1 on */
 #define SET_K_TEXT_SIZE   0x0109u                /* u8: text size, 0 normal, 1 large (the UI maps it to its fonts) */
+#define SET_K_THEME_FILE  0x010Au                /* a theme file's short name, 1-15 printable ASCII; absent: none */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
@@ -42,6 +43,7 @@
 
 #define SET_VOL_MIN       20u                    /* dB attenuation (player_cfg.vol_db range) */
 #define SET_VOL_MAX       80u
+#define SET_THEME_NAMEC   16u                    /* with its end */
 #define SET_KEYMAP_MAX    8u
 #define SET_EQ_BANDS      10u
 #define SET_BL_MIN        5u
@@ -69,6 +71,7 @@ struct set_values {
     uint32_t res_folder, res_name, res_frame;    /* player_name_hash of folder and file; 0 = none */
     uint8_t res_depth;                           /* the resume folder's levels below the root (0: res_folder only) */
     uint32_t res_path[SET_RES_DEPTH];
+    char theme_file[SET_THEME_NAMEC];            /* "": none (theme alone) */
 };
 
 struct settings {

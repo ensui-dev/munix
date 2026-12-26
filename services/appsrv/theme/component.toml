@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Theme files for apps (munix/svc_theme.h; UI backlog S-1): requests of the folder browser's service, on its task.
+[component]
+name = "appsrv-theme"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-theme"]
+requires = ["appsrv", "appsrv-browser", "fs", "sdk-headers", "ui-core"]
+sources = ["theme_app.c"]
+include = ["include"]

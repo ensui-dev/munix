@@ -36,7 +36,8 @@ static int band_ok(const struct set_band *b)
 /* the keys, in the order they are stored */
 static const uint16_t keys[] = { SET_K_VOLUME, SET_K_THEME, SET_K_WHEEL, SET_K_BACKLIGHT, SET_K_NP_LAYOUT,
                                  SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT, SET_K_BATT_PCT, SET_K_TEXT_SIZE,
-                                 SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH };
+                                 SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
+                                 SET_K_THEME_FILE };
 
 /* a single-byte field and its range */
 static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint32_t *hi)
@@ -94,6 +95,11 @@ static int field_encode(const struct set_values *cv, uint16_t key, uint8_t *b)
         b[0] = (uint8_t)n;
         for (unsigned i = 0; i < n; i++) wr32(b + 1 + 4u * i, v->res_path[i]);
         return (int)(1u + 4u * n);
+    }
+    case SET_K_THEME_FILE: {
+        int n = 0;
+        for (; n < (int)SET_THEME_NAMEC - 1 && v->theme_file[n]; n++) b[n] = (uint8_t)v->theme_file[n];
+        return n;
     }
     default: return -1;
     }
@@ -155,6 +161,13 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
         v->res_depth = b[0];
         for (unsigned i = 0; i < b[0]; i++) v->res_path[i] = rd32(b + 1 + 4u * i);
         return 1;
+    case SET_K_THEME_FILE:
+        if (n < 0 || n >= (int)SET_THEME_NAMEC) return -1;
+        for (int i = 0; i < n; i++)
+            if (b[i] < 0x20u || b[i] > 0x7Eu) return -1;
+        __builtin_memset(v->theme_file, 0, sizeof v->theme_file);
+        __builtin_memcpy(v->theme_file, b, (size_t)n);
+        return 1;
     default: return -2;
     }
 }
@@ -191,7 +204,7 @@ static int put_all(struct settings *s)
     for (unsigned k = 0; k < sizeof keys / sizeof keys[0]; k++) {
         int n = field_encode(&s->v, keys[k], b);
         if (n == 0)
-            (void)cfg_del(s->store, keys[k]);   /* an empty keymap is stored as absent */
+            (void)cfg_del(s->store, keys[k]);   /* an empty keymap or name is stored as absent */
         else
             r |= cfg_set(s->store, keys[k], b, (uint16_t)n);
     }

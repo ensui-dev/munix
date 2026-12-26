@@ -41,6 +41,7 @@ int main(void)
     /* every field round trip */
     s.v.volume = 55; s.v.theme = 1; s.v.wheel = 1; s.v.backlight = 80; s.v.screen_off_s = 0;
     s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1;
+    memcpy(s.v.theme_file, "Amber", 6);
     s.v.nkeymap = 1; s.v.keymap[0][0] = 8; s.v.keymap[0][1] = 6;
     s.v.eq_on = 1; s.v.eq_n = 2; s.v.eq_preamp_db10 = -35;
     s.v.eq[0] = (struct set_band){ 1, 80, 40, 71 };
@@ -52,7 +53,19 @@ int main(void)
     CHECK(s.v.volume == 55 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
     CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 &&
-          s.v.text_size == 1);
+          s.v.text_size == 1 && !strcmp(s.v.theme_file, "Amber"));
+    /* a theme file's name by key: 15 characters at most, printable; empty is stored as absent */
+    {
+        char b[SET_VALUE_BYTES];
+        CHECK(settings_get_key(&s, SET_K_THEME_FILE, b, sizeof b) == 5 && !memcmp(b, "Amber", 5));
+        CHECK(settings_put_key(&s, SET_K_THEME_FILE, "sixteen letters!", 16, 0) == SET_EINVAL &&
+              settings_put_key(&s, SET_K_THEME_FILE, "a\nb", 3, 0) == SET_EINVAL && !strcmp(s.v.theme_file, "Amber"));
+        CHECK(settings_put_key(&s, SET_K_THEME_FILE, "fifteen letters", 15, 0) == 0 &&
+              settings_get_key(&s, SET_K_THEME_FILE, b, sizeof b) == 15);
+        CHECK(settings_put_key(&s, SET_K_THEME_FILE, "Zi", 2, 0) == 0 && !strcmp(s.v.theme_file, "Zi"));
+        CHECK(settings_put_key(&s, SET_K_THEME_FILE, "", 0, 0) == 0 && settings_get_key(&s, SET_K_THEME_FILE, b, sizeof b) == 0);
+        CHECK(settings_flush(&s, 1000) == CFG_OK && cfg_get(&st, SET_K_THEME_FILE, b, sizeof b) == CFG_ENOENT);
+    }
     CHECK(s.v.eq_on == 1 && s.v.eq_n == 2 && s.v.eq_preamp_db10 == -35 && s.v.eq[0].f0 == 80 && s.v.eq[1].gain_db10 == -25 &&
           s.v.eq[1].q100 == 140 && s.v.eq[0].type == 1);
     CHECK(s.v.res_volume == 1 && s.v.res_folder == 0x1111 && s.v.res_name == 0x2222 && s.v.res_frame == 44100 &&

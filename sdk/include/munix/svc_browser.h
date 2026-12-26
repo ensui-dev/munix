@@ -24,13 +24,14 @@ enum {
                            "microSD" / "Internal" without one) -> w1 = depth, w2 = entries, w3 = folders,
                            w4 = entries left out (past BRS_MAX), w5 = the last file-system error (0: none) */
     /* the playing track's embedded picture (its cover): a UI decodes it itself, reading its bytes here */
-    BRS_PIC = 6,        /* -> w1 = BRS_PIC_* (0: none), w2 = its length in bytes, w3 = a token that changes with the
-                           track (the file's name hash) */
+    BRS_PIC = 6,        /* -> w1 = BRS_PIC_* (0: none), w2 = its length in bytes, w3 = the track's token (its
+                           file's name hash), 0 when it has no picture: two such tracks look alike here */
     BRS_PIC_READ = 7,   /* w1 = offset in the picture, w2 = buffer, w3 = bytes (<= BRS_PIC_CHUNK) -> w1 = copied */
     /* which volumes there are (no session needed, nothing read): a UI's list of volumes */
     BRS_VOLS = 8,       /* -> w1 = bit v set: volume v is there (BRS_ROOT's numbering), w2 = a counter that changes
                            whenever a volume goes or comes back (a card swap) */
 };
+#define BRS_MORE 32u                              /* requests from here up: other files of the volumes (svc_theme.h) */
 enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
 #define BRS_PIC_CHUNK 512u
 #define BRS_MAX   4096                            /* entries a folder lists (2026-12-24: from 256, feature F-005) */

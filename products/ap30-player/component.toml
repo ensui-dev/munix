@@ -11,7 +11,7 @@ licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "pwm", "panel",
             "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
             "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "mod-dsd", "dsp-peq", "eq", "disp", "browser", "settings", "cfgstore",
-            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser", "appsrv-font",
+            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser", "appsrv-font", "appsrv-theme",
             "appsrv-settings", "appsrv-system", "res", "usbd", "usb-msc"]
 sources = ["main.c"]
 include = ["."]
@@ -58,6 +58,13 @@ name = "ap30_player_runs"
 region = "PMUSRAM"
 base = 0x03092D00
 size = 0x800
+
+# the theme files' list (UI backlog S-1): 32 themes of 28 bytes, read again after each change of the volumes
+[[buffer]]
+name = "ap30_player_themes"
+region = "PMUSRAM"
+base = 0x03093500
+size = 0x400
 
 # the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
 [[buffer]]
