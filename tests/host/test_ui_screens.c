@@ -21,7 +21,7 @@ static int fails, checks;
 
 static const struct ui_now now = {
     "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 }, 0, 0,
+    "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0,
 };
 /* a synthetic cover: a gradient with a ring, through ui_cover_row as the JPEG decoder would feed it */
 static int fake_cover(void *ctx, struct ui *u, int x, int y, int s)
@@ -66,6 +66,16 @@ static void draw(struct ui *u, int scr)
     case 1: ui_scr_list(u, "Ambient", folder, 9, 2, 0, 14, 1, &now); break;
     case 2: ui_scr_now(u, &now_c, 0); break;
     case 3: ui_scr_now(u, &now_c, 1); break;
+    case 5: ui_scr_now(u, &now_c, 0); ui_volume_overlay(u, now_c.volume | UI_VOL_RANGE(60)); break;   /* L-9 */
+    case 6: {                                    /* the player failed (L-12) */
+        struct ui_now f = now_c;
+        f.playing = -1;
+        f.title = "Can't play";
+        f.problem = "No storage could be read";
+        f.fix = "Restart the player. If it stays, check its storage on a computer";
+        ui_scr_now(u, &f, 0);
+        break;
+    }
     default: ui_scr_list(u, "Settings", settings, 8, 0, 0, 8, 1, &now); break;
     }
 }
@@ -102,7 +112,7 @@ int main(int argc, char **argv)
         for (int font = 0; font < 2; font++) {
             if (ui_themes[th].retro && font)
                 continue;
-            for (int scr = 0; scr < 5; scr++) {
+            for (int scr = 0; scr < 7; scr++) {
                 struct ui_canvas ca, cb;
                 struct ui ua, ub;
                 ui_canvas_rows(&ca, a, W, H, W);

@@ -5,7 +5,7 @@
 # munix-sans.strokes: 12 units = the icon box (list.icon, 16 px since UI backlog L-8; the strokes scale with it), y up from
 # the box's bottom.
 # The build renders them like a smooth font (tools/uitheme.py); the glyph letters are the icons' ids.
-#   F folder, N note, P play, S pause, G settings, L library, B battery outline
+#   F folder, N note, P play, S pause, G settings, L library, V volume, M muted, B battery outline
 
 metrics em 12 ascent 12 descent 0 cap 12 x 12 tracking 0
 weight regular 1.8 bold 2.4
@@ -32,3 +32,11 @@ glyph L 12
   L 1.8,1 1.8,10.8
   L 5.2,1 5.2,10.8
   L 8.2,1.2 10.6,10.4
+glyph V 12
+  L 1,4.4 3.6,4.4 6.8,1.6 6.8,10.4 3.6,7.6 1,7.6 1,4.4
+  A 7.4,6 1.9,2.4 -60 60
+  A 7.4,6 3.9,4.6 -52 52
+glyph M 12
+  L 1,4.4 3.6,4.4 6.8,1.6 6.8,10.4 3.6,7.6 1,7.6 1,4.4
+  L 8.4,4 11.2,8
+  L 8.4,8 11.2,4

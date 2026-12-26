@@ -19,7 +19,7 @@ static void bg_around(struct ui *u, struct ui_box b)
 
 static void bars(struct ui *u, const char *title, const struct ui_now *now, int now_bar)
 {
-    ui_status_bar(u, title, now->playing, now->battery);
+    ui_status_bar(u, title, now->playing, now->battery, now->volume);
     if (now_bar)
         ui_now_bar(u, now->playing, now->title, now->artist, now->elapsed, now->length);
 }
@@ -199,8 +199,70 @@ void ui_scr_now_aa(const struct ui_now *now, char aa[128])
     aa[k] = 0;
 }
 
+/* Now playing when the player failed (UI backlog L-12): an error names the cause and the fix, plainly */
+static void msg_text(const struct ui *u, const char *s, char *d, unsigned n)
+{
+    unsigned k = 0;
+    for (; s && s[k] && k + 1 < n; k++)
+        d[k] = u->t->retro && s[k] >= 'a' && s[k] <= 'z' ? (char)(s[k] - 32) : s[k];
+    d[k] = 0;
+}
+int ui_scr_now_msg(struct ui *u, const struct ui_now *now, struct ui_msg_line ln[UI_MSG_LINES])
+{
+    int l, r, n = 0;
+    ui_content(u, ui_m.status_h + ui_m.l, u->c->h - ui_m.l, &l, &r);
+    int w = r - l;
+    ln[n].f = u->ty->heading; ln[n].dim = 0; msg_text(u, "Can't play", ln[n].s, sizeof ln[n].s); n++;
+    ln[n].f = u->ty->body; ln[n].dim = 0; msg_text(u, now->problem, ln[n].s, sizeof ln[n].s); n++;
+    char fix[96];
+    msg_text(u, now->fix, fix, sizeof fix);
+    const struct ui_font *b = u->ty->body;
+    char *p = fix;                               /* the fix wrapped at spaces, never cut: it is what to do */
+    while (*p && n < UI_MSG_LINES) {
+        char *e = p, *cut = 0;
+        while (*e) {
+            while (*e && *e != ' ') e++;
+            char keep = *e;
+            *e = 0;
+            int fits = ui_text_width(b, p) <= w;
+            *e = keep;
+            if (!fits) break;
+            cut = e;
+            if (*e) e++;
+        }
+        if (!cut) cut = e;                       /* (one word wider than the line: it goes alone) */
+        char keep = *cut;
+        *cut = 0;
+        ln[n].f = b; ln[n].dim = 1;
+        (void)ui_text_fit(b, p, w, ln[n].s, sizeof ln[n].s);
+        n++;
+        *cut = keep;
+        p = *cut ? cut + 1 : cut;
+    }
+    /* heading, space.m, the cause, space.s, the fix: one block centred in the content band */
+    int h = 0;
+    for (int i = 0; i < n; i++) h += TEXT_H(ln[i].f) + (i == 0 ? ui_m.m : i == 1 ? ui_m.s : 0);
+    int y = ui_m.status_h + (u->c->h - ui_m.status_h - h) / 2;
+    for (int i = 0; i < n; i++) {
+        ln[i].y = y;
+        ln[i].x = (u->c->w - ui_text_width(ln[i].f, ln[i].s)) / 2;
+        y += TEXT_H(ln[i].f) + (i == 0 ? ui_m.m : i == 1 ? ui_m.s : 0);
+    }
+    return n;
+}
+
 void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
 {
+    if (now->problem) {                          /* the player failed (L-12): the message, not the track */
+        const struct ui_theme *t = u->t;
+        ui_fill(u->c, 0, ui_m.status_h, u->c->w - 1, u->c->h - 1, t->bg);
+        struct ui_msg_line ln[UI_MSG_LINES];
+        int n = ui_scr_now_msg(u, now, ln);
+        for (int i = 0; i < n; i++)
+            ui_text_bg(u->c, ln[i].x, ln[i].y, ln[i].s, ln[i].f, ln[i].dim ? t->text_dim : t->text, t->bg);
+        ui_status_bar(u, "", now->playing, now->battery, now->volume);
+        return;
+    }
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
     ui_fill(c, 0, ui_m.status_h, c->w - 1, c->h - 1, t->bg);
@@ -240,5 +302,7 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
     (void)y;                                     /* the rows above end where progress_y says (one source) */
     y = ui_progress(u, ui_scr_now_progress_y(u, layout), now->elapsed, now->length) + ui_m.m;
     ui_info_line(u, y, now->format, now->levels);
-    ui_status_bar(u, "Now playing", now->playing, now->battery);
+    /* no title on Now playing: the screen is self-evident, and the bar holds state there (the volume, L-9), as the
+       audience's players do */
+    ui_status_bar(u, "", now->playing, now->battery, now->volume);
 }

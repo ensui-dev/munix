@@ -143,7 +143,7 @@ static void script(void)
     ui_scene_init(&scene, &cost);
     depth = 0;
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0 };
     step(SCREEN);
     for (int i = 0; i < 3; i++) nav(i & 1 ? UI_EV_UP : UI_EV_DOWN);
     ticks(5);

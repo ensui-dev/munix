@@ -25,6 +25,7 @@ enum ui_ev {
     UI_EV_TRACK,                                 /* a new track or new tags (now updated) */
     UI_EV_STATE,                                 /* playing / paused changed */
     UI_EV_BATTERY,                               /* now->battery changed */
+    UI_EV_VOLUME,                                /* now->volume changed (UI backlog L-9) */
 };
 
 enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS, UI_SCRS };
@@ -44,6 +45,13 @@ struct ui_prefs {
     int8_t eq_g[5];                              /* the band editor's gains, dB (UI_EQ_GAIN_MAX): ui_eq_bands */
     uint8_t keymap[8];                           /* per key (UI_KEY_UP .. UI_KEY_PLAY, index key - 1): the key whose
                                                     action it takes, 0 = its own (the settings key's pairs) */
+    uint8_t batt_pct;                            /* the battery percentage beside its icon (L-10), 0 off, 1 on */
+};
+/* Settings' rows, in their order: the look first (theme, font, rows, Now playing, the battery percentage), then the
+   controls, the sound, the keys and About */
+enum ui_set_row {
+    UI_SET_THEME, UI_SET_FONT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
+    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT, UI_SET_ROWS
 };
 /* the keys a UI can remap (the app key codes, munix/app.h APP_KEY_*): the D-pad, A, B, Function, Play; never Power
    (the power and kill-chord key) nor the wheel (its own setting) */
@@ -127,6 +135,8 @@ struct ui_shell {
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
+    uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
+    int vol_shown;
     uint32_t full, partial;                      /* draws, for the report */
     struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
     int ndrawn;
@@ -141,11 +151,18 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
    moves a row each repeat, then a page each repeat once held UI_HOLD_PAGE_MS, stopping at the ends; the wheel turned
    fast moves 2 or 3 rows a detent (UI backlog B-2) */
 #define UI_HOLD_PAGE_MS 1200u
+/* the volume overlay (L-9) shows while the wheel turns the volume and this long after its last detent (a working
+   value: no source gives one; to judge on the device) */
+#define UI_VOL_OVERLAY_MS 1500u
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
 /* the whole screen when the events changed it: 0 nothing, 2 drawn (the reference, and the way of an image without
    ui/scenes). The box drawn is left in sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display
    (disp_touch_rect). */
 int ui_shell_draw(struct ui_shell *sh);
+/* the shell's own timer (the volume overlay): call it each pass with the time; it marks the screen changed when the
+   overlay's time is up, and returns the ms until it next will (UI_WAKE_NEVER: nothing pending), for the owner's wait */
+#define UI_WAKE_NEVER 0xFFFFFFFFu
+uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms);
 /* the same, through a scene (ui/scene, ui/scenes): any change rebuilds the screen's nodes, and only the pixels that
    differ from the last build are painted; the rectangles go to sh->drawn as above (at most UI_SCENE_RECTS) */
 struct ui_scene;

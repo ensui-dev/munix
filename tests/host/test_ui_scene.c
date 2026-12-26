@@ -243,6 +243,10 @@ static void script(void)
     ticks(10);
     now.battery = now.battery > 10 ? now.battery - 1 : 90;
     ev(UI_EV_BATTERY, 0); step(STATE);
+    now.volume = UI_VOL_ON | 40u; ev(UI_EV_VOLUME, 0); step(STATE);       /* the volume (L-9): shown, */
+    now.volume = UI_VOL_ON | 9u; ev(UI_EV_VOLUME, 0); step(STATE);        /* narrower, */
+    now.volume = UI_VOL_ON | 100u; ev(UI_EV_VOLUME, 0); step(STATE);      /* wider, */
+    now.volume |= UI_VOL_MUTED; ev(UI_EV_VOLUME, 0); step(STATE);         /* muted */
     ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
     ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
     ev(UI_EV_OK, 0); step(SCREEN);                /* Now playing */
@@ -311,8 +315,8 @@ int main(void)
     ui_canvas_columns_rtl(&ch, fh, W, H);
 #endif
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ \xc2\xb7 \xe2\x88\x92" "40 dB", { 5, 9, 3, 7 },
-                           0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
+                           0, 0, UI_VOL_ON | 40u, 0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     ui_scene_init(&scene, &ap30);

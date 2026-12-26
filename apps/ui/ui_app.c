@@ -145,7 +145,7 @@ static void bench_script(uint8_t theme)
     ui_scene_init(&scene, &cost);
     depth_b = 0;
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0 };
     bstep(SCREEN);
     for (int i = 0; i < 3; i++) { bev(i & 1 ? UI_EV_UP : UI_EV_DOWN); bstep(NAV); }
     bticks(5);
@@ -523,11 +523,14 @@ static void now_from_page(void)
         if (pl.rate % 1000u) { b_str(&b, "."); b_dec(&b, pl.rate % 1000u / 100u); }
         b_str(&b, " kHz");
         if (pl.bits) { b_str(&b, " \xc2\xb7 "); b_dec(&b, pl.bits); b_str(&b, " bit"); }
+        /* the high-resolution flag (UI backlog L-11): only beyond the CD's 44.1 kHz / 16 bit, so it carries
+           information, as hi-fi players show it */
+        if (pl.rate > 44100u || pl.bits > 16u) b_str(&b, " \xc2\xb7 HR");
     }
     scpy(n_format, sizeof n_format, b.s);
-    struct buf v = { { 0 }, 0 };
-    b_str(&v, "\xe2\x88\x92"); b_dec(&v, pl.vol_db); b_str(&v, " dB");
-    scpy(n_levels, sizeof n_levels, v.s);
+    /* the info line's right side: the processing state (EQ on, or empty: the path bit-perfect); the volume is in
+       the status bar on every screen (UI backlog L-9), one form in one place */
+    scpy(n_levels, sizeof n_levels, pl.dsp_on ? "EQ" : "");
     now.title = n_title;
     now.artist = n_artist;
     now.album = n_album;
@@ -536,8 +539,26 @@ static void now_from_page(void)
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
     now.playing = pl.state == PL_ST_PLAYING ? 1 : pl.state == PL_ST_STOPPED ? -1 : 0;   /* -1: nothing loaded */
+    /* the player failed (UI backlog L-12): the cause and the fix. No volume at all mounted includes the internal
+       storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
+    now.problem = now.fix = 0;
+    if (pl.state == PL_ST_FAILED) {
+        now.playing = -1;
+        now.title = "Can't play";
+        if (pl.fail == PL_FAIL_NO_VOLUME) {
+            now.problem = "No storage could be read";
+            now.fix = "Restart the player. If it stays, check its storage on a computer";
+        } else {
+            now.problem = "The decoder did not start";
+            now.fix = "Restart the player";
+        }
+    }
     now.format = n_format;
     now.levels = n_levels;
+    /* the volume as its step level, 0 the quietest, as the audience's small players show it (UI backlog L-9) */
+    now.volume = UI_VOL_ON | UI_VOL_RANGE(PL_VOL_DB_QUIET - PL_VOL_DB_LOUD)
+                 | (pl.vol_db >= PL_VOL_DB_QUIET ? 0u : (unsigned)(PL_VOL_DB_QUIET - pl.vol_db))
+                 | (pl.muted ? UI_VOL_MUTED : 0u);
 }
 
 /* ---- the cover: the playing track's embedded picture, decoded here straight into the canvas ---------------------- */
@@ -606,6 +627,7 @@ static void prefs_load(struct ui_prefs *p)
     ui_prefs_defaults(p);
     p->theme = (uint8_t)get_u(SETK_THEME, p->theme, 1);
     p->wheel = (uint8_t)get_u(SETK_WHEEL, p->wheel, 1);
+    p->batt_pct = (uint8_t)get_u(SETK_BATT_PCT, p->batt_pct, 1);
     p->np_layout = (uint8_t)get_u(SETK_NP_LAYOUT, p->np_layout, 1);
     p->density = (uint8_t)get_u(SETK_DENSITY, p->density, 1);
     p->font = (uint8_t)get_u(SETK_FONT, p->font, 1);
@@ -624,6 +646,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     (void)c;
     if (p->theme != kept.theme) put_u8(SETK_THEME, p->theme);
     if (p->wheel != kept.wheel) put_u8(SETK_WHEEL, p->wheel);
+    if (p->batt_pct != kept.batt_pct) put_u8(SETK_BATT_PCT, p->batt_pct);
     if (p->np_layout != kept.np_layout) put_u8(SETK_NP_LAYOUT, p->np_layout);
     if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
     if (p->font != kept.font) put_u8(SETK_FONT, p->font);
@@ -727,7 +750,8 @@ static void player_news(uint32_t ms)
 {
     struct pl_status n = pl;                    /* (filled by app_page_read; the copy keeps the compiler sure of it) */
     if (!plp || !app_page_read(plp, &n, sizeof n)) return;
-    int track = n.c_track != pl.c_track || n.c_tags != pl.c_tags || n.c_vol != pl.c_vol;
+    int track = n.c_track != pl.c_track || n.c_tags != pl.c_tags;
+    int vol = n.c_vol != pl.c_vol;                /* the status bar's volume only (L-9): no cover refresh */
     int state = n.c_state != pl.c_state;
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
     int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT);   /* a card swap, as the player saw it */
@@ -739,6 +763,7 @@ static void player_news(uint32_t ms)
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
     }
     if (state) ui_shell_event(&sh, UI_EV_STATE, 0, ms);
+    if (vol && !track) ui_shell_event(&sh, UI_EV_VOLUME, 0, ms);
     if (sec && !track) ui_shell_event(&sh, UI_EV_TICK, 0, ms);
 }
 
@@ -796,6 +821,8 @@ int app_main(const struct app_start *st)
         int folders = sh.scr == UI_SCR_FOLDERS && (!ssp || ss.screen_on);
         int about = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_ABOUT && (!ssp || ss.screen_on);
         if ((folders || about) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
+        uint32_t st = ui_shell_time(&sh, sys_time_ms());           /* the volume overlay's end (L-9) */
+        if (st < wait) wait = st + 1u;
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();
@@ -804,6 +831,7 @@ int app_main(const struct app_start *st)
             sh.dirty = UI_DIRTY_ALL;
         }
         if (got & APP_EV_INPUT) input(ms);
+        (void)ui_shell_time(&sh, ms);
         if (ms - gc_seen_ms >= 1000u) {          /* a new font set (a card swap): the cache starts over */
             gc_seen_ms = ms;
             if (!gc_on) {

@@ -22,6 +22,9 @@ struct ui_now {                                  /* what the bars and Now playin
        placeholder is shown; NULL = no cover */
     int (*cover)(void *ctx, struct ui *u, int x, int y, int s);
     void *cover_ctx;
+    unsigned volume;                             /* the status bar's volume (ui.h UI_VOL_*), 0 = none */
+    /* the player failed (UI backlog L-12): what to say instead of the track, the cause and the fix (NULL: none) */
+    const char *problem, *fix;
 };
 
 /* main menu: Now playing, Folders, Library (disabled until the beta), Settings; sel = the selected row */
@@ -33,6 +36,11 @@ void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, i
 int ui_scr_list_rows_visible(struct ui *u, int row_size);
 /* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover from now->cover, else a placeholder */
 void ui_scr_now(struct ui *u, const struct ui_now *now, int layout);
+/* Now playing when the player failed (L-12): the lines in place of the track ("Can't play", the cause, the fix in up to
+   four lines, wrapped, never cut), centred in the content band; returns how many */
+#define UI_MSG_LINES 6
+struct ui_msg_line { const struct ui_font *f; int x, y, dim; char s[96]; };
+int ui_scr_now_msg(struct ui *u, const struct ui_now *now, struct ui_msg_line ln[UI_MSG_LINES]);
 
 /* the layout the screens use, for a renderer that builds them node by node (ui/scenes) */
 void ui_scr_list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
