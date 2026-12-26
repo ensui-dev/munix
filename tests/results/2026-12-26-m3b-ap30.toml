@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M3b R2 on an AP30: no underrun from the test copies while 192 kHz plays from HIGHRAM1 under core-B load; the copy times per region.
+
+[run]
+date = "2026-12-26"
+image = "m3b"
+procedure = "docs/m3b.md"
+result = "pass"
+
+[build]
+source_commit = "3be2d2e"
+image_file = "M3B.IMG"
+image_sha256 = "6b53f76484d3a0b90586593c172c9d05d933ded7071230aec635e9ed43c278dd"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml"
+written = "first 1 MiB of M3B.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before); FW2 kept the official firmware V1.8.3"
+
+[method]
+readout = "pages 1, 4 and 5 photographed; photos and videos are not published"
+
+[[boot]]
+label = "192 kHz from HIGHRAM1, core B loading HIGHRAM1 at 35 MB/s, the tests run again twice"
+values = { test_underruns = 0, underruns = 0, fifo_min = 16, asp = "00" }
+
+[[boot]]
+label = "page 5, 4 KiB copies while the stream plays, us; to the region, then from it, per DMA master pair (source, destination) 11 12 21 22"
+idle = { SYSRAM0 = [[92, 70, 71, 66], [86, 69, 73, 66]], HIGHRAM0 = [[227, 203, 198, 229], [227, 209, 214, 231]], HIGHRAM1 = [[253, 228, 222, 254], [250, 230, 237, 257]], PMUSRAM = [[67, 49, 49, 63], [66, 48, 47, 64]] }
+load = { SYSRAM0 = [[71, 72, 71, 66], [93, 71, 74, 66]], HIGHRAM0 = [[300, 280, 270, 309], [306, 282, 291, 305]], HIGHRAM1 = [[277, 246, 240, 277], [279, 256, 266, 277]], PMUSRAM = [[63, 49, 50, 64], [65, 45, 76, 64]] }
+
+[[check]]
+criterion = "TEST UNDERRUNS 0 after two reruns during playback (R1 cost one each)"
+pass = true
+
+[notes]
+text = """
+Each DMA channel keeps its reset priority since R1 (design review C7). By ear: no click noticed, by a listener who was
+not certain; the counter is the measurement.
+"""

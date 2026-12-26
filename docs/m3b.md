@@ -110,3 +110,9 @@ R1, 2026-12-22, **pass** (image sha256 3c24ed1b...). Full record: `tests/results
   LAST s` (s = load << 8 | region << 4 | direction << 2 | masters for a copy, 0x300 + probe for routing); 0 = fixed.
   Then page 5 (new): every copy's time in us, 4 regions x 2 directions x 4 master pairs, idle and under load, from
   the last run of the tests (its bottom row says whether audio played), for ap30emu's DMA model.
+
+R2, 2026-12-26, **pass** (image sha256 6b53f764...). Full record: `tests/results/2026-12-26-m3b-ap30.toml`.
+* **TEST UNDERRUNS 0** after two reruns while 192 kHz played from HIGHRAM1 with core B loading it at 35 MB/s: the
+  channels' reset priorities hold (design review C7).
+* **Copy times** (page 5, 4 KiB, idle / load): SYSRAM0 66-92 / 66-93 us, PMU-SRAM 47-67 / 45-76, HIGHRAM0 198-231 /
+  270-309, HIGHRAM1 222-257 / 240-279.

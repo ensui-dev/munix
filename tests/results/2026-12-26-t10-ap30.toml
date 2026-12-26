@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T10 R3 on an AP30: page 6, PMU-SRAM against SYSRAM0 for the CPU; pages 1 and 5 again.
+
+[run]
+date = "2026-12-26"
+image = "t10"
+procedure = "docs/t10.md"
+result = "pass"
+
+[build]
+source_commit = "3be2d2e"
+image_file = "T10.IMG"
+image_sha256 = "1fd9558b9d841cf08994a9f0ca86aa446416175b29b00afeca2c5c9dee4ef8cf"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t10/image.toml"
+written = "first 1 MiB of T10.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before); FW2 kept the official firmware V1.8.3"
+
+[method]
+readout = "pages 1, 5 and 6 photographed; photos and videos are not published"
+
+[[boot]]
+label = "page 1, cycles per op (core A 48 / 200 MHz; the G rows core B 48 / 100 MHz)"
+values = { A = [4.12, 15.51], B1 = [1.24, 2.24], B2 = [1.12, 1.26], B3 = [1.87, 3.52], C1 = [26.00, 28.98], C2 = [21.00, 25.98], D = [30.00, 36.97], E1 = [1.99, 4.01], E2 = [2.00, 4.26], E3 = [1.99, 4.01], E4 = [2.87, 6.01], F1 = [8.37, 12.51], F2 = [7.75, 11.74], F3 = [9.37, 14.49], F4 = [8.75, 13.76], G0 = [1.24, 1.24], G1 = [9.38, 7.25], G2 = [8.63, 5.75], G3 = [12.37, 12.12], G4 = [8.62, 7.62] }
+
+[[boot]]
+label = "page 5, cycles per op (48 / 200 MHz)"
+values = { H1 = [1.00, 1.99], H2 = [2.99, 4.01], H3 = [2.99, 2.97], H4 = [3.25, 4.26], H5 = [1.00, 1.99], H5I = [2.99, 4.01], H5M = [1.00, 1.99], H6 = [1.00, 1.99], H6R = [1.00, 1.99], H6C = [2.99, 3.10], H7 = [2.25, 2.75], H8 = [3.62, 15.51], H9 = [20.00, 20.99], H10 = [5.87, 6.88] }
+
+[[boot]]
+label = "page 6, cycles per op (48 / 200 MHz): PMU-SRAM"
+values = { J1 = [1.24, 2.26], J2 = [1.12, 1.26], J3 = [1.87, 3.50], J4 = [1.87, 3.52], J5 = [2.25, 2.75], J6 = [4.12, 5.90], J7 = [1.24, 2.26], J8 = [1.12, 1.26], J9 = [1.25, 2.26], J10 = [1.12, 1.26], J11 = [2.99, 3.97] }
+
+[[check]]
+criterion = "page 6 filled in both sets; pages 1 and 5 repeat R2; no reset (PREV 00)"
+pass = true
+
+[notes]
+text = """
+PMU-SRAM costs core A the same as SYSRAM0 at both clocks, so the player's folder tables can stay there. The page is
+cleared and redrawn straight on the panel twice a second, which shows as a flicker: the test image's way, not a fault.
+"""

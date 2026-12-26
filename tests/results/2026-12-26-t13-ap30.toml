@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T13 R2 on an AP30: rectangle flushes and the DMA wait that sleeps; the display service against direct drawing.
+
+[run]
+date = "2026-12-26"
+image = "t13"
+procedure = "docs/t13.md"
+result = "pass"
+
+[build]
+source_commit = "3be2d2e"
+image_file = "T13.IMG"
+image_sha256 = "0eb9ef671e2bc415e0bb1b06275bcc862103d1c513e2ff7c8a9f3a933c1311f2"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t13/image.toml"
+written = "first 1 MiB of T13.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before); FW2 kept the official firmware V1.8.3"
+
+[method]
+readout = "both modes photographed; the sweep filmed at 240 fps; photos and videos are not published"
+
+[[boot]]
+label = "service mode"
+values = { fps = 60, free_million = [16.33, 16.39], flush_us = [3817, 3837], flush_max_us = 4685 }
+
+[[boot]]
+label = "direct mode"
+values = { fps = [59, 60], free_million = [10.40, 10.44] }
+
+[[check]]
+criterion = "60 fps in service mode, more free CPU than direct, no torn frame in the sweep"
+pass = true
+
+[notes]
+text = """
+The service leaves about 57 % more CPU than direct drawing. FREE is what R1 gave (16.39 M), not the 17.76 M ap30emu
+predicted: open in the emulator. Sweep: 11,681 frames measured, the bar straight in all; the outliers, looked at one by
+one, were the bar wrapping at the edge.
+"""

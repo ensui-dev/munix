@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# M10a R2 on an AP30: the stack check on every system call, the fault causes, both hangs held by hand.
+
+[run]
+date = "2026-12-26"
+image = "m10a"
+procedure = "docs/m10a.md"
+result = "pass"
+
+[build]
+source_commit = "3be2d2e"
+image_file = "M10A.IMG"
+image_sha256 = "5868e3e183baacda5db015a97425c4493ac969a461b06639b4f6770af269779f"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m10a/image.toml"
+written = "first 1 MiB of M10A.IMG, 2048 sectors at loader LBA 0, header written last and verified"
+
+[device]
+board = "Hidizs AP30 (retail unit)"
+pcb = "HT9102_V2.1"
+boot = "stock IDB boot loader 4.16, image written to FW1 only (FW1's first 1 MiB saved before); FW2 kept the official firmware V1.8.3"
+
+[method]
+readout = "page 1, and page 2 after modes 1 to 5 run one by one, photographed; photos and videos are not published"
+
+[[boot]]
+label = "Play"
+values = { result = "PASS 13 OF 13", prev = "00", boot = 1, runs = 21, late_us = 12, minutes = 14 }
+
+[[boot]]
+label = "fault causes, page 2"
+values = { mode1 = "PRECISERR, PC 0305333A", mode2 = "UNDEFINSTR, PC 0305334E", mode3 = "INVSTATE, PC 030531E0", mode4 = "DIVBYZERO, PC 03053374", mode5 = "STACK", mode10 = "PRECISERR, PC 0305344A" }
+
+[[check]]
+criterion = "PASS 13 OF 13, no reset, the heartbeat never stops"
+pass = true
+
+[[check]]
+criterion = "the fault causes as in the page's table"
+pass = true
+
+[[check]]
+criterion = "modes 6 and 7 held, the heartbeat counting, no reset; B kills them; mode 0 (run once more by hand) starts again in the slot"
+pass = true
+
+[notes]
+text = """
+Mode 6 was held for at least 18.8 s and mode 7 for at least 6.2 s, as far as the photos show. Page 2 holds about 22
+lines, so after Play the lines of modes 1 to 5 are gone: they were run again by hand for their causes.
+"""
