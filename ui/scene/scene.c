@@ -311,6 +311,7 @@ static uint32_t node_hash(const struct ui_scene_list *l, const struct ui_node *n
 /* the parts of node i inside rectangle r that no later opaque node covers (painter's order: those pixels would be
    painted over), as at most VIS_MAX boxes; past that the node is painted whole (correct, only slower) */
 #define VIS_MAX 8
+#define OVER_MAX 2                               /* new UI_NODE_OVER nodes in one commit (more: damaged) */
 static int visible(const struct ui_scene_list *l, int i, const struct ui_box *r, const uint8_t *opq, int nopq,
                    struct ui_box out[VIS_MAX])
 {
@@ -463,6 +464,8 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
     s->st_changed = 0;
     s->full = !s->have_prev || s->overflow || pv->epoch != nx->epoch;
     if (s->full) s->scroll_dy = 0;
+    uint8_t over[OVER_MAX];
+    int nover = 0;
     if (!s->full) {
         uint8_t map[MAP] = { 0 }, seen[UI_SCENE_NODES] = { 0 }, stale[UI_SCENE_NODES] = { 0 };
         if (s->scroll_dy) scroll(s, u, pv, stale);
@@ -475,7 +478,12 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         for (int i = 0; i < nx->n && !s->full; i++) {
             const struct ui_node *n = &nx->node[i];
             int j = find(map, pv, n->key);
-            if (j < 0) { damage(s, u, nb(n)); s->st_changed++; continue; }
+            if (j < 0) {
+                if ((n->flags & UI_NODE_OVER) && nover < OVER_MAX) over[nover++] = (uint8_t)i;   /* (painted last) */
+                else damage(s, u, nb(n));
+                s->st_changed++;
+                continue;
+            }
             seen[j] = 1;
             const struct ui_node *p = &pv->node[j];
             if (p->hash == n->hash && p->box.x0 == n->box.x0 && p->box.y0 == n->box.y0 && p->box.x1 == n->box.x1 &&
@@ -568,6 +576,33 @@ int ui_scene_commit(struct ui_scene *s, struct ui *u)
         }
         for (int r = 0; r < k; r++) { s->rect[r] = out[r]; s->st_px += area(&out[r]); }
         s->nrect = k;
+    }
+    /* new UI_NODE_OVER nodes: painted over what the screen holds, then the nodes after them in their box (a piece
+       hidden by a later opaque node is left to it), and their boxes sent */
+    for (int o = 0; o < nover && !s->full; o++) {
+        const struct ui_box ob = nb(&nx->node[over[o]]);
+        for (int i = over[o]; i < nx->n; i++) {
+            if (!meets2(&nx->node[i].box, &ob))
+                continue;
+            struct ui_box piece[VIS_MAX];
+            int np = visible(nx, i, &ob, opq, nopq, piece);
+            for (int k = 0; k < np; k++) {
+                c->cx0 = piece[k].x0; c->cy0 = piece[k].y0; c->cx1 = piece[k].x1; c->cy1 = piece[k].y1;
+                u->under = (nx->node[i].flags & UI_NODE_ON_BG) != 0;
+                s->kinds[nx->node[i].kind].paint(u, nx->arena + nx->node[i].arg);
+                u->under = 0;
+                s->st_painted++;
+            }
+        }
+        c->cx0 = cx0; c->cy0 = cy0; c->cx1 = cx1; c->cy1 = cy1;
+        struct ui_box b = ob;
+        if (b.x0 < cx0) b.x0 = cx0;
+        if (b.y0 < cy0) b.y0 = cy0;
+        if (b.x1 > cx1) b.x1 = cx1;
+        if (b.y1 > cy1) b.y1 = cy1;
+        if (s->nrect < UI_SCENE_RECTS) s->rect[s->nrect++] = b;
+        else s->rect[s->nrect - 1] = join(s->rect[s->nrect - 1], &b);
+        s->st_px += area(&b);
     }
     nx->whole = !s->overflow;
     s->cur = !s->cur;

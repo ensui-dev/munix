@@ -202,4 +202,4 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 c4ae954b0bc81aa0ba2eab89c8fda2db5acf03022e5e617da8c40d35eabb073b.
+Image sha256 144bc3fdcd816767af58c3c318282194329b5671614ab2695b03c84fe90cf2b2.
