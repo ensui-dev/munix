@@ -174,7 +174,7 @@ class GenChecks(unittest.TestCase):
                             ([{"name": "m", "module": "wav"}], "no module 'wav'"),
                             ([{"name": "a b", "app": "x"}], "resource name"),
                             ([{"name": "x", "app": "x"}, {"name": "x", "app": "x"}], "unique"),
-                            ([{"name": "z"}], "exactly one of app or module")):
+                            ([{"name": "z"}], "exactly one of app, module or generated")):
             p["resource"] = bad
             self.assertGenError([app], needle, product=p)
 
@@ -196,6 +196,20 @@ class GenChecks(unittest.TestCase):
                             ({"arena_reserve": 8}, "no buffer None")):
             p["resource"] = [dict({"name": "x.mapp", "app": "x"}, **bad)]
             self.assertGenError([base, app], needle, product=p)
+
+    def test_resource_generated(self):
+        """a file a component's [[generated]] rule writes for the product, put in the resource store by name"""
+        res = comp("res")
+        res["generated"] = [{"files": ["large.mfnt"], "command": "true {out}"}]
+        p = copy.deepcopy(PRODUCT)
+        p["resource"] = [{"name": "large.mfnt", "generated": "res:large.mfnt"}]
+        mk = gen.emit_sources_mk(self.resolve([res], product=p), ["services/res"], "/r", gen_out="/r/build/p/gen")
+        self.assertIn("GEN_RES_GENS := large.mfnt:build/p/gen/res/large.mfnt\n", mk)
+        for bad, needle in (("nope:large.mfnt", "no component 'nope'"), ("res:other.mfnt", "generates no 'other.mfnt'")):
+            p["resource"] = [{"name": "large.mfnt", "generated": bad}]
+            self.assertGenError([res], needle, product=p)
+        p["resource"] = [{"name": "x", "generated": "res:large.mfnt", "app": "x"}]
+        self.assertGenError([res], "exactly one of app, module or generated", product=p)
 
     def test_image_data_limit_override_into_loader_area(self):
         p = copy.deepcopy(PRODUCT)

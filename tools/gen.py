@@ -952,9 +952,17 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) or name in seen:
             errors.append(f"product: resource name {name!r} must be 1-15 characters A-Z a-z 0-9 _ . - and unique")
         seen.add(name)
-        kinds = [k for k in ("app", "module") if k in r]
+        kinds = [k for k in ("app", "module", "generated") if k in r]
         if len(kinds) != 1:
-            errors.append(f"product: resource {name!r} names exactly one of app or module")
+            errors.append(f"product: resource {name!r} names exactly one of app, module or generated")
+        elif "generated" in r:
+            # a file a component's [[generated]] rule writes for this product: "<component>:<file>"
+            cname, _, gfile = str(r["generated"]).partition(":")
+            gc = next((c for c in components if c.get("component", {}).get("name") == cname), None)
+            if gc is None:
+                errors.append(f"product: resource {name!r}: no component {cname!r} in this product")
+            elif not any(gfile in g.get("files", []) for g in gc.get("generated", [])):
+                errors.append(f"product: resource {name!r}: component {cname!r} generates no {gfile!r}")
         elif "app" in r and r["app"] not in app_files:
             errors.append(f"product: resource {name!r}: no app {r['app']!r} in this product")
         elif "module" in r and r["module"] not in mod_names:
@@ -1211,6 +1219,12 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     res = cfg.product.get("resource", [])
     out.append("GEN_RES_APPS := " + " ".join(f"{r['name']}:{r['app']}" for r in res if "app" in r) + "\n")
     out.append("GEN_RES_MODS := " + " ".join(f"{r['name']}:{r['module']}" for r in res if "module" in r) + "\n")
+    gens = []
+    for r in res:
+        if "generated" in r and gen_out is not None:
+            cname, _, gfile = str(r["generated"]).partition(":")
+            gens.append(f"{r['name']}:{os.path.relpath(os.path.join(gen_out, cname, gfile), root)}")
+    out.append("GEN_RES_GENS := " + " ".join(gens) + "\n")
     bsize = {b.name: b.size for b in cfg.buffers}
     out.append("GEN_RES_FITS := " + " ".join(f"{r['name']}:{r['app']}:{bsize[r['arena']] - r.get('arena_reserve', 0)}"
                                              for r in res if "app" in r and "arena" in r) + "\n")

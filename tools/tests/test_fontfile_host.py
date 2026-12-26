@@ -92,5 +92,49 @@ class FontFileHost(unittest.TestCase):
         self.assertIn("open -2", r.stdout)
 
 
+    def test_complete_strikes(self):
+        # D-039: the image's own font at the Large sizes it has no table for, as complete strikes
+        board = os.path.join(self.tmp.name, "board_c.toml")
+        with open(board, "w") as fh:
+            fh.write('[board]\ndisplay = { w = 296, h = 240, fb = "columns-rtl" }\n')
+        out = os.path.join(self.tmp.name, "large.mfnt")
+        subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build", "--board", board,
+                        "--out", out, "--stroke", os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"),
+                        "--tokens", os.path.join(ROOT, "ui", "theme", "tokens.toml")], check=True, capture_output=True)
+        for s in ("0", "1"):
+            r = subprocess.run([self.exe, out, s, "41", "7e", "2026", "3042"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            lines = r.stdout.splitlines()
+            strikes = [ln for ln in lines if ln.startswith("strike ")]
+            self.assertEqual(len(strikes), 2)
+            for ln in strikes:
+                self.assertTrue(ln.endswith(" count 99 flags 1"), ln)    # the built-in set, complete
+            got = {ln.split()[0]: ln.split()[1] for ln in lines if ln[:4] in ("0041", "007e", "2026", "3042")}
+            self.assertEqual((got["0041"], got["007e"], got["2026"], got["3042"]), ("0", "0", "0", "1"))   # 3042: not in it
+
+    def test_font_service(self):
+        """the font service for apps (services/appsrv/font) over the image's file and a volume's: without FNT_ALL
+        the volume's alone, as before; with it one list, the image's first and marked complete, each glyph from its
+        own file; a card gone leaves the image's"""
+        board = os.path.join(self.tmp.name, "board_s.toml")
+        with open(board, "w") as fh:
+            fh.write('[board]\ndisplay = { w = 296, h = 240, fb = "columns-rtl" }\n')
+        img = os.path.join(self.tmp.name, "img.mfnt")
+        subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build", "--board", board,
+                        "--out", img, "--stroke", os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"),
+                        "--tokens", os.path.join(ROOT, "ui", "theme", "tokens.toml")], check=True, capture_output=True)
+        _, vol = self.build("columns-rtl")
+        exe = os.path.join(self.tmp.name, "test_fontapp")
+        subprocess.run([CC, "-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                        "-fno-sanitize-recover=all", "-D_GNU_SOURCE", "-Iservices/appsrv/font/include", "-Iservices/appsrv/include",
+                        "-Iservices/res/include", "-Isdk/include", "-Ikernel/include",
+                        "services/appsrv/font/font_app.c", "services/res/fontfile.c", "tests/host/test_fontapp.c",
+                        "-o", exe], cwd=ROOT, check=True)
+        r = subprocess.run([exe, img, vol], capture_output=True, text=True, timeout=60)
+        if r.stdout.startswith("SKIP"):
+            self.skipTest(r.stdout.strip())
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(" 0 failures", r.stdout)
+
 if __name__ == "__main__":
     unittest.main()

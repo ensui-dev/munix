@@ -190,9 +190,11 @@ $(ELF): $(OBJS) $(GEN)/image.ld tools/linkcheck.py
 res_name = $(word 1,$(subst :, ,$(1)))
 res_file = $(word 2,$(subst :, ,$(1)))
 RES_FILES = $(foreach r,$(GEN_RES_APPS),$(APP_DIR)/$(call res_file,$(r)).mapp) \
-            $(foreach r,$(GEN_RES_MODS),$(MOD_DIR)/$(call res_file,$(r)).mmod)
+            $(foreach r,$(GEN_RES_MODS),$(MOD_DIR)/$(call res_file,$(r)).mmod) \
+            $(foreach r,$(GEN_RES_GENS),$(call res_file,$(r)))
 RES_ARGS = $(foreach r,$(GEN_RES_APPS),--res $(call res_name,$(r))=$(APP_DIR)/$(call res_file,$(r)).mapp) \
-           $(foreach r,$(GEN_RES_MODS),--res $(call res_name,$(r))=$(MOD_DIR)/$(call res_file,$(r)).mmod)
+           $(foreach r,$(GEN_RES_MODS),--res $(call res_name,$(r))=$(MOD_DIR)/$(call res_file,$(r)).mmod) \
+           $(foreach r,$(GEN_RES_GENS),--res $(call res_name,$(r))=$(call res_file,$(r)))
 
 # an app that names its arena ([[resource]] arena = "<buffer>"): it must fit there, or the build stops (not the boot)
 res_bytes = $(word 3,$(subst :, ,$(1)))

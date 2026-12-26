@@ -52,6 +52,12 @@ module = "dsd"
 name = "opus.mmod"
 module = "opus"
 
+# the image's own font file (D-039, UI backlog F-5): the Large text sizes it has no built-in table for, as complete
+# strikes; the font service serves them before the card's font file
+[[resource]]
+name = "large.mfnt"
+generated = "res:large.mfnt"
+
 [image]
 data_limit = 0x03015000
 

@@ -46,6 +46,7 @@
 #include "munix/pager.h"
 #include "munix/appsrv_font.h"
 #include "munix/fontfile.h"
+#include "munix/crc32.h"
 #include "munix/blk.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
@@ -722,6 +723,35 @@ static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t 
     return ifl_read(0, mod_lba[i] + offset / 512u, n / 512u, dst);
 }
 
+/* ---- the image's own font file (D-039, UI backlog F-5): large.mfnt in the slot's store, the Large text sizes as
+   complete strikes; checked against its CRC once, then read a sector at a time through the internal flash's block
+   server on the font service's task, like the card's file. Missing or damaged: none (Large falls back to Normal) */
+#define IFONT_CACHE 4u
+struct ifont_buf {
+    struct fontfile ff;
+    struct ff_sector cache[IFONT_CACHE];
+};
+#define ifbuf (*(struct ifont_buf *)CFG_BUF_AP30_PLAYER_IFONT_BASE)
+_Static_assert(CFG_BUF_AP30_PLAYER_IFONT_SIZE >= sizeof(struct ifont_buf), "image font buffer");
+static uint32_t ifont_lba;
+static int ifont_read(void *ctx, uint32_t n, uint8_t *buf) { (void)ctx; return ifl_read(0, ifont_lba + n, 1, buf); }
+static void ifont_up(void)
+{
+    struct res_blob b;
+    if (res_find(&store_r, "large.mfnt", &b, sect)) { log_msg("IMAGE FONT: NOT IN THE SLOT"); return; }
+    uint32_t n = (b.size + 511u) / 512u, crc = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (ifl_read(0, b.lba + i, 1, sect)) { log_msg("IMAGE FONT: READ ERROR"); return; }
+        crc = munix_crc32(crc, sect, i + 1u < n ? 512u : b.size - 512u * i);
+    }
+    if (crc != b.crc) { log_msg("IMAGE FONT: CRC MISMATCH"); return; }
+    ifont_lba = b.lba;
+    if (ff_open(&ifbuf.ff, ifont_read, 0, n, ifbuf.cache, IFONT_CACHE)) { log_msg("IMAGE FONT: NOT A FONT FILE"); return; }
+    fontapp_set_image(&fnta, &ifbuf.ff);
+    struct line l;
+    l_init(&l); l_str(&l, "IMAGE FONT: "); l_dec(&l, ifbuf.ff.nstrikes); l_str(&l, " STRIKES"); log_line(&l);
+}
+
 static void iflash_up(void)
 {
     struct line l;
@@ -755,6 +785,7 @@ static void iflash_up(void)
     l_str(&l, ", STORE "); if (res_ok) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-res_ok); }
     else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }
     log_line(&l);
+    if (!res_ok) ifont_up();
 }
 static volatile int app_running;
 static uint32_t ends[3];                         /* the last three ends (ms), for the recovery rule */

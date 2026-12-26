@@ -114,6 +114,14 @@ region = "SYSRAM0"
 base = 0x0303CB00
 size = 0x13500
 
+# the image's own font file's reader and sector cache (D-039): in the boot loader's data area, free once the image
+# runs (NOLOAD only)
+[[buffer]]
+name = "ap30_player_ifont"
+region = "SYSRAM1"
+base = 0x03088000
+size = 0x900
+
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
 [[buffer]]
 name = "ap30_player_code_a"
