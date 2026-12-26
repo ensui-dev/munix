@@ -143,6 +143,9 @@ _Static_assert(CFG_BUF_T23_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_T23_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
     .mods = mods, .nmods = 3, .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = pphase, .start_idle = 1,
+    .tracks = (void *)CFG_BUF_T23_TK_BASE, .ntracks = CFG_BUF_T23_TK_SIZE / PLAYER_TRACK_BYTES,
+    .names = (char *)CFG_BUF_T23_POOL_BASE, .names_size = CFG_BUF_T23_POOL_SIZE,
+    .runs = (struct fs_extent *)CFG_BUF_T23_RUNS_BASE, .nruns_max = CFG_BUF_T23_RUNS_SIZE / sizeof(struct fs_extent),
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
