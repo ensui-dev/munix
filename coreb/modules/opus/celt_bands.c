@@ -13,13 +13,12 @@
 #include "celt_tables_gen.h"
 
 #define MAXN 176                                 /* the widest band: 22 bins x 8 */
-#define INV_SQRT2_Q30 759250125
+#define INV_SQRT2_Q31 1518500250
 #define PI4_Q30 843314857                        /* pi / 4 */
 #define STEREO_FLOOR_Q52 2702159776422LL         /* 6e-4 in Q52 (B2, joint stereo) */
 
 /* scratch: one depth-0 mono call is active at a time (B2: the TF transforms act on a private copy of the source) */
-static int32_t src_copy[MAXN], shuffle_tmp[MAXN], pulses_buf[MAXN];
-static uint32_t pvq_row[2][CELT_PVQ_MAX_K + 2];
+static int32_t src_copy[MAXN], shuffle_tmp[MAXN];
 
 struct band_ctx {
     struct celt_frame *f;
@@ -36,9 +35,11 @@ CELT_HOT static void haar(int32_t *v, int n, int s)
     for (int k = 0; k < s; k++)
         for (int j = 0; j < n / 2; j++) {
             int32_t *a = v + s * 2 * j + k, *b = v + s * (2 * j + 1) + k;
-            int64_t x = *a, y = *b;
-            *a = (int32_t)(((x + y) * INV_SQRT2_Q30 + (1 << 29)) >> 30);
-            *b = (int32_t)(((x - y) * INV_SQRT2_Q30 + (1 << 29)) >> 30);
+            /* (x +- y) / sqrt 2 as the high word of (x +- y) 2^31 / sqrt 2, doubled (the values are below 2^29.8,
+               B1's fold sources, so x +- y fits) */
+            int32_t x = *a, y = *b;
+            *a = (int32_t)((uint32_t)(int32_t)(((int64_t)(x + y) * INV_SQRT2_Q31) >> 32) << 1);
+            *b = (int32_t)((uint32_t)(int32_t)(((int64_t)(x - y) * INV_SQRT2_Q31) >> 32) << 1);
         }
 }
 
@@ -120,29 +121,37 @@ static int bits_to_pulses(int n, int32_t b)
     return b - c[hi - 1] <= c[hi] - b ? hi - 1 : hi;
 }
 
-/* § 4.3.4.2: the codeword of K pulses in n bins, from V(n, k) one row (fixed n) at a time.
-   Row N directly: V(N, .) are the coefficients of ((1 + x) / (1 - x))^N (the recursion's generating function), whose
-   derivative gives (k + 1) V(N, k + 1) = 2N V(N, k) + (k - 1) V(N, k - 1); the division is exact, done with the
-   inverse of the odd part mod 2^32 (celt_exact_inv), so K steps and no divide. Then each next row down from the
-   current one: V(n - 1, k) = V(n, k) - V(n, k - 1) - V(n - 1, k - 1). Every value is <= V(N, K) < 2^32 (A1). */
-CELT_HOT static void pvq_decode(struct ec_dec *ec, int n, uint32_t K, int32_t *iy)
+/* V(n, k) of § 4.3.4.2 (opus_celt.md A1) for V(n, k) < 2^32. Closed forms (the coefficients of the recursion's
+   generating function ((1 + x) / (1 - x))^n): V(n, 0) = 1, V(0, k > 0) = 0, V(1, k > 0) = 2, V(n, 1) = 2n,
+   V(n, 2) = 2n^2, V(2, k) = 4k, V(3, k) = 4k^2 + 2, V(4, k) = 8k (k^2 + 2) / 3, V(5, k) = (4k^4 + 20k^2 + 6) / 3
+   (exact divisions: the inverse of 3 mod 2^32, the numerators taken mod 2^32); else the table (celt_gen_tables.py) */
+#define INV3 0xAAAAAAABu
+static inline uint32_t pvq_v(uint32_t n, uint32_t k)
 {
-    uint32_t *cur = pvq_row[0], *nxt = pvq_row[1];
-    cur[0] = 1;
-    cur[1] = 2u * (uint32_t)n;
-    for (uint32_t k = 1; k < K; k++) {
-        uint64_t x = (uint64_t)(2u * (uint32_t)n) * cur[k] + (uint64_t)(k - 1u) * cur[k - 1];
-        cur[k + 1] = (uint32_t)(x >> celt_exact_shift[k + 1]) * celt_exact_inv[k + 1];
+    if (n >= 6 && k >= 3) return celt_pvq_v[celt_pvq_v_off[n - 6] + (int)k];
+    if (!k) return 1;
+    if (n <= 1) return 2u * n;                   /* 0 or 2 */
+    if (k <= 2) return 2u * n * (k == 1 ? 1u : n);
+    uint32_t k2 = k * k;
+    switch (n) {
+    case 2: return 4u * k;
+    case 3: return 4u * k2 + 2u;
+    case 4: return 8u * k * (k2 + 2u) * INV3;
+    default: return (4u * k2 * k2 + 20u * k2 + 6u) * INV3;
     }
-    uint32_t i = ec_dec_uint(ec, cur[K]), k = K;
-    for (int j = 0; j < n; j++) {
-        if (!k) {
-            iy[j] = 0;
-            continue;
-        }
-        nxt[0] = 1;
-        for (uint32_t t = 1; t <= k; t++) nxt[t] = cur[t] - cur[t - 1] - nxt[t - 1];
-        uint32_t a = nxt[k], p = a + ((cur[k] - a) >> 1);
+}
+
+/* § 4.3.4.2: the codeword of K pulses in n bins. Position j (n - j positions left, k pulses left): with a =
+   V(n - j - 1, k) codewords having no pulse here, the first half of the rest (V(n - j, k) - a) / 2 the positive
+   ones; the magnitude by stepping k down through V(n - j - 1, k'). V(n - j, k) for the next position is the last
+   V(n - j - 1, k') looked up. Every value is <= V(n, K) < 2^32 (A1). */
+CELT_HOT static void pvq_vector(int n, uint32_t K, uint32_t i, int32_t *iy)
+{
+    uint32_t vc = pvq_v((uint32_t)n, K), k = K;
+    int j = 0;
+    for (; j < n && k; j++) {
+        const uint32_t m = (uint32_t)(n - j - 1);
+        uint32_t a = pvq_v(m, k), p = a + ((vc - a) >> 1), last = a;
         int sgn = 1;
         if (i >= p) {
             sgn = -1;
@@ -150,31 +159,70 @@ CELT_HOT static void pvq_decode(struct ec_dec *ec, int n, uint32_t K, int32_t *i
         }
         uint32_t k0 = k;
         p -= a;
-        while (p > i && k > 0) {
-            k--;
-            p -= nxt[k];
+        /* the magnitude: V(m, k') in a loop specialised on m (the closed forms, or the table row) */
+#define SEARCH(VK)                                                                                                  \
+    while (p > i && k > 0) {                                                                                        \
+        k--;                                                                                                        \
+        last = (VK);                                                                                                \
+        p -= last;                                                                                                  \
+    }
+        switch (m) {
+        case 0:                                  /* the last position takes every pulse left */
+            k = 0;
+            p = 0;
+            break;
+        case 1:                                  /* V(1, k') = 2 (k' >= 1), 1 (k' = 0): the steps at once */
+            if (p > i) {
+                uint32_t st = (p - i + 1u) >> 1;
+                if (st < k) {
+                    k -= st;
+                    p -= 2u * st;
+                    last = 2u;
+                } else {
+                    p -= 2u * k - 1u;
+                    k = 0;
+                    last = 1u;
+                }
+            }
+            break;
+        case 2: SEARCH(k ? 4u * k : 1u); break;
+        case 3: SEARCH(k ? 4u * k * k + 2u : 1u); break;
+        case 4: SEARCH(k ? 8u * k * (k * k + 2u) * INV3 : 1u); break;
+        case 5: SEARCH(k ? (4u * k * k * k * k + 20u * k * k + 6u) * INV3 : 1u); break;
+        default: {
+            const uint32_t *row = celt_pvq_v + celt_pvq_v_off[m - 6];
+            SEARCH(k >= 3 ? row[k] : k == 2 ? 2u * m * m : k ? 2u * m : 1u);
         }
+        }
+#undef SEARCH
         iy[j] = sgn * (int32_t)(k0 - k);
         i -= p;
-        uint32_t *t = cur;
-        cur = nxt;
-        nxt = t;
+        vc = last;
     }
+    for (; j < n; j++) iy[j] = 0;
+}
+
+static void pvq_decode(struct ec_dec *ec, int n, uint32_t K, int32_t *iy)
+{
+    pvq_vector(n, K, ec_dec_uint(ec, pvq_v((uint32_t)n, K)), iy);
 }
 
 /* B4: undo the spreading */
+/* x' = ca x - sa y, y' = sa x + ca y (ca, sa Q30; x, y Q26 below 2^27, so 4x and 4(x + y) fit) with three products
+   (Gauss): k = ca (x + y), x' = k - (ca + sa) y, y' = k + (sa - ca) x; each the high word of a product with 4x */
 CELT_HOT static void rotate_pass(int32_t *v, int n, int st, int32_t ca, int32_t sa)
 {
-    for (int i = 0; i < n - st; i++) {
-        int64_t x = v[i], y = v[i + st];
-        v[i] = (int32_t)((ca * x - sa * y + (1 << 29)) >> 30);
-        v[i + st] = (int32_t)((sa * x + ca * y + (1 << 29)) >> 30);
-    }
-    for (int i = n - 2 * st - 1; i >= 0; i--) {
-        int64_t x = v[i], y = v[i + st];
-        v[i] = (int32_t)((ca * x - sa * y + (1 << 29)) >> 30);
-        v[i + st] = (int32_t)((sa * x + ca * y + (1 << 29)) >> 30);
-    }
+    const int32_t cps = ca + sa, smc = sa - ca;
+#define ROT(I)                                                                                                      \
+    do {                                                                                                            \
+        int32_t x = (int32_t)((uint32_t)v[I] << 2), y = (int32_t)((uint32_t)v[(I) + st] << 2);                      \
+        int32_t k = (int32_t)(((int64_t)(x + y) * ca) >> 32);                                                       \
+        v[I] = k - (int32_t)(((int64_t)y * cps) >> 32);                                                             \
+        v[(I) + st] = k + (int32_t)(((int64_t)x * smc) >> 32);                                                      \
+    } while (0)
+    for (int i = 0; i < n - st; i++) ROT(i);
+    for (int i = n - 2 * st - 1; i >= 0; i--) ROT(i);
+#undef ROT
 }
 
 static void spread_undo(int32_t *X, int n, uint32_t K, int B, int spread)
@@ -213,12 +261,17 @@ CELT_HOT static void mid_side_to_lr(int32_t *X, int32_t *Y, int n, int32_t mg)
     }
     int shl, shr;
     uint32_t il = celt_rsqrt((uint64_t)ql, &shl), ir = celt_rsqrt((uint64_t)qr, &shr);
-    shl -= 26;
-    shr -= 26;
+    /* L = (m x - y) il 2^(26 - shl) in Q26 as high words: m x = hi(2x * m 2^16); with u = 8 (m x - y) (|m x - y| <=
+       2^27) and il / 2, hi(u il / 2) = (m x - y) il 2^-30, then 2^(30 + 26 - shl) (a shift either way) */
+    const int32_t m16 = mg << 16, gl = (int32_t)(il >> 1), gr = (int32_t)(ir >> 1);
+    const int dl = shl - 56, dr = shr - 56;      /* -25 .. 6 (sh 31 .. 62) */
+    const int al = dl < 0 ? -dl : 0, bl = dl > 0 ? dl : 0, ar = dr < 0 ? -dr : 0, br = dr > 0 ? dr : 0;
+    const int32_t rl = (int32_t)(((uint32_t)1 << bl) >> 1), rr = (int32_t)(((uint32_t)1 << br) >> 1);
     for (int k = 0; k < n; k++) {
-        int64_t mx = celt_mulr(X[k], mg, 15);
-        X[k] = (int32_t)(((mx - Y[k]) * il + ((int64_t)1 << (shl - 1))) >> shl);
-        Y[k] = (int32_t)(((mx + Y[k]) * ir + ((int64_t)1 << (shr - 1))) >> shr);
+        int32_t mx = (int32_t)(((int64_t)(int32_t)((uint32_t)X[k] << 1) * m16) >> 32);
+        int32_t u = (int32_t)((uint32_t)(mx - Y[k]) << 3), w = (int32_t)((uint32_t)(mx + Y[k]) << 3);
+        X[k] = ((int32_t)((uint32_t)(int32_t)(((int64_t)u * gl) >> 32) << al) + rl) >> bl;
+        Y[k] = ((int32_t)((uint32_t)(int32_t)(((int64_t)w * gr) >> 32) << ar) + rr) >> br;
     }
 }
 
@@ -251,8 +304,11 @@ static unsigned band_call(struct band_ctx *bc, int32_t *X, int32_t *Y, int N, in
     if (depth == 0 && !stereo) {                 /* TF at depth 0 */
         rho = bc->tf > 0 ? bc->tf : 0;
         if (rho > __builtin_ctz((unsigned)B)) rho = __builtin_ctz((unsigned)B);
-        if (L) {
-            for (int k = 0; k < N; k++) src_copy[k] = L[k];
+        if (bc->tf < 0) nd = celt_imin(-bc->tf, __builtin_ctz((unsigned)(N / (B >> rho))));
+        /* the transforms below act on a private copy of the source; without any (no TF change, one block) the
+           source is only read, in place */
+        if (L && (rho || nd || (B >> rho << nd) > 1)) {
+            __builtin_memcpy(src_copy, L, (uint32_t)N * sizeof *L);
             src = src_copy;
         }
         for (int k = 0; k < rho; k++) {
@@ -261,7 +317,6 @@ static unsigned band_call(struct band_ctx *bc, int32_t *X, int32_t *Y, int N, in
         }
         B >>= rho;
         J = N / B;
-        if (bc->tf < 0) nd = celt_imin(-bc->tf, __builtin_ctz((unsigned)J));
         for (int k = 0; k < nd; k++) {
             if (src) haar(src_copy, J >> k, B << k);
             F |= F << (B << k);
@@ -407,21 +462,20 @@ static unsigned band_call(struct band_ctx *bc, int32_t *X, int32_t *Y, int N, in
         bc->R -= celt_pvq_cost_of(N, q);
         if (q > 0) {
             uint32_t K = celt_pvq_pulses(q);
-            pvq_decode(ec, N, K, pulses_buf);
-            for (int k = 0; k < N; k++) X[k] = pulses_buf[k];
-            celt_renorm(X, N, g);
-            spread_undo(X, N, K, B, f->spread);
-            if (B <= 1) mask = 1;
+            pvq_decode(ec, N, K, X);
+            if (B <= 1) mask = 1;                /* the collapse mask from the pulses, before they are scaled */
             else {
                 mask = 0;
                 int nb = N / B;
                 for (int k = 0; k < B; k++)
                     for (int j = 0; j < nb; j++)
-                        if (pulses_buf[k * nb + j]) {
+                        if (X[k * nb + j]) {
                             mask |= 1u << k;
                             break;
                         }
             }
+            celt_renorm(X, N, g);
+            spread_undo(X, N, K, B, f->spread);
         } else {
             F &= (1u << B) - 1u;
             if (!F) {
@@ -469,7 +523,10 @@ static unsigned band_call(struct band_ctx *bc, int32_t *X, int32_t *Y, int N, in
         Bc <<= rho;
         if (O) {
             int32_t sq = celt_sqrt_n[f->lm][bc->band];
-            for (int k = 0; k < N0; k++) O[k] = celt_mulr(X[k], sq, 24);
+            /* X sqrt(N0): Q26 x Q24 as the high word of (8 X) (8 sqrt(N0)) (|X| <= 2^26, sqrt(N0) < 2^27.8), times 4 */
+            const int32_t sq8 = sq << 3;
+            for (int k = 0; k < N0; k++)
+                O[k] = (int32_t)((uint32_t)(int32_t)(((int64_t)(int32_t)((uint32_t)X[k] << 3) * sq8) >> 32) << 2);
         }
         mask &= (1u << Bc) - 1u;
     }
@@ -486,8 +543,7 @@ void celt_decode_bands(struct celt_frame *f, int32_t (*norm)[CELT_MAX_BINS], int
     const unsigned all = (1u << f->B) - 1u;
     int32_t given = 0, prev_b = 0;
     int phi = 0, dual = f->dual;
-    for (int c = 0; c < 2; c++)
-        for (int k = 0; k < M * celt_edge[en]; k++) fold[c][k] = 0;
+    for (int c = 0; c < 2; c++) __builtin_memset(fold[c], 0, (uint32_t)(M * celt_edge[en]) * sizeof fold[c][0]);
 
     for (int i = st; i < en; i++) {
         const int n = celt_width[i] << LM, e_lo = M * celt_edge[i];
@@ -533,17 +589,15 @@ void celt_decode_bands(struct celt_frame *f, int32_t (*norm)[CELT_MAX_BINS], int
             for (int k = M * celt_edge[st]; k < e_lo; k++)
                 fold[0][k] = (int32_t)(((int64_t)fold[0][k] + fold[1][k]) >> 1);
         }
-        /* step 7 */
+        /* step 7; the last band's fold memory is never read (no band after it folds), so it is not written */
         int32_t *X = norm[0] + e_lo, *Y = norm[1] + e_lo;
+        int32_t *O0 = i + 1 < en ? fold[0] + e_lo : 0, *O1 = i + 1 < en ? fold[1] + e_lo : 0;
         if (C == 2 && dual) {
-            f->mask[0][i] = (uint8_t)band_call(&bc, X, 0, n, b >> 1, f->B, L[0], fold[0] + e_lo, 0, CELT_Q30_ONE,
-                                               est[0], LM);
-            f->mask[1][i] = (uint8_t)band_call(&bc, Y, 0, n, b >> 1, f->B, L[1], fold[1] + e_lo, 0, CELT_Q30_ONE,
-                                               est[1], LM);
+            f->mask[0][i] = (uint8_t)band_call(&bc, X, 0, n, b >> 1, f->B, L[0], O0, 0, CELT_Q30_ONE, est[0], LM);
+            f->mask[1][i] = (uint8_t)band_call(&bc, Y, 0, n, b >> 1, f->B, L[1], O1, 0, CELT_Q30_ONE, est[1], LM);
         } else {
             unsigned e = est[0] | (C == 2 ? est[1] : 0u);
-            unsigned m = band_call(&bc, X, C == 2 ? Y : 0, n, b, f->B, L[0], fold[0] + e_lo, 0, CELT_Q30_ONE, e,
-                                   LM);
+            unsigned m = band_call(&bc, X, C == 2 ? Y : 0, n, b, f->B, L[0], O0, 0, CELT_Q30_ONE, e, LM);
             f->mask[0][i] = f->mask[1][i] = (uint8_t)m;
         }
         prev_b = b;

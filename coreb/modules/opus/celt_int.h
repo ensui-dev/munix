@@ -55,8 +55,9 @@ void celt_decode_bands(struct celt_frame *f, int32_t (*norm)[CELT_MAX_BINS], int
 void celt_anti_collapse(struct celt_frame *f, int32_t (*norm)[CELT_MAX_BINS], const int32_t (*h1)[CELT_NBANDS],
                         const int32_t (*h2)[CELT_NBANDS]);
 
-/* S1: adds the windowed inverse MDCT of n bins (X[k * stride], each in units of 2^-s LSB; X[i] for i >= nz reads as
-   zero) to y[0 .. n + 120), Q11. n = 120, 240, 480 or 960; tmp: n words of scratch (the FFT), apart from X and y */
-void celt_imdct_add(const int32_t *X, int stride, int n, int nz, int s, int32_t *y, int32_t *tmp);
+/* S1: the windowed inverse MDCT of n bins (X[k * stride], each in units of 2^-s LSB; X[i] for i >= nz reads as zero)
+   into y[0 .. n + 120), Q11: y[0 .. 120) is added to if head is set (the previous short block's tail), else stored
+   like the rest. n = 120, 240, 480 or 960; tmp: n words of scratch (the FFT), apart from X and y */
+void celt_imdct_add(const int32_t *X, int stride, int n, int nz, int s, int32_t *y, int32_t *tmp, int head);
 
 #endif

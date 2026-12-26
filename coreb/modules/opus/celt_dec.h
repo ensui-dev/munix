@@ -16,16 +16,25 @@
  *
  * Memory (bytes, Cortex-M3 build): struct celt_decoder, the state of one stream: 9 704 (post-filter history
  * 2 x 1024 x 4, overlap 2 x 120 x 4, energies 3 x 2 x 21 x 4). Scratch, static in the module (core B runs one
- * decoder): 17 968: the normalised spectrum, then in place the spectrum (2 x 800 x 4); B1's fold memory, then one
+ * decoder): 16 224: the normalised spectrum, then in place the spectrum (2 x 800 x 4); B1's fold memory, then one
  * channel's time line (history copy, frame, overlap tail: 2104 x 4; its first 1024 words are the FFT's buffer
- * during the IMDCT); the band recursion's vectors 3 x 176 x 4 and codeword rows 2 x 130 x 4 (the sharing:
- * celt_dec.c). Code and tables 34 K. Stack about 2.5 K: the frame (768), and the band
- * recursion at most 6 calls deep (a joint stereo call, its depth-0 half, LM + 1 <= 4 mono splits) of 160 each.
+ * during the IMDCT); the band recursion's vectors 2 x 176 x 4 (the sharing: celt_dec.c). Code and tables about
+ * 42 K (the IMDCT's twiddle and order tables 14.4 K, V(n, k) 3.6 K). Stack about 2.5 K: the frame (768), and the
+ * band recursion at most 6 calls deep (a joint stereo call, its depth-0 half, LM + 1 <= 4 mono splits) of 160 each.
  *
- * Cost (estimate: per-line counts from the vectors x Cortex-M3 instruction counts at -O2, the build of the loops
- * marked CELT_HOT; no cycle-exact model was run):
- * a 20 ms stereo frame at 48 kHz takes about 490 k cycles (IMDCT 2 x 100 k, band shapes 170 k, post-filter and
- * de-emphasis 70 k, parsing, energies and allocation 35 k, the rest 15 k): about 25 MHz; a mono stream about half.
+ * Cost, measured as instruction counts (the code built for Cortex-M3 with the module's flags, GCC 16, run under
+ * qemu-arm; per function from the executed blocks) and a crude cycle model on them (loads 2 cycles, SMULL 4,
+ * SMLAL 5, a taken branch 3 more, the rest 1); no cycle-exact model was run. The same model puts the code before
+ * this design at 72 MHz where the emulator measured 63, so the emulator's figure is about 0.88 times the model's.
+ * A 20 ms stereo frame at 48 kHz, RFC 8251 vector 11 (about 94 kbit/s): about 465 k instructions, 795 k model
+ * cycles (IMDCT 2 x 89 k, post-filter 107 k, band shapes 240 k of which the codewords 57 k, spreading 61 k,
+ * overlap, de-emphasis and output 56 k, denormalisation and clears 46 k, parsing, energies and allocation 60 k): about
+ * 40 MHz by the model, 35 MHz on the emulator's scale (it was 72 / 63). Random 20 ms stereo frames (every bit spent
+ * on the band shapes): 46 / 40 MHz at 256 kbit/s, 54 / 47 MHz at 510 kbit/s. A mono stream: a little over half.
+ * Measured in ap30emu (core B at 100 MHz, a libopus file re-encoded at constant rates; 2026-12-26): 33.5 % at
+ * 88 kbit/s, 37.6 % at 129, 41.0 % at 193, 44.1 % at 257, 48.2 % at 513, and 61.6 % for the costliest file seen (a
+ * VBR of steady tones, 238 kbit/s); before this design 62.8 % at 88, too slow from about 240 kbit/s (bug M-019).
+ * Not yet measured on the device.
  */
 #ifndef MUNIX_CELT_DEC_H
 #define MUNIX_CELT_DEC_H

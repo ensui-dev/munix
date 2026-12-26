@@ -31,7 +31,10 @@ int eq_params(const struct player_dsp_env *env, void *out, uint32_t max);
 
 struct eq_stats {
     volatile uint32_t bands, skipped;           /* bands sent to core B; left out (over the budget or out of range) */
+    volatile uint32_t cut;                      /* of those left out, the ones over the budget (for want of time) */
 };
+/* the player's struct player_dsp cut callback: eq_st.cut */
+uint32_t eq_cut(void);
 extern struct eq_stats eq_st;
 
 #endif

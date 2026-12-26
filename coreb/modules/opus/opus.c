@@ -45,9 +45,9 @@
    128 kbit/s / the CELT test vectors 01, 07 and 11 as one stream):
      80 ms 25.4 / 19.8 dB, 200 ms 61.3 / 35.0, 300 ms 78.3 / 40.7, 400 ms 85.7 / 94.5, 600 ms 93.6 / bit for bit.
    400 ms puts every target far below the codec's own error (about 45 dB from the source at 128 kbit/s). The cost
-   is the decoding at a seek or a resume: in ap30emu 251-276 ms of core B at 100 MHz (the decoder takes about 63 MHz
-   for a 48 kHz stereo stream there; 300 ms would save 55-60 ms at 40.7 dB on the vectors). Not yet measured on the
-   device. */
+   is the decoding at a seek or a resume: in ap30emu 139-149 ms of core B at 100 MHz for long.opus (88 kbit/s; it was
+   253-272 ms before the faster decoder; a shorter pre-roll saves in proportion, at 40.7 dB on the vectors for 300 ms).
+   Not yet measured on the device. */
 #define PREROLL 19200u
 #define OPEN_READS 12u                          /* read_at calls open() may make (each up to ACCESS_CAP bytes) */
 #define SEEK_READS 32u                          /* ... and seek() */
@@ -220,8 +220,13 @@ static int opus_decode(int32_t *out, uint32_t max_frames)
         if (take > max_frames - n) take = max_frames - n;
         int32_t *o = out + n * out_ch;
         const int16_t *src = pcm + out_pos * dec_ch;
-        for (uint32_t t = 0; t < take; t++, o += out_ch, src += dec_ch)
-            for (unsigned c = 0; c < out_ch; c++) o[c] = chan_map[c] == 255u ? 0 : scale(src[chan_map[c]]);
+        if (gain_unity && dec_ch == out_ch && chan_map[0] == 0u && (out_ch == 1u || chan_map[1] == 1u)) {
+            /* the usual case: the channels as decoded, no gain (a word a sample, no per-sample tests) */
+            for (uint32_t t = 0, e = take * out_ch; t < e; t++) o[t] = (int32_t)((uint32_t)(int32_t)src[t] << 16);
+        } else {
+            for (uint32_t t = 0; t < take; t++, o += out_ch, src += dec_ch)
+                for (unsigned c = 0; c < out_ch; c++) o[c] = chan_map[c] == 255u ? 0 : scale(src[chan_map[c]]);
+        }
         out_pos += take;
         n += take;
     }

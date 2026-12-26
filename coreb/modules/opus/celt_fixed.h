@@ -8,7 +8,7 @@
  *   Q30  gains, cos/sin, window, twiddles (1.0 = 2^30)
  *   Q26  band shapes, the fold memory and fold sources (range +-32: a fold value is at most sqrt(176) * sqrt(2))
  *   Q24  band energies in log2 units (range +-128)
- *   Q11  time-domain samples before the 16-bit output (1 LSB = 2^11; clamped to +-2^30)
+ *   Q11  time-domain samples before the 16-bit output (1 LSB = 2^11; held within [-2^30, 2^30))
  * Right shifts of negative values are arithmetic (floor), as GCC and Clang define them.
  */
 #ifndef MUNIX_CELT_FIXED_H
@@ -31,6 +31,23 @@ _Static_assert((-3 >> 1) == -2, "arithmetic right shift needed");
 static inline int32_t celt_sat32(int64_t v)
 {
     return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (int32_t)v;
+}
+
+/* Q11 time samples are held within [-2^30, 2^30) (+-524288 LSB): SSAT #31, and the sum of two always fits */
+#define CELT_TIME_MAX ((1 << 30) - 1)
+#if defined(__ARM_FEATURE_SAT) && defined(__GNUC__)
+static inline int32_t celt_sat_time(int32_t v) { return __builtin_arm_ssat(v, 31); }
+static inline int32_t celt_sat16(int32_t v) { return __builtin_arm_ssat(v, 16); }
+#else
+static inline int32_t celt_sat_time(int32_t v)
+{
+    return v > CELT_TIME_MAX ? CELT_TIME_MAX : v < -CELT_TIME_MAX - 1 ? -CELT_TIME_MAX - 1 : v;
+}
+static inline int32_t celt_sat16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
+#endif
+static inline int32_t celt_sat_time64(int64_t v)
+{
+    return v > CELT_TIME_MAX ? CELT_TIME_MAX : v < -CELT_TIME_MAX - 1 ? -CELT_TIME_MAX - 1 : (int32_t)v;
 }
 
 static inline int32_t celt_clamp(int32_t v, int32_t lim)

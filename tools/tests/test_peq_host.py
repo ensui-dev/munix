@@ -64,8 +64,9 @@ class PeqHost(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
-    def run_(self, *args):
-        r = subprocess.run([self.exe, *[str(a) for a in args]], capture_output=True, text=True, timeout=120)
+    def run_(self, *args, env=None):
+        r = subprocess.run([self.exe, *[str(a) for a in args]], capture_output=True, text=True, timeout=120,
+                           env=dict(os.environ, **env) if env else None)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r.stdout.split()
 
@@ -136,6 +137,24 @@ class PeqHost(unittest.TestCase):
         # DSD or Opus (heavy): no bands, and no preamp either (unity: the stream is not made quieter for nothing)
         heavy = self.run_("budget", 44100, 100000000, 1, -60, *self.TEN)
         self.assertEqual(heavy[:4], ["0", "10", "8", str(2 ** 28)])
+        # the player's share for a costlier decoder (Opus: 24 %): four bands at 48 kHz, the six smallest gains left out
+        opus = self.run_("budget", 48000, 100000000, 0, -60, *self.TEN, env={"PEQ_PERMILLE": "240"})
+        self.assertEqual(opus[:3], ["4", "6", str(8 + 4 * 20)])
+        five48 = self.run_("budget", 48000, 100000000, 0, -60, *self.TEN)      # 30 % at 48 kHz: five bands
+        self.assertEqual(five48[:2], ["5", "5"])
+        kept4 = [int(x) for x in opus[4:-2]]
+        self.assertEqual(len(kept4), 4)
+        self.assertTrue(set(kept4) <= set(int(x) for x in five48[4:-2]))   # four of those five: the largest gains
+        # the bands left out for time, for the player's dsp_off: six at 24 %, none at 30 % with five chosen, ten
+        # for DSD (heavy), and a band out of range (at or above fs / 2) is not counted as one
+        cut = lambda *a, **k: self.run_(*a, env=dict(k, PEQ_CUT="1"))[-1]
+        self.assertEqual(cut("budget", 48000, 100000000, 0, -60, *self.TEN, PEQ_PERMILLE="240"), "6")
+        self.assertEqual(cut("budget", 48000, 100000000, 0, -60, *self.TEN[:5 * 4]), "0")
+        self.assertEqual(cut("budget", 44100, 100000000, 1, -60, *self.TEN), "10")
+        self.assertEqual(cut("budget", 44100, 100000000, 0, 0, PEAK, 25000, 60, 100), "0")
+        # a share at or below the stage's fixed cost: no bands
+        self.assertEqual(self.run_("budget", 48000, 100000000, 0, -60, *self.TEN, env={"PEQ_PERMILLE": "20"})[:2],
+                         ["0", "10"])
         # a band at or above fs / 2 is left out; flat is unity
         self.assertEqual(self.run_("budget", 44100, 100000000, 0, 0, PEAK, 25000, 60, 100)[:4], ["0", "1", "8", str(2 ** 28)])
 
