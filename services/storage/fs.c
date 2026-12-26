@@ -164,8 +164,9 @@ int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir)
     return clus_ok(v, d->cluster) ? FS_OK : FS_ERANGE;
 }
 
-/* the next 32-byte directory record; 1 = got, 0 = end of the directory */
-static int next_rec(struct fs_dir *d, uint8_t *out)
+/* the next 32-byte directory record, a pointer into the window (good until the next call); 1 = got, 0 = end of the
+   directory */
+static int next_rec(struct fs_dir *d, const uint8_t **out)
 {
     if (d->end)
         return 0;
@@ -200,21 +201,42 @@ static int next_rec(struct fs_dir *d, uint8_t *out)
         d->buf_lba = lba;
         d->buf_n = n;
     }
-    const uint8_t *p = (const uint8_t *)d->buf + (lba - d->buf_lba) * 512u + d->off;
-    for (int i = 0; i < 32; i++)
-        out[i] = p[i];
+    *out = (const uint8_t *)d->buf + (lba - d->buf_lba) * 512u + d->off;
     d->off += 32u;
     return 1;
 }
 
+/* the filter (fs_dir_filter): do the name's n UTF-16 units end in "." + one of the extensions? ASCII,
+   case-insensitive; no filter: yes */
+static unsigned lower(unsigned c) { return c >= 'A' && c <= 'Z' ? c + 32u : c; }
+static int ext_ok(const struct fs_dir *d, const uint16_t *u, unsigned n)
+{
+    if (!d->exts)
+        return 1;
+    unsigned dot = n;
+    while (dot && u[dot - 1u] != '.')
+        dot--;
+    if (!dot)
+        return 0;
+    for (unsigned k = 0; k < d->nexts; k++) {
+        const char *x = d->exts[k];
+        unsigned i = 0;
+        while (dot + i < n && x[i] && u[dot + i] < 0x80u && lower(u[dot + i]) == lower((unsigned char)x[i]))
+            i++;
+        if (dot + i == n && !x[i])
+            return 1;
+    }
+    return 0;
+}
+
 static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
 {
-    uint8_t r[32];
+    const uint8_t *r;
     uint16_t lfn[260];
     int have_lfn = 0, lfn_n = 0;
     uint8_t lfn_sum = 0, lfn_next = 0;
     for (;;) {
-        int g = next_rec(d, r);
+        int g = next_rec(d, &r);
         if (g <= 0)
             return g;
         if (r[0] == 0x00u) {                     /* end marker */
@@ -233,8 +255,7 @@ static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
                 lfn_sum = r[13];
                 lfn_next = seq;
                 if (lfn_n > 255) { have_lfn = 0; continue; }
-                for (int i = 0; i < 260; i++) lfn[i] = 0xFFFFu;
-            }
+            }                                    /* (every piece is needed, so all of lfn[0 .. lfn_n) gets written) */
             if (!have_lfn || seq != lfn_next || r[13] != lfn_sum || seq == 0) {
                 have_lfn = 0;
                 continue;
@@ -255,13 +276,25 @@ static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
         for (int i = 0; i < 11; i++)
             sum = (uint8_t)(((sum & 1u) << 7) + (sum >> 1) + r[i]);
         uint32_t n = 0;
+        int is_dir = (r[11] & 0x10u) != 0;
         if (have_lfn && lfn_next == 0 && sum == lfn_sum) {   /* the long name, UTF-16 into UTF-8 */
+            int units = 0;
+            while (units < lfn_n && lfn[units] != 0x0000u && lfn[units] != 0xFFFFu)
+                units++;
+            if (!is_dir && !ext_ok(d, lfn, (unsigned)units)) { have_lfn = 0; continue; }   /* no name built */
             uint16_t hi = 0;
             int room = 1;
-            for (int i = 0; room && i < lfn_n && lfn[i] != 0x0000u && lfn[i] != 0xFFFFu; i++)
+            for (int i = 0; room && i < units; i++)
                 room = put16(e->name, &n, &hi, lfn[i]);
             if (room && hi) (void)put16(e->name, &n, &(uint16_t){ 0 }, '?');
         } else {
+            if (!is_dir && d->exts) {            /* the 8.3 extension */
+                uint16_t x[4] = { '.', 0, 0, 0 };
+                unsigned xn = 1;
+                for (int i = 8; i < 11 && r[i] != ' '; i++)
+                    x[xn++] = r[i];
+                if (xn == 1 || !ext_ok(d, x, xn)) { have_lfn = 0; continue; }
+            }
             for (int i = 0; i < 8 && r[i] != ' '; i++)
                 e->name[n++] = ascii(i == 0 && r[0] == 0x05u ? 0xE5u : r[i]);
             if (r[8] != ' ') {
@@ -284,9 +317,10 @@ static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
 
 static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
 {
-    uint8_t r[32];
+    const uint8_t *r;
+    uint16_t u[255];                             /* the name's UTF-16 units: the filter looks at its end first */
     for (;;) {
-        int g = next_rec(d, r);
+        int g = next_rec(d, &r);
         if (g <= 0)
             return g;
         if (r[0] == 0x00u) {                     /* end of directory */
@@ -305,7 +339,7 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
         uint8_t attr = (uint8_t)le16(r + 4);
         if (sec_count < 2u)
             continue;
-        if ((g = next_rec(d, r)) <= 0)
+        if ((g = next_rec(d, &r)) <= 0)
             return g < 0 ? g : FS_EFORMAT;
         if (r[0] != 0xC0u)                       /* stream extension must follow */
             continue;
@@ -315,16 +349,20 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
         e->size = le64(r + 24);
         e->attr = attr;
         uint32_t n = 0, units = 0;               /* bytes of UTF-8 out, UTF-16 units in */
-        uint16_t hi = 0;
-        int room = 1;
         for (uint32_t k = 2; k <= sec_count; k++) {
-            if ((g = next_rec(d, r)) <= 0)
+            if ((g = next_rec(d, &r)) <= 0)
                 return g < 0 ? g : FS_EFORMAT;
             if (r[0] != 0xC1u)                   /* file name entries; others (vendor) are skipped */
                 continue;
             for (int i = 0; i < 15 && units < name_len; i++, units++)
-                if (room) room = put16(e->name, &n, &hi, le16(r + 2 + 2 * i));
+                u[units] = (uint16_t)le16(r + 2 + 2 * i);
         }
+        if (!(attr & 0x10u) && !ext_ok(d, u, units))
+            continue;                            /* filtered out: no name built */
+        uint16_t hi = 0;
+        int room = 1;
+        for (uint32_t i = 0; room && i < units; i++)
+            room = put16(e->name, &n, &hi, u[i]);
         if (room && hi) (void)put16(e->name, &n, &(uint16_t){ 0 }, '?');
         e->name[n] = 0;
         return 1;
@@ -334,6 +372,12 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
 int fs_readdir(struct fs_dir *d, struct fs_entry *e)
 {
     return d->v->type == FS_EXFAT ? readdir_exfat(d, e) : readdir_fat32(d, e);
+}
+
+void fs_dir_filter(struct fs_dir *d, const char *const *exts, unsigned n)
+{
+    d->exts = n ? exts : 0;
+    d->nexts = exts ? n : 0u;
 }
 
 int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, uint32_t max, uint32_t *n,

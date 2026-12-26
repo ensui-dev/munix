@@ -35,6 +35,10 @@ static uint32_t crc(uint32_t c, const uint8_t *p, size_t n)
 }
 
 static unsigned maxruns = 64;
+/* FS_FILTER=ext,ext,...: every directory read through fs_dir_filter (folders always, files by extension) */
+static const char *filt[16];
+static unsigned nfilt;
+static char filt_buf[256];
 
 static int walk(struct fs_vol *v, const struct fs_entry *dir, const char *path, int depth)
 {
@@ -44,6 +48,8 @@ static int walk(struct fs_vol *v, const struct fs_entry *dir, const char *path, 
         printf("E opendir %s %d\n", path, r);
         return r;
     }
+    if (nfilt)
+        fs_dir_filter(&d, filt, nfilt);
     struct fs_entry e;
     while ((r = fs_readdir(&d, &e)) == 1) {
         char p[1024];
@@ -163,6 +169,12 @@ int main(int argc, char **argv)
         for (int k = 0; k < 8; k++)
             c = c & 1u ? 0xEDB88320u ^ (c >> 1) : c >> 1;
         crc_tab[i] = c;
+    }
+    const char *fe = getenv("FS_FILTER");
+    if (fe && *fe) {
+        snprintf(filt_buf, sizeof filt_buf, "%s", fe);
+        for (char *t = strtok(filt_buf, ","); t && nfilt < 16; t = strtok(0, ","))
+            filt[nfilt++] = t;
     }
     if (argc == 2 && !strcmp(argv[1], "part"))
         return part_selftest();
