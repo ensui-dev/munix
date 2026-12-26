@@ -180,6 +180,73 @@ class StorageHost(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("/Album/inner.txt", out)
 
+    # fs_dir_filter: folders always; files whose name ends in "." + one of the extensions, decided on the raw
+    # records. Names at and across a long-name record's edge (FAT32: 13 characters a record, exFAT: 15), so an
+    # extension split between two records; case; no extension; longer and shorter extensions; a hidden ".flac"; a
+    # folder named like a file; 8.3-only names
+    FILTER = ("WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS")
+    NAMES = ["abcdefgh.flac", "abcdefghi.flac", "abcdefghij.flac", "abcdefghijk.flac", "abcdefghijkl.flac",
+             "UPPER.FLAC", "song.Opus", "noext", "a.flacc", "x.fl", ".flac", "notes.txt", "long name.mp3",
+             "\u3042\u3044.dsf", "z" * 200 + ".wav", "y" * 200 + ".txt"]
+
+    def kept(self, name):
+        base = name.rsplit("/", 1)[-1]
+        return "." in base and base.rsplit(".", 1)[1].upper() in self.FILTER
+
+    def ordered(self, out):
+        return [l.rsplit(" ", 3)[0] if l.startswith("F ") else l for l in out.splitlines() if l[:2] in ("F ", "D ")]
+
+    def check_filter(self, img):
+        rc, full = self.run_tool(img, "0")
+        self.assertEqual(rc, 0, full)
+        r = subprocess.run([self.exe, img, "0"], capture_output=True, text=True,
+                           env=dict(os.environ, FS_FILTER=",".join(self.FILTER)))
+        self.assertEqual(r.returncode, 0, r.stdout)
+        want = [l for l in self.ordered(full) if l.startswith("D ") or self.kept(l[2:])]
+        self.assertEqual(self.ordered(r.stdout), want, r.stdout)
+        got = {l[2:].rsplit("/", 1)[-1] for l in self.ordered(r.stdout) if l.startswith("F ")}
+        return got
+
+    @unittest.skipUnless(shutil.which("mkfs.fat"), "no mkfs.fat")
+    def test_filter_fat32(self):
+        img = os.path.join(self.tmp, "filt32.img")
+        f = fsimage.Fat32(img, 80000)
+        for i, n in enumerate(self.NAMES):
+            f.add_file(f.root, n, fsimage.data(40 + i, 700), path="")
+        sub = f.add_dir(f.root, "folder.flac", path="")
+        f.add_file(sub, "inside.wav", fsimage.data(70, 300), path="/folder.flac")
+        f.add_file(sub, "inside.jpg", fsimage.data(71, 300), path="/folder.flac")
+        for short11, seed in ((b"TRACK   WAV", 80), (b"README  TXT", 81), (b"NOEXT      ", 82)):
+            cs = f.alloc(1)
+            f.put(cs, fsimage.data(seed, 400))
+            f.dirs[f.root].append(fsimage._short_entry(short11, 0x20, cs[0], 400))
+        f.finish()
+        got = self.check_filter(img)
+        self.assertIn("abcdefghi.flac", got)                           # ".fla" | "c" across two records
+        self.assertIn("TRACK.WAV", got)                                # an 8.3 name
+        self.assertNotIn("README.TXT", got)
+        self.assertIn("inside.wav", got)
+        self.assertNotIn("inside.jpg", got)
+        self.assertIn(".flac", got)                                    # hidden is the browser's business
+
+    def test_filter_exfat(self):
+        img = os.path.join(self.tmp, "filtex.img")
+        x = fsimage.ExFat(40000)
+        root = []
+        for i, n in enumerate(self.NAMES):
+            blob = fsimage.data(40 + i, 700)
+            cs = x.alloc(x.ncl(len(blob)), chain=False)
+            x.put(cs, blob)
+            root.append(fsimage._file_set(n, 0x20, cs[0], len(blob), True))
+        x.finish(root)
+        with open(img, "wb") as fh:
+            fh.write(x.img)
+        got = self.check_filter(img)
+        self.assertIn("abcdefghijk.flac", got)                         # 16: ".fla" | "c" across two records
+        self.assertIn("abcdefghij.flac", got)                          # 15: one record exactly
+        self.assertNotIn("a.flacc", got)
+        self.assertNotIn("noext", got)
+
     def test_garbage_is_rejected(self):
         img = os.path.join(self.tmp, "junk.img")
         with open(img, "wb") as fh:

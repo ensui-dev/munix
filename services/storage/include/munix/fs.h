@@ -96,6 +96,8 @@ struct fs_dir {
     uint8_t end;
     uint8_t root;                                /* the root directory: its label entry sets v->label */
     uint32_t buf_lba, buf_n;                     /* the sectors in buf: buf_lba .. buf_lba + buf_n - 1 */
+    const char *const *exts;                     /* fs_dir_filter's extensions; NULL: every file */
+    uint32_t nexts;
     uint32_t buf[128u * FS_DIR_WINDOW];
 };
 
@@ -107,6 +109,10 @@ int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir);
 /* 1 = an entry, 0 = end, < 0 = error. Skips deleted entries, '.' / '..' and volume labels (the root's sets
    v->label). */
 int fs_readdir(struct fs_dir *d, struct fs_entry *e);
+/* what fs_readdir returns from here on: folders always; files only if their name ends in "." + one of the n
+   extensions exts (ASCII, case-insensitive; exts = NULL: every file). Applied to the raw records before the name is
+   built, so a file left out costs no UTF-8 conversion. fs_opendir clears it; exts must outlive the pass. */
+void fs_dir_filter(struct fs_dir *d, const char *const *exts, unsigned n);
 /* the file's cluster runs as device sectors (coalesced); *n = runs written; FS_ENOSPC if max was too small
    (then *n = max and *total = the runs needed) */
 int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, uint32_t max, uint32_t *n,

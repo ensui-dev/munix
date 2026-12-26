@@ -431,7 +431,7 @@ static void font_card_out(void);
 static struct dispapp dispa;
 static struct inapp ina;
 static struct plapp pla;
-#define bra (*(struct brapp *)CFG_BUF_AP30_PLAYER_BRAPP_BASE)   /* in PMU-SRAM (NOLOAD: brapp_init clears it) */
+#define bra (*(struct brapp *)CFG_BUF_AP30_PLAYER_BRAPP_BASE)   /* in LOADER_DATA (NOLOAD: brapp_init clears it) */
 _Static_assert(CFG_BUF_AP30_PLAYER_BRAPP_SIZE >= sizeof(struct brapp), "browser");
 static struct setapp seta;
 static struct sysapp sysa;

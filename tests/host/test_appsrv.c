@@ -173,7 +173,9 @@ int main(int argc, char **argv)
     appsrv_init(&srv_io);
     dispapp_init(&dsp, &srv, APP_FB_COLUMNS_RTL, 0x30415041u, 7, (const void *)&vol);
     inapp_init(&inp, &srv);
+    memset(&bra, 0xA5, sizeof bra);              /* a product may place it in NOLOAD memory: init clears it all */
     brapp_init(&bra, &srv_io, &vol, 0);
+    CHECK(!brapp_busy(&bra) && bra.cur == 0 && bra.vol_gen == 0 && bra.owner == 0);
     plapp_init(&pla, &srv, brs_folder, &bra);
     CHECK(cfg_open(&store, &sio, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &store);

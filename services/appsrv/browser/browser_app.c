@@ -145,17 +145,10 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
 
 void brapp_init(struct brapp *b, struct appsrv *srv, struct fs_vol *microsd, struct fs_vol *internal)
 {
+    __builtin_memset(b, 0, sizeof *b);           /* all of it: a product may place it in NOLOAD memory */
     b->srv = srv;
-    b->owner = 0;
-    b->br.n = 0;
-    b->br.depth = 0;
     b->vol[0] = microsd;
     b->vol[1] = internal;
-    b->playing_pic = 0;
-    b->pic_ctx = 0;
-    b->pic.kind = 0;
-    b->pic_nrun = 0;
-    b->pic_sect_lba = 0;
     appsrv_add(srv, APP_CAP_MUSIC, serve, b);
 }
 

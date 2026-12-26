@@ -31,13 +31,6 @@ region = "PMUSRAM"
 base = 0x03090000
 size = 0x100
 
-# rarely touched state kept out of SYSRAM0: the browser's folder list, the RAM-only settings store and its disk
-[[buffer]]
-name = "ap30_player_brapp"
-region = "PMUSRAM"
-base = 0x03090100
-size = 0x4C00
-
 # the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
 [[buffer]]
 name = "ap30_player_font"
@@ -121,6 +114,15 @@ name = "ap30_player_ifont"
 region = "SYSRAM1"
 base = 0x03088000
 size = 0x900
+
+# the browser's state, its folder list and directory window, in the boot loader's data area too (NOLOAD: brapp_init
+# clears it). In SYSRAM, so the card reads into its window go by DMA and the task sleeps through them (in PMU-SRAM
+# they went by PIO, spinning through each read's card time). 0x03089000-0x0308AFFF is kept for a second folder chunk
+[[buffer]]
+name = "ap30_player_brapp"
+region = "SYSRAM1"
+base = 0x0308B000
+size = 0x4C00
 
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
 [[buffer]]

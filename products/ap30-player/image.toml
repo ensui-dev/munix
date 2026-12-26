@@ -53,7 +53,7 @@ name = "opus.mmod"
 module = "opus"
 
 # the image's own font file (D-039, UI backlog F-5): the Large text sizes it has no built-in table for, as complete
-# strikes; the font service serves them before the card's font file
+# strikes; the font service serves them, to an app that asks with FNT_ALL, before the card's font file
 [[resource]]
 name = "large.mfnt"
 generated = "res:large.mfnt"
