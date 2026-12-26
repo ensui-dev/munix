@@ -157,9 +157,6 @@ region = "HIGHRAM1"
 base = 0x0105B000
 size = 0x1000
 
-# the app arena (the app's region): the file is read here and laid out in place (services/apps); 160 KiB, below
-# the loader-owned area at 0x0304A000
-
 [[buffer]]
 name = "ap30_player_dsp_code"
 region = "HIGHRAM0"

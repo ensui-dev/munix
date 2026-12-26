@@ -171,6 +171,9 @@ struct player_stats {
     volatile uint32_t loops;                    /* passes of the task's loop (2 ms each while it plays) */
     volatile uint32_t mod_read_us;              /* the last module read from the store (cfg->mod_read) */
     volatile uint32_t coreb_restarts;           /* core B restarted (it hung, faulted or stopped answering) */
+    volatile uint8_t dsp_off;                   /* why the EQ runs fewer bands than chosen: PL_DSPOFF_* of the app ABI
+                                                   (munix/svc_player.h), 0 = none; at the end, so the fields above
+                                                   keep their places */
 };
 extern struct player_stats player_st;
 

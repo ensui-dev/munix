@@ -8,6 +8,8 @@
 
 _Static_assert((int)PL_C_NEXT == (int)PLAYER_NEXT && (int)PL_C_VOLUME == (int)PLAYER_VOLUME, "the app's commands are the player's");
 _Static_assert(PL_DSP_ON == 1u, "player_dsp_info's flag");
+_Static_assert(PLAYER_VOL_DB_LOUD == PL_VOL_DB_LOUD && PLAYER_VOL_DB_QUIET == PL_VOL_DB_QUIET,
+               "the app's volume range is the player's");
 
 static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
@@ -106,7 +108,15 @@ void plapp_update(struct plapp *p)
     uint32_t err[2] = { player_st.underruns, skipped };
     uint32_t he = fnv(2166136261u, err, sizeof err);
     uint8_t vol = (uint8_t)player_st.vol_db;
-    int news = ht != p->h_track || hg != p->h_tags || hs != p->h_state || he != p->h_err || vol != p->last_vol;
+    uint8_t dsp_on = 0;                          /* any stage core B runs */
+    for (unsigned i = 0;; i++) {
+        uint32_t id = 0, size = 0, flags = 0;
+        if (player_dsp_info(i, &id, &size, &flags)) break;
+        dsp_on |= (uint8_t)(flags & PL_DSP_ON);
+    }
+    uint8_t dsp_off = player_st.dsp_off, dsp = (uint8_t)(dsp_on | dsp_off << 1);
+    int news = ht != p->h_track || hg != p->h_tags || hs != p->h_state || he != p->h_err || vol != p->last_vol ||
+               dsp != p->last_dsp;
 
     g->seq++;                                    /* odd: being written */
     __asm volatile("" ::: "memory");
@@ -115,8 +125,11 @@ void plapp_update(struct plapp *p)
     if (hs != p->h_state) g->c_state++;
     if (he != p->h_err) g->c_err++;
     if (vol != p->last_vol) g->c_vol++;
+    if (dsp != p->last_dsp) g->c_dsp++;
     g->state = state;
     g->fail = fail;
+    g->dsp_on = dsp_on;
+    g->dsp_off = dsp_off;
     g->repeat = (uint8_t)player_st.repeat;
     g->muted = (uint8_t)player_st.muted;
     g->vol_db = vol;
@@ -137,6 +150,6 @@ void plapp_update(struct plapp *p)
     g->skipped = skipped;
     __asm volatile("" ::: "memory");
     g->seq++;                                    /* even: whole */
-    p->h_track = ht; p->h_tags = hg; p->h_state = hs; p->h_err = he; p->last_vol = vol;
+    p->h_track = ht; p->h_tags = hg; p->h_state = hs; p->h_err = he; p->last_vol = vol; p->last_dsp = dsp;
     if (news) appsrv_signal(p->srv, APP_EV_PLAYER);
 }

@@ -376,6 +376,19 @@ int main(int argc, char **argv)
     player_st.state = 1;
     plapp_update(&pla);
     CHECK(ps->state == PL_ST_PLAYING && ps->fail == PL_FAIL_NONE);
+    /* the EQ: running (a block was set above), and why it runs fewer bands, news once per change */
+    CHECK(ps->dsp_on == 1 && ps->dsp_off == PL_DSPOFF_NONE);
+    uint16_t cd = ps->c_dsp;
+    signalled = 0;
+    player_st.dsp_off = PL_DSPOFF_FORMAT;
+    plapp_update(&pla);
+    CHECK(signalled == APP_EV_PLAYER && ps->dsp_off == PL_DSPOFF_FORMAT && ps->c_dsp == (uint16_t)(cd + 1u));
+    signalled = 0;
+    plapp_update(&pla);
+    CHECK(signalled == 0 && ps->c_dsp == (uint16_t)(cd + 1u));
+    player_st.dsp_off = PL_DSPOFF_NONE;
+    plapp_update(&pla);
+    CHECK(ps->dsp_off == PL_DSPOFF_NONE && ps->c_dsp == (uint16_t)(cd + 2u));
     struct pl_status copy;
     CHECK(app_page_read(ps, &copy, sizeof copy) && copy.pos_ms == ps->pos_ms);
 

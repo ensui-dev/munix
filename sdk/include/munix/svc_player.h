@@ -32,6 +32,10 @@ enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, 
 /* PL_ST_FAILED: the player could not start (struct pl_status fail says why) and plays nothing until a restart */
 enum { PL_ST_STOPPED = 0, PL_ST_PLAYING, PL_ST_PAUSED, PL_ST_CARD_OUT, PL_ST_FAILED };
 enum { PL_FAIL_NONE = 0, PL_FAIL_COREB, PL_FAIL_NO_VOLUME };   /* COREB: core B, the module store or no module left */
+/* struct pl_status dsp_off: why the EQ runs fewer bands than chosen for the file playing, or none */
+enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
+       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD and Opus) */
+       PL_DSPOFF_BUDGET };              /* some left out for time (a high rate) */
 /* struct pl_status vol_db's range (the player clamps to it; the settings' SET_VOL_MIN / SET_VOL_MAX): a UI's step
    level is PL_VOL_DB_QUIET - vol_db, 0 = the quietest */
 #define PL_VOL_DB_LOUD  20u                      /* the least attenuation, the loudest */
@@ -51,6 +55,7 @@ struct pl_status {
     char file[40];                      /* the file's name */
     char folder[48];                    /* the folder's name */
     uint32_t underruns, skipped;        /* since boot: for a diagnostics screen */
+    uint8_t dsp_off, pad2[3];           /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
 };
 
 #if !defined(__wasm__)

@@ -194,7 +194,13 @@ RES_FILES = $(foreach r,$(GEN_RES_APPS),$(APP_DIR)/$(call res_file,$(r)).mapp) \
 RES_ARGS = $(foreach r,$(GEN_RES_APPS),--res $(call res_name,$(r))=$(APP_DIR)/$(call res_file,$(r)).mapp) \
            $(foreach r,$(GEN_RES_MODS),--res $(call res_name,$(r))=$(MOD_DIR)/$(call res_file,$(r)).mmod)
 
-$(IMAGE): $(ELF) tools/mkimage.py $(RES_FILES)
+# an app that names its arena ([[resource]] arena = "<buffer>"): it must fit there, or the build stops (not the boot)
+res_bytes = $(word 3,$(subst :, ,$(1)))
+RES_FIT_CMDS = $(foreach r,$(GEN_RES_FITS),$(PYTHON) tools/appfit.py $(APP_DIR)/$(call res_file,$(r)).mapp \
+               $(call res_bytes,$(r)) --name $(call res_name,$(r)) &&) true
+
+$(IMAGE): $(ELF) tools/mkimage.py tools/appfit.py $(RES_FILES)
+	$(RES_FIT_CMDS)
 	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(GEN_MKIMAGE_VERSION) $(RES_ARGS)
 	$(PYTHON) tools/mkimage.py info $@ --elf $< $(GEN_MKIMAGE_FLAGS)
 	sha256sum $@ | tee $@.sha256

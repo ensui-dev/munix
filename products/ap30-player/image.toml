@@ -28,6 +28,8 @@ ui_tokens = "ui/theme/tokens.toml"
 [[resource]]
 name = "ui.mapp"
 app = "ui"
+arena = "ap30_player_arena"   # it is placed there: the build checks that it fits (tools/appfit.py)
+arena_reserve = 128           # main.c's two 64-byte guards
 
 # the codec modules too: read on demand into core B's code slots, not linked into the base
 [[resource]]

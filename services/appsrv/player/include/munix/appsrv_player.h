@@ -22,6 +22,7 @@ struct plapp {
     int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir);
     void *folder_ctx;
     uint32_t h_track, h_tags, h_state, h_err;    /* what the page last showed, hashed */
+    uint8_t last_dsp;                            /* dsp_on | dsp_off << 1, as last shown */
     uint8_t last_vol;
 };
 
