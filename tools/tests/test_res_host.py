@@ -36,8 +36,8 @@ class ResHost(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="munix-res-")
         cls.exe = os.path.join(cls.tmp, "test_res")
         subprocess.run([HOSTCC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-                        "-fno-sanitize-recover=all", "-Iservices/res/include", "services/res/res.c",
-                        "tests/host/test_res.c", "-o", cls.exe], cwd=ROOT, check=True)
+                        "-fno-sanitize-recover=all", "-Iservices/res/include", "-Isoc/rknanod/include", "services/res/res.c",
+                        "soc/rknanod/src/crc32.c", "tests/host/test_res.c", "-o", cls.exe], cwd=ROOT, check=True)
 
     @classmethod
     def tearDownClass(cls):
