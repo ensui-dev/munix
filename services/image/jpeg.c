@@ -74,6 +74,57 @@ static int next_marker(struct jpeg_dec *d)
 }
 
 /* ---- headers ----------------------------------------------------------------------------------------------- */
+/* the DC form of build_huff: byte lookahead, at most JPEG_DC_VALS values */
+static int build_huff_dc(struct jpeg_huff_dc *t, const uint8_t bits[17], const uint8_t *vals, int n)
+{
+    if (n > JPEG_DC_VALS)
+        return JPEG_EFORMAT;                    /* more DC symbols than there are size categories */
+    for (int i = 0; i < 256; i++) t->fast[i] = 0;
+    for (int i = 0; i < n; i++) t->vals[i] = vals[i];
+    int32_t code = 0;
+    int k = 0;
+    for (int l = 1; l <= 16; l++) {
+        t->delta[l] = k - code;
+        if (bits[l]) {
+            if (code + bits[l] > (1 << l))
+                return JPEG_EFORMAT;
+            for (int i = 0; i < bits[l]; i++, code++, k++)
+                if (l <= 8 && t->vals[k] <= 15u) {
+                    int first = code << (8 - l), cnt = 1 << (8 - l);
+                    for (int j = 0; j < cnt; j++)
+                        t->fast[first + j] = (uint8_t)(t->vals[k] | l << 4);
+                }
+            t->maxcode[l] = code - 1;
+        } else {
+            t->maxcode[l] = -1;
+        }
+        code <<= 1;
+    }
+    t->maxcode[17] = 0x7FFFFFFF;
+    t->present = 1;
+    return JPEG_OK;
+}
+
+/* the slot for table id `id` of class c (0 DC, 1 AC), given to it now if it has none (the struct's comment) */
+static int table_slot(struct jpeg_dec *d, int c, int id)
+{
+    int s = d->slot_of[c][id];
+    if (s < 0) {
+        for (int k = 0; k < JPEG_SLOTS && s < 0; k++)
+            if (d->slot_id[c][k] == 0xFFu) s = k;
+        if (s < 0) {                            /* none free: the oldest definition's, whose id is left without */
+            s = 0;
+            for (int k = 1; k < JPEG_SLOTS; k++)
+                if (d->slot_age[c][k] < d->slot_age[c][s]) s = k;
+            d->slot_of[c][d->slot_id[c][s]] = -1;
+        }
+        d->slot_of[c][id] = (int8_t)s;
+        d->slot_id[c][s] = (uint8_t)id;
+    }
+    d->slot_age[c][s] = ++d->defs;
+    return s;
+}
+
 static int build_huff(struct jpeg_huff *t, const uint8_t bits[17], const uint8_t *vals, int n)
 {
     for (int i = 0; i < 256; i++) t->fast[i] = 0;
@@ -115,7 +166,13 @@ static int headers(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx)
     d->adobe_rgb = 0;
     d->ncomp = 0;
     d->progressive = 0;
-    for (int i = 0; i < 4; i++) d->qok[i] = 0, d->dc[i].present = 0, d->ac[i].present = 0;
+    for (int i = 0; i < 4; i++) d->qok[i] = 0, d->slot_of[0][i] = d->slot_of[1][i] = -1;
+    for (int i = 0; i < JPEG_SLOTS; i++) {
+        d->dc[i].present = d->ac[i].present = 0;
+        d->slot_id[0][i] = d->slot_id[1][i] = 0xFFu;
+        d->slot_age[0][i] = d->slot_age[1][i] = 0;
+    }
+    d->defs = 0;
     int adobe_transform = -1;
     if (byte_in(d) != 0xFF || byte_in(d) != M_SOI)
         return JPEG_EFORMAT;
@@ -198,9 +255,14 @@ static int headers(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx)
                     vals[i] = (uint8_t)b;
                 }
                 len -= n;
-                struct jpeg_huff *t = (tc >> 4) ? &d->ac[tc & 15] : &d->dc[tc & 15];
-                if (build_huff(t, bits, vals, n))
-                    return JPEG_EFORMAT;
+                int cl = tc >> 4, s = table_slot(d, cl, tc & 15);
+                if (cl) {
+                    d->ac[s].present = 0;
+                    if (build_huff(&d->ac[s], bits, vals, n)) return JPEG_EFORMAT;
+                } else {
+                    d->dc[s].present = 0;
+                    if (build_huff_dc(&d->dc[s], bits, vals, n)) return JPEG_EFORMAT;
+                }
             }
             continue;
         }
@@ -258,10 +320,12 @@ static int headers(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx)
                     if (d->c[j].id == cs) k = j;
                 if (k != i)
                     return JPEG_EFORMAT;        /* scan order must follow the frame's */
-                d->c[k].td = (uint8_t)(t >> 4);
-                d->c[k].ta = (uint8_t)(t & 15);
-                if (d->c[k].td > 3 || d->c[k].ta > 3 || !d->dc[d->c[k].td].present || !d->ac[d->c[k].ta].present ||
-                    !d->qok[d->c[k].tq])
+                int td = t >> 4, ta = t & 15;           /* the ids; the component keeps their slots */
+                if (td > 3 || ta > 3 || d->slot_of[0][td] < 0 || d->slot_of[1][ta] < 0)
+                    return JPEG_EFORMAT;                /* no such table (or its slot taken by a later id) */
+                d->c[k].td = (uint8_t)d->slot_of[0][td];
+                d->c[k].ta = (uint8_t)d->slot_of[1][ta];
+                if (!d->dc[d->c[k].td].present || !d->ac[d->c[k].ta].present || !d->qok[d->c[k].tq])
                     return JPEG_EFORMAT;
                 d->c[k].pred = 0;
             }
@@ -385,6 +449,31 @@ static inline __attribute__((always_inline)) int huff(struct jpeg_dec *d, const 
     return -1;                                  /* no such code */
 }
 
+/* the same for a DC table (byte lookahead) */
+static inline __attribute__((always_inline)) int huff_dc(struct jpeg_dec *d, const struct jpeg_huff_dc *t)
+{
+    fill(d);
+    uint32_t f = t->fast[d->bits >> 24];
+    if (f) {
+        int l = (int)(f >> 4);
+        d->bits <<= l;
+        d->nbits -= l;
+        return (int)(f & 15u);
+    }
+    for (int l = 1; l <= 16; l++) {             /* (from 1: a short code whose value is past 15 is not in fast[]) */
+        int32_t code = (int32_t)(d->bits >> (32 - l));
+        if (code <= t->maxcode[l]) {
+            int32_t i = code + t->delta[l];
+            if (i < 0 || i >= JPEG_DC_VALS)
+                return -1;
+            d->bits <<= l;
+            d->nbits -= l;
+            return t->vals[i];
+        }
+    }
+    return -1;
+}
+
 static inline __attribute__((always_inline)) int32_t receive_extend(struct jpeg_dec *d, int s)
 {
     if (!s)
@@ -407,7 +496,7 @@ static inline __attribute__((always_inline)) int block_n(struct jpeg_dec *d, int
 {
     const uint16_t *q = d->q[d->c[ci].tq];
     *rows = 0xFFu;                              /* on an error: the caller clears everything */
-    int t = huff(d, &d->dc[d->c[ci].td]);
+    int t = huff_dc(d, &d->dc[d->c[ci].td]);
     if (t < 0 || t > 11)
         return JPEG_EFORMAT;
     int32_t pred = d->c[ci].pred + receive_extend(d, t);

@@ -6,7 +6,7 @@
  * For cover art: decodes a sequential (baseline or extended, Huffman, 8-bit) JPEG of 1 or 3 components, any
  * sampling factors, with restart markers, straight to RGB565 rows of a picture that fits a box (aspect kept, never
  * enlarged). Large pictures are decoded at 1/2, 1/4 or 1/8 size from the DCT coefficients (no full-size buffer),
- * then brought to the box by a nearest-pixel step of less than 2x. Memory: struct jpeg_dec (tables, ~6 KiB) and a
+ * then brought to the box by a nearest-pixel step of less than 2x. Memory: struct jpeg_dec (tables, ~5 KiB) and a
  * work buffer from the caller (jpeg_work_size() says how much a picture needs); nothing else.
  * Refused, with JPEG_EUNSUPPORTED: progressive and arithmetic-coded files, 12-bit samples, 2 or 4 components, a
  * multi-component picture coded as several scans. The input is untrusted: every error ends the decode cleanly.
@@ -36,13 +36,27 @@ struct jpeg_info {
     uint8_t progressive;          /* set when refused for being progressive */
 };
 
-struct jpeg_huff {                /* one Huffman table (T.81 C, F.2.2.3) */
+struct jpeg_huff {                /* one AC Huffman table (T.81 C, F.2.2.3) */
     uint16_t fast[256];           /* 8-bit lookahead: value | code length << 8, 0 = longer code */
     int32_t maxcode[18];          /* largest code of each length, -1 = none */
     int32_t delta[17];            /* index into vals = code + delta[length] */
     uint8_t vals[256];
     uint8_t present;
 };
+/* A DC table, compact: a DC symbol is a size category (0-11 at 8 bits, F.1.2.1), so 16 values are room enough and the
+   lookahead holds length and value in a byte (a value past 15 takes the long way, which still finds it). */
+#define JPEG_DC_VALS 16
+struct jpeg_huff_dc {
+    uint8_t fast[256];            /* 8-bit lookahead: code length << 4 | value (<= 15), 0 = longer code */
+    int32_t maxcode[18];
+    int32_t delta[17];
+    uint8_t vals[JPEG_DC_VALS];
+    uint8_t present;
+};
+/* Tables kept per class: a picture this decoder takes (1 or 3 components, one scan) uses at most three of each. The
+   file's table ids (0-3) are given slots as they are defined; a fourth id takes the slot of the oldest definition,
+   whose id then has no table, so a scan naming it is refused, never decoded with another id's table. */
+#define JPEG_SLOTS 3
 
 struct jpeg_dec {
     jpeg_read_fn read;
@@ -55,7 +69,12 @@ struct jpeg_dec {
     uint32_t zero_fed;            /* bytes of zeros fed since then (a broken file stops after a bound) */
     uint16_t q[4][64];            /* quantisation tables, zig-zag order */
     uint8_t qok[4];
-    struct jpeg_huff dc[4], ac[4];
+    struct jpeg_huff_dc dc[JPEG_SLOTS];
+    struct jpeg_huff ac[JPEG_SLOTS];
+    int8_t slot_of[2][4];         /* [class: 0 DC, 1 AC][table id]: its slot, -1 = none */
+    uint8_t slot_id[2][JPEG_SLOTS];   /* the id a slot holds, 0xFF = free */
+    uint32_t slot_age[2][JPEG_SLOTS]; /* when the slot was last defined (the definitions counted) */
+    uint32_t defs;
     uint16_t restart;             /* MCUs per restart interval, 0 = none */
     uint8_t adobe_rgb;            /* APP14 transform 0 with 3 components: the samples are RGB */
     struct {
