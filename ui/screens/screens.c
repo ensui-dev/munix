@@ -75,14 +75,14 @@ int ui_scr_list_rows_visible(struct ui *u, int row_size)
 {
     int y0, rows, boxed;
     struct ui_box o, in;
-    ui_scr_list_geom(u, 1000, ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], &y0, &rows, &o, &in, &boxed);
+    ui_scr_list_geom(u, 1000, ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], &y0, &rows, &o, &in, &boxed);
     return rows;
 }
 
 void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, int n, int sel, int first, int total,
                  int row_size, const struct ui_now *now)
 {
-    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 2 ? 2 : row_size], y0, rows, boxed;
+    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], y0, rows, boxed;
     struct ui_box outer, inner;
     ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
     if (boxed) {
@@ -115,6 +115,27 @@ int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_f
     }
     int w = ui_text_fit(f, s ? s : "", r - x, out, 96);
     return centred ? x + (r - x - w) / 2 : x;
+}
+
+int ui_scr_now_a_plan(struct ui *u, int x, int r, int y, int bottom, const char *title, char t1[96], char t2[96],
+                      int *album, int *year)
+{
+    const struct ui_type *ty = u->ty;
+    *album = *year = 1;
+    if (ui_scr_title2(u, x, r, y, 0, 1 << 20, title, t1, t2) != 2)   /* one line holds it (or it cannot be split) */
+        return 1;
+    /* the lines under the title, by what gives way first: all, without the year, without the album too */
+    const int below[3] = {
+        ui_m.m + TEXT_H(ty->body) + ui_m.s + TEXT_H(ty->body) + ui_m.s + TEXT_H(ty->caption),
+        ui_m.m + TEXT_H(ty->body) + ui_m.s + TEXT_H(ty->body),
+        ui_m.m + TEXT_H(ty->body) };
+    for (int k = 0; k < 3; k++)
+        if (ui_scr_title2(u, x, r, y, below[k], bottom, title, t1, t2) == 2) {
+            *album = k < 2;
+            *year = k < 1;
+            return 2;
+        }
+    return 1;                                    /* (no room even so: the title cut on one line, every line kept) */
 }
 
 int ui_scr_title2(struct ui *u, int x, int r, int y, int below, int bottom, const char *s, char l1[96], char l2[96])
@@ -276,16 +297,16 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         int x = l + s + ui_m.xl;
         y = top - 2;
         char t1[96], t2[96];
-        int below = ui_m.m + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->body) + ui_m.s + TEXT_H(u->ty->caption);
-        if (ui_scr_title2(u, x, r, y, below, top + s - 10, now->title, t1, t2) == 2) {
+        int album, year;
+        if (ui_scr_now_a_plan(u, x, r, y, top + s - 10, now->title, t1, t2, &album, &year) == 2) {
             ui_text_bg(c, x, y, t1, u->ty->heading, t->text, t->bg);
             y += TEXT_H(u->ty->heading);
             y += line(u, x, y, r, t2, u->ty->heading, t->text, 0) + ui_m.m;
         } else
             y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += line(u, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
-        y += line(u, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
-        line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+        if (album) y += line(u, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
+        if (year) line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);
         ui_eq_sprite(u, x, top + s - 10, now->eq);
         y = top + s + ui_m.xl;
     } else {

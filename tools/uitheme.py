@@ -128,8 +128,10 @@ def gen(tokens, board):
         col = {k: rgb565(th[k]) for k in COLOURS if k in th}
         for k in COLOURS:
             col.setdefault(k, col.get("surface", 0) if k == "window" else col.get("text", 0))
-        def fonts(style):
-            return "{ " + ", ".join("&" + strokefont.font_name(style, int(ty[r][style]), bool(ty[r]["bold"]) or allb)
+        def fonts(style, large=False):
+            return "{ " + ", ".join("&" + strokefont.font_name(style, int((ty[r].get("large", ty[r]) if large else
+                                                                            ty[r])[style]),
+                                                               bool(ty[r]["bold"]) or allb)
                                     for r in ROLES) + " }"
         styles = ("pixel", "pixel") if retro else ("smooth", "pixel")
         spc = th.get("sprite", {})
@@ -166,6 +168,7 @@ def gen(tokens, board):
         c.append(f"      .dither = {dither}, .p4 = {{ {', '.join(f'0x{v:04x}' for v in p4)} }}, "
                  f".lut = {('ui_dither_' + n) if lut else '0'},\n")
         c.append(f"      .type = {{ {fonts(styles[0])}, {fonts(styles[1])} }},\n")
+        c.append(f"      .type_large = {{ {fonts(styles[0], True)}, {fonts(styles[1], True)} }},\n")
         c.append(f"      .icons = &{'ui_icons_retro' if retro else 'ui_icons_modern'}, "
                  f".icons_big = &{'ui_icons_retro' if retro else 'ui_icons_modern_big'} }},\n")
     c.append("};\n")

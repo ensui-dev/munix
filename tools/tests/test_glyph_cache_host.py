@@ -4,7 +4,10 @@
 real MUNIX font file (tools/fontfile.py from a synthetic Unifont source and, when the downloaded fonts are present,
 Noto Sans CJK JP (MUNIX_NOTO = its .otf); services/res/fontfile.c reads it): Japanese lines with more distinct characters than the cache
 holds are drawn through the cache and through a fallback that reads every glyph anew, in a pixel and a smooth font,
-in both frame-buffer orders; the pictures must be equal. A new font set (the change counter) empties the cache."""
+in both frame-buffer orders; the pictures must be equal. A new font set (the change counter) empties the cache.
+Then again with the image's own font file (D-039: complete strikes at the Large sizes, listed first as the font
+service does for FNT_ALL): the card's characters still come from the card's strikes, and the Large-only fonts draw
+from the complete strikes with their metrics."""
 import os
 import random
 import shutil
@@ -69,16 +72,26 @@ class GlyphCacheHost(unittest.TestCase):
                                     os.path.join(gen, "fonts_gen.c"), "-o", exe], cwd=ROOT, capture_output=True,
                                    text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                r = subprocess.run([exe, font, "1" if order == "columns-rtl" else "0"], input="\n".join(lines) + "\n",
-                                   capture_output=True, text=True, timeout=300)
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-2000:])
-                out = r.stdout.splitlines()
-                stats = dict(kv.split(" ") for kv in
-                             [" ".join(x) for x in zip(out[-2].split()[0::2], out[-2].split()[1::2])])
-                self.assertEqual(stats["bad"], "0")
-                self.assertGreater(int(stats["evicted"]), 0, out[-2])   # more glyphs than the cache holds
-                self.assertGreater(int(stats["hits"]), 0, out[-2])
-                self.assertEqual(out[-1], "changed 1 refetched 1 unchanged 1")
+                large = os.path.join(tmp, "large.mfnt")
+                r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build",
+                                    "--board", board, "--out", large, "--stroke",
+                                    os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"), "--tokens",
+                                    os.path.join(ROOT, "ui", "theme", "tokens.toml")], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                for image in (None, large):            # the card's file alone, then with the image's in front
+                    cmd = [exe, font, "1" if order == "columns-rtl" else "0"] + ([image] if image else [])
+                    r = subprocess.run(cmd, input="\n".join(lines) + "\n", capture_output=True, text=True,
+                                       timeout=300)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr[-2000:])
+                    out = r.stdout.splitlines()
+                    stats = dict(kv.split(" ") for kv in
+                                 [" ".join(x) for x in zip(out[-2].split()[0::2], out[-2].split()[1::2])])
+                    self.assertEqual(stats["bad"], "0", out[-2])
+                    self.assertGreater(int(stats["evicted"]), 0, out[-2])   # more glyphs than the cache holds
+                    self.assertGreater(int(stats["hits"]), 0, out[-2])
+                    self.assertEqual(out[-1], "changed 1 refetched 1 unchanged 1")
+                    if image:
+                        self.assertIn("metrics bad 0", out, r.stdout[-2000:])
 
 
 if __name__ == "__main__":

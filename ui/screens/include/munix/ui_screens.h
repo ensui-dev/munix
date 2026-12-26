@@ -53,5 +53,10 @@ int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_f
 /* Now playing (cover left): the title on two lines when it does not fit on one and room is left (rows below it of
    `below` pixels up to `bottom`); 2 = split into l1 / l2 (l2 fitted, cut with an ellipsis), else 1 (UI backlog L-3) */
 int ui_scr_title2(struct ui *u, int x, int r, int y, int below, int bottom, const char *s, char l1[96], char l2[96]);
+/* Now playing with the cover left: the title's lines (1 or 2, ui_scr_title2's) and which lines under it show. The
+   title is cut last (it names the track): before it is cut to one line, the year line gives way, then the album
+   line (Large text, F-5, needs it; Normal fits them all) */
+int ui_scr_now_a_plan(struct ui *u, int x, int r, int y, int bottom, const char *title, char t1[96], char t2[96],
+                      int *album, int *year);
 
 #endif

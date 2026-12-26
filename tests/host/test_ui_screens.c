@@ -157,6 +157,38 @@ int main(int argc, char **argv)
                     ppm(argv[1], ui_themes[th].name, scr, font, a);
             }
         }
+    for (int th = 0; th < UI_THEMES; th++) {    /* F-5: the bars keep their height and their text in Large */
+        static uint16_t nb[W * H];
+        struct ui_canvas ca;
+        struct ui u;
+        ui_canvas_rows(&ca, a, W, H, W);
+        ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+        ui_scr_list(&u, "Ambient", folder, 9, 2, 0, 14, 1, &now);
+        memcpy(nb, a, sizeof a);
+        u.ty = &ui_themes[th].type_large[u.ty == &ui_themes[th].type[1]];
+        ui_scr_list(&u, "Ambient", folder, 9, 2, 0, 14, 2, &now);
+        int same = 1;
+        for (int y = 0; y < H; y++) {
+            if (y >= ui_m.status_h && y < H - ui_m.now_h) continue;
+            for (int x = 0; x < W && same; x++) same = a[y * W + x] == nb[y * W + x];
+        }
+        CHECK(same);
+    }
+    {   /* Now playing, cover left: the title is cut last (F-5). In Large it takes two lines and the year line gives
+           way; in Normal one line holds it and every line shows. Measured only (the Large fonts' metrics) */
+        struct ui_canvas ca;
+        struct ui u;
+        char t1[96], t2[96];
+        int al, yr, l, r, top = ui_m.status_h + ui_m.l;
+        ui_canvas_rows(&ca, a, W, H, W);
+        ui_init(&u, &ca, &ui_themes[0], 0, inset, 62);
+        ui_content(&u, top, top + ui_m.cover_a, &l, &r);
+        int x = l + ui_m.cover_a + ui_m.xl, bottom = top + ui_m.cover_a - 10;
+        CHECK(ui_scr_now_a_plan(&u, x, r, top - 2, bottom, "Morning Light", t1, t2, &al, &yr) == 1 && al && yr);
+        u.ty = &ui_themes[0].type_large[0];
+        CHECK(ui_scr_now_a_plan(&u, x, r, top - 2, bottom, "Morning Light", t1, t2, &al, &yr) == 2 && al && !yr &&
+              strcmp(t1, "Morning") == 0 && strcmp(t2, "Light") == 0);
+    }
     char t[16];
     CHECK(strcmp(ui_fmt_time(t, 0), "0:00") == 0 && strcmp(ui_fmt_time(t, 245), "4:05") == 0 &&
           strcmp(ui_fmt_time(t, 3725), "1:02:05") == 0 && strcmp(ui_fmt_time(t, 36000), "10:00:00") == 0);

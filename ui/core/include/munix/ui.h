@@ -22,7 +22,7 @@ struct ui_metrics {                              /* ui.md § Tokens (generated) 
     uint8_t status_h, now_h, progress_h, status_percent, now_artist;
     uint8_t icon, icon_gap, pad, value_gap, scrollbar_w, margin;
     uint8_t cover_a, cover_b, prog_h, segment, handle, r_row, r_cover, r_track;
-    uint8_t row_h[3];                            /* compact / normal / large */
+    uint8_t row_h[4];                            /* compact / normal / large, and large with Large text (F-5) */
 };
 
 struct ui_type {                                 /* the text roles (ui.md § Tokens: type) */
@@ -41,6 +41,7 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
     uint16_t p4[4];                              /* dither 2: the tones, darkest first */
     const uint16_t *lut;                         /* dither 1: 512 entries, r3 << 6 | g3 << 3 | b3 -> palette colour */
     struct ui_type type[2];                      /* [0] smooth, [1] pixel (a retro theme: pixel in both) */
+    struct ui_type type_large[2];                /* the same with Settings > Text size = Large (F-5, D-039) */
     const struct ui_font *icons;                 /* indexed by enum ui_icon */
     const struct ui_font *icons_big;             /* the same at twice the size (modern: the menu's tiles, L-4) */
 };
@@ -50,9 +51,10 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 3u                     /* = the display page's tables_id; bumped with this struct
+#define UI_TABLES_VERSION 4u                     /* = the display page's tables_id; bumped with this struct
                                                     (2: struct ui_theme's icons_big, UI backlog L-4;
-                                                    3: the volume and mute icons, L-9) */
+                                                    3: the volume and mute icons, L-9;
+                                                    4: the Large text tables and a fourth row height, F-5) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
@@ -86,6 +88,8 @@ struct ui {
     struct ui_canvas *c;
     const struct ui_theme *t;
     const struct ui_type *ty;                    /* the theme's roles in the chosen font style */
+    const struct ui_type *bar;                   /* the bars' roles: always the Normal ones (F-5: the bars keep their
+                                                    height and their text, whatever the text size) */
     const uint8_t *inset;                        /* the panel's corner insets per row from the edge (may be NULL) */
     int inset_rows;
     int under;                                   /* the scene: the background under this paint is painted already */

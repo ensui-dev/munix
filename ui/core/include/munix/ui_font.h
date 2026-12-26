@@ -68,6 +68,8 @@ __attribute__((always_inline)) static inline int ui_next_cp(const char **s, uint
     }
     return ui_next_cp_any(s, cp);
 }
+/* a code point's glyph index in the built-in set (ASCII, then the four of UI_FONT_CHARS), -1 if it has none */
+int ui_builtin_index(uint32_t cp);
 /* glyph index of the next character in the built-in set (advances *s), '?' for any other; 0 at the end */
 int ui_next_char(const char **s, unsigned *index);
 

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* apps/ui/glyph_cache.c on the host (built with GC_HOST): test_glyph_cache FONTFILE COLUMNS < lines of UTF-8 text.
+/* apps/ui/glyph_cache.c on the host (built with GC_HOST): test_glyph_cache FONTFILE COLUMNS [IMAGEFILE] < lines of
+   UTF-8 text. With IMAGEFILE (the image's own font file, complete strikes: D-039), the service lists its strikes
+   first, as font_app.c does; the reference still reads only FONTFILE, so a lookup sent to them fails the test.
    Each line is drawn twice in each of two built-in fonts (pixel 14, smooth 13): through a fallback that reads every
    glyph from the file (the reference), then through the cache; the pictures must be equal. Prints the counters. */
 #include <stdio.h>
@@ -11,28 +13,32 @@
 #include "glyph_cache.h"
 #include "munix/ui_fonts_gen.h"
 
-static FILE *fh;
+static FILE *fh, *fhi;
 static int rd(void *c, uint32_t n, uint8_t *b)
 {
-    (void)c;
-    if (fseek(fh, (long)n * 512L, SEEK_SET)) return -1;
-    size_t got = fread(b, 1, 512, fh);
+    FILE *f = c ? (FILE *)c : fh;
+    if (fseek(f, (long)n * 512L, SEEK_SET)) return -1;
+    size_t got = fread(b, 1, 512, f);
     for (size_t i = got; i < 512; i++) b[i] = 0;
     return got ? 0 : -1;
 }
-static struct fontfile ff;
-static struct ff_sector cache[4];
+static struct fontfile ff, ffi;                  /* the card's file, the image's (ffi.nstrikes 0: none) */
+static struct ff_sector cache[4], cachei[4];
 static uint32_t gen = 7;
+static int card_out;                             /* the card pulled: the service has only the image's strikes */
 
 /* the service, as font_app.c answers */
 static int32_t io_info(uint32_t s, uint32_t w[5])
 {
     w[3] = gen;
-    if (s >= ff.nstrikes) { w[0] = 0; return 0; }
-    const struct ff_strike *st = &ff.strike[s];
+    const struct fontfile *f = s < ffi.nstrikes ? &ffi : &ff;   /* the image's strikes first */
+    if (f == &ff) s -= ffi.nstrikes;
+    if (f == &ff && card_out) { w[0] = 0; return 0; }
+    if (s >= f->nstrikes) { w[0] = 0; return 0; }
+    const struct ff_strike *st = &f->strike[s];
     w[0] = 1;
     w[1] = st->size | (uint32_t)st->bpp << 8 | (uint32_t)st->style << 16;
-    w[2] = st->ascent | (uint32_t)st->descent << 8 | (uint32_t)st->line_h << 16;
+    w[2] = st->ascent | (uint32_t)st->descent << 8 | (uint32_t)st->line_h << 16 | (uint32_t)st->flags << 24;
     return 0;
 }
 static int requests;
@@ -40,9 +46,12 @@ static int32_t io_glyphs(uint32_t s, const uint32_t *cps, uint32_t n, void *out,
                          uint32_t *done)
 {
     requests++;
+    struct fontfile *f = s < ffi.nstrikes ? &ffi : &ff;
+    if (f == &ff) s -= ffi.nstrikes;
+    if (f == &ff && card_out) return -22;       /* (SYS_EINVAL: past the list) */
     uint32_t used = 0, k = 0;
     for (; k < n; k++) {
-        int r = ff_glyph(&ff, s, cps[k], (uint8_t *)out + used, size - used);
+        int r = ff_glyph(f, s, cps[k], (uint8_t *)out + used, size - used);
         if (r < 0) return -3;
         if (r == 0) break;
         used += (uint32_t)r;
@@ -61,16 +70,27 @@ static int ref_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const stru
                      const struct ui_glyph **g)
 {
     (void)ctx;
-    /* as the cache: a strike of the font's own style, else the closest of the other (Unifont for a smooth font when
-       the file has no Noto) */
-    int s = ff_find(&ff, f->bpp == 1 ? FF_PIXEL : FF_SMOOTH, f->size);
-    if (s < 0) s = ff_find(&ff, f->bpp == 1 ? FF_SMOOTH : FF_PIXEL, f->size);
+    /* as the cache: a Large font's built-in characters from the image's complete strike of its style and size
+       (F-5); else a strike of the card's file in the font's own style, else the closest of the other (Unifont for a
+       smooth font when the file has no Noto) */
+    struct fontfile *src = &ff;
+    int s = -1;
+    if (!f->bits.b && ui_builtin_index(cp) >= 0) {
+        for (unsigned k = 0; k < ffi.nstrikes && s < 0; k++)
+            if ((ffi.strike[k].flags & FF_COMPLETE) && ffi.strike[k].size == f->size &&
+                ffi.strike[k].style == (f->bpp == 1 ? FF_PIXEL : FF_SMOOTH))
+                s = (int)k;
+        src = &ffi;
+    } else {
+        s = ff_find(&ff, f->bpp == 1 ? FF_PIXEL : FF_SMOOTH, f->size);
+        if (s < 0) s = ff_find(&ff, f->bpp == 1 ? FF_SMOOTH : FF_PIXEL, f->size);
+    }
     if (s < 0) return 0;
-    int r = ff_glyph(&ff, (unsigned)s, cp, ref_buf, sizeof ref_buf);
+    int r = ff_glyph(src, (unsigned)s, cp, ref_buf, sizeof ref_buf);
     const struct ff_glyph_hdr *h = (const struct ff_glyph_hdr *)(const void *)ref_buf;
     if (r <= 0 || (h->flags & FF_MISSING)) return 0;
-    ref_font = (struct ui_font){ ff.strike[s].size, ff.strike[s].bpp, ff.strike[s].ascent, ff.strike[s].descent,
-                                 ff.strike[s].line_h, f->columns, (uint8_t)h->mask_bits, 0, { .b = ref_buf } };
+    ref_font = (struct ui_font){ src->strike[s].size, src->strike[s].bpp, src->strike[s].ascent, src->strike[s].descent,
+                                 src->strike[s].line_h, f->columns, (uint8_t)h->mask_bits, 0, { .b = ref_buf } };
     unsigned off = 16;
     ref_g = (struct ui_glyph){ h->adv, h->dx, h->top, h->w, h->h,
                                (uint16_t)(h->bpp == 1 ? off / (h->mask_bits == 32 ? 4u : 2u) : off) };
@@ -92,9 +112,35 @@ int main(int argc, char **argv)
     fseek(fh, 0, SEEK_END);
     uint32_t sectors = (uint32_t)((ftell(fh) + 511) / 512);
     if (ff_open(&ff, rd, 0, sectors, cache, 4)) { printf("open failed\n"); return 1; }
+    if (argc > 3) {                              /* the image's file, listed first */
+        if (!(fhi = fopen(argv[3], "rb"))) return 2;
+        fseek(fhi, 0, SEEK_END);
+        uint32_t si = (uint32_t)((ftell(fhi) + 511) / 512);
+        if (ff_open(&ffi, rd, fhi, si, cachei, 4)) { printf("open image file failed\n"); return 1; }
+    }
     static uint8_t ring[5120] __attribute__((aligned(4)));
     if (gc_init(&gcache, &io, ring, sizeof ring)) { printf("gc_init failed\n"); return 1; }
-    const struct ui_font *fonts[2] = { &ui_font_pixel_14, &ui_font_smooth_13 };
+    /* with the image's file: the Large sizes too (metrics-only fonts, F-5); first their metrics, which must be the
+       strike's records glyph for glyph (both drawn by strokefont from one source) */
+    const struct ui_font *fonts[4] = { &ui_font_pixel_14, &ui_font_smooth_13, &ui_font_pixel_16, &ui_font_smooth_17 };
+    int nfonts = ffi.nstrikes ? 4 : 2, metrics_bad = 0;
+    for (int k = 2; k < nfonts; k++) {
+        static const uint32_t extra[4] = { 0x00B7u, 0x2026u, 0x2212u, 0x2013u };
+        int s = -1;
+        for (unsigned j = 0; j < ffi.nstrikes && s < 0; j++)
+            if ((ffi.strike[j].flags & FF_COMPLETE) && ffi.strike[j].size == fonts[k]->size) s = (int)j;
+        if (s < 0 || fonts[k]->bits.b) { metrics_bad++; continue; }
+        for (unsigned i = 0; i < UI_FONT_CHARS; i++) {
+            uint32_t cp = i < 95u ? 0x20u + i : extra[i - 95u];
+            uint8_t rb[1024] __attribute__((aligned(4)));
+            const struct ff_glyph_hdr *h = (const struct ff_glyph_hdr *)(const void *)rb;
+            const struct ui_glyph *g = &fonts[k]->glyph[i];
+            if (ff_glyph(&ffi, (unsigned)s, cp, rb, sizeof rb) <= 0 || h->adv != g->adv || h->dx != g->dx ||
+                h->top != g->top || h->w != g->w || h->h != g->h)
+                metrics_bad++;
+        }
+    }
+    if (nfonts > 2) printf("metrics bad %d\n", metrics_bad);
     struct ui_canvas ca, cb;
     if (columns) { ui_canvas_columns_rtl(&ca, a, W, H); ui_canvas_columns_rtl(&cb, b, W, H); }
     else { ui_canvas_rows(&ca, a, W, H, W); ui_canvas_rows(&cb, b, W, H, W); }
@@ -102,7 +148,7 @@ int main(int argc, char **argv)
     int lines = 0, bad = 0;
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\n")] = 0;
-        for (int k = 0; k < 2; k++) {
+        for (int k = 0; k < nfonts; k++) {
             memset(a, 0, sizeof a);
             memset(b, 0, sizeof b);
             ui_font_set_ext(&ref_ext);
@@ -112,6 +158,28 @@ int main(int argc, char **argv)
             if (wa != wb || memcmp(a, b, sizeof a)) { bad++; if (bad < 4) printf("differs: line %d font %d\n", lines, k); }
         }
         lines++;
+    }
+    if (ffi.nstrikes) {                          /* the card pulled: what is cached stays drawn, as on a set with no file */
+        static const char kana[] = "\xe3\x81\x82\xe3\x81\x84";   /* あい */
+        ui_font_set_ext(gc_ext(&gcache));
+        memset(b, 0, sizeof b);
+        (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);          /* (cached now) */
+        card_out = 1;
+        gen++;
+        int kept = gc_check(&gcache) == 0 && gc_check(&gcache) == 0;   /* (asked again: still kept) */
+        int r0 = requests;
+        memset(a, 0, sizeof a);
+        memset(b, 0, sizeof b);
+        ui_font_set_ext(&ref_ext);
+        (void)ui_text(&ca, 2, 4, kana, fonts[0], 0xFFFF);
+        ui_font_set_ext(gc_ext(&gcache));
+        (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
+        int same = !memcmp(a, b, sizeof a), asked = requests - r0;
+        card_out = 0;                            /* back: the cache starts over */
+        gen++;
+        int back = gc_check(&gcache) == 1;
+        printf("cardout kept %d same %d requests %d back %d\n", kept, same, asked, back);
+        if (!kept || !same || asked || !back) bad++;
     }
     printf("lines %d bad %d hits %u misses %u fetches %u evicted %u requests %d\n", lines, bad, gcache.hits,
            gcache.misses, gcache.fetches, gcache.evicted, requests);
@@ -126,5 +194,5 @@ int main(int argc, char **argv)
     printf("changed %d refetched %d unchanged %d\n", changed, gcache.fetches > f0 || gcache.misses > m0,
            gc_check(&gcache) == 0);
     (void)h0;
-    return bad ? 1 : 0;
+    return bad || metrics_bad ? 1 : 0;
 }

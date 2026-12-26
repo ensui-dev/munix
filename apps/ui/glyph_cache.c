@@ -13,7 +13,7 @@
 static int32_t svc_info(uint32_t strike, uint32_t w[5])
 {
     sys_msg m;
-    int32_t r = fnt_info(strike, &m);
+    int32_t r = fnt_info(FNT_ALL | strike, &m);   /* the whole list: the image's complete strikes too (F-5) */
     for (unsigned i = 0; i < 5; i++) w[i] = m.w[i + 1 < 6 ? i + 1 : 5];
     return r;
 }
@@ -21,7 +21,7 @@ static int32_t svc_glyphs(uint32_t strike, const uint32_t *cps, uint32_t n, void
                           uint32_t *done)
 {
     sys_msg m;
-    int32_t r = fnt_glyphs(strike, cps, n, out, size, &m);
+    int32_t r = fnt_glyphs(FNT_ALL | strike, cps, n, out, size, &m);
     *bytes = r == APP_OK ? m.w[1] : 0u;
     *done = r == APP_OK ? m.w[2] : 0u;
     return r;
@@ -153,7 +153,7 @@ static int read_strikes(struct gc *c)
         if (c->io->info(s, w) || !w[0]) break;
         if (s == 0) c->gen = w[3];
         c->strike[s] = (struct gc_strike){ (uint8_t)w[1], (uint8_t)(w[1] >> 8), (uint8_t)(w[1] >> 16),
-                                           (uint8_t)w[2] };
+                                           (uint8_t)w[2], (uint8_t)(w[2] >> 24) };
         c->font[s] = (struct ui_font){ (uint8_t)w[1], (uint8_t)(w[1] >> 8), (uint8_t)w[2], (uint8_t)(w[2] >> 8),
                                        (uint8_t)(w[2] >> 16), 0, 0, 0, { .b = c->ring } };
         c->nstrikes = s + 1;
@@ -161,14 +161,24 @@ static int read_strikes(struct gc *c)
     return c->nstrikes ? 0 : -1;
 }
 
-/* the strike for a built-in font: its style (1 bpp: pixel), the closest size; else any */
-static int pick(const struct gc *c, const struct ui_font *f)
+/* the strike for code point cp in font f. A metrics-only font (a Large size, F-5) draws its built-in characters
+   from the complete strike of its own style and size (D-039), and only from it. Any other lookup takes the strike of
+   the font's style (1 bpp: pixel) at the closest size, else any, but never a complete one: those hold only the
+   built-in set, which a built-in font has (a Japanese character sent there would be missing) */
+static int pick(const struct gc *c, const struct ui_font *f, uint32_t cp)
 {
     unsigned style = f->bpp == 1 ? FNT_PIXEL : FNT_SMOOTH;
+    if (!f->bits.b && ui_builtin_index(cp) >= 0) {
+        for (unsigned s = 0; s < c->nstrikes; s++)
+            if ((c->strike[s].flags & FNT_COMPLETE) && c->strike[s].style == style && c->strike[s].size == f->size)
+                return (int)s;
+        return -1;
+    }
     int best = -1;
     unsigned bd = ~0u;
     for (int pass = 0; pass < 2 && best < 0; pass++)
         for (unsigned s = 0; s < c->nstrikes; s++) {
+            if (c->strike[s].flags & FNT_COMPLETE) continue;
             if (!pass && c->strike[s].style != style) continue;
             unsigned d = c->strike[s].size > f->size ? c->strike[s].size - f->size : f->size - c->strike[s].size;
             if (d < bd) { bd = d; best = (int)s; }
@@ -199,7 +209,7 @@ static void fetch(struct gc *c, unsigned s, const uint32_t *cps, uint32_t n)
 static int glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as, const struct ui_glyph **g)
 {
     struct gc *c = ctx;
-    int s = pick(c, f);
+    int s = pick(c, f, cp);
     if (s < 0) return 0;
     int k = find(c, cp, (unsigned)s);
     if (k < 0) {
@@ -225,15 +235,18 @@ static int glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct u
     return 1;
 }
 
-static void prefetch(void *ctx, const struct ui_font *f, const char *str)
+/* the characters of str that font f lacks, fetched a request at a time: those beyond the built-in set, and for a
+   metrics-only font (F-5) its built-in ones too, from its complete strike (a pass per strike) */
+static void prefetch_from(struct gc *c, const struct ui_font *f, const char *str, int builtin)
 {
-    struct gc *c = ctx;
-    int s = pick(c, f);
+    int s = pick(c, f, builtin ? 0x41u : 0x3042u);   /* (the strike for this pass's kind of character) */
     if (s < 0) return;
     uint32_t want[FNT_MAX], cp;
     uint32_t n = 0;
     while (ui_next_cp(&str, &cp)) {
-        if (cp < 0x80u || cp == UI_CP_BAD || find(c, cp, (unsigned)s) >= 0) continue;
+        if (cp == UI_CP_BAD || (ui_builtin_index(cp) >= 0) != builtin || (!builtin && cp < 0x80u) ||
+            find(c, cp, (unsigned)s) >= 0)
+            continue;
         int dup = 0;
         for (uint32_t i = 0; i < n && !dup; i++) dup = want[i] == cp;
         if (dup) continue;
@@ -241,6 +254,17 @@ static void prefetch(void *ctx, const struct ui_font *f, const char *str)
         if (n == FNT_MAX) { fetch(c, (unsigned)s, want, n); n = 0; }
     }
     if (n) fetch(c, (unsigned)s, want, n);
+}
+static void prefetch(void *ctx, const struct ui_font *f, const char *str)
+{
+    struct gc *c = ctx;
+    if (!f->bits.b) prefetch_from(c, f, str, 1);
+    prefetch_from(c, f, str, 0);
+}
+
+int gc_complete(const struct gc *c, const struct ui_font *f)
+{
+    return pick(c, f, 0x41u) >= 0;
 }
 
 static struct ui_font_ext ext;
@@ -257,15 +281,38 @@ int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size)
     c->hits = c->misses = c->fetches = c->evicted = 0;
     reset(c);
     ext = (struct ui_font_ext){ glyph, c, prefetch };
-    return read_strikes(c);
+    int r = read_strikes(c);
+    c->kept_gen = c->gen;                        /* (this set is the cache's own) */
+    return r;
+}
+
+/* 1 if the font list has a strike from a volume's file (the card's or the internal one's): one without
+   FNT_COMPLETE (the image's own strikes all have it) */
+static int volume_strike(const struct gc *c)
+{
+    uint32_t w[5];
+    for (unsigned s = 0; s < GC_STRIKES; s++) {
+        if (c->io->info(s, w) || !w[0]) return 0;
+        if (!((w[2] >> 24) & FNT_COMPLETE)) return 1;
+    }
+    return 0;
 }
 
 int gc_check(struct gc *c)
 {
     uint32_t w[5];
-    if (c->io->info(0, w) || w[3] == c->gen) return 0;
+    if (c->io->info(0, w) || w[3] == c->gen || w[3] == c->kept_gen) return 0;
+    /* a set with no volume's file (it went: a card pulled): keep what is cached and the list as it was, as when no
+       file answers at all, so the names on the screen stay drawn; a glyph not cached asks for a strike the list no
+       longer has, which draws a box. The image's strikes stay first, so Large stays drawn. The next set with a
+       volume's file starts over */
+    if (!volume_strike(c)) {
+        c->kept_gen = w[3];
+        return 0;
+    }
     reset(c);
     (void)read_strikes(c);
+    c->kept_gen = c->gen;
     return 1;
 }
 
