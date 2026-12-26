@@ -57,6 +57,8 @@
 #include "munix/disp.h"
 #include "munix/settings.h"
 #include "munix/cfgstore.h"
+#include "munix/ui_card.h"
+#include "munix/ui_theme_gen.h"
 #include "munix/battery.h"
 #include "munix/ui.h"
 #include "munix/appsrv.h"
@@ -333,6 +335,7 @@ static int frd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; return blk
 static int fwr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; return blk_write(&iblk, lba, n, b); }
 static const struct cfg_io fio = { 0, frd, fwr };
 /* after iflash_up: the store on the flash, or the RAM store when the map is invalid or the flash cannot be opened */
+static int settings_flash;                       /* the store is on the flash: MUNIX's area may be written */
 static void settings_open_flash(void)
 {
     int rc = -1;
@@ -343,6 +346,7 @@ static void settings_open_flash(void)
     }
     if (rc == CFG_OK || rc == CFG_FRESH) {
         settings_setup(rc == CFG_FRESH, 1);
+        settings_flash = 1;
         log_msg(rc == CFG_FRESH ? "SETTINGS: FLASH, FRESH" : "SETTINGS: FLASH");
     } else {
         settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);
@@ -674,10 +678,31 @@ static void eq_apply(void)
     int n = settings_get_key(&set, SET_K_EQ, blk, sizeof blk);
     (void)eq_set_block(blk, n > 0 ? (uint32_t)n : 0u);
 }
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+/* the chosen theme's file, copied to MUNIX's area behind the settings (UI backlog S-9): its start-up and power-off
+   screens need no card. The copying runs in the browser's task, whose volumes and buffers it uses */
+_Static_assert(PART_THEME_SECTOR >= PART_CFG_SLOTS * PART_CFG_SLOT_SECT &&
+               PART_THEME_SECTOR + THMAPP_KEEP_SECTORS <= PART_MUNIX_SECTORS, "behind the settings, in the area");
+_Static_assert(SET_THEME_NAMEC == THM_NAME, "the setting's name is a theme file's");
+static void theme_chosen(char name[THM_NAME])
+{
+    set.lock(set.lock_ctx);
+    __builtin_memcpy(name, set.v.theme_file, THM_NAME);
+    set.unlock(set.lock_ctx);
+}
+static struct thmapp_keep theme_copy = { .chosen = theme_chosen,
+                                         .buf = (uint32_t *)CFG_BUF_AP30_PLAYER_THEMEKEEP_BASE };
+#endif
 static struct pm pm;
 static void set_changed(void *ctx, uint16_t key)
 {
     (void)ctx;
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+    if (key == SET_K_THEME_FILE && settings_flash) {     /* the server's task, while the app waits for its reply */
+        k_msg_t m = { { (APP_CAP_MUSIC + 1u) << 24 | THMAPP_KEEP, 0, 0, 0, 0, 0 } };
+        (void)k_call(&srv_brs.ep, &m, &m);
+    }
+#endif
     if (key == SET_K_EQ) eq_apply();
     if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT) policy_dirty = 1;
 }
@@ -875,6 +900,35 @@ static void base_screen(const char *title, const char *why)
     disp_wait();
 }
 
+/* the start-up and the power-off screen (munix/ui_card.h): the chosen theme file's from its copy, else the built-in
+   theme's. Only while no app runs: the copy is read into the app's arena */
+static void card_screen(enum ui_card kind)
+{
+    const struct ui_thm *file = 0;
+    int at = set.v.theme < UI_THEMES ? set.v.theme : 0;
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+    static struct ui_thm th;
+    _Static_assert(CFG_BUF_AP30_PLAYER_ARENA_SIZE >= UI_THM_MAX, "a theme file in the arena");
+    char name[THM_NAME];
+    theme_chosen(name);
+    if (settings_flash && thmapp_keep_load(&fio, part_munix_base(&ipm) + PART_THEME_SECTOR, name,
+                                           BOARD_DISPLAY_FB_COLUMNS_RTL, (void *)CFG_BUF_AP30_PLAYER_ARENA_BASE, &th) == 0) {
+        int b = ui_thm_base(&th, ui_themes, UI_THEMES);
+        if (b >= 0) { at = b; file = &th; }
+    }
+#endif
+    struct ui_canvas c;
+#if BOARD_DISPLAY_FB_COLUMNS_RTL
+    ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
+#else
+    ui_canvas_rows(&c, disp_fb(), DISP_W, DISP_H, DISP_W);
+#endif
+    disp_wait();
+    ui_card(&c, &ui_themes[at], file, kind, "MUNIX", -1);
+    disp_touch(0, DISP_W - 1);
+    disp_flush();
+}
+
 static void recovery_screen(void)
 {
     struct line l; l_init(&l);
@@ -910,13 +964,12 @@ static void app_ended(void)
     (void)start_app();
 }
 
+/* an app asked (svc_system.h): the base task does it (power_off), the app waits for a reply that never comes */
+static volatile int power_req;
 static void sys_power_off(void *c)
 {
     (void)c;
-    log_msg("POWER OFF (APP)");
-    base_screen("POWER OFF", "");
-    k_sleep(300u * MS);
-    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
+    power_req = 1;
     for (;;) k_sleep(1000u * MS);
 }
 
@@ -994,6 +1047,26 @@ static void pm_policy_from_settings(void)
     p.off_after_ms = (uint32_t)set.v.screen_off_s * 1000u;   /* 0 = never */
     pm_set_policy(&pm, &p);
 }
+/* the last step of both power-offs: dark, the hold released. USB power or a held Power key can keep the supply up:
+   then it stays dark until Power is pressed anew, which starts it again */
+static void drop_power(void) __attribute__((noreturn));
+static void drop_power(void)
+{
+    bl_set(0);
+    panel_sleep(1);
+    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
+    for (int up = 0;;) {
+        k_sleep(50u * MS);
+        k_wd_checkin();                          /* (else the watchdog restarts it after 2 s) */
+        int down = input_power_down();
+        if (up && down) {
+            if (usb_on) rk_usbd_stop();
+            rk_reboot(0);
+        }
+        up |= !down;
+    }
+}
+
 /* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
 static void battery_off(const char *why) __attribute__((noreturn));
 static void battery_off(const char *why)
@@ -1005,10 +1078,24 @@ static void battery_off(const char *why)
     k_sleep(300u * MS);
     base_screen("BATTERY EMPTY", "");
     k_sleep(1000u * MS);
-    bl_set(0);
-    panel_sleep(1);
-    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
-    for (;;) k_sleep(1000u * MS);               /* still running: USB power or the Power key holds the supply */
+    drop_power();
+}
+
+/* the player switched off by its user: the music down, the place and the settings kept, the power-off screen */
+static void power_off(void) __attribute__((noreturn));
+static void power_off(void)
+{
+    log_msg("POWER OFF");
+    uint32_t t = now_ms();
+    resume_track(t);                             /* (before the pause: it comes back playing if it was) */
+    if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
+    player_cmd(PLAYER_MUTE, 1);
+    if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+    if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
+    card_screen(UI_CARD_OFF);
+    disp_wait();
+    k_sleep(700u * MS);
+    drop_power();
 }
 
 /* keys the policy lets through while the screen is off go to the player, not to the (sleeping) UI */
@@ -1181,6 +1268,7 @@ static void base_entry(void *arg)
     pm_policy_from_settings();
     backlight_pct = set.v.backlight;
     bl_set(1);                                   /* the stored Backlight setting */
+    card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
     eq_apply();
     phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
@@ -1203,15 +1291,27 @@ static void base_entry(void *arg)
     fontapp_finder(&fnta, font_find, 0);
     brapp_pictures(&bra, playing_pic, 0);
     thmapp_init(&thma, &bra, (struct thmapp_ref *)CFG_BUF_AP30_PLAYER_THEMES_BASE, THM_MAX, BOARD_DISPLAY_FB_COLUMNS_RTL);
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+    if (settings_flash) {
+        theme_copy.io = fio;
+        theme_copy.lba = part_munix_base(&ipm) + PART_THEME_SECTOR;
+        thmapp_keep_in(&thma, &theme_copy);
+    }
+#endif
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     phase(0x11);
     (void)start_app();
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
+    struct pm_hold hold = { 0 };
     for (;;) {
         uint32_t got = 0;
         (void)k_wait(BIT_INPUT | BIT_APP_END, 50u * MS, &got);
         k_wd_checkin();
         uint32_t t = now_ms();
+        if (power_req || pm_power_hold(&hold, input_power_down(), input_key_down() != KEY_NONE, t)) {
+            pm_screen(&pm, 1, t);                /* the power-off screen shows, whatever the screen was doing */
+            power_off();
+        }
         card_watch(t);
         if (got & BIT_APP_END) { app_ended(); chord_t0 = 0; continue; }
         struct input_event e;

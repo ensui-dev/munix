@@ -471,6 +471,11 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 0);
     m = msg(SYSI_POWER_OFF, 0, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && powered_off == 1);
+    CHECK(SYSI_STATUS_HAS(ss->size, can) && ss->can == SYSI_CAN_POWER_OFF);
+    static struct sysapp without;                                     /* an image that cannot switch itself off */
+    static struct appsrv srv2;
+    sysapp_init(&without, &srv2, 0, policy, 0);
+    CHECK(without.page.can == 0);
 
     /* a privileged task of the system calls with the badge it sets itself, and passes every region check */
     m = msg(APP_GFX_INFO | (APP_CAP_DISPLAY + 1u) << 24, 0, 0, 0, 0, 0);

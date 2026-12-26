@@ -8,6 +8,6 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["appsrv-theme"]
-requires = ["appsrv", "appsrv-browser", "fs", "sdk-headers", "ui-core"]
+requires = ["appsrv", "appsrv-browser", "fs", "sdk-headers", "ui-core", "cfgstore"]
 sources = ["theme_app.c"]
 include = ["include"]

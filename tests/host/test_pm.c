@@ -142,6 +142,22 @@ int main(void)
     CHECK(pm_is_off(&q));
     CHECK(pm_key(&q, PM_KEY_POWER, PM_EV_SHORT_RELEASE, 30001) == PM_DROP && !pm_is_off(&q));
 
+    /* Power held: the press that started the player does not count, a new one does, once, after PM_HOLD_MS */
+    struct pm_hold h = { 0 };
+    for (uint32_t t = 0; t < 9000; t += 50) CHECK(!pm_power_hold(&h, 1, 0, t));
+    CHECK(!pm_power_hold(&h, 0, 0, 9000));
+    int hits = 0;
+    uint32_t base = 0xFFFFFC00u, when = 0;       /* across the clock's wrap */
+    for (uint32_t t = 0; t < 6000; t += 50) if (pm_power_hold(&h, 1, 0, base + t)) { hits++; when = t; }
+    CHECK(hits == 1 && when == PM_HOLD_MS);
+    /* let go early, then a second short press: nothing adds up */
+    CHECK(!pm_power_hold(&h, 0, 0, 10000) && !pm_power_hold(&h, 1, 0, 10050) && !pm_power_hold(&h, 1, 0, 12000));
+    CHECK(!pm_power_hold(&h, 0, 0, 12010) && !pm_power_hold(&h, 1, 0, 12050) && !pm_power_hold(&h, 1, 0, 14049));
+    CHECK(pm_power_hold(&h, 1, 0, 14050));
+    /* another key at any time in the press makes it a chord, also after that key is let go */
+    CHECK(!pm_power_hold(&h, 0, 0, 20000) && !pm_power_hold(&h, 1, 0, 20050) && !pm_power_hold(&h, 1, 1, 21000));
+    CHECK(!pm_power_hold(&h, 1, 0, 21100) && !pm_power_hold(&h, 1, 0, 25000));
+
     if (fails) { printf("%d of %d checks failed\n", fails, checks); return 1; }
     printf("ok %d\n", checks);
     return 0;

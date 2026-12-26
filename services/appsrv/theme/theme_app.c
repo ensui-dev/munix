@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include "munix/appsrv_theme.h"
 #include "munix/ui_themefile.h"
+#include "munix/crc32.h"
 
 #define HEAD ((uint32_t)sizeof(struct ui_thm_file))
 #define RUNS (UI_THM_MAX / 512u)                 /* a file in one-sector pieces still fits */
@@ -117,11 +118,82 @@ static void fresh(struct thmapp *a)
     scan_volume(a, THM_MICROSD);
 }
 
+/* the copy of the chosen theme's file, sector by sector */
+static void keep(struct thmapp *a)
+{
+    struct thmapp_keep *k = a->keep;
+    struct brapp *b = a->b;
+    char name[THM_NAME];
+    uint32_t i = 0;
+    k->chosen(name);
+    fresh(a);
+    while (i < a->n && order(name, a->ref[i].name)) i++;
+    if (!name[0] || i == a->n) return;
+    const struct thmapp_ref *r = &a->ref[i];
+    struct fs_vol *v = b->vol[r->vol];
+    struct fs_entry e = { .cluster = r->cluster, .size = r->len, .contiguous = r->contiguous };
+    struct fs_extent x[RUNS];
+    uint32_t nx = 0, total = 0;
+    if (!v || fs_extents(v, &e, x, RUNS, &nx, &total)) { k->errors++; return; }
+    for (uint32_t s = 0; s * 512u < r->len; s++) {
+        if (!sector(b, r->vol, x, nx, s)) { k->errors++; return; }
+        uint32_t left = r->len - s * 512u;
+        if (left < 512u) __builtin_memset(b->pic_sect + left, 0, 512u - left);   /* what follows the file on its disk */
+        if (k->io.read(k->io.ctx, k->lba + s, 1, k->buf) == 0 && !__builtin_memcmp(k->buf, b->pic_sect, 512)) continue;
+        __builtin_memcpy(k->buf, b->pic_sect, 512);
+        if (k->io.write(k->io.ctx, k->lba + s, 1, k->buf)) { k->errors++; return; }
+        k->writes++;
+    }
+}
+
+/* THM_READ of the chosen theme while no volume has its file (the card is out): from the copy. m->w[1] = off's bytes */
+static int32_t kept_read(struct thmapp *a, const char *name, uint32_t off, uint8_t *dst, uint32_t n, k_msg_t *m)
+{
+    struct thmapp_keep *k = a->keep;
+    const struct ui_thm_file *f = (const struct ui_thm_file *)(const void *)(k ? k->buf : 0);
+    char now[THM_NAME];
+    if (!k) return SYS_ESTATE;
+    k->chosen(now);
+    if (order(now, name) || k->io.read(k->io.ctx, k->lba, 1, k->buf) || !head_ok(f, f->len, a->columns) ||
+        f->len > UI_THM_MAX || order(f->name, name))
+        return SYS_ESTATE;
+    uint32_t len = f->len;
+    if (off > len) off = len;
+    if (n > len - off) n = len - off;
+    for (uint32_t done = 0; done < n; ) {
+        uint32_t at = (off + done) % 512u, part = 512u - at < n - done ? 512u - at : n - done;
+        if (k->io.read(k->io.ctx, k->lba + (off + done) / 512u, 1, k->buf)) return SYS_ESTATE;
+        __builtin_memcpy(dst + done, (const uint8_t *)k->buf + at, part);
+        done += part;
+    }
+    if (a->gen != a->b->vol_gen) return SYS_ESTATE;    /* a volume came meanwhile: its file is asked for again */
+    m->w[1] = n;
+    m->w[2] = a->gen;
+    return APP_OK;
+}
+
+int thmapp_keep_load(const struct cfg_io *io, uint32_t lba, const char name[THM_NAME], int columns, void *buf,
+                     struct ui_thm *t)
+{
+    const struct ui_thm_file *f = buf;
+    uint8_t *p = buf;
+    if (!name[0] || io->read(io->ctx, lba, 1, p) || f->magic != UI_THM_MAGIC || f->len < HEAD || f->len > UI_THM_MAX ||
+        __builtin_memcmp(f->name, name, THM_NAME))
+        return -1;
+    for (uint32_t s = 1; s * 512u < f->len; s++)
+        if (io->read(io->ctx, lba + s, 1, p + s * 512u)) return -1;
+    return ui_thm_open(t, buf, f->len, columns, munix_crc32) || ui_thm_screens(t, f->len, munix_crc32) ? -1 : 0;
+}
+
 static int32_t more(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct thmapp *a = ctx;
     struct brapp *b = a->b;
     switch (m->w[0]) {
+    case THMAPP_KEEP:
+        if (!a->keep || (c->task->flags & K_TASK_USER)) return SYS_EINVAL;
+        keep(a);
+        return APP_OK;
     case THM_LIST: {
         uint32_t i = m->w[1];
         if (m->w[3] < sizeof(struct thm_item)) return SYS_EINVAL;
@@ -139,14 +211,14 @@ static int32_t more(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         return APP_OK;
     }
     case THM_READ: {
-        uint32_t off = m->w[2], n = m->w[4], i = 0;
+        uint32_t off = m->w[2], from = off, n = m->w[4], i = 0;
         if (n > UI_THM_MAX) return SYS_EINVAL;
         if (!appsrv_range(c, m->w[1], THM_NAME) || (n && !appsrv_range(c, m->w[3], n))) return SYS_EFAULT;
         char name[THM_NAME];                     /* copied first: the app may change it meanwhile */
         __builtin_memcpy(name, (const void *)(uintptr_t)m->w[1], THM_NAME);
         fresh(a);
         while (i < a->n && order(name, a->ref[i].name)) i++;
-        if (i == a->n) return SYS_ESTATE;
+        if (i == a->n) return kept_read(a, name, off, (uint8_t *)(uintptr_t)m->w[3], n, m);
         const struct thmapp_ref *r = &a->ref[i];
         struct fs_vol *v = b->vol[r->vol];
         if (off > r->len) off = r->len;
@@ -164,6 +236,11 @@ static int32_t more(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
             done += k;
         }
         if (a->gen != b->vol_gen) return SYS_ESTATE;   /* a volume went or came meanwhile: list again */
+        if (a->keep && !from && n) {             /* the chosen one, read by an app that starts: its copy is checked */
+            char now[THM_NAME];
+            a->keep->chosen(now);
+            if (!order(now, name)) keep(a);
+        }
         m->w[1] = n;
         m->w[2] = a->gen;
         return APP_OK;
@@ -178,3 +255,5 @@ void thmapp_init(struct thmapp *a, struct brapp *b, struct thmapp_ref *ref, uint
     *a = (struct thmapp){ .b = b, .ref = ref, .max = max, .columns = columns != 0 };
     brapp_more(b, more, a);
 }
+
+void thmapp_keep_in(struct thmapp *a, struct thmapp_keep *k) { a->keep = k; }

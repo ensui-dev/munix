@@ -14,7 +14,8 @@
 
 enum {
     SYSI_STATUS = 1,    /* -> w1 = status page, w2 = its size, w3 = SYSI_STATUS_VERSION */
-    SYSI_POWER_OFF = 2, /* settings flushed, the player's resume point saved, then off */
+    SYSI_POWER_OFF = 2, /* settings flushed, the player's resume point saved, then off (no reply); SYS_ENOSYS without
+                           SYSI_CAN_POWER_OFF in the page's can */
     SYSI_POLICY = 3,    /* w1 = screen off after (s, 0 = never), w2 = backlight (0-100 %): applied and saved */
     SYSI_STATE_SAVE = 4,/* w1 = data, w2 = length (<= SYSI_STATE_MAX): kept in RAM for this app id's next start */
     SYSI_STATE_LOAD = 5,/* w1 = buffer, w2 = its size -> w1 = the length kept (0: none) */
@@ -22,6 +23,7 @@ enum {
 #define SYSI_STATE_MAX 256u
 enum { SYSI_USB_NONE = 0, SYSI_USB_CHARGER, SYSI_USB_PC };
 #define SYSI_STATUS_VERSION 1u
+#define SYSI_CAN_POWER_OFF 1u
 struct sys_status {
     volatile uint32_t seq;              /* odd while the system writes the page */
     uint16_t size, version;
@@ -32,6 +34,7 @@ struct sys_status {
     /* appended 2026-12-24 (still version 1: fields are only ever appended; size says which are there) */
     char kernel[16], product[16];       /* the versions (SemVer, D-024), NUL-terminated */
     uint32_t read_errs;                 /* storage read errors since boot (both devices) */
+    uint32_t can;                       /* SYSI_CAN_*: what this image can do; fixed from the start (appended 2026-12-26) */
 };
 #define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 

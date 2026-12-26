@@ -68,6 +68,12 @@ void pm_screen(struct pm *p, int on, uint32_t now_ms);
 /* activity that is not a key (a track change the user asked for, USB attached): keeps the screen on */
 void pm_activity(struct pm *p, uint32_t now_ms);
 void pm_set_policy(struct pm *p, const struct pm_policy *pol);
+/* Power held alone for PM_HOLD_MS: 1 once per press, for the owner to switch the player off (screen on or off). Call it
+   every few ms to 100 ms with the debounced state; other = any other key is down. A press with another key in it is a
+   chord and never counts; neither does the press that started the player. Zeroed = ready */
+#define PM_HOLD_MS 2000u
+struct pm_hold { uint32_t since_ms; uint8_t armed, spoiled, down; };
+int pm_power_hold(struct pm_hold *h, int power_down, int other, uint32_t now_ms);
 static inline int pm_is_off(const struct pm *p) { return p->off; }
 
 /* presets: MUNIX's default, and the stock firmware's four modes for comparison [AP30 display_input.md] */

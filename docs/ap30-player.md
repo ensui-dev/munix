@@ -21,7 +21,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **The EQ:** the stage `PEQB` on core B with its core-A half (`services/eq`). The stored EQ setting (key 0x0110) is
   applied at boot and whenever the key changes, so a UI only stores it (or sets it live with `PL_DSP_SET`).
 * **The power manager** (`services/power`, as T15):
-  * Power's short press switches the screen off and on;
+  * Power's short press switches the screen off and on; held alone for 2 s it switches the player off (below; the
+    hardware's own cut comes at about 8 s and saves nothing);
   * the screen goes off after the screen-off setting (30 s by default, `SYSI_POLICY` changes it);
   * while off, the policy's keys reach the player directly (pocket control: play / pause, previous / next, the
     wheel), the panel sleeps and core A drops to 50 MHz;
@@ -70,6 +71,12 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   USB is up. The Rockchip vendor command reboots into loader USB mode (alpha gate item 5). The class state (two
   8 KiB transfer buffers) and the USB tasks' stacks live in PMU-SRAM; reads into memory that DMAC1 is not known to
   reach (PMU-SRAM, HIGHRAM0) go by PIO.
+* **Start-up and power-off screens (UI backlog S-9, `ui/core/card.c`):** the chosen theme's, drawn by the base: at
+  start from the moment the settings are read until the UI's first frame (nothing waits for it), and for 0.7 s when an
+  app asks for the power-off (`SYSI_POWER_OFF`) or Power is held. The base then keeps the place and the settings, ends the app, draws the
+  screen and releases the supply; where USB power keeps the chip on it stays dark until Power is pressed anew. A theme
+  file's own screens need its copy on the internal flash, so they come with `flash_settings` (below); until then a theme
+  file shows the built-in theme's.
 
 ## Not yet
 * **Settings on the internal flash:** built and off (decided 2026-12-24: on once M12b passes on the device). The
@@ -78,12 +85,14 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   with its reads (`blk_write`). To switch it on, add to `image.toml`'s `[options]`:
   `"ap30-player.flash_settings" = true` and `"soc-rknanod-mshc.writes" = true`. The resume point then goes back to
   the store's flash pacing (every 60 s, and at once on a pause or track change). An invalid partition map or an
-  unusable store falls back to the RAM store.
+  unusable store falls back to the RAM store. With it the base also keeps a copy of the chosen theme's file behind the
+  settings (16 sectors), written when the theme is chosen or its file has changed, only the sectors that differ; the
+  file's CRCs tell a copy cut short by a power loss. With the card out the UI reads its chosen theme from the copy too.
 * **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store).
-* **Memory:** data and bss use 54 788 of their 55 296 bytes (2026-12-26). PMU-SRAM holds the rarely used state, USB,
+* **Memory:** data and bss use 54 860 of their 55 296 bytes (2026-12-26). PMU-SRAM holds the rarely used state, USB,
   the internal volume's mount (4.4 KB) and, since 2026-12-26, the player's folder tables (13 KB: the pager's keys, one
   chunk of 128 tracks with their names, the playing file's extents; `player.own_tables` off, main.c gives them).
   **The app arena is 95 KB since then** (97 408 bytes usable; 77 KB from 2026-12-24, 66 KB before), for the themes.
@@ -208,4 +217,4 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 11f4923e1bc00136a2636837a398b874e113912dec0cf6c314f318c12d12e594.
+Image sha256 72cfcb23834ef2817051970cf628b38d6a3efc2fcf357d4e32dffaf1add23857.

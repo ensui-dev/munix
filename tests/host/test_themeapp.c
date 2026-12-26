@@ -61,7 +61,8 @@ static struct img load(const char *path)
     return m;
 }
 
-static struct k_task *const task = (struct k_task *)(uintptr_t)0x1000;
+static struct k_task app_task = { .flags = K_TASK_USER }, sys_task;
+static struct k_task *task = &app_task;
 static int32_t call(uint32_t op, uint32_t a, uint32_t b, uint32_t c, uint32_t d, k_msg_t *m)
 {
     struct appsrv_caller who = { 0, task, 0 };
@@ -87,6 +88,137 @@ static int32_t get(const char *name, uint32_t off, uint32_t n, k_msg_t *m)
     return call(THM_READ, AT(1024), off, AT(2048), n, m);
 }
 
+/* the product's sectors for the copy: the flash, its errors and a power cut (nothing written from then on) */
+static uint8_t flash[THMAPP_KEEP_SECTORS + 2][512];
+static uint32_t fl_reads, fl_writes, rd_fail, wr_fail, cut_at;
+static int fl_rd(void *ctx, uint32_t lba, uint32_t n, void *b)
+{
+    (void)ctx;
+    CHECK(n == 1 && lba >= 100 && lba < 100 + THMAPP_KEEP_SECTORS);
+    if (++fl_reads == rd_fail) return -1;
+    memcpy(b, flash[1 + lba - 100], 512);
+    return 0;
+}
+static int fl_wr(void *ctx, uint32_t lba, uint32_t n, const void *b)
+{
+    (void)ctx;
+    CHECK(n == 1 && lba >= 100 && lba < 100 + THMAPP_KEEP_SECTORS);
+    if (++fl_writes == wr_fail) return -1;
+    if (cut_at && fl_writes >= cut_at) return 0;
+    memcpy(flash[1 + lba - 100], b, 512);
+    return 0;
+}
+static char chosen_name[THM_NAME];
+static void chosen(char name[THM_NAME]) { memcpy(name, chosen_name, THM_NAME); }
+static void choose(const char *s) { memset(chosen_name, 0, THM_NAME); strncpy(chosen_name, s, THM_NAME - 1u); }
+static int32_t kept(k_msg_t *m) { task = &sys_task; int32_t r = call(THMAPP_KEEP, 0, 0, 0, 0, m); task = &app_task; return r; }
+
+static void test_keep(struct thmapp *thm, const char *amber, const char *beta, const char *alpha)
+{
+    static uint32_t buf[128], whole[UI_THM_MAX / 4u];
+    static struct thmapp_keep k = { .io = { 0, fl_rd, fl_wr }, .lba = 100, .chosen = chosen, .buf = buf };
+    struct ui_thm t;
+    k_msg_t m;
+    struct img a = load(amber), b = load(beta);
+#define LOADS(name) (choose(name), thmapp_keep_load(&k.io, 100, chosen_name, 1, whole, &t) == 0)
+    uint32_t sa = (a.len + 511u) / 512u, sb = (b.len + 511u) / 512u;
+    memset(flash, 0xFF, sizeof flash);
+    unsigned dirt = 0;                                               /* the disk behind Amber's end: an older file's */
+    for (uint32_t at = 0; a.len % 512u && at + 512u <= img[1].len; at += 512u)
+        if (!memcmp(img[1].b + at, a.b + (sa - 1u) * 512u, a.len % 512u)) { memset(img[1].b + at + a.len % 512u, 0x5A, 512u - a.len % 512u); dirt++; }
+    CHECK(dirt);
+    CHECK(kept(&m) == SYS_EINVAL);                                   /* a product without a copy */
+    thmapp_keep_in(thm, &k);
+    CHECK(call(THMAPP_KEEP, 0, 0, 0, 0, &m) == SYS_EINVAL && !fl_writes);        /* an app may not ask */
+    CHECK(!LOADS("Amber") && !LOADS(""));                            /* erased flash */
+    CHECK(kept(&m) == APP_OK && !fl_writes);                         /* none chosen */
+    choose("nosuch");
+    CHECK(kept(&m) == APP_OK && !fl_writes && get("Amber", 0, 64, &m) == APP_OK && !fl_writes);  /* not the chosen one */
+    choose("Amber");
+    CHECK(kept(&m) == APP_OK && fl_writes == sa && k.writes == sa && !k.errors);
+    CHECK(LOADS("Amber") && !memcmp(whole, a.b, a.len) && t.f->len == a.len);
+    CHECK(!LOADS("Beta") && !LOADS("amber"));                        /* its name must be the setting's */
+    choose("Amber");
+    CHECK(thmapp_keep_load(&k.io, 100, chosen_name, 0, whole, &t) != 0);         /* the other frame-buffer order */
+    for (uint32_t i = a.len % 512u; i && i < 512u; i++) CHECK(!flash[sa][i]);    /* nothing of the disk behind it */
+    CHECK(kept(&m) == APP_OK && fl_writes == sa);                    /* right already: not written again */
+    flash[2][7] ^= 1;                                                /* a sector gone bad: the app's first read mends it */
+    CHECK(!LOADS("Amber"));
+    CHECK(get("Amber", 64, 64, &m) == APP_OK && fl_writes == sa);
+    CHECK(get("Amber", 0, 8192, &m) == APP_OK && m.w[1] == a.len && !memcmp(region + 2048, a.b, a.len) && fl_writes == sa + 1u);
+    CHECK(LOADS("Amber"));
+    /* the card out: the chosen theme is read from the copy, no other one, and it is not listed */
+    choose("Beta"); (void)kept(&m);
+    struct fs_vol *sd = bra.vol[0];
+    uint32_t all = count();
+    brapp_volume(&bra, 0, 0);
+    CHECK(count() < all);
+    for (uint32_t off = 0; off <= b.len + 3u; off += 97) {
+        uint32_t part = off < b.len ? (b.len - off < 700u ? b.len - off : 700u) : 0u;
+        CHECK(get("Beta", off, 700, &m) == APP_OK && m.w[1] == part && !memcmp(region + 2048, b.b + (part ? off : 0), part));
+        CHECK(region[2048 + part] == 0xEE);
+    }
+    CHECK(get("Beta", 0, 8192, &m) == APP_OK && m.w[1] == b.len && !memcmp(region + 2048, b.b, b.len));
+    CHECK(get(alpha, 0, 64, &m) == SYS_ESTATE && get("nosuch", 0, 64, &m) == SYS_ESTATE);
+    for (uint32_t bad = 1; bad <= 2; bad++) { rd_fail = fl_reads + bad; CHECK(get("Beta", 0, 64, &m) == SYS_ESTATE); }
+    choose(alpha);                                                   /* chosen, but the copy is Beta's */
+    CHECK(get(alpha, 0, 64, &m) == SYS_ESTATE && get("Beta", 0, 64, &m) == SYS_ESTATE);
+    choose("Beta");
+    uint32_t keep_len = ((struct ui_thm_file *)(void *)flash[1])->len;
+    ((struct ui_thm_file *)(void *)flash[1])->len = 0xFFFFFFF0u;     /* a copy that lies about its length */
+    CHECK(get("Beta", 0, 8192, &m) == SYS_ESTATE);
+    ((struct ui_thm_file *)(void *)flash[1])->len = keep_len;
+    brapp_volume(&bra, 0, sd);
+    CHECK(count() == all);
+    choose("Amber"); (void)kept(&m);
+
+    choose(alpha);
+    CHECK(kept(&m) == APP_OK && LOADS(alpha));
+    /* a power cut before each write, over a theme that differs in every sector: never a mix that loads */
+#define OTHER() do { for (uint32_t i = 0; i < sb * 512u; i++) flash[1 + i / 512u][i % 512u] = i < b.len ? (uint8_t)~b.b[i] : 1u; } while (0)
+    for (uint32_t c = 1; c <= sb; c++) {
+        OTHER();
+        cut_at = fl_writes + c;
+        choose("Beta"); (void)kept(&m);
+        cut_at = 0;
+        CHECK(fl_writes >= c && !LOADS("Beta"));
+        CHECK(kept(&m) == APP_OK && LOADS("Beta") && !memcmp(whole, b.b, b.len));
+    }
+    choose("Amber"); (void)kept(&m);                                 /* the cut before the first: the old one stays */
+    cut_at = fl_writes + 1u;
+    choose("Beta"); (void)kept(&m);
+    cut_at = 0;
+    CHECK(!LOADS("Beta") && LOADS("Amber"));
+    /* a write or a read of the flash that fails, a card pulled at each of its reads: no whole wrong copy */
+    OTHER();
+    uint32_t e = k.errors;
+    wr_fail = fl_writes + 2u;
+    choose("Beta");
+    CHECK(kept(&m) == APP_OK && k.errors == e + 1u && !LOADS("Beta"));
+    choose("Beta"); rd_fail = fl_reads + 1u;
+    CHECK(kept(&m) == APP_OK && LOADS("Beta"));                      /* (an unreadable sector is written) */
+    rd_fail = fl_reads + 2u;
+    CHECK(!LOADS("Beta") && LOADS("Beta"));
+    for (uint32_t r = 1; r < 30; r++) {
+        OTHER();
+        brapp_volume(&bra, 0, bra.vol[0]);
+        pull_at = img[0].reads + r;
+        struct fs_vol *card = bra.vol[0];
+        choose("Beta"); (void)kept(&m);
+        pull_at = 0;
+        if (LOADS("Beta")) CHECK(!memcmp(whole, b.b, b.len));
+        brapp_volume(&bra, 0, card);
+    }
+    for (unsigned i = 0; i < 512; i++) CHECK(flash[0][i] == 0xFF && flash[THMAPP_KEEP_SECTORS + 1][i] == 0xFF);
+    /* a header that lies about its length is refused before anything is read past the buffer */
+    choose("Beta"); (void)kept(&m);
+    ((struct ui_thm_file *)(void *)flash[1])->len = 0xFFFFFFF0u;
+    CHECK(!LOADS("Beta"));
+    thmapp_keep_in(thm, 0);
+    free(a.b);
+    free(b.b);
+}
+
 int main(int argc, char **argv)
 {
     static struct fs_vol card, internal;
@@ -107,13 +239,15 @@ int main(int argc, char **argv)
 
     /* the list and every file, against what the test wrote */
     FILE *f = fopen(argv[3], "r");
-    char name[32], path[512];
+    char name[32], path[512], amber[512] = "", beta[512] = "";
     unsigned vol, len, app, n = 0, on_card = 0;
     while (f && fscanf(f, "%31s %u %u %u %511s", name, &vol, &len, &app, path) == 5) {
         CHECK(list(n, &m) == APP_OK && m.w[1] == 1 && m.w[2] == 0);
         CHECK(!strcmp(it->name, name) && it->volume == vol && it->len == len && it->app_len == app);
         struct img want = load(path);
         CHECK(want.len == len);
+        if (!strcmp(name, "Amber")) strcpy(amber, path);
+        if (!strcmp(name, "Beta")) strcpy(beta, path);
         CHECK(get(name, 0, 8192, &m) == APP_OK && m.w[1] == len && !memcmp(region + 2048, want.b, len));
         CHECK(region[2048 + len] == 0xEE);
         for (uint32_t off = 0; off <= len + 3u; off += 97) {         /* any offset and length, and past the end */
@@ -181,6 +315,8 @@ int main(int argc, char **argv)
     card.fat_cached = internal.fat_cached = 0xFFFFFFFFu;
     brapp_volume(&bra, 0, &card);
     CHECK(count() == n);
+
+    test_keep(&thm, amber, beta, "alpha");
 
     /* a small table: full, never past its end */
     brapp_volume(&bra, 0, &card);

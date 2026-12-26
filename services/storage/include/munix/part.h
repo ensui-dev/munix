@@ -44,6 +44,7 @@ int part_write_allowed(const struct part_int0 *m, uint32_t lba, uint32_t n, int 
 #define PART_MUNIX_SECTORS   2048u
 #define PART_CFG_SLOTS       32u                 /* settings ring at the area's start: 32 slots of 2 sectors */
 #define PART_CFG_SLOT_SECT   2u
+#define PART_THEME_SECTOR    64u                 /* after the ring: the copy of the chosen theme's file, 16 sectors */
 static inline uint32_t part_munix_base(const struct part_int0 *m) { return m->cfg_end - PART_MUNIX_SECTORS; }
 /* write stage 1 (D-017): only MUNIX's own area, and only through part_write_allowed */
 int part_write_allowed_munix(const struct part_int0 *m, uint32_t lba, uint32_t n);

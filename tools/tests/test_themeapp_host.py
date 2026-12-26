@@ -20,9 +20,10 @@ import themefile  # noqa: E402
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 INC = ["services/appsrv/include", "services/appsrv/browser/include", "services/appsrv/theme/include", "sdk/include",
        "kernel/include", "kernel/user/include", "services/browser/include", "services/library/include",
-       "services/storage/include", "ui/core/include", "soc/rknanod/include"]
+       "services/storage/include", "services/cfgstore/include", "ui/core/include", "soc/rknanod/include"]
 SRC = ["tests/host/test_themeapp.c", "services/appsrv/theme/theme_app.c", "services/appsrv/browser/browser_app.c",
-       "services/browser/browser.c", "services/library/pager.c", "services/storage/fs.c"]
+       "services/browser/browser.c", "services/library/pager.c", "services/storage/fs.c", "ui/core/themefile.c",
+       "soc/rknanod/src/crc32.c"]
 
 
 @unittest.skipUnless(CC and shutil.which("mkfs.fat"), "needs a host C compiler and mkfs.fat")

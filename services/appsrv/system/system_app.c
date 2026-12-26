@@ -57,6 +57,7 @@ void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *c
     a->ctx = ctx;
     a->page.size = (uint16_t)sizeof a->page;
     a->page.version = SYSI_STATUS_VERSION;
+    a->page.can = power_off ? SYSI_CAN_POWER_OFF : 0u;
     appsrv_add(srv, APP_CAP_SYSTEM, serve, a);
 }
 

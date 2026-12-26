@@ -66,6 +66,13 @@ region = "PMUSRAM"
 base = 0x03093500
 size = 0x400
 
+# one sector for the copy of the chosen theme's file (UI backlog S-9; used with the option flash_settings)
+[[buffer]]
+name = "ap30_player_themekeep"
+region = "PMUSRAM"
+base = 0x03093900
+size = 0x200
+
 # the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
 [[buffer]]
 name = "ap30_player_font"

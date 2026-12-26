@@ -144,3 +144,20 @@ void pm_tick(struct pm *p, uint32_t now_ms)
         p->st.timeouts++;
     }
 }
+
+int pm_power_hold(struct pm_hold *h, int power_down, int other, uint32_t now_ms)
+{
+    if (!power_down) {
+        *h = (struct pm_hold){ .armed = 1 };     /* seen up: the next press is a new one */
+        return 0;
+    }
+    if (!h->down) {
+        h->down = 1;
+        h->since_ms = now_ms;
+    }
+    if (other) h->spoiled = 1;
+    if (!h->armed || h->spoiled || now_ms - h->since_ms < PM_HOLD_MS)
+        return 0;
+    h->armed = 0;                                /* once per press */
+    return 1;
+}
