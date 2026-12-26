@@ -182,6 +182,64 @@ class JpegHost(unittest.TestCase):
             f.write(b"\x89PNG\r\n\x1a\n" + bytes(100))
         self.assertEqual(self.decode(p)[0], 2)
 
+    def test_table_slots(self):
+        """three Huffman tables kept per class (munix/jpeg.h): a fourth table id takes the slot of the oldest
+        definition, and a scan that names the id left without a table is refused, never decoded with another id's
+        table; an unused third id or a table defined again decodes as before"""
+        p = self.path()
+        picture(64, 48, 21).save(p, quality=80, subsampling=2)
+        good = open(p, "rb").read()
+        rc, head, want = self.decode(p)
+        self.assertEqual(rc, 0)
+
+        def segments(b):
+            """(marker, offset, end) of each segment up to the SOS"""
+            out, i = [], 2
+            while i < len(b) and b[i] == 0xFF:
+                m = b[i + 1]
+                n = struct.unpack(">H", b[i + 2:i + 4])[0]
+                out.append((m, i, i + 2 + n))
+                if m == 0xDA:
+                    break
+                i += 2 + n
+            return out
+
+        segs = segments(good)
+        sos = next(o for m, o, e in segs if m == 0xDA)
+
+        def dc_table(b, tid):
+            """the bits and values of DC table tid in b, from its DHT segment"""
+            for m, o, e in segments(b):
+                if m != 0xC4:
+                    continue
+                j = o + 4
+                while j < e:
+                    tc = b[j]
+                    bits = b[j + 1:j + 17]
+                    n = sum(bits)
+                    if tc == tid:
+                        return bits, b[j + 17:j + 17 + n]
+                    j += 17 + n
+            raise AssertionError("no DC table %d" % tid)
+
+        bits, vals = dc_table(good, 0)
+
+        def with_dht(ids):
+            body = b"".join(bytes([i]) + bits + vals for i in ids)
+            seg = b"\xff\xc4" + struct.pack(">H", 2 + len(body)) + body
+            return good[:sos] + seg + good[sos:]
+
+        for ids, ok in (([2], True), ([0], True), ([2, 3], False), ([3, 2], False)):
+            q = self.path()
+            with open(q, "wb") as f:
+                f.write(with_dht(ids))
+            rc, _, raw = self.decode(q)
+            if ok:                              # an unused third id; table 0 defined again (the same): as before
+                self.assertEqual((rc, raw), (0, want), ids)
+            else:                               # ids 0-3 all defined: 0's slot was taken, and the scan uses it
+                self.assertEqual(rc, 2, ids)
+                self.assertEqual(raw, b"", ids)
+
     def test_damaged(self):
         rnd = random.Random(11)
         p = self.path()
