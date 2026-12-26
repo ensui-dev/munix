@@ -34,6 +34,7 @@
 #include "munix/coreb_proto.h"
 #include "munix/coreb_module.h"
 #include "ringcopy.h"
+#include "chunkwalk.h"
 #include "munix/player.h"
 #include "munix/tags.h"
 
@@ -367,22 +368,27 @@ static struct fs_dir dir;
 static struct fs_entry ent;
 static volatile int ntrk;
 
-/* The tracks (UI backlog A-2): a 16-byte entry each for the whole folder, the names in one pool, and the details
- * (tags, stream facts) of the few tracks in use in NDETAIL slots, read when a track opens or becomes the paused one.
- * 256 tracks for 12.7 KB where 64 full records took 11.5 KB: 4 KB + the 8 KB pool + 0.5 KB. The tags are no longer read
- * for every file at the scan (a 256-file folder would take about 500 card reads), only for the ones played. */
-#define NTRK CFG_PLAYER_TRACKS                   /* the image's option player.tracks: 256 by default (the browser's
-                                                    BR_MAX) */
-#define POOL CFG_PLAYER_NAMES                    /* player.names: 8192 by default, 32 bytes a name on average for
-                                                    256 tracks, 204 names at the 40-byte cap. Past either, the
-                                                    files later in the directory are left out (player_st.left_out),
-                                                    as the browser leaves out entries past its 256 */
+/* The tracks (UI backlog A-2): a 16-byte entry each for the folder's chunk in use (up to PLAYER_CHUNK, F-005), the
+ * names in one pool, and the details (tags, stream facts) of the few tracks in use in NDETAIL slots, read when a track
+ * opens or becomes the paused one. The tags are not read for every file at the scan (a 128-file chunk would take
+ * about 250 card reads), only for the ones played. The tables are player_cfg's (a product's buffers, e.g. in
+ * PMU-SRAM) or, with the option player.own_tables, the player's own: CFG_PLAYER_TRACKS entries (128 by default: one
+ * chunk) and CFG_PLAYER_NAMES bytes of names (5120 by default: a chunk's names at the 40-byte cap, so none is left
+ * out). Nothing in them is read before the player has written it: the counts that bound every reader (ntrk, pool_n,
+ * nruns) start at 0 in the .bss, so a buffer's contents at start do not matter. */
 #define NDETAIL 4
 struct tk { uint32_t cluster, size, hash; uint16_t name; uint8_t fw, flags; };   /* fw: format index | why << 3 */
+_Static_assert(sizeof(struct tk) == PLAYER_TRACK_BYTES, "player_cfg.tracks entries");
 enum { TK_CONTIG = 1, TK_BAD = 2 };
-static struct tk tk[NTRK];
-static char pool[POOL];
-_Static_assert(POOL <= 65536 && NTRK >= 1, "player.names must fit a 16-bit offset");
+#if CFG_PLAYER_OWN_TABLES
+_Static_assert(CFG_PLAYER_NAMES <= 65536 && CFG_PLAYER_TRACKS >= 1, "player.names must fit a 16-bit offset");
+static struct tk tk_own[CFG_PLAYER_TRACKS];
+static char pool_own[CFG_PLAYER_NAMES];
+#endif
+static struct tk *tk;                           /* player_cfg's tables, else the own (set before the first scan) */
+static char *pool;
+static unsigned tk_max, pl_page;                /* tk's entries; a chunk's: tk_max, at most PLAYER_CHUNK */
+static uint32_t pool_max;
 static uint32_t pool_n;
 static const uint32_t fmts[8] = { 0, FMT_WAV, FMT_FLAC, FMT_MP3, FMT_DSF, FMT_DFF, FMT_OPUS, 0 };   /* tk.fw & 7 */
 static const char *whys[32];                    /* [0] = none; the reasons met so far */
@@ -404,12 +410,12 @@ static volatile uint32_t det_seq, det_clock;    /* det_seq odd while the player 
  * directory pass each, its slots in the stage buffer). Next / previous past the chunk's edge moves to the chunk
  * after / before it (at once for a skip; after the track has played out at a track's end: a short gap at each chunk
  * boundary, the gapless join there is not kept yet). */
-#define PL_PAGE (NTRK < 128 ? NTRK : 128)
 static struct pager ppg;
 static struct pg_key psamp_def[2];               /* without player_cfg.page_keys: two samples */
 static uint16_t pcount_def[3];
-static uint16_t pheap[PL_PAGE];                  /* the pager's heap: the player's own (the browser has its own) */
+static uint16_t pheap[PLAYER_CHUNK];             /* the pager's heap: the player's own (the browser has its own) */
 static unsigned page_cnt, wbase;                 /* page_cnt > 1: the folder is larger than a chunk; tk[0]'s position */
+static struct chunkwalk cw;                     /* the chunk in tk[], for the move to the next one */
 static volatile int page_move;                   /* a track's end reached the chunk's last: the next, once played */
 static int read_fail_t = -1;                     /* a track given up on for read errors: the main loop moves on;
                                                     -1 again whenever playback moves elsewhere (a jump, a pause, a
@@ -592,7 +598,7 @@ static int load_chunk(uint32_t pos)
 {
     struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
     unsigned room = cfg->stage_sect * 512u / (unsigned)sizeof(struct pg_slot);
-    if (room < PL_PAGE) return -1;               /* (the stage buffer holds a chunk of slots) */
+    if (room < pl_page) return -1;               /* (the stage buffer holds a chunk of slots) */
     uint32_t first = 0;
     int c = pg_chunk(&ppg, pos, sl, &first, &dir, &ent);
     tcache_grp = 0xFFFFFFFFu;                    /* the stage buffer held slots */
@@ -601,16 +607,18 @@ static int load_chunk(uint32_t pos)
     for (int i = 0; i < NDETAIL; i++) det[i] = (struct detail){ .t1 = 0 };
     det_end();
     pool_n = 0;
+    chunkwalk_load(&cw, first, (uint32_t)c, pos);
     int n = 0;
-    for (int i = 0; i < c && n < NTRK; i++) {
+    for (int i = 0; i < c && n < (int)tk_max; i++) {
         unsigned j = 0;
         while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
-        if (pool_n + j + 1u > POOL) { player_st.left_out++; continue; }
+        if (pool_n + j + 1u > pool_max) { player_st.left_out++; continue; }
         tk[n] = (struct tk){ sl[i].cluster, sl[i].size, sl[i].key.hash, (uint16_t)pool_n, sl[i].kind,
                              (uint8_t)(sl[i].contiguous ? TK_CONTIG : 0) };
         for (unsigned k = 0; k < j; k++) pool[pool_n++] = sl[i].name[k];
         pool[pool_n++] = 0;
         n++;
+        chunkwalk_keep(&cw, (uint32_t)i);
     }
     ntrk = n;
     wbase = first;
@@ -634,9 +642,9 @@ static void scan_dir(const struct fs_entry *d, const char *label)
     struct pg_key *sm = own ? cfg->page_keys : psamp_def;
     uint16_t *cn = own ? cfg->page_counts : pcount_def;
     unsigned ns = own ? cfg->npage_keys : 2u;
-    if (pg_open(&ppg, &vol, d, keep_track, PL_PAGE, PLAYER_MAX_TRACKS, sm, cn, ns, pheap, &dir, &ent))
+    if (pg_open(&ppg, &vol, d, keep_track, pl_page, PLAYER_MAX_TRACKS, sm, cn, ns, pheap, &dir, &ent))
         return;
-    page_cnt = ppg.total > PL_PAGE ? 2u : ppg.total ? 1u : 0u;
+    page_cnt = ppg.total > pl_page ? 2u : ppg.total ? 1u : 0u;
     player_st.left_out = ppg.left_out;
     player_st.wtotal = ppg.total;
     if (page_cnt) (void)load_chunk(0);
@@ -649,13 +657,13 @@ static int find_hash(uint32_t h)
     for (int i = 0; h && i < ntrk; i++)
         if (tk[i].hash == h) return i;
     if (!h || page_cnt < 2) return -1;
-    uint32_t was = wbase;
+    uint32_t was = cw.first, was_n = cw.n;
     for (uint32_t pos = 0; pos < ppg.total;) {
-        if (pos == was) { pos += (uint32_t)ntrk ? (uint32_t)ntrk : 1u; continue; }
+        if (pos == was) { pos += was_n ? was_n : 1u; continue; }
         if (load_chunk(pos) <= 0) break;
         for (int i = 0; i < ntrk; i++)
             if (tk[i].hash == h) return i;
-        pos = wbase + (uint32_t)ntrk;
+        pos = cw.first + cw.n;
     }
     (void)load_chunk(0);
     return -1;
@@ -726,8 +734,12 @@ int player_track(int i, struct player_track *o)
 }
 
 /* ---- the stream feed (core A side of the input ring) -------------------------------------------------- */
-#define MAXRUNS 256
-static struct fs_extent runs[MAXRUNS];
+#define MAXRUNS 256                              /* the own runs (player.own_tables) */
+#if CFG_PLAYER_OWN_TABLES
+static struct fs_extent runs_own[MAXRUNS];
+#endif
+static struct fs_extent *runs;                  /* player_cfg's, else the own */
+static uint32_t runs_max;
 static uint32_t nruns;
 struct feed { int active, t; uint32_t id, fpos, fend; };
 static struct feed fd;
@@ -787,15 +799,14 @@ static int next_from(int t, int dir_)
     return -1;
 }
 
-/* next_from with the page moved now (a skip): the track's index in the new page, -1 if none */
+/* next_from with the page moved now (a skip): the track's index in the new page, -1 if none. The new chunk lies around
+   the position asked for and may overlap the old one, so the step goes on from that position (chunkwalk.h) */
 static int step_track(int t, int dir_)
 {
     int n = next_from(t, dir_);
     for (unsigned tries = 0; (n == NEXT_PAGE || n == PREV_PAGE) && tries < 64u; tries++) {
-        uint32_t end = wbase + (uint32_t)ntrk, total = ppg.total;   /* the position past / before the chunk */
-        uint32_t pos = n == NEXT_PAGE ? (end < total ? end : 0u) : (wbase ? wbase - 1u : total - 1u);
-        if (load_chunk(pos) <= 0) return -1;
-        n = next_from(n == NEXT_PAGE ? -1 : ntrk, dir_);
+        if (load_chunk(chunkwalk_edge(&cw, dir_, ppg.total)) <= 0) return -1;
+        n = next_from(chunkwalk_from(&cw, dir_), dir_);
     }
     return n < 0 ? -1 : n;
 }
@@ -806,7 +817,7 @@ static int open_feed(int t)
     if (ensure_module(tk_fmt(t))) { mark_bad(t, "NO DECODER"); return -1; }
     struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
     uint32_t total = 0;
-    int r = fs_extents(&vol, &e, runs, MAXRUNS, &nruns, &total);
+    int r = fs_extents(&vol, &e, runs, runs_max, &nruns, &total);
     if (r) {                                    /* (runs[] no longer fits fd's stream: read_at must not use them) */
         nruns = 0;
         mark_bad(t, r == FS_ENOSPC ? "TOO FRAGMENTED" : "CLUSTER CHAIN");
@@ -1869,6 +1880,22 @@ void player_task(void *arg)
         log_line(&l);
     }
     if (e) { player_st.state = -1; idle_forever(); }
+    if (cfg->tracks && cfg->ntracks && cfg->names && cfg->names_size && cfg->runs && cfg->nruns_max) {
+        tk = (struct tk *)cfg->tracks; tk_max = cfg->ntracks;
+        pool = cfg->names; pool_max = cfg->names_size > 65536u ? 65536u : cfg->names_size;
+        runs = cfg->runs; runs_max = cfg->nruns_max;
+    } else {
+#if CFG_PLAYER_OWN_TABLES
+        tk = tk_own; tk_max = CFG_PLAYER_TRACKS;
+        pool = pool_own; pool_max = CFG_PLAYER_NAMES;
+        runs = runs_own; runs_max = MAXRUNS;
+#else
+        log_msg("PLAYER: NO TRACK TABLES");     /* (an image without the own tables gives none in player_cfg) */
+        player_st.state = -3;
+        idle_forever();
+#endif
+    }
+    pl_page = tk_max < PLAYER_CHUNK ? tk_max : PLAYER_CHUNK;
 
     phase(0x11);
     cur_vol = cfg->start_vol && cfg->read2 ? 1u : 0u;

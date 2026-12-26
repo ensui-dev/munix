@@ -82,14 +82,14 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store).
-* **Memory:** data and bss use 68 360 of their 69 632 bytes (2026-12-24) (the window grew by 4 KB for the flash's block server,
-  taken from the app arena; the player's track list for 256 tracks is 12.7 KB); PMU-SRAM holds the rarely used state,
-  USB and the internal volume's mount (4.4 KB). **The app arena is 77 KB since 2026-12-24** (it was 66 KB): the UI
-  app had grown to 60.4 KB with a 6 KB stack and no longer fitted, so the player's sector stage went from 64 to 40
-  sectors (a feed step reads at most 16 KiB, 33 sectors with its ends; the tag cache takes 16), and the 12 KB went
-  to the arena.
-* **Folders:** up to 256 playable files, fewer when their names (cut at 39 characters) fill 8 KB: about 200 at that
-  length. The files past it are left out in directory order, as the browser leaves out entries past its 256.
+* **Memory:** data and bss use 54 748 of their 55 296 bytes (2026-12-26). PMU-SRAM holds the rarely used state, USB,
+  the internal volume's mount (4.4 KB) and, since 2026-12-26, the player's folder tables (13 KB: the pager's keys, one
+  chunk of 128 tracks with their names, the playing file's extents; `player.own_tables` off, main.c gives them).
+  **The app arena is 95 KB since then** (97 408 bytes usable; 77 KB from 2026-12-24, 66 KB before), for the themes.
+  The emulator times PMU-SRAM as SYSRAM0; T10's page 6 measures it on the device. Per 192 kHz minute the player loads
+  about 24 000 times from these tables, 455 000 times for a file in 203 pieces (ap30emu), so a slower PMU-SRAM costs
+  little.
+* **Folders:** up to 4096 playable files, 128 of them held at a time (F-005), names cut at 39 characters.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
 A 16 s script:
@@ -202,4 +202,4 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 f05028f18280b5f09eedcd8aadd1ab2237f291ace411e7e4af32ab2b684c59bb.
+Image sha256 9477f852ddce1f3009ce903f4d1f80fbbb3294b901a49102413be6ec32eadd50.

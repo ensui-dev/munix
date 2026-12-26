@@ -22,12 +22,17 @@ line = 9
 [[irq]]
 line = 11
 
+[options.own_tables]
+type = "bool"
+default = true
+doc = "The track tables in the player's own .bss (tracks, names, runs below); off, the product gives them in player_cfg (e.g. buffers in PMU-SRAM) and the player does not start without them."
+
 [options.tracks]
 type = "int"
-default = 256
-doc = "Tracks kept per folder (16 bytes each; the browser lists 256): playable files past it are left out."
+default = 128
+doc = "The own table's tracks (16 bytes each): a folder is held a chunk of up to 128 at a time, so more are never used; fewer make the chunks smaller."
 
 [options.names]
 type = "int"
-default = 8192
-doc = "Bytes for the folder's file names (each cut at 39 characters, plus its end): 8192 holds 256 names of 32 bytes on average; past it the later files are left out."
+default = 5120
+doc = "The own table's bytes for the chunk's file names (each cut at 39 characters, plus its end): 5120 holds 128 names at that cap; with less, a chunk's later files can be left out."

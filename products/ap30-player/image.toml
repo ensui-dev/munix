@@ -59,7 +59,8 @@ name = "large.mfnt"
 generated = "res:large.mfnt"
 
 [image]
-data_limit = 0x03015000
+data_limit = 0x03011800                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
 
 [options]
+"player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)
 "service-usb-msc.chunk_sectors" = 16            # two 8 KiB transfer buffers: the class state fits PMU-SRAM

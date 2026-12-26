@@ -196,6 +196,20 @@ class PagerHost(unittest.TestCase):
             self.check_folder(folder, per, 4096, filt=True)
             self.check_folder(folder, per, 4096, first=True, filt=True)
 
+    def test_walk_across_chunks(self):
+        """Next and Previous as the player takes them from chunk to chunk (services/player/chunkwalk.h; M-024): every
+        track once and in order, round both ends of the folder, also when some of a chunk's tracks are not kept"""
+        for folder, per, drop in (("Big", 128, 0), ("Big", 61, 0), ("Many", 128, 0), ("Big", 128, 7), ("Big", 64, 3)):
+            want, _ = self.listed(folder, 4096)
+            keep = [i for i, (n, _) in enumerate(want) if not drop or fnv(n) % drop]
+            steps = len(keep) + 200                      # past the end and round
+            r = subprocess.run([self.exe, self.img, folder, str(per), "4096", "WALK:%d:%d" % (steps, drop)],
+                               capture_output=True, text=True, timeout=600)
+            self.assertEqual(r.returncode, 0, r.stdout[-400:] + r.stderr[-2000:])
+            got = [int(ln[2:]) for ln in r.stdout.split("\n") if ln.startswith("W ")]
+            fwd = [keep[k % len(keep)] for k in range(steps + 1)]
+            self.assertEqual(got, fwd + fwd[-2::-1], (folder, per, drop))
+
     def test_cap_and_small(self):
         self.check_folder("Many", 64, 4096)              # 4200 entries: the first 4096 listed, 104 left out
         self.check_folder("Small", 64, 4096)

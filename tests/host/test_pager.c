@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "munix/pager.h"
+#include "../../services/player/chunkwalk.h"
 
 static FILE *img;
 static void b_turn(void);
@@ -127,6 +128,39 @@ int main(int argc, char **argv)
         for (int k = 0; k < n0; k++)
             printf("A %d %c %08x %s\n", k, slot[k].key.dir ? 'd' : 'f', slot[k].key.hash, slot[k].name);
         shown = (uint32_t)n0;
+    }
+    /* argv[5] = "WALK:N:DROP": N steps from position 0 across the chunks as the player takes them (chunkwalk.h, its
+       step_track), forward, then N back; DROP > 0: every entry whose hash divides by it is not kept (no room) */
+    unsigned steps, drop;
+    if (argc > 5 && sscanf(argv[5], "WALK:%u:%u", &steps, &drop) == 2) {
+        static uint32_t at_pos[256];
+        struct chunkwalk w;
+        int have = 0, cur = -1, chunks = 0;
+        uint32_t want = 0;
+        for (unsigned s = 0; s <= 2u * steps; s++) {
+            int dir_ = s <= steps ? 1 : -1;
+            int j = s ? cur + dir_ : -1;
+            for (int tries = 0; j < 0 || j >= have; tries++) {
+                if (tries > 8) { printf("walk stuck\n"); return 1; }
+                if (s || tries) want = chunkwalk_edge(&w, dir_, pg.total);
+                uint32_t first = 0;
+                int c = pg_chunk(&pg, want, slot, &first, &dir, &ent);
+                if (c <= 0) { printf("walk: chunk %u error %d\n", want, c); return 1; }
+                chunks++;
+                chunkwalk_load(&w, first, (uint32_t)c, want);
+                have = 0;
+                for (int k = 0; k < c; k++) {
+                    if (drop && slot[k].key.hash % drop == 0) continue;
+                    at_pos[have++] = first + (uint32_t)k;
+                    chunkwalk_keep(&w, (uint32_t)k);
+                }
+                j = chunkwalk_from(&w, dir_) + dir_;
+            }
+            cur = j;
+            printf("W %u\n", at_pos[cur]);
+        }
+        printf("chunks %d\n", chunks);
+        return 0;
     }
     /* the chunks in order, or (argv[5]) the chunk of each listed position */
     char *list = argc > 5 ? argv[5] : 0;

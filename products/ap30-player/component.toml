@@ -31,6 +31,34 @@ region = "PMUSRAM"
 base = 0x03090000
 size = 0x100
 
+# the player's folder tables, given through player_cfg (player.own_tables off; theme work, 2026-12-26: 18 KB from
+# SYSRAM0 to the app arena): the pager's keys (F-005), one chunk's tracks (128 x 16 B), their names (128 x 40 B) and
+# the extents of the track being fed (256). CPU only (no DMA into them); NOLOAD and kept through a reset: the player
+# reads them only up to the counts it sets
+[[buffer]]
+name = "ap30_player_pagekeys"
+region = "PMUSRAM"
+base = 0x03090100
+size = 0x1000
+
+[[buffer]]
+name = "ap30_player_tk"
+region = "PMUSRAM"
+base = 0x03091100
+size = 0x800
+
+[[buffer]]
+name = "ap30_player_pool"
+region = "PMUSRAM"
+base = 0x03091900
+size = 0x1400
+
+[[buffer]]
+name = "ap30_player_runs"
+region = "PMUSRAM"
+base = 0x03092D00
+size = 0x800
+
 # the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
 [[buffer]]
 name = "ap30_player_font"
@@ -83,29 +111,22 @@ size = 0x1100
 [[buffer]]
 name = "ap30_player_sectors"
 region = "SYSRAM0"
-base = 0x03015000
+base = 0x03011800
 size = 0x4000
-
-# the player's folder page keys (feature F-005): 32 pages of 128 tracks
-[[buffer]]
-name = "ap30_player_pagekeys"
-region = "SYSRAM0"
-base = 0x03019000
-size = 0x1000
 
 # the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
 [[buffer]]
 name = "ap30_player_fb"
 region = "SYSRAM0"
-base = 0x0301A000
+base = 0x03015800
 size = 0x22B00
 
 # the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
 [[buffer]]
 name = "ap30_player_arena"
 region = "SYSRAM0"
-base = 0x0303CB00
-size = 0x13500
+base = 0x03038300
+size = 0x17D00
 
 # the image's own font file's reader and sector cache (D-039): in the boot loader's data area, free once the image
 # runs (NOLOAD only)

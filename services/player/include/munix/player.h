@@ -73,6 +73,9 @@ int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags);
 int player_dsp_set(uint32_t id, const void *p, uint32_t len);
 
 struct pg_key;                                   /* munix/pager.h */
+struct fs_extent;                                /* munix/fs.h */
+#define PLAYER_TRACK_BYTES 16u                   /* one track's entry in player_cfg.tracks */
+#define PLAYER_CHUNK 128u                        /* the most tracks of a folder held at a time (a chunk) */
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
     uint32_t part_start, part_sectors;          /* the volume on the card (volume 0) */
@@ -119,6 +122,18 @@ struct player_cfg {
     struct pg_key *page_keys;
     uint16_t *page_counts;
     unsigned npage_keys;
+    /* the folder's tables (tracks NULL: the player's own, in its .bss; an image with the option player.own_tables
+       off must give them): tracks = ntracks entries of PLAYER_TRACK_BYTES, word-aligned (a chunk holds up to
+       PLAYER_CHUNK, so more are never used); names = names_size bytes for their names (at most 65536; PLAYER_CHUNK *
+       PLAYER_NAMEC never leaves a name out); runs = nruns_max extents of the track being fed (a file in more pieces
+       is TOO FRAGMENTED). Their contents at start are never read (a NOLOAD buffer, a warm reset's leftovers): the
+       player reads only entries it has written since. Written by the CPU only, never by DMA. */
+    void *tracks;
+    unsigned ntracks;
+    char *names;
+    uint32_t names_size;
+    struct fs_extent *runs;
+    unsigned nruns_max;
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME };
@@ -156,7 +171,8 @@ uint32_t player_name_hash(const char *name);
 #define PLAYER_VOL_DB_QUIET 80u
 
 struct player_stats {
-    volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log) */
+    volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log; -1 core B or a
+                                                   module, -2 no volume, -3 no track tables) */
     volatile int resumed;                       /* 1: started at the configured resume point */
     volatile int card_out;                      /* 1: the card is out (playback held at its position) */
     volatile int vol;                           /* the volume playing from: 0 the card's, 1 the second */
