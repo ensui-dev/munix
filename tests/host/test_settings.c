@@ -51,7 +51,8 @@ int main(void)
     reopen();
     CHECK(s.v.volume == 55 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
-    CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 && s.v.text_size == 1);
+    CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 &&
+          s.v.text_size == 1);
     CHECK(s.v.eq_on == 1 && s.v.eq_n == 2 && s.v.eq_preamp_db10 == -35 && s.v.eq[0].f0 == 80 && s.v.eq[1].gain_db10 == -25 &&
           s.v.eq[1].q100 == 140 && s.v.eq[0].type == 1);
     CHECK(s.v.res_volume == 1 && s.v.res_folder == 0x1111 && s.v.res_name == 0x2222 && s.v.res_frame == 44100 &&
