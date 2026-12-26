@@ -53,6 +53,9 @@ enum ui_set_row {
     UI_SET_THEME, UI_SET_FONT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
     UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT, UI_SET_ROWS
 };
+/* a list row's value, bytes with its NUL: the longest is the EQ row with its note (L-13), "Loudness \u00b7 fewer bands
+   for this file" (38), with room for a longer format name */
+#define UI_VAL_MAX 40
 /* the keys a UI can remap (the app key codes, munix/app.h APP_KEY_*): the D-pad, A, B, Function, Play; never Power
    (the power and kill-chord key) nor the wheel (its own setting) */
 enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B, UI_KEY_FN, UI_KEY_PLAY, UI_KEYS = 8 };
@@ -137,6 +140,8 @@ struct ui_shell {
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
+    const char *eq_note;                         /* (may be NULL) why the file playing runs fewer EQ bands than chosen,
+                                                    or none: shown after the EQ row's preset (L-13); the owner's */
     uint32_t full, partial;                      /* draws, for the report */
     struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
     int ndrawn;
@@ -169,5 +174,7 @@ struct ui_scene;
 int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc);
 /* the settings screen's rows (exposed for tests) */
 int ui_shell_settings_rows(void);
+/* Settings row i's value as the list shows it (enum ui_set_row) */
+void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned n);
 
 #endif
