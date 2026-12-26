@@ -178,6 +178,25 @@ class GenChecks(unittest.TestCase):
             p["resource"] = bad
             self.assertGenError([app], needle, product=p)
 
+    def test_resource_arena(self):
+        """an app's arena: the buffer it is placed in, less the product's reserve, for tools/appfit.py"""
+        base = comp("base", buffer=[{"name": "arena", "region": "PMUSRAM", "base": 0x03090000, "size": 0x1000}])
+        app = comp("app-x")
+        app["component"].update(layer="app", licence="MIT", ldscript="../../sdk/app.ld", sources=["x.c"])
+        app["app"] = {"file": "x", "name": "X", "id": "org.munix.x", "perms": ["display"]}
+        p = copy.deepcopy(PRODUCT)
+        p["resource"] = [{"name": "x.mapp", "app": "x", "arena": "arena", "arena_reserve": 128}]
+        mk = gen.emit_sources_mk(self.resolve([base, app], product=p), ["apps/x"], ".")
+        self.assertIn("GEN_RES_FITS := x.mapp:x:3968\n", mk)
+        p["resource"] = [{"name": "x.mapp", "app": "x"}]
+        self.assertIn("GEN_RES_FITS := \n", gen.emit_sources_mk(self.resolve([base, app], product=p), ["apps/x"], "."))
+        for bad, needle in (({"arena": "nope"}, "no buffer 'nope'"),
+                            ({"arena": "arena", "arena_reserve": 0x1000}, "arena_reserve"),
+                            ({"arena": "arena", "arena_reserve": -1}, "arena_reserve"),
+                            ({"arena_reserve": 8}, "no buffer None")):
+            p["resource"] = [dict({"name": "x.mapp", "app": "x"}, **bad)]
+            self.assertGenError([base, app], needle, product=p)
+
     def test_image_data_limit_override_into_loader_area(self):
         p = copy.deepcopy(PRODUCT)
         p["image"] = {"data_limit": 0x0304C000}

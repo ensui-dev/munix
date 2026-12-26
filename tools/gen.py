@@ -959,6 +959,17 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"product: resource {name!r}: no app {r['app']!r} in this product")
         elif "module" in r and r["module"] not in mod_names:
             errors.append(f"product: resource {name!r}: no module {r['module']!r} in this product")
+        # arena: the buffer the product places this app into (tools/appfit.py checks the fit at build time);
+        # arena_reserve: the bytes of it the product keeps for itself (its guards)
+        if "arena" in r or "arena_reserve" in r:
+            buf = next((b for b in buffers if b.name == r.get("arena")), None)
+            reserve = r.get("arena_reserve", 0)
+            if "app" not in r:
+                errors.append(f"product: resource {name!r}: arena is for an app")
+            elif buf is None:
+                errors.append(f"product: resource {name!r}: no buffer {r.get('arena')!r} for its arena")
+            elif not isinstance(reserve, int) or isinstance(reserve, bool) or not 0 <= reserve < buf.size:
+                errors.append(f"product: resource {name!r}: arena_reserve must be 0 to the buffer's size")
     if errors:
         raise GenError(errors)
     return Config(product=product, soc=soc, board=board, components=components,
@@ -1200,6 +1211,9 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     res = cfg.product.get("resource", [])
     out.append("GEN_RES_APPS := " + " ".join(f"{r['name']}:{r['app']}" for r in res if "app" in r) + "\n")
     out.append("GEN_RES_MODS := " + " ".join(f"{r['name']}:{r['module']}" for r in res if "module" in r) + "\n")
+    bsize = {b.name: b.size for b in cfg.buffers}
+    out.append("GEN_RES_FITS := " + " ".join(f"{r['name']}:{r['app']}:{bsize[r['arena']] - r.get('arena_reserve', 0)}"
+                                             for r in res if "app" in r and "arena" in r) + "\n")
     out.append("GEN_VENDOR_STAMPS := " + " ".join(stamps) + "\n")
     out.append("GEN_GENERATED := " + " ".join(generated) + "\n")
     out.append("GEN_COREB_SRCS := " + " ".join(b_srcs) + "\n")

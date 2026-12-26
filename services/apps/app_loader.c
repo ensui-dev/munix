@@ -56,6 +56,10 @@ int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, stru
     return app_place_ex(arena, arena_size, len, abi, img, 0);
 }
 
+#if defined(__arm__)
+_Static_assert(sizeof(struct app_start) == 36, "tools/appfit.py counts a 36-byte start block");
+#endif
+
 int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img, unsigned flags)
 {
     uint8_t *a = (uint8_t *)arena;
