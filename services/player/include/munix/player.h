@@ -111,7 +111,9 @@ struct player_cfg {
     /* card swaps (may be NULL: the card is never removed): whether a card is in (the player debounces it), and,
        after an insertion, identify it and find the volume (0 = ready, *start / *sectors set). Removed: playback
        stops where it is (no track is marked bad for the failed reads); back: remount, rescan, and the same file
-       resumes at the same frame (playing or paused as before), else the folder starts from its first file. */
+       resumes at the same frame (playing or paused as before), else the folder starts from its first file.
+       card_present may return 2 for a card that never left the slot and answers again: attached at once, without the
+       0.5 s an insertion gets to settle. */
     int (*card_present)(void);
     int (*card_attach)(uint32_t *part_start, uint32_t *part_sectors);
     /* 1: at start-up, scan the folder but play nothing (unless a resume point is set), and wait for player_open or

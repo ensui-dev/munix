@@ -171,8 +171,46 @@ static int parse_hdr(const uint8_t *p, struct hdr *h)
 
 /* the next frame header at a byte position; it must agree with the stream's format and, when the bytes are there,
    be followed by another header (a false sync inside audio data rarely passes both) */
+/* a tag where a frame could start: its bytes, 0 = none (ID3v2, APEv2 with its header or only a footer, ID3v1) */
+static uint32_t tag_here(void)
+{
+    if (!need(3))
+        return 0;
+    const uint8_t *p = ib + ib_pos;
+    if (p[0] == 'T' && p[1] == 'A' && p[2] == 'G')
+        return 128u;
+    if (p[0] == 'I' && p[1] == 'D' && p[2] == '3' && need(10)) {
+        p = ib + ib_pos;
+        if (!((p[6] | p[7] | p[8] | p[9]) & 0x80u))
+            return ((uint32_t)p[6] << 21 | (uint32_t)p[7] << 14 | (uint32_t)p[8] << 7 | p[9]) +
+                   ((p[5] & 0x10u) ? 20u : 10u);
+    }
+    if (p[0] == 'A' && p[1] == 'P' && p[2] == 'E' && need(32)) {
+        static const char ape[] = "APETAGEX";
+        p = ib + ib_pos;
+        for (unsigned i = 0; i < 8u; i++)
+            if (p[i] != (uint8_t)ape[i]) return 0;
+        uint32_t sz = (uint32_t)p[15] << 24 | (uint32_t)p[14] << 16 | (uint32_t)p[13] << 8 | p[12];
+        return (p[23] & 0x20u) && sz < 0x10000000u ? sz + 32u : 32u;    /* this is the header: items and footer follow */
+    }
+    return 0;
+}
+
 static int find_frame(struct hdr *h)
 {
+    /* right behind a frame: tags end the stream, unread, when they reach the file's end: a cover in one took longer to
+       search for frames than the PCM ring lasts (M-054). One in the middle (files put together) is passed over */
+    for (uint32_t t; (t = tag_here()) != 0;) {
+        uint32_t at = ib_abs + ib_pos, size = svc->size ? svc->size() : 0u;
+        if (size && (at >= size || t + 128u >= size - at))      /* (an ID3v1 may follow) */
+            return 0;
+        while (t) {
+            if (!need(1)) return 0;
+            uint32_t k = ib_len - ib_pos < t ? ib_len - ib_pos : t;
+            ib_pos += k;
+            t -= k;
+        }
+    }
     for (;;) {
         if (!need(4))
             return 0;
@@ -182,6 +220,10 @@ static int find_frame(struct hdr *h)
                 struct hdr n;
                 p = ib + ib_pos;
                 if (ib_len - ib_pos < h->len + 4u || parse_hdr(p + h->len, &n) || ib_end)
+                    return 1;
+                p += h->len;                    /* the last frame, a tag behind it */
+                if ((p[0] == 'A' && p[1] == 'P' && p[2] == 'E' && p[3] == 'T') || (p[0] == 'T' && p[1] == 'A' && p[2] == 'G') ||
+                    (p[0] == 'I' && p[1] == 'D' && p[2] == '3'))
                     return 1;
             } else {
                 return 1;                       /* the last frame of the stream */
@@ -1052,8 +1094,11 @@ static int xing(const struct hdr *h)
         p += 100;
     }
     if (flags & 8u) p += 4;
-    /* LAME extension: 9-byte version string, then at +21 the 12-bit delay and 12-bit padding */
-    if (at + p + 24u <= h->len && x[p] == 'L' && x[p + 1u] == 'A' && x[p + 2u] == 'M' && x[p + 3u] == 'E') {
+    /* LAME extension: 9-byte version string, then at +21 the 12-bit delay and 12-bit padding. ffmpeg writes the same with
+       its own name ("Lavc" or "Lavf") in front (M-054) */
+    if (at + p + 24u <= h->len && x[p] == 'L' &&
+        ((x[p + 1u] == 'A' && x[p + 2u] == 'M' && x[p + 3u] == 'E') ||
+         (x[p + 1u] == 'a' && x[p + 2u] == 'v' && (x[p + 3u] == 'c' || x[p + 3u] == 'f')))) {
         const uint8_t *d = x + p + 21u;
         enc_delay = (uint32_t)d[0] << 4 | d[1] >> 4;
         enc_padding = (uint32_t)(d[1] & 15u) << 8 | d[2];
@@ -1109,10 +1154,13 @@ static int mp3_open(const struct coreb_svc *s, struct coreb_stream_info *info)
     reset_state();
     if (!need(10))
         return COREB_DEC_ESHORT;
-    if (ib[0] == 'I' && ib[1] == 'D' && ib[2] == '3') {        /* ID3v2: synchsafe size, optional footer */
-        uint32_t sz = (uint32_t)(ib[6] & 0x7Fu) << 21 | (uint32_t)(ib[7] & 0x7Fu) << 14 |
-                      (uint32_t)(ib[8] & 0x7Fu) << 7 | (ib[9] & 0x7Fu);
-        sz += 10u + ((ib[5] & 0x10u) ? 10u : 0u);
+    int id3 = 0;
+    while (need(10) && ib[ib_pos] == 'I' && ib[ib_pos + 1u] == 'D' && ib[ib_pos + 2u] == '3') {    /* ID3v2, or two in a row */
+        const uint8_t *t = ib + ib_pos;         /* synchsafe size, optional footer */
+        uint32_t sz = (uint32_t)(t[6] & 0x7Fu) << 21 | (uint32_t)(t[7] & 0x7Fu) << 14 |
+                      (uint32_t)(t[8] & 0x7Fu) << 7 | (t[9] & 0x7Fu);
+        sz += 10u + ((t[5] & 0x10u) ? 10u : 0u);
+        id3 = 1;
         while (sz) {
             if (!need(1)) return COREB_DEC_ESHORT;
             uint32_t k = ib_len - ib_pos;
@@ -1121,8 +1169,9 @@ static int mp3_open(const struct coreb_svc *s, struct coreb_stream_info *info)
             ib_pos += k;
             sz -= k;
         }
-        smpb_parse();
     }
+    if (id3)
+        smpb_parse();
     struct hdr h;
     if (!find_frame(&h))
         return COREB_DEC_EFORMAT;

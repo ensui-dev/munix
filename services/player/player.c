@@ -2017,14 +2017,14 @@ static void card_poll(void)
 {
     if (!cfg->card_present)
         return;
-    int p = cfg->card_present() ? 1 : 0;
+    int c = cfg->card_present(), p = c ? 1 : 0;
     uint32_t now = now_ms();
     if (p != card_level) { card_level = p; card_since = now; }
     if (cur_vol) return;                         /* playing from the other volume: the card's swaps are the base's */
     if (!player_st.card_out) {
         if (card_lost || (!p && now - card_since >= CARD_OUT_MS))
             card_out();
-    } else if (p && now - card_since >= CARD_IN_MS) {
+    } else if (p && (c == 2 || now - card_since >= CARD_IN_MS)) {       /* (2: it never left the slot) */
         card_in();
     }
 }

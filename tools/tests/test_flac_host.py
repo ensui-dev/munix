@@ -203,6 +203,27 @@ class FlacHost(unittest.TestCase):
                 want = full[actual * ch:(actual + count) * ch]
                 self.assertEqual(part, want, f"seek to {t}: samples differ")
 
+    def test_data_behind_the_audio(self):
+        """zeros, noise, an ID3v1 and false sync codes behind the last frame: the samples as without them"""
+        path, frames = self.encode("tail", 2, 16, 44100, 30000, ["-5"])
+        ref = self.check_exact(path, frames, 2, 16)
+        with open(path, "rb") as f:
+            blob = f.read()
+        rnd = random.Random(4)
+        for i, tail in enumerate((bytes(200000), rnd.randbytes(200000), b"TAG" + bytes(125), b"\xff\xf8\xc9\x18" * 5000)):
+            p = os.path.join(self.tmp.name, f"tail{i}.flac")
+            with open(p, "wb") as f:
+                f.write(blob + tail)
+            with self.subTest(i):
+                self.assertEqual(self.decode(p)[1], ref)
+                if len(tail) < 1000:            # (a seek estimates from the file's size: far off with much behind it)
+                    self.assertEqual(self.decode(p, 20000, 20000)[1], ref[40000:])
+        tag = b"ID3\x03\x00\x00" + bytes([0, 0, 40, 0]) + bytes(5120)
+        p = os.path.join(self.tmp.name, "two.flac")
+        with open(p, "wb") as f:
+            f.write(tag + tag + blob)
+        self.assertEqual(self.decode(p)[1], ref)
+
     def test_seek_with_table(self):
         path, _ = self.encode("seek_t", 2, 16, 44100, 60000, ["-5", "-S", "1s"])
         self.check_seeks(path, 2, [0, 1, 4095, 4096, 4097, 22050, 44100, 51234, 59000])

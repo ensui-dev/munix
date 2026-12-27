@@ -66,26 +66,27 @@ region = "PMUSRAM"
 base = 0x0309A700
 size = 0x800
 
-# sector staging buffer for the player's stream feed (32 sectors, as the AP30 player: a feed step reads at most 32)
+# sector staging buffer for the player's stream feed (32 sectors, as the AP30 player: a feed step reads at most 32),
+# behind the code as there (image.toml's code_limit)
 [[buffer]]
 name = "t23_sectors"
-region = "SYSRAM0"
-base = 0x03011800
+region = "SYSRAM1"
+base = 0x03084000
 size = 0x4000
 
 # the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
 [[buffer]]
 name = "t23_fb"
 region = "SYSRAM0"
-base = 0x03015800
+base = 0x03012000
 size = 0x22B00
 
 # the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
 [[buffer]]
 name = "t23_arena"
 region = "SYSRAM0"
-base = 0x03038300
-size = 0x17D00
+base = 0x03034B00
+size = 0x1B500
 
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
 [[buffer]]

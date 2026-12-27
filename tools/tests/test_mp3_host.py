@@ -182,6 +182,64 @@ class Mp3Host(unittest.TestCase):
                 self.assertEqual(total2, n)
                 self.assertEqual(got, ref)
 
+    def with_tags(self, path, name, front=b"", back=b""):
+        with open(path, "rb") as f:
+            audio = f.read()
+        out = os.path.join(self.tmp.name, name + ".mp3")
+        with open(out, "wb") as f:
+            f.write(front + audio + back)
+        return out
+
+    @staticmethod
+    def ape(n, header=True):
+        """an APEv2 tag with one binary item of n bytes, full of false frame headers"""
+        item = struct.pack("<II", n, 2) + b"Cover Art (Front)\0" + (b"\xff\xfb\x90\x00" + bytes(60)) * (n // 64 + 1)
+        item = item[:8 + 18 + n]
+        def end(flags):
+            return b"APETAGEX" + struct.pack("<IIII", 2000, len(item) + 32, 1, flags) + bytes(8)
+        return (end(0xA0000000) if header else b"") + item + end(0x80000000 if header else 0)
+
+    def test_tags_behind_the_audio(self):
+        """an APE tag, an ID3v1 and both: the samples as without them, the last frame too, with and without a LAME tag"""
+        v1 = b"TAG" + bytes(125)
+        for name, opts in (("tl", ["-b", "128"]), ("tt", ["-b", "128", "-t"])):
+            path = self.encode(name, 2, 44100, 1.5, opts, seed=9)
+            _, ref = self.ours(path)
+            for i, back in enumerate((v1, self.ape(100000), self.ape(100000) + v1, self.ape(50) + v1)):
+                with self.subTest(name=name, back=i):
+                    _, got = self.ours(self.with_tags(path, f"{name}{i}", back=back))
+                    self.assertEqual(len(got), len(ref))
+                    self.assertEqual(got, ref)
+
+    def test_two_id3v2_tags(self):
+        def tag(n):                             # a frame of n bytes with false frame headers inside
+            f = b"PRIV" + struct.pack(">I", n) + b"\0\0" + (b"\xff\xfb\x90\x00" + bytes(413)) * (n // 417) + bytes(n % 417)
+            s = len(f)
+            return b"ID3\x03\x00\x00" + bytes([(s >> 21) & 0x7F, (s >> 14) & 0x7F, (s >> 7) & 0x7F, s & 0x7F]) + f
+        path = self.encode("two", 2, 44100, 1.5, ["-b", "128", "-t"], seed=11)
+        _, ref = self.ours(path)
+        _, got = self.ours(self.with_tags(path, "two2", front=tag(300) + tag(90000)))
+        self.assertEqual(got, ref)
+        # iTunes' values in the first of two tags
+        smpb = self.id3_smpb(576, 1000, 60000, False)
+        (_, _, total, _), got = self.ours(self.with_tags(path, "two3", front=smpb + tag(5000)))
+        self.assertEqual((total, len(got)), (60000, 120000))
+
+    def test_ffmpeg_gapless_values(self):
+        """what ffmpeg wrote ("Lavc" / "Lavf" in place of "LAME"): the original length"""
+        wav = os.path.join(self.tmp.name, "ffsrc.wav")
+        n = 100000
+        subprocess.run([FFMPEG, "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=f=500:r=44100,atrim=end_sample={n}", "-ac", "2",
+                        wav], check=True)
+        for i, extra in enumerate(([], ["-fflags", "+bitexact", "-flags:a", "+bitexact"])):
+            out = os.path.join(self.tmp.name, f"ff{i}.mp3")
+            subprocess.run([FFMPEG, "-v", "error", "-y", "-i", wav, "-c:a", "libmp3lame", "-b:a", "128k", *extra, out], check=True)
+            with open(out, "rb") as f:
+                self.assertIn(b"Lav", f.read(4096).split(b"Info", 1)[1][:200])
+            (_, _, total, _), got = self.ours(out)
+            self.assertEqual((total, len(got)), (n, 2 * n))
+            self.check(out, 2)
+
     def test_seek_cbr_exact(self):
         path = self.encode("seekc", 2, 44100, 6.0, ["-b", "128"])
         _, full = self.ours(path)

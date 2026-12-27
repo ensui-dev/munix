@@ -159,6 +159,29 @@ class TagsHost(unittest.TestCase):
         self.assertEqual(g[2], (8, "Wav Title", "Wav Artist", "Wav Album", 2, 2010))
         self.assertEqual(g[3][1], "Chunk Title")
 
+    def test_two_id3v2_tags(self):
+        """two tags in a row: the first one's text counts, the second fills in for one without"""
+        a = id3(3, [frame(3, "TIT2", text(0, "First")), frame(3, "TPE1", text(0, "A"))])
+        b = id3(3, [frame(3, "TIT2", text(0, "Second")), frame(3, "TPE1", text(0, "B")), frame(3, "TALB", text(0, "C"))])
+        g = self.read(a + b + MP3_BODY, id3(3, []) + b + MP3_BODY, a + b + flac(["TITLE=Flac"]))
+        self.assertEqual(g[0][1:3], ("First", "A"))
+        self.assertEqual(g[1][1:4], ("Second", "B", "C"))
+        self.assertEqual(g[2][1], "Flac")
+
+    def test_plain_sizes_in_v24(self):
+        """ID3v2.4 with frame sizes that are not synchsafe, as old iTunes versions wrote: text, cover and what follows it"""
+        for n in (150, 300, 5000, 40000, 1873082):
+            jpg = b"\xff\xd8" + random.Random(n).randbytes(n) + b"\xff\xd9"
+            fr = [frame(3, "TIT2", text(0, "T" * 40)), frame(3, "APIC", b"\0image/jpeg\0\3\0" + jpg),
+                  frame(3, "TPE1", text(0, "A" * 40))]
+            for pad in (0, 64):
+                blob = id3(4, fr, pad=pad) + MP3_BODY
+                with self.subTest(n=n, pad=pad):
+                    self.assertEqual(self.read(blob)[0][1:3], ("T" * 40, "A" * 40))
+                    k, _, off, ln = self.pic(blob)
+                    self.assertEqual((k, ln), (1, len(jpg)))
+                    self.assertEqual(blob[off:off + ln], jpg)
+
     def test_invalid_utf8(self):
         """tag text in UTF-8 (ID3v2 encoding 3, Vorbis comments) comes out valid UTF-8: every byte of a malformed
         sequence (overlong, a surrogate, past U+10FFFF, a stray continuation, a cut end, F5-FF) is U+FFFD"""
@@ -280,7 +303,8 @@ class TagsHost(unittest.TestCase):
         for ver in (3, 4):
             tag = id3(ver, [frame(ver, "APIC", big[0]), frame(ver, "COMM", comm), frame(ver, "TIT2", b"\0" + b"t" * 20000),
                             frame(ver, "APIC", big[1]), frame(ver, "PRIV", big[2])]) + MP3_BODY
-            self.assertEqual(self.skips(tag), at(tag, *big[:3]))
+            first, second, third = at(tag, *big[:3])            # the last two lie side by side: one part
+            self.assertEqual(self.skips(tag), [first, (second[0], third[0] + third[1] - second[0])])
         tag = id3(2, [frame(2, "COM", comm), frame(2, "PIC", big[0])]) + MP3_BODY
         self.assertEqual(self.skips(tag), at(tag, big[0]))
         uns = big[0].replace(b"\xff", b"\xff\0")               # v2.4: the frame's size counts the bytes in the file
@@ -290,7 +314,11 @@ class TagsHost(unittest.TestCase):
         small = os.urandom(16383)                               # one byte under the limit, and at it
         tag = id3(3, [frame(3, "APIC", small), frame(3, "APIC", small + b"x")]) + MP3_BODY
         self.assertEqual(self.skips(tag), [(tag.rindex(small), 16384)])
-        tag = id3(3, [frame(3, "APIC", d) for d in big]) + MP3_BODY             # no more than there is room for
+        tag = id3(3, [frame(3, "APIC", d) for d in big])             # side by side, in two tags
+        one = (tag.index(big[0]), tag.index(big[-1]) + len(big[-1]) - tag.index(big[0]))
+        self.assertEqual(self.skips(tag + tag + MP3_BODY), [one, (len(tag) + one[0], one[1])])
+        parts = [frame(3, "APIC", d) + frame(3, "TIT3", b"\0x") for d in big]     # text between them: no more than fit
+        tag = id3(3, parts) + MP3_BODY
         self.assertEqual(self.skips(tag), at(tag, *big[:4]))
 
         def block(kind, d, last=False):

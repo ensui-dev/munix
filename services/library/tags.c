@@ -123,10 +123,18 @@ static void id3_frame(struct tags *t, const char *id, uint8_t *d, uint32_t n)
     }
 }
 
-/* a part no decoder reads: noted if it is large, inside the file and behind the one before */
-static void skippable(struct src *s, struct tags *t, uint32_t off, uint32_t len)
+/* a part no decoder reads: noted if it is large, inside the file and behind the one before. head: the bytes of its
+   header, if no decoder needs them either (an ID3v2 frame's; a FLAC block's is read) */
+static void skippable(struct src *s, struct tags *t, uint32_t off, uint32_t len, uint32_t head)
 {
-    if (len < TAGS_SKIP_MIN || off > s->size || len > s->size - off || t->nskip >= TAGS_SKIPS)
+    if (len < TAGS_SKIP_MIN || off > s->size || len > s->size - off)
+        return;
+    struct tags_skip *l = t->nskip ? &t->skip[t->nskip - 1u] : 0;
+    if (l && head && off - l->off == l->len + head) {   /* only its own frame header since the last one: one part */
+        l->len += head + len;
+        return;
+    }
+    if (t->nskip >= TAGS_SKIPS)
         return;
     if (t->nskip && off < t->skip[t->nskip - 1u].off + t->skip[t->nskip - 1u].len)
         return;
@@ -199,6 +207,18 @@ static uint32_t unsync(uint8_t *d, uint32_t n)      /* drop the 0x00 inserted af
     return w;
 }
 
+/* where an ID3v2.4 frame would end: does the tag end there, or go on with padding or a frame? */
+static int frame_edge(struct src *s, uint32_t p, uint32_t end)
+{
+    uint8_t h[4];
+    if (p >= end || end - p < 10u) return p <= end;
+    if (get(s, p, h, 4)) return 0;
+    if (!h[0]) return 1;
+    for (unsigned i = 0; i < 4u; i++)
+        if (!((h[i] >= 'A' && h[i] <= 'Z') || (h[i] >= '0' && h[i] <= '9'))) return 0;
+    return 1;
+}
+
 /* an ID3v2 tag at off; returns the bytes it takes (header, body, footer) or 0 if none */
 static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
 {
@@ -219,16 +239,22 @@ static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
     }
     int tag_unsync = (flags & 0x80) != 0;
     unsigned hn = ver == 2 ? 6 : 10;           /* frame header bytes */
+    int text = !off || !t->title[0];           /* a second tag in a row: only if the first one had no title */
     t->found |= TAGS_ID3V2;
     for (unsigned frames = 0; frames < 128 && p + hn <= end; frames++) {
         uint8_t fh[10];
         if (get(s, p, fh, hn) || fh[0] == 0) break;             /* padding */
         uint32_t fl = ver == 2 ? (uint32_t)fh[3] << 16 | (uint32_t)fh[4] << 8 | fh[5] : ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
         p += hn;
+        /* v2.4 sizes are synchsafe, but old iTunes versions wrote plain ones, as in v2.3: the cover seemed too short */
+        if (ver == 4 && be32(fh + 4) != fl && be32(fh + 4) <= end - p &&
+            (((fh[4] | fh[5] | fh[6] | fh[7]) & 0x80) || fl > end - p || !frame_edge(s, p + fl, end)) &&
+            frame_edge(s, p + be32(fh + 4), end))
+            fl = be32(fh + 4);
         if (fl > end - p) break;
         uint8_t fflags = ver == 2 ? 0 : fh[9];
         int compressed = ver == 3 ? (fflags & 0xC0) != 0 : ver == 4 ? (fflags & 0x0C) != 0 : 0;
-        if (fh[0] == 'T' && fl && !compressed) {
+        if (fh[0] == 'T' && fl && !compressed && text) {
             uint8_t d[FRAME_MAX];
             uint32_t n = fl < FRAME_MAX ? fl : FRAME_MAX;
             if (get(s, p, d, n)) break;
@@ -239,7 +265,7 @@ static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
             id3_frame(t, id, d + skip, n - skip);
         }
         /* (the MP3 module looks through a tag for iTunes' gapless values: text or a comment, never another frame) */
-        if (fh[0] != 'T' && !same(fh, "COM", 3)) skippable(s, t, p, fl);
+        if (fh[0] != 'T' && !same(fh, "COM", 3)) skippable(s, t, p, fl, hn);
         int apic = ver == 2 ? same(fh, "PIC", 3) : same(fh, "APIC", 4);
         if (apic && !compressed && !tag_unsync && !(ver == 4 && (fflags & 0x02))) {
             uint32_t dli = ver == 4 && (fflags & 0x01) ? 4u : 0u;    /* data length indicator */
@@ -320,7 +346,7 @@ static void flac(struct src *s, uint32_t off, struct tags *t)
         p += 4;
         if (len > s->size - p) return;                          /* broken */
         unsigned type = h[0] & 0x7Fu;
-        if (type == 1 || type == 2 || type == 6) skippable(s, t, p, len);      /* PADDING, APPLICATION, PICTURE */
+        if (type == 1 || type == 2 || type == 6) skippable(s, t, p, len, 0);    /* PADDING, APPLICATION, PICTURE */
         if (type == 4) vorbis(s, p, len, t);
         if (type == 6 && len >= 32) {                           /* PICTURE (RFC 9639 8.8) */
             uint8_t b[8];
@@ -395,8 +421,12 @@ int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t)
     t->nskip = 0;
     uint8_t m[12], head[12];
     int have_head = !get(&s, 0, head, 12);      /* read once: the RIFF check below must not cost a second read */
-    uint32_t off = id3v2(&s, 0, t);
-    if (off > size) off = size;
+    uint32_t off = 0;
+    for (unsigned k = 0; k < 4u; k++) {         /* some files have two tags in a row (M-054) */
+        uint32_t n = id3v2(&s, off, t);
+        if (!n) break;
+        off = n > size - off ? size : off + n;
+    }
     if (!get(&s, off, m, 4) && same(m, "fLaC", 4))
         flac(&s, off, t);
     else if (have_head && same(head, "RIFF", 4) && same(head + 8, "WAVE", 4))

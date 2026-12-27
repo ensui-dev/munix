@@ -635,10 +635,14 @@ static int flac_open(const struct coreb_svc *s, struct coreb_stream_info *info)
     if (!need(4))
         return COREB_DEC_ESHORT;
     /* an ID3v2 tag in front of the stream: 10-byte header, synchsafe size */
-    if (ib[0] == 'I' && ib[1] == 'D' && ib[2] == '3' && need(10)) {
-        uint32_t sz = (uint32_t)(ib[6] & 0x7Fu) << 21 | (uint32_t)(ib[7] & 0x7Fu) << 14 |
-                      (uint32_t)(ib[8] & 0x7Fu) << 7 | (ib[9] & 0x7Fu);
-        sz += 10u + ((ib[5] & 0x10u) ? 10u : 0u);   /* footer flag */
+    for (;;) {                                  /* (or two of them in a row, M-054) */
+        const uint8_t *t = ib + (bp >> 3);
+        if (t[0] != 'I' || t[1] != 'D' || t[2] != '3' || !need(10))
+            break;
+        t = ib + (bp >> 3);                     /* need() may have moved it */
+        uint32_t sz = (uint32_t)(t[6] & 0x7Fu) << 21 | (uint32_t)(t[7] & 0x7Fu) << 14 |
+                      (uint32_t)(t[8] & 0x7Fu) << 7 | (t[9] & 0x7Fu);
+        sz += 10u + ((t[5] & 0x10u) ? 10u : 0u);    /* footer flag */
         if (skip_bytes(sz)) return COREB_DEC_ESHORT;
         if (!need(4)) return COREB_DEC_ESHORT;
     }
@@ -706,6 +710,15 @@ static HOT int flac_decode(int32_t *out, uint32_t max)
     for (;;) {
         if (blk_pos >= blk_len) {
             int r;
+            /* the last sample STREAMINFO promised is out and no frame follows at once: the end, whatever else the file
+               holds; a search through 1 MB of it took longer than the PCM ring lasts (M-054) */
+            if (blk_len && !si_total_hi && si_total_lo && blk_first + blk_len >= si_total_lo) {
+                if (!need(2))
+                    return COREB_DEC_END;
+                const uint8_t *p = ib + (bp >> 3);
+                if (p[0] != 0xFFu || (p[1] & 0xFEu) != 0xF8u)
+                    return COREB_DEC_END;
+            }
             do {
                 r = decode_frame();
             } while (r < 0);                    /* not a frame / a broken one counted in decode_frame */

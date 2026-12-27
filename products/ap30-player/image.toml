@@ -59,7 +59,8 @@ name = "large.mfnt"
 generated = "res:large.mfnt"
 
 [image]
-data_limit = 0x03011800                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
+code_limit = 0x03084000                         # the player's sector buffer lies above it (ap30_player_sectors)
+data_limit = 0x03012000                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
 
 [options]
 "player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)

@@ -97,10 +97,15 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
 * **Resume** through a power-off (with the flash store).
-* **Memory:** data and bss use 54 860 of their 55 296 bytes (2026-12-26). PMU-SRAM holds the rarely used state, USB,
+* **Memory:** data and bss use 55 296 of their 57 344 bytes (2026-12-27). PMU-SRAM holds the rarely used state, USB,
   the internal volume's mount (4.4 KB) and, since 2026-12-26, the player's folder tables (13 KB: the pager's keys, one
   chunk of 128 tracks with their names, the playing file's extents; `player.own_tables` off, main.c gives them).
   **The app arena is 95 KB since then** (97 408 bytes usable; 77 KB from 2026-12-24, 66 KB before), for the themes.
+  **109 KB since 2026-12-27** (111 616 bytes usable): the player's 16 KB sector buffer moved from SYSRAM0 to SYSRAM1,
+  behind the code, which ends below 0x03084000 now (about 40 KB free there); 2 KB of it went to data and bss.
+  ap30emu, 192 kHz / 24 bit, menus scrolling: the same samples except where the wheel moves the volume (a step lands
+  up to a millisecond elsewhere), no gap; core A runs 4 % more cycles for WAV and 2 % for FLAC. Contention between the
+  card's DMA and the code's fetches from SYSRAM1 is not modelled: to be watched on the device (underruns in About).
   The emulator times PMU-SRAM as SYSRAM0; T10's page 6 measures it on the device. Per 192 kHz minute the player loads
   about 24 000 times from these tables, 455 000 times for a file in 203 pieces (ap30emu), so a slower PMU-SRAM costs
   little.
@@ -226,7 +231,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 562a967e9ebbda6737ea5c9226632d415663dcc474f4559b7ddb3f9cc8cabc36.
+Image sha256 1809dd8e898d43c3ccb63cf3698b16edd283933811e0965bfce1d976e2831f4e.
 
 ## Runs
 2026-12-27, the image of this commit (sha256 08ed5128...), the same owner and card (queue row 33, its first part):

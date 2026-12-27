@@ -27,7 +27,8 @@ arena_reserve = 128           # main.c's two 64-byte guards
 
 # data + bss end below the sector buffer
 [image]
-data_limit = 0x03011800
+data_limit = 0x03012000
+code_limit = 0x03084000                         # t23_sectors lies above it
 
 [options]
 "player.own_tables" = false                     # the player's folder tables are buffers in PMU-SRAM
