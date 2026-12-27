@@ -9,13 +9,13 @@ MUNIX is built for hardware devices in general, not for one product: the kernel,
 what a board is (pins, panel size and shape) lives in its board file, and anything product-specific (a screen, a
 theme, an app) is a separate component that a product's manifest chooses.
 
-Status: **M0 (build tooling), M1 (T0 test image), M2 (kernel core), M3 (core B: control, rings, executive),
-M4 (display: VOP, panel, backlight, text console, DMA flushes, 200 MHz clock), M5 (input service, power-off,
-charge screen), M6 (storage, read-only: internal SD NAND and microSD, FAT32 / exFAT), M7 (audio out: I2S1, DMA
-ring, CS43198 DAC, all six sample rates)**; **M8a** (WAV playback on core A) and **M8b** (the audio engine
-on both cores: codec modules on core B, WAV and our own FLAC and MP3 decoders) wait for their device runs, with M3b
-and T10; [docs/device_queue.md](docs/device_queue.md) lists them in order. Every milestone up to M7 has passed on a device, and so have M10 (apps from the microSD) and M11 (protection without an MPU); records are in [tests/results/](tests/results/).
-MUNIX is a developer project: there is no music player for end users yet.
+Status (2026-12-27): **every milestone up to M7 has passed on a device** (build tooling, kernel core, core B, display, input,
+storage, audio out), and so have M10 (apps from the microSD), M11 (protection without an MPU) and M12b (the settings
+store). The [AP30 player](docs/ap30-player.md) puts it together: folders, WAV, FLAC, MP3, DSD and Opus without gaps, covers, an EQ,
+themes. It has been in daily use on a device since 2026-12-26. Still to run on the device in full:
+M8a, M8b, M12a and the last part of M13a; [docs/device_queue.md](docs/device_queue.md) lists them in order, and the
+records are in [tests/results/](tests/results/).
+MUNIX is a developer project: there is no release for end users yet.
 How far the alpha, beta and v1 releases are, and what each still waits for: [docs/releases.md](docs/releases.md).
 
 ## Documentation
@@ -57,21 +57,29 @@ boards/ap30/panel/  AP30 panel driver (M4): stock init sequence as data, windows
 ui/console/         text console with an original 5x7 font (M4; font source tools/font5x7.txt, tools/fontgen.py)
 ui/core/            UI core: MUNIX Sans text and the design system's components (bars, lists, windows, progress, icons) on a canvas
                     in the board's memory order, inside the panel's shape; fonts and themes generated per product and board
+ui/scene/           a screen as nodes: only what changed is drawn again (MIT)
+ui/scenes/          the screens built from the scene's nodes
 ui/screens/         the player's screens (main menu, lists, Now playing) from ui/core's components
 ui/shell/           the UI shell: navigation from input events, settings through the settings service, partial redraws
 ui/theme/           UI design-system tokens (draft): spacing, type roles, bars, lists, colour roles per theme (specs ui.md)
 ui/fonts/           MUNIX Sans, our own UI font as strokes (D-027); tools/strokefont.py renders it smooth or pixel at any size
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
                     control block, SPSC rings, audio engine); codec modules in coreb/modules/ (module ABI:
-                    munix/coreb_module.h; wav/, flac/ and mp3/: our own FLAC and MP3 decoders)
+                    munix/coreb_module.h; wav/, dsd/ and our own flac/, mp3/ and opus/ decoders); coreb/dsp/peq/: the EQ stage
 sdk/                MIT app SDK (M10): munix/sysno.h + sys.h (libsys), app.h (start block, display / input),
                     mapp.h (container), src/crt0.c + libc.c, app.ld, tools/mkapp.py (ELF -> .mapp)
 apps/               sample apps on the SDK (MIT): hello, crash, snake (M10b), corrupt (M11a); wasmvm, the WebAssembly
-                    VM, our own interpreter (M11b); snake_vm and wasmtest: modules for the VM
+                    VM, our own interpreter (M11b); snake_vm and wasmtest: modules for the VM; ui: the player's UI as an app
 services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-place relocation and layout
 services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
                     EQ coefficients in fixed point (M12a)
 services/library/   tag readers (M12a): ID3v2 / ID3v1, FLAC Vorbis comments, WAV RIFF INFO (host-tested, fuzzed)
+services/appsrv/    the app server: player, folder browser, settings, system, fonts and themes for apps, one component each
+services/browser/   folder browser: a volume's folders sorted, up to 4096 entries
+services/eq/        the EQ's core-A half: bands and preamp into the core-B stage's coefficients
+services/image/     JPEG decoder for cover art (host-tested, fuzzed)
+services/power/     power manager: screen off, pocket control, idle timeout, the pause when USB power arrives
+services/res/       the slot's resource store (UI app, codec modules, fonts), read from the internal flash
 services/display/   display service: full frame buffer in the panel's native order, DMA flushes paced at the panel period
 services/usb/       USB mass storage, read-only (M13a): descriptors, Bulk-Only Transport, SCSI, loader-reboot command
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
@@ -87,7 +95,8 @@ tools/usbip_msc.py  USB/IP client: tests a mass-storage image exported by ap30em
 tools/usbreboot.py  sends the loader-reboot vendor command to a MUNIX player attached as a USB disk (Linux, SG_IO)
 tools/m10b_card.py  the M10b card folder: the sample apps and three files the launcher must refuse
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
-third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (empty)
+third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (one: the CELT
+                    tables of RFC 6716, BSD-3-Clause, in the Opus module)
 tools/mkimage.py    RKnanoFW image builder and checker (`build`, `info`)
 tools/tests/        host unit tests (python unittest)
 tests/images/t0/    T0 "hello" image: CPU probes, loader handoff, reset behaviour
@@ -117,6 +126,9 @@ tests/images/m12b/  M12b: the settings store, MUNIX's first flash writes (its ow
 tests/images/t17/   T17: MUNIX Sans on the device: every generated font in the frame buffer, with its draw time
 tests/images/t18/   T18: the UI screens on the device: every screen, theme and font style, with the draw times
 tests/images/t19/   T19: the UI shell on the device: navigation, settings, partial redraws, over a fake library
+tests/images/t21/   T21: the UI scene against full redraws
+tests/images/t22/   T22: calibration probes for the emulator
+tests/images/t23/   T23: the UI as an app
 tests/images/t20/   T20: the Bluetooth module, listen only: every byte it sends after power-up, at four rates
 tests/images/t24/   T24: USB power arriving silences the output: do two lines at stock's level change it?
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
@@ -124,11 +136,13 @@ tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or 
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)
 tests/images/t13/   T13: the display service against direct drawing (free CPU, flush time, tearing)
 tests/images/t14/   T14: core A at 200 / 100 / 50 MHz while the music plays
+tests/images/t15/   T15: the power manager (screen off, pocket control)
+tests/images/t16/   T16: cover art
 products/ap30-player/  the "AP30 player" preset: the base, the UI app, the codec modules, the EQ, the power manager
-                    (phase 1 of the integrated alpha image; docs/ap30-player.md)
+                    (the alpha's image; docs/ap30-player.md)
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, t0.md, m2.md, m3.md, m3b.md, m4.md, m4d.md, m4n.md, m5.md, m5b.md, m6a.md, m6b.md, m7a.md, m7b.md, m7c.md, m7d.md, m8a.md, m8b.md, m9.md, m10a.md, m10b.md, m11a.md, m11b.md, m12a.md, m13a.md, t10.md, t11.md, t12.md, t13.md, t14.md;
+docs/               building.md, releases.md, bugs.md, owners.md, ap30-player.md, ui_backlog.md; a page per test image (m*.md, t*.md);
                     device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
                     design_review.md: every choice once taken from the stock firmware, its alternatives, the verdict and the experiments
 ```
@@ -148,7 +162,9 @@ See [docs/building.md](docs/building.md) and, before putting anything on a devic
   changes to MUNIX and code linked into the kernel image stay open; separately built apps and codec modules
   that use only the documented module interface may carry any licence. Summary: [COPYING](COPYING).
 * SDK (public app headers, libsys, app linker script, mkapp) and the sample apps in `apps/`: **MIT**
-  ([LICENSES/MIT.txt](LICENSES/MIT.txt)).
+  ([LICENSES/MIT.txt](LICENSES/MIT.txt)). So are the UI's parts an app builds on: `ui/core/`, `ui/scene/`, `ui/scenes/`,
+  `ui/screens/`, `ui/theme/` and MUNIX Sans.
+* The four CELT tables of RFC 6716 in the Opus module: BSD-3-Clause (`third_party/APPROVED.toml`, D-038).
 * `research/libxaac/`: Apache-2.0 (built with the Apache-2.0 libxaac sources; never part of an image).
 
 Every source file states its licence in an `SPDX-License-Identifier` line.

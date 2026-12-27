@@ -68,8 +68,8 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
 
 ## Provenance and licences (D-003, D-003a, D-012, D-013)
 Layers are `hal`, `kernel`, `soc-driver`, `device-driver`, `board`, `service`, `coreb-exec`,
-`app-runtime`, `test` (**kernel side**: linked into a device image or the core-B executive),
-`codec-module` (built and loaded separately), `app`, `sdk`. The classes and the licence matrix
+`app-runtime`, `test`, `product` (**kernel side**: linked into a device image or the core-B executive),
+`codec-module`, `dsp-module` (built and loaded separately), `app`, `sdk`. The classes and the licence matrix
 are one table each in `tools/gen.py` (`LAYER_CLASS`, `LICENCE_MATRIX`).
 
 | Layer class | own code | third-party code |
