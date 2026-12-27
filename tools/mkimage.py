@@ -52,6 +52,8 @@ NRECORDS = 3
 # RKNanoD / IDB loader constraints (specs memory_map.md, platform.md)
 STAGE3_BASE = 0x03050000
 VECTORS = 0x03004000
+FIRST_BASE = 0x03012000                   # a first stage's code (products/first-stage/image.toml)
+MAIN_BLOBS = ("main.code", "main.data")   # the image a first stage starts, in the resource store
 RAM = [("SYSRAM0", 0x03000000, 0x03050000), ("SYSRAM1", 0x03050000, 0x03090000),
        ("PMUSRAM", 0x03090000, 0x030A0000)]
 LOADER_OWNED = [("LOADER_CODE", 0x0304A000, 0x03050000), ("LOADER_DATA", 0x03088000, 0x03090000)]
@@ -239,10 +241,10 @@ def read_elf_functions(blob: bytes):
     return sorted(out)
 
 
-def split_sections(sections):
+def split_sections(sections, code_from=STAGE3_BASE):
     """-> (code_base, code_bytes, data_base, data_bytes, bss_base, bss_size)."""
-    code = [s for s in sections if s["data"] is not None and s["addr"] >= STAGE3_BASE]
-    data = [s for s in sections if s["data"] is not None and s["addr"] < STAGE3_BASE]
+    code = [s for s in sections if s["data"] is not None and s["addr"] >= code_from]
+    data = [s for s in sections if s["data"] is not None and s["addr"] < code_from]
     bss = [s for s in sections if s["data"] is None]
 
     def join(parts, what):
@@ -375,11 +377,14 @@ def in_any(a0, a1, ranges):
     return any(r0 <= a0 and a1 <= r1 for _, r0, r1 in ranges)
 
 
-def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, functions=None):
+def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, functions=None, first=None):
     """Return (errors, info lines). data_ranges (absolute addresses, from the
     ELF's $d mapping symbols) makes the storage check exact; without it the
-    check is a heuristic and reports hits as info, not errors."""
+    check is a heuristic and reports hits as info, not errors.
+    An image with a first stage (its store holds MAIN_BLOBS) is checked twice: the main image as if the loader copied
+    it, with data_ranges and functions; then the first stage, with first = (data_ranges, functions) of its own ELF."""
     errs, info = [], []
+    blobs = {}
     if len(img) < 2 * HEADER_SIZE + 4:
         return ["file too small"], info
     hdr = img[:HEADER_SIZE]
@@ -438,7 +443,21 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
                         elif crc32_ieee(st_r[o:o + n]) != crc:
                             errs.append(f"resource {name}: CRC mismatch")
                         else:
+                            blobs[name] = st_r[o:o + n]
                             info.append(f"resource {name}: {n} bytes at store +{o:#x} (image {r_off + o:#x})")
+    staged = all(b in blobs for b in MAIN_BLOBS)
+    if staged:
+        m_code, m_data = (blobs[b] for b in MAIN_BLOBS)
+        m_img = build_image(make_stage3(STAGE3_BASE, m_code, VECTORS, m_data, VECTORS + len(m_data), 0),
+                            date=datetime.date(2026, 1, 1))
+        m_errs, m_info = verify(m_img, forbid_storage, data_ranges, storage_in, functions)
+        errs += [f"main image: {e}" for e in m_errs]
+        info += [f"main image: {i.strip()}" for i in m_info if "record 0" in i or "vector table" in i or "SD/eMMC" in i]
+        data_ranges, functions = first or (None, None)
+        if first is None:
+            storage_in = None
+    elif any(b in blobs for b in MAIN_BLOBS):
+        errs.append("resource store: main.code and main.data go together")
     st = img[s_off:s_off + s_len]
     if len(st) < 8:
         errs.append("stage[3] too short")
@@ -477,8 +496,9 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
             errs.append(f"{a[0]} and {b[0]} overlap")
     if sec0:
         cva, cpa, csz, dva, dpa, dsz = sec0
-        if cpa != STAGE3_BASE:
-            errs.append(f"section 0 code at {cpa:#x}, expected {STAGE3_BASE:#x}")
+        want = FIRST_BASE if staged else STAGE3_BASE
+        if cpa != want:
+            errs.append(f"section 0 code at {cpa:#x}, expected {want:#x}")
         if dpa != VECTORS:
             errs.append(f"section 0 data at {dpa:#x}: the vector table must be at {VECTORS:#x}")
         if dsz < 8:
@@ -543,15 +563,34 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
 # --------------------------------------------------------------------------
 # CLI
 
+def read_first(path):
+    """(data_ranges, functions) of the first stage's ELF, or None"""
+    if not path:
+        return None
+    with open(path, "rb") as f:
+        elf = f.read()
+    return read_elf_data_ranges(elf), read_elf_functions(elf)
+
+
 def cmd_build(a):
     with open(a.elf, "rb") as f:
         elf = f.read()
     entry, secs = read_elf_sections(elf)
     cb, cd, db, dd, bb, bsz = split_sections(secs)
+    first, main_res = read_first(a.first_stage), []
+    if a.first_stage:
+        if cb != STAGE3_BASE or db != VECTORS:
+            print(f"mkimage: error: main image at {cb:#x} / {db:#x}: a first stage loads it to {STAGE3_BASE:#x} / "
+                  f"{VECTORS:#x}", file=sys.stderr)
+            return 1
+        main_res = [(MAIN_BLOBS[0], cd), (MAIN_BLOBS[1], dd)]
+        with open(a.first_stage, "rb") as f:
+            _, secs = read_elf_sections(f.read())
+        cb, cd, db, dd, bb, bsz = split_sections(secs, FIRST_BASE)
     stage3 = make_stage3(cb, cd, db, dd, bb, bsz)
     date = datetime.date.fromisoformat(a.date) if a.date else None
     version = tuple(int(x) for x in a.version.split("."))
-    resources = []
+    resources = main_res
     for spec in a.res or []:
         name, _, path = spec.partition("=")
         with open(path, "rb") as f:
@@ -563,7 +602,7 @@ def cmd_build(a):
         return 1
     emb = read_elf_embedded(elf)
     errs, info = verify(img, a.forbid_storage, without(read_elf_data_ranges(elf), emb), a.storage_in,
-                        read_elf_functions(elf))
+                        read_elf_functions(elf), first)
     if emb:
         info.append("storage check skips the embedded core-B binaries: "
                     + ", ".join(f"{x:#x}-{y:#x}" for x, y in emb))
@@ -587,7 +626,7 @@ def cmd_info(a):
             blob = f.read()
         ranges = without(read_elf_data_ranges(blob), read_elf_embedded(blob))
         funcs = read_elf_functions(blob)
-    errs, info = verify(img, a.forbid_storage, ranges, a.storage_in, funcs)
+    errs, info = verify(img, a.forbid_storage, ranges, a.storage_in, funcs, read_first(a.first_stage))
     print(f"{a.image}: {len(img):#x} bytes")
     for line in info:
         print("  " + line)
@@ -619,6 +658,9 @@ def main(argv=None):
     i.add_argument("--forbid-storage", action="store_true")
     i.add_argument("--elf", help="the ELF the image was built from (exact literal-pool storage check)")
     i.add_argument("--storage-in", metavar="PREFIX")
+    for p in (b, i):
+        p.add_argument("--first-stage", metavar="ELF",
+                       help="the loader copies this program; it reads the main image (--elf) from the resource store")
     i.set_defaults(fn=cmd_info)
     a = ap.parse_args(argv)
     try:

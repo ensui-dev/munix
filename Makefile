@@ -201,11 +201,23 @@ res_bytes = $(word 3,$(subst :, ,$(1)))
 RES_FIT_CMDS = $(foreach r,$(GEN_RES_FITS),$(PYTHON) tools/appfit.py $(APP_DIR)/$(call res_file,$(r)).mapp \
                $(call res_bytes,$(r)) --name $(call res_name,$(r)) &&) true
 
+# a product with first_stage: the loader copies that small program, which reads the main image from the store
+ifneq ($(strip $(GEN_FIRST)),)
+FIRST_ELF := build/$(notdir $(patsubst %/,%,$(dir $(GEN_FIRST))))/$(notdir $(patsubst %/,%,$(dir $(GEN_FIRST)))).elf
+FIRST_ARG := --first-stage $(FIRST_ELF)
+$(FIRST_ELF): FORCE
+	$(MAKE) PRODUCT=$(GEN_FIRST) elf
+$(IMAGE): $(FIRST_ELF)
+endif
+FORCE:
+
 $(IMAGE): $(ELF) tools/mkimage.py tools/appfit.py $(RES_FILES)
 	$(RES_FIT_CMDS)
-	$(PYTHON) tools/mkimage.py build --elf $< --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(GEN_MKIMAGE_VERSION) $(RES_ARGS)
-	$(PYTHON) tools/mkimage.py info $@ --elf $< $(GEN_MKIMAGE_FLAGS)
+	$(PYTHON) tools/mkimage.py build --elf $(ELF) $(FIRST_ARG) --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(GEN_MKIMAGE_VERSION) $(RES_ARGS)
+	$(PYTHON) tools/mkimage.py info $@ --elf $(ELF) $(FIRST_ARG) $(GEN_MKIMAGE_FLAGS)
 	sha256sum $@ | tee $@.sha256
+
+elf: $(ELF)
 
 image: $(IMAGE) $(BUILD)/NOTICE.generated $(APP_FILES)
 
@@ -219,6 +231,6 @@ check-fwtool: $(IMAGE)
 clean:
 	rm -rf build
 
-.PHONY: all image test check-fwtool clean
+.PHONY: FORCE elf all image test check-fwtool clean
 .DELETE_ON_ERROR:
 -include $(OBJS:.o=.d)

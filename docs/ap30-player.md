@@ -24,8 +24,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   * Power's short press switches the screen off and on; held alone for 2 s it switches the player off (below; the
     hardware's own cut comes at about 8 s and saves nothing);
   * the screen goes off after the screen-off setting (30 s by default, `SYSI_POLICY` changes it);
-  * while off, the policy's keys reach the player directly (pocket control: play / pause, previous / next, the
-    wheel), the panel sleeps and core A drops to 50 MHz;
+  * while off, keys reach the player directly (pocket control) and the wheel sets the volume: Play, Left and Right
+    are play / pause, previous and next, or what Settings > Keys and Long press give them; any other key works only
+    when the user gave it an action of the player (play / pause, next, previous, 10 s forward or back, mute). A key
+    with a long press does its short action when it is let go, as with the screen on; one that went down before the
+    screen went off does nothing. The decision is `settings_key_off()`. The panel sleeps and core A drops to 50 MHz;
   * the UI app draws nothing while the system page says the screen is off, and the display server holds its
     flushes (`dispapp_hold`), so nothing is sent to a sleeping panel; on wake the app draws what changed.
 * **USB power arriving (F-012, `services/power/plug.c`):** it silences the AP30's headphone output for about 4.5 s,
@@ -82,6 +85,14 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   screen and releases the supply; where USB power keeps the chip on it stays dark until Power is pressed anew. A theme
   file's own screens need its copy on the internal flash, so they come with `flash_settings` (below); until then a theme
   file shows the built-in theme's.
+* **The start (2026-12-27):** the image has a small first stage (`products/first-stage`, `soc/rknanod/first`): the
+  boot loader reads only that, and it reads the rest itself, at the internal flash's full speed. Each part is
+  checked by its CRC, with three tries; when one stays bad, it restarts into the loader's USB mode with a cable in,
+  else it switches the player off. The base then sets up the panel in a task of its own while it brings up the
+  flash, the settings and the card, and fills the apps' pages before the UI starts. The backlight goes on 40 ms
+  after the start-up card is sent (M-058). ap30emu: the menu is drawn 0.40 s after the first stage begins; the
+  loader's own time is not in that. On the device, from a restart to the player's USB in the computer's log: 1.53 s with a
+  build that has this start and more (one restart), 2.71 to 2.74 s before; device_queue.md row 35 has the rest.
 
 ## Not yet
 * **Settings on the internal flash:** built and off (decided 2026-12-24: on once M12b passes on the device). The
@@ -235,7 +246,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 4441ea05c5d34f58e9a860054685b153e89cfaef9b4090dab8fd263b8a9443e1.
+Image sha256 d07a21992569aefb471b0df06ccd496bb30637f69aefaf996bd2d97e65950741.
 
 ## Runs
 2026-12-27, the image of this commit (sha256 4441ea05...), the same owner and card (queue row 34):

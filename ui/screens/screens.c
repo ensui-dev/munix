@@ -267,7 +267,7 @@ int ui_scr_now_msg(struct ui *u, const struct ui_now *now, struct ui_msg_line ln
     int l, r, n = 0;
     ui_content(u, ui_m.status_h + ui_m.l, u->c->h - ui_m.l, &l, &r);
     int w = r - l;
-    ln[n].f = u->ty->heading; ln[n].dim = 0; msg_text(u, "Can't play", ln[n].s, sizeof ln[n].s); n++;
+    ln[n].f = u->ty->heading; ln[n].dim = 0; msg_text(u, now->msg_head ? now->msg_head : "Can't play", ln[n].s, sizeof ln[n].s); n++;
     ln[n].f = u->ty->body; ln[n].dim = 0; msg_text(u, now->problem, ln[n].s, sizeof ln[n].s); n++;
     char fix[96];
     msg_text(u, now->fix, fix, sizeof fix);

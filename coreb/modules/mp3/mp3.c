@@ -169,8 +169,6 @@ static int parse_hdr(const uint8_t *p, struct hdr *h)
     return 1;
 }
 
-/* the next frame header at a byte position; it must agree with the stream's format and, when the bytes are there,
-   be followed by another header (a false sync inside audio data rarely passes both) */
 /* a tag where a frame could start: its bytes, 0 = none (ID3v2, APEv2 with its header or only a footer, ID3v1) */
 static uint32_t tag_here(void)
 {
@@ -196,6 +194,8 @@ static uint32_t tag_here(void)
     return 0;
 }
 
+/* the next frame header at a byte position; it must agree with the stream's format and, when the bytes are there,
+   be followed by another header (a false sync inside audio data rarely passes both) */
 static int find_frame(struct hdr *h)
 {
     /* right behind a frame: tags end the stream, unread, when they reach the file's end: a cover in one took longer to

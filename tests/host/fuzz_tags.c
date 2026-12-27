@@ -32,5 +32,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (k->len < TAGS_SKIP_MIN || k->off < at || k->off > b.n || k->len > b.n - k->off) __builtin_trap();
         at = k->off + k->len;
     }
+    struct tags_format f;
+    (void)tags_format(rd, &b, (uint32_t)size, &f);
     return 0;
 }

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The first stage as a program of its own: built by the Makefile for a product with first_stage = "<this file>", and
+# put in front of that product's image (tools/mkimage.py --first-stage). It is not an image by itself.
+[product]
+name = "first-stage"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "soc/rknanod/kport", "soc/rknanod/clk", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "services/res", "soc/rknanod/first"]
+sections = "first.ld"
+image = "FIRST.IMG"
+
+[image]
+code_base = 0x03012000                          # the main image loads nothing here (it is the player's frame buffer)
+code_limit = 0x03018000
+data_limit = 0x03018000                         # its bss follows its code; at 0x03004000 only the boot vector table

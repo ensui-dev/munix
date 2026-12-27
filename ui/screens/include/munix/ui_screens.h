@@ -25,8 +25,10 @@ struct ui_now {                                  /* what the bars and Now playin
     void *cover_ctx;                             /* not NULL: it stands for the picture, and tracks with the same one
                                                     keep it on the screen; NULL: each track has its own */
     unsigned volume;                             /* the status bar's volume (ui.h UI_VOL_*), 0 = none */
-    /* the player failed (UI backlog L-12): what to say instead of the track, the cause and the fix (NULL: none) */
+    /* what to say instead of the track (NULL: none): the player failed (UI backlog L-12), the cause and the fix, under
+       "Can't play"; or nothing is loaded (L-16), the way to a track, under msg_head */
     const char *problem, *fix;
+    const char *msg_head;                        /* the message's heading; NULL: "Can't play" */
 };
 
 /* main menu: Now playing, Folders, Library (disabled until the beta), Settings; sel = the selected row */

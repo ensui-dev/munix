@@ -345,3 +345,38 @@ int settings_flush(struct settings *s, uint32_t now_ms)
         return CFG_OK;
     return write_now(s, now_ms);
 }
+
+static int player_act(uint8_t to) { return to == 8u || (to >= 17u && to <= 21u); }
+
+/* a menu's action (another key's, Now playing) means nothing without the screen: 0 */
+static uint8_t key_to(const struct set_values *v, uint8_t from, uint8_t none)
+{
+    for (unsigned i = 0; i < v->nkeymap && i < SET_KEYMAP_MAX; i++)
+        if (v->keymap[i][0] == from) return player_act(v->keymap[i][1]) ? v->keymap[i][1] : 0u;
+    return none;
+}
+
+uint16_t settings_keys_set(const struct set_values *v)
+{
+    uint32_t m = 0;
+    for (unsigned i = 0; i < v->nkeymap && i < SET_KEYMAP_MAX; i++) {
+        uint8_t from = v->keymap[i][0];
+        if (from > 16u) from = (uint8_t)(from - 16u);
+        if (from && from <= 8u && player_act(v->keymap[i][1])) m |= 1u << from;
+    }
+    return (uint16_t)m;
+}
+
+uint8_t settings_key_off(const struct set_values *v, uint8_t *down, uint8_t key, unsigned ev)
+{
+    if (!key || key > 8u) return 0;
+    uint8_t held = key_to(v, (uint8_t)(key + 16u), 0);
+    if (ev == 1u) {
+        *down = key;
+        return held ? 0u : key_to(v, key, key);
+    }
+    if (*down != key) return 0;
+    if (ev == 2u) return held;
+    if (ev == 4u || ev == 5u) *down = 0;
+    return ev == 4u && held ? key_to(v, key, key) : 0u;
+}

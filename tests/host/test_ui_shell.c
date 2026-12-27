@@ -141,7 +141,7 @@ int main(void)
     ui_canvas_rows(&cb, fb, W, H, W);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
-                           0, 0, UI_VOL_ON | 40u, 0, 0 };
+                           0, 0, UI_VOL_ON | 40u, 0, 0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     set.v.theme = 2;                             /* the AP30 product's default: retro */
@@ -710,6 +710,34 @@ int main(void)
         ev(UI_EV_UP, 0); step();
         CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
         sh.ops = &ops;
+    }
+    {   /* a folder without music (L-17): a row that says so, which nothing selects or opens; then the folders again */
+        int s0 = sh.scr, sub0 = sh.sub, sel0 = sh.sel[UI_SCR_FOLDERS], f0 = sh.first[UI_SCR_FOLDERS], d0 = depth, p0 = played;
+        sh.scr = UI_SCR_FOLDERS; sh.sub = 0; depth = 0; root_n = 0;
+        sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() >= 1);
+        static uint16_t was[W * H];
+        memcpy(was, fa, sizeof was);
+        ev(UI_EV_OK, 0); ev(UI_EV_DOWN, 0); ev(UI_EV_UP, 0);
+        step();
+        CHECK(!depth && played == p0 && sh.scr == UI_SCR_FOLDERS && sh.sel[UI_SCR_FOLDERS] == 0);
+        CHECK(!memcmp(was, fa, sizeof was));
+        root_n = 3;
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() >= 1 && memcmp(was, fa, sizeof was));
+        sh.scr = s0; sh.sub = sub0; depth = d0;
+        sh.sel[UI_SCR_FOLDERS] = sel0; sh.first[UI_SCR_FOLDERS] = f0;
+        ev(UI_EV_TRACK, 0);
+        step();
+    }
+    {   /* Nothing playing (L-16): the message under its own heading, not "Can't play" */
+        struct ui_msg_line ln[UI_MSG_LINES];
+        struct ui_now m = now;
+        m.problem = "Choose a track in Folders"; m.fix = 0; m.msg_head = "Nothing playing";
+        CHECK(ui_scr_now_msg(&sh.u, &m, ln) == 2 && (ln[0].s[0] == 'N') && ln[1].s[0] == 'C' && !ln[1].dim);
+        m.msg_head = 0;
+        CHECK(ui_scr_now_msg(&sh.u, &m, ln) == 2 && ln[0].s[0] == 'C');
     }
     {   /* Settings > Text size (F-5): refused while the image's Large strikes are missing; with them, the Large roles
            and the next row height, and back */

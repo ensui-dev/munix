@@ -147,7 +147,7 @@ static void bench_script(uint8_t theme)
     ui_scene_init(&scene, &cost);
     depth_b = 0;
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0, 0 };
     bstep(SCREEN);
     for (int i = 0; i < 3; i++) { bev(i & 1 ? UI_EV_UP : UI_EV_DOWN); bstep(NAV); }
     bticks(5);
@@ -407,9 +407,14 @@ static int f_up(void *c)
     (void)c;
     sys_msg m;
     if (vlist) return 0;                         /* the top: back to the menu */
-    int32_t r = brs_call(BRS_UP, 0, 0, 0, 0, &m);
-    if (r == SYS_ESTATE) {                       /* the session ended (a card swap): the volumes again */
+    if (lost) browser_reopen();                  /* the other volume stands in for the kept folder's: back from that folder
+                                                    if its card answers again (A-10) */
+    int32_t r = vlist ? SYS_ESTATE : brs_call(BRS_UP, 0, 0, 0, 0, &m);
+    if (r == SYS_ESTATE && !vlist) {             /* the session ended (a card swap): the kept folder again, and up */
         browser_reopen();
+        if (!lost && !vlist) r = brs_call(BRS_UP, 0, 0, 0, 0, &m);
+    }
+    if (r == SYS_ESTATE) {                       /* (not back yet, or the list of the volumes) */
         return sh.sel[UI_SCR_FOLDERS] + 1;
     }
     if (r != APP_OK || !m.w[1]) {
@@ -609,6 +614,11 @@ static void file_title(char *d, int n, const char *f)
     for (; k < len && k < n - 1; k++) d[k] = f[k];
     d[k] = 0;
 }
+/* nothing loaded for this long: Now playing says so (L-16). Not at once: after a start the player still opens the
+   track to go on with */
+#define IDLE_MSG_MS 2000u
+static uint8_t idle;                             /* 0 a track is loaded, 1 none since idle_ms, 2 the message shows */
+static uint32_t idle_ms;
 static void now_from_page(void)
 {
     if (pl.title[0]) scpy(n_title, sizeof n_title, pl.title);
@@ -648,11 +658,19 @@ static void now_from_page(void)
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
     now.playing = pl.state == PL_ST_PLAYING ? 1 : pl.state == PL_ST_STOPPED ? -1 : 0;   /* -1: nothing loaded; */
-    if (pl.state == PL_ST_PAUSED && !pl.tracks) now.playing = -1;   /* the player starts paused, with no track yet */
+    if (!pl.tracks && (pl.state == PL_ST_PAUSED || pl.state == PL_ST_CARD_OUT)) now.playing = -1;   /* the player starts
+                                                    paused, with no track yet; the same with its card out */
     /* the player failed (UI backlog L-12): the cause and the fix. No volume at all mounted includes the internal
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
-    now.problem = now.fix = 0;
+    now.problem = now.fix = now.msg_head = 0;
+    if (now.playing >= 0) idle = 0;
+    else if (!idle) { idle = 1; idle_ms = sys_time_ms(); }
+    if (idle == 2) {                             /* nothing loaded, and nothing on its way (L-16) */
+        now.msg_head = "Nothing playing";
+        now.problem = "Choose a track in Folders";
+    }
     if (pl.state == PL_ST_FAILED) {
+        now.msg_head = 0;
         now.playing = -1;
         now.title = "Can't play";
         if (pl.fail == PL_FAIL_NO_VOLUME) {
@@ -1139,6 +1157,16 @@ int app_main(const struct app_start *st)
         if ((folders || about || themes) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
         uint32_t st = ui_shell_time(&sh, sys_time_ms());           /* the volume overlay's end (L-9) */
         if (st < wait) wait = st + 1u;
+        if (idle == 1 && pl.state != PL_ST_FAILED) {     /* (L-16's message, when its time comes) */
+            uint32_t d = sys_time_ms() - idle_ms;
+            if (d >= IDLE_MSG_MS) {
+                idle = 2;
+                now_from_page();
+                ui_shell_event(&sh, UI_EV_STATE, 0, sys_time_ms());
+                continue;
+            }
+            if (IDLE_MSG_MS - d < wait) wait = IDLE_MSG_MS - d;
+        }
         if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);

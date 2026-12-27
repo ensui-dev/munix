@@ -132,6 +132,63 @@ class TagsHost(unittest.TestCase):
         for (blob, want), g in zip(cases, got):
             self.assertEqual(g, want)
 
+    def fmt(self, blob):
+        """rate, frames, channels, bits as the header says (tags_format)"""
+        p = os.path.join(self.tmp, "fmt.bin")
+        with open(p, "wb") as f:
+            f.write(blob)
+        r = subprocess.run([self.exe, p], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        return tuple(int(x) for x in r.stdout.decode("utf-8", errors="replace").rstrip("\n").split("|")[-4:])
+
+    def test_format_made_by_hand(self):
+        def dsf(fs, count, ch=2):
+            return (b"DSD " + struct.pack("<QQQ", 28, 0, 0) + b"fmt " +
+                    struct.pack("<QIIIIIIQII", 52, 1, 0, 2, ch, fs, 1, count, 4096, 0) + b"data" + struct.pack("<Q", 12))
+        self.assertEqual(self.fmt(dsf(2822400, 2822400 * 3)), (88200, 88200 * 3, 2, 1))
+        self.assertEqual(self.fmt(dsf(5644800, 5644800 * 1000, 1)), (88200, 88200000, 1, 1))   # (more than 32 bits)
+        self.assertEqual(self.fmt(dsf(11289600, 100)), (0, 0, 0, 0))                           # DSD256: not played
+        self.assertEqual(self.fmt(riff()), (44100, 2, 2, 16))
+        self.assertEqual(self.fmt(b"OggS" + bytes(24) + b"OpusHead\x01\x02" + bytes(20)), (48000, 0, 2, 16))
+        h = b"\xff\xfb\x90\x00"                  # MPEG-1, 128 kbit/s, 44.1 kHz: 417 bytes a frame
+        body = (h + bytes(413)) * 100
+        for pre in (b"", id3(3, [frame(3, "TIT2", text(0, "x"))]), id3(4, []) + id3(3, []), bytes(1000), b"\xff\xfb\x90\x00junk"):
+            self.assertEqual(self.fmt(pre + body)[:1] + self.fmt(pre + body)[2:], (44100, 2, 16))
+            self.assertAlmostEqual(self.fmt(pre + body)[1], 115200, delta=300)   # (no padding: a bit short)
+        xing = h + bytes(32) + b"Xing" + struct.pack(">II", 1, 500) + bytes(413 - 44)
+        self.assertEqual(self.fmt(xing + body), (44100, 500 * 1152, 2, 16))
+        for b in (b"", b"ID3", b"fLaC", b"RIFF1234WAVE", b"DSD " + bytes(30), os.urandom(3), bytes(5000), h + bytes(40)):
+            self.assertEqual(self.fmt(b), (0, 0, 0, 0))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "needs ffmpeg")
+    def test_format_of_real_files(self):
+        def make(name, *opts, rate=44100, ch=2, d="3.7"):
+            p = os.path.join(self.tmp, name)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                                f"sine=f=440:r={rate}:d={d}", "-ac", str(ch), *opts, p], capture_output=True)
+            if r.returncode:
+                return None                      # (an encoder this ffmpeg lacks)
+            with open(p, "rb") as f:
+                return f.read()
+        for rate, fmt, bits in ((44100, "s16", 16), (96000, "s32", 24), (192000, "s32", 24), (48000, "s16", 16)):
+            for ch in (1, 2):
+                n = rate * 37 // 10
+                self.assertEqual(self.fmt(make("a.flac", "-sample_fmt", fmt, rate=rate, ch=ch)), (rate, n, ch, bits))
+                self.assertEqual(self.fmt(make("a.wav", "-c:a", f"pcm_s{bits}le", rate=rate, ch=ch)), (rate, n, ch, bits))
+        for rate in (44100, 48000, 32000, 22050, 24000):
+            for ch in (1, 2):
+                for o in (["-b:a", "128k"], ["-q:a", "4"], ["-b:a", "96k", "-write_xing", "0"]):
+                    b = make("a.mp3", "-c:a", "libmp3lame", *o, rate=rate, ch=ch)
+                    if b is None:
+                        continue
+                    with self.subTest(rate=rate, ch=ch, o=o):
+                        r = self.fmt(b)
+                        self.assertEqual((r[0], r[2], r[3]), (rate, ch, 16))
+                        self.assertAlmostEqual(r[1] / rate, 3.7, delta=0.15)
+        b = make("a.opus", "-c:a", "libopus", rate=48000)
+        if b is not None:
+            self.assertEqual(self.fmt(b), (48000, 0, 2, 16))
+
     def test_unsynchronisation(self):
         raw = text(0, "\xffun\xffsync")
         uns = raw.replace(b"\xff", b"\xff\0")

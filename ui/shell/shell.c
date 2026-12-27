@@ -590,6 +590,15 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
     }
 }
 
+/* a folder without music, or no volume to read: one dimmed row that says so, not an empty box (L-17). It is no item:
+   nothing selects or opens it */
+static int empty_row(const struct ui_shell *sh, struct ui_item *it)
+{
+    if (sh->scr != UI_SCR_FOLDERS) return 0;
+    it[0] = (struct ui_item){ UI_ICON_NONE, 0, "No music here", 0, { 0, 0 } };
+    return 1;
+}
+
 /* move the selection of a list screen (scrolling it when the selection leaves the visible rows); a row at a time
    wraps around, a jump (clamp: a page, an accelerated wheel) stops at the ends */
 static void list_move(struct ui_shell *sh, int d, int clamp)
@@ -794,7 +803,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT) {
-            int r = o && o->folder_open ? o->folder_open(o->ctx, sh->sel[s]) : 0;
+            int r = o && o->folder_open && list_total(sh) > 0 ? o->folder_open(o->ctx, sh->sel[s]) : 0;
             if (r == 1) {
                 sh->sel[s] = sh->first[s] = 0;
                 sh->dirty = UI_DIRTY_ALL;
@@ -885,11 +894,12 @@ int ui_shell_draw(struct ui_shell *sh)
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
+    int none = n <= 0 && !total && empty_row(sh, it);
     switch (s) {
     case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
     case UI_SCR_NOW: ui_scr_now(u, sh->now, vals(sh)->np_layout); break;
     default:
-        ui_scr_list(u, title_of(sh), it, n > 0 ? n : 0, sh->sel[s] - sh->first[s], sh->first[s], total,
+        ui_scr_list(u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
                     row_size(sh), sh->now);
         break;
     }
@@ -929,6 +939,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
+    int none = n <= 0 && !total && empty_row(sh, it);
     /* what changes the whole look: the theme, the font, the text size as drawn (F-5: every role's size and the
        rows), the row size (lists), the layout (Now playing), the screen, and the font set (the same text can draw
        other glyphs at the same places: the scene's text diff compares code points) */
@@ -942,7 +953,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;
     case UI_SCR_NOW: ui_sc_now(sc, u, sh->now, layout); break;
     default:
-        ui_sc_list(sc, u, title_of(sh), it, n > 0 ? n : 0, sh->sel[s] - sh->first[s], sh->first[s], total,
+        ui_sc_list(sc, u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
                    row_size(sh), sh->now);
         break;
     }

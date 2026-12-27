@@ -439,3 +439,120 @@ int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t)
         id3v1(&s, t);
     return t->found;
 }
+
+/* ---- the sound's format, from the header ---------------------------------------------------------------------- */
+/* the length of the ID3v2 tag at off, 0 = none */
+static uint32_t id3v2_len(struct src *s, uint32_t off)
+{
+    uint8_t h[10];
+    if (get(s, off, h, 10) || !same(h, "ID3", 3) || ((h[6] | h[7] | h[8] | h[9]) & 0x80)) return 0;
+    uint32_t n = 10u + syncsafe(h + 6) + (h[5] & 0x10 ? 10u : 0u);
+    return n > s->size - off ? s->size - off : n;
+}
+
+/* a Layer III header: its frame's bytes (0 = none), the rate, kbit/s, MPEG-1 or not, mono or not */
+struct mp3h { uint32_t len, rate, kbps; uint8_t v1, mono; };
+static int mp3_header(const uint8_t *p, struct mp3h *h)
+{
+    static const uint16_t kb[2][15] = { { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 },
+                                        { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 } };
+    static const uint16_t fs[3] = { 44100, 48000, 32000 };
+    unsigned ver = (p[1] >> 3) & 3u, br = p[2] >> 4, sr = (p[2] >> 2) & 3u;
+    if (p[0] != 0xFF || (p[1] & 0xE6) != 0xE2 || ver == 1u || !br || br == 15u || sr == 3u) return 0;
+    h->v1 = ver == 3u;
+    h->mono = p[3] >> 6 == 3;
+    h->rate = (uint32_t)fs[sr] >> (ver == 3u ? 0 : ver == 2u ? 1 : 2);
+    h->kbps = kb[h->v1][br];
+    h->len = (h->v1 ? 144000u : 72000u) * h->kbps / h->rate + ((p[2] >> 1) & 1u);
+    return 1;
+}
+
+static void mp3_format(struct src *s, uint32_t off, struct tags_format *f)
+{
+    uint8_t b[256];
+    struct mp3h h, g;
+    for (uint32_t end = off + 4096u; off < end; off += sizeof b - 3u) {   /* (padding may stand in front) */
+        uint32_t n = s->size - off < sizeof b ? s->size - off : (uint32_t)sizeof b;
+        if (n < 4u || get(s, off, b, n)) return;
+        for (uint32_t i = 0; i + 4u <= n; i++) {
+            uint8_t w[12];
+            if (!mp3_header(b + i, &h)) continue;
+            uint32_t at = off + i;
+            if (get(s, at + h.len, w, 4) || !mp3_header(w, &g) || g.rate != h.rate || g.v1 != h.v1) continue;
+            uint32_t spf = h.v1 ? 1152u : 576u;
+            f->rate = h.rate;
+            f->ch = h.mono ? 1 : 2;
+            f->bits = 16;
+            f->frames = (uint32_t)((uint64_t)(s->size - at) * h.rate / (h.kbps * 125u));
+            uint32_t x = at + 4u + (h.v1 ? (h.mono ? 17u : 32u) : (h.mono ? 9u : 17u));   /* after the side information */
+            if (!get(s, x, w, 12) && (same(w, "Xing", 4) || same(w, "Info", 4)) && (w[7] & 1) &&
+                be32(w + 8) && be32(w + 8) < 0xFFFFFFFFu / spf)
+                f->frames = be32(w + 8) * spf;
+            return;
+        }
+    }
+}
+
+static void wav_format(struct src *s, struct tags_format *f)
+{
+    uint32_t p = 12, align = 0;
+    for (unsigned k = 0; k < 64 && s->size - p >= 8u; k++) {
+        uint8_t h[8], w[16];
+        if (get(s, p, h, 8)) return;
+        uint32_t len = le32(h + 4), body = p + 8u;
+        if (len > s->size - body) len = s->size - body;
+        if (same(h, "fmt ", 4) && len >= 16u) {
+            if (get(s, body, w, 16)) return;
+            f->ch = w[2];
+            f->rate = le32(w + 4);
+            align = w[12] | (uint32_t)w[13] << 8;
+            f->bits = w[14];
+        } else if (same(h, "data", 4)) {
+            if (align) f->frames = len / align;
+            return;
+        }
+        if (len + (len & 1u) > s->size - body) return;
+        p = body + len + (len & 1u);
+    }
+}
+
+int tags_format(tags_read_fn rd, void *ctx, uint32_t size, struct tags_format *f)
+{
+    struct src s = { rd, ctx, size, TAGS_BUDGET };
+    *f = (struct tags_format){ .rate = 0 };
+    uint32_t off = 0, n;
+    for (unsigned k = 0; k < 4u && (n = id3v2_len(&s, off)) != 0; k++) off += n;
+    uint8_t h[64];
+    if (get(&s, off, h, 12)) return 0;
+    if (same(h, "fLaC", 4)) {                    /* STREAMINFO is the first block */
+        if (get(&s, off + 8u, h, 18)) return 0;
+        f->rate = (uint32_t)h[10] << 12 | (uint32_t)h[11] << 4 | h[12] >> 4;
+        f->ch = (uint8_t)(((h[12] >> 1) & 7) + 1);
+        f->bits = (uint8_t)((((h[12] & 1) << 4) | h[13] >> 4) + 1);
+        f->frames = h[13] & 15 ? 0u : be32(h + 14);
+    } else if (same(h, "RIFF", 4) && same(h + 8, "WAVE", 4)) {
+        wav_format(&s, f);
+    } else if (same(h, "DSD ", 4)) {
+        if (get(&s, off, h, 64) == 0 && same(h + 28, "fmt ", 4)) {
+            uint32_t fs = le32(h + 56), m = fs == 2822400u || fs == 3072000u ? 1u : fs == 5644800u || fs == 6144000u ? 2u : 0u;
+            uint8_t c[8];
+            if (m && !get(&s, off + 64u, c, 8)) {   /* samples per channel, of one bit */
+                f->rate = fs / (32u * m);
+                f->ch = h[52];
+                f->bits = 1;
+                uint32_t sh = m == 2u ? 6u : 5u, hi = le32(c + 4);
+                f->frames = hi >> sh ? 0u : hi << (32u - sh) | le32(c) >> sh;
+            }
+        }
+    } else if (same(h, "OggS", 4)) {
+        if (!get(&s, off + 28u, h, 12) && same(h, "OpusHead", 8)) {
+            f->rate = 48000;
+            f->ch = h[9];
+            f->bits = 16;
+        }
+    } else {
+        mp3_format(&s, off, f);
+    }
+    if (!f->rate) *f = (struct tags_format){ .rate = 0 };
+    return f->rate != 0;
+}

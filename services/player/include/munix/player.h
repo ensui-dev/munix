@@ -187,6 +187,10 @@ struct fs_entry;
 void player_open(const struct fs_entry *dir, uint32_t name_hash);
 /* the same on volume vol (0 the card's, 1 cfg->read2's): the player remounts when it is not the one it plays from */
 void player_open_on(unsigned vol, const struct fs_entry *dir, uint32_t name_hash);
+/* the same as at start-up (M-059: a card that came after a start without one): from this frame of the track, and with
+   paused = 1 it waits there for Play. dir NULL: the configured folder (folder_dir, folder, else the root). A track that
+   is not there: the folder's first, from its start, paused. An empty folder is taken too, with nothing to play. */
+void player_open_at(unsigned vol, const struct fs_entry *dir, uint32_t name_hash, uint32_t frame, int paused);
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 

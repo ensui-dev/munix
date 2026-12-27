@@ -283,6 +283,35 @@ int main(void)
     CHECK(SET_VOL_MAX == PL_VOL_MAX && SET_VOL_LIMIT_DEF == PL_VOL_LIMIT_DEF && SETK_VOL_LEVEL == SET_K_VOL_LEVEL &&
           SETK_VOL_LIMIT == SET_K_VOL_LIMIT && SETK_VOL_SHOW == SET_K_VOL_SHOW);
 
+    /* key actions with the screen off */
+    {
+        struct set_values v = { 0 };
+        uint8_t d = 0;
+        CHECK(settings_key_off(&v, &d, 4, 1) == 4 && settings_key_off(&v, &d, 4, 2) == 0 &&     /* no map: at once */
+              settings_key_off(&v, &d, 4, 5) == 0 && d == 0);
+        static const uint8_t m[4][2] = { { 8, 17 }, { 4, 16 }, { 19, 20 }, { 24, 21 } };
+        v.nkeymap = 4;
+        for (int i = 0; i < 4; i++) { v.keymap[i][0] = m[i][0]; v.keymap[i][1] = m[i][1]; }
+        CHECK(settings_key_off(&v, &d, 4, 1) == 0 && settings_key_off(&v, &d, 4, 4) == 0);      /* "nothing" */
+        CHECK(settings_key_off(&v, &d, 3, 1) == 0 && settings_key_off(&v, &d, 3, 4) == 3);      /* short: on release */
+        CHECK(settings_key_off(&v, &d, 3, 1) == 0 && settings_key_off(&v, &d, 3, 2) == 20 &&    /* long: once */
+              settings_key_off(&v, &d, 3, 3) == 0 && settings_key_off(&v, &d, 3, 5) == 0);
+        CHECK(settings_key_off(&v, &d, 8, 1) == 0 && settings_key_off(&v, &d, 8, 4) == 17);     /* both changed */
+        CHECK(settings_key_off(&v, &d, 8, 1) == 0 && settings_key_off(&v, &d, 8, 2) == 21 &&
+              settings_key_off(&v, &d, 8, 5) == 0);
+        CHECK(settings_key_off(&v, &d, 3, 2) == 0 && settings_key_off(&v, &d, 3, 4) == 0);      /* down with the screen on */
+        CHECK(settings_key_off(&v, &d, 0, 1) == 0 && settings_key_off(&v, &d, 9, 1) == 0);
+        CHECK(settings_keys_set(&v) == ((1u << 8) | (1u << 3)));       /* (4 has "nothing") */
+        v.keymap[0][0] = 5; v.keymap[0][1] = 3;                         /* a menu's action: nothing, and no pass */
+        v.keymap[1][0] = 7; v.keymap[1][1] = 8;
+        CHECK(settings_key_off(&v, &d, 5, 1) == 0 && settings_key_off(&v, &d, 7, 1) == 8 &&
+              settings_keys_set(&v) == ((1u << 8) | (1u << 3) | (1u << 7)));
+    }
+    {
+        struct set_values v = { 0 };
+        CHECK(settings_keys_set(&v) == 0);
+    }
+
     /* a read-only store: nothing tried */
     st.rdonly = 1;
     w0 = nwrites;

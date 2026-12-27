@@ -1212,6 +1212,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     out.append("GEN_INCS := " + " ".join(incs) + "\n")
     out.append(f"GEN_IMAGE := {cfg.product['product'].get('image', 'IMAGE.IMG')}\n")
     out.append(f"GEN_MKIMAGE_FLAGS := {cfg.product['product'].get('mkimage_flags', '')}\n")
+    out.append(f"GEN_FIRST := {cfg.product['product'].get('first_stage', '')}\n")
     ver = ""                                      # the header's x.y.z: the product version's numeric part (D-024)
     if "version" in cfg.product["product"]:
         ver = "--version " + ".".join(SEMVER.fullmatch(product_version(cfg)).groups()[:3])
@@ -1413,7 +1414,8 @@ def main(argv=None):
         print(f"gen: error: {e}", file=sys.stderr)
         return 1
     os.makedirs(args.out, exist_ok=True)
-    sections = os.path.relpath(os.path.join(args.root, "soc", soc["soc"]["name"], "ld", "sections.ld"),
+    sections = os.path.relpath(os.path.join(args.root, "soc", soc["soc"]["name"], "ld",
+                                            os.path.basename(product["product"].get("sections", "sections.ld"))),
                                args.root)
     vendor_out = os.path.join(os.path.dirname(os.path.abspath(args.out)), "vendor")
     write_if_changed(os.path.join(args.out, "config.h"), emit_config_h(cfg))

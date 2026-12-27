@@ -170,7 +170,7 @@ int main(int argc, char **argv)
     ui_canvas_rows(&ca, fa, W, H, W);
     ui_canvas_rows(&cb, fb, W, H, W);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0, 0 };
     ui_shell_init(&sh, &ca, inset, 62, 0, &ops, &now);
     static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
     ui_scene_init(&sc, &cost);

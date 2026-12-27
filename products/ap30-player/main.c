@@ -78,6 +78,7 @@
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
 #define BIT_APP_END 2u
+#define BIT_PANEL   4u                           /* start-up only: the panel is ready and black */
 #define SD_DMA_CH 1u
 #define DISP_DMA_CH 0u
 static uint32_t sys_hz = 48000000u;
@@ -471,6 +472,18 @@ static void resume_track(uint32_t t)
                     depth ? path[depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
 }
 
+/* a card that came after a start without one, while the player has nothing on the internal volume (M-059): the resume
+   point if it is on this card, else the card's first song; paused, a card put in never starts the music by itself.
+   Base task, with the browser off the card */
+static void player_to_card(void)
+{
+    pcfg.folder_dir = 0;
+    pcfg.folder = default_folder;
+    pcfg.resume_hash = pcfg.resume_frame = 0;
+    play_known = 0;                              /* (a folder found on the internal volume at the start is not this one) */
+    if (set.v.res_volume == 1u) resume_lookup(1);
+    player_open_at(0, 0, pcfg.resume_hash, pcfg.resume_frame, 1);
+}
 /* ---- the servers ---------------------------------------------------------------------------------------------- */
 static struct appsrv srv, srv_brs;
 static struct fontapp fnta;                      /* on srv_brs: its reads stay in the browser's task */
@@ -577,6 +590,7 @@ static void card_watch(uint32_t t)
         }
         if (card_up() == 0) {                    /* (card_ok set by the identify) */
             if (!player_up) player_start(1);
+            else if (player_st.vol && !player_count()) player_to_card();
             brapp_volume(&bra, 0, &bvol);
             fontapp_rescan(&fnta);               /* a font file on the card: looked for in the browser's task */
             card_changed = 1;
@@ -742,7 +756,7 @@ static void set_changed(void *ctx, uint16_t key)
 #endif
     if (key == SET_K_EQ) eq_apply();
     if (key == SET_K_VOL_LIMIT) player_cmd(PLAYER_VOL_LIMIT, set.v.vol_limit);   /* a louder volume comes down now */
-    if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT) policy_dirty = 1;
+    if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT || key == SET_K_KEYMAP) policy_dirty = 1;
 }
 
 /* ---- the app's life ----------------------------------------------------------------------------------------- */
@@ -1083,6 +1097,9 @@ static void pm_policy_from_settings(void)
 {
     struct pm_policy p = pm_policy_default;
     p.off_after_ms = (uint32_t)set.v.screen_off_s * 1000u;   /* 0 = never */
+    uint16_t own = settings_keys_set(&set.v);    /* with Play, Left, Right: the keys the user gave a player's action */
+    for (uint8_t k = 1; k < 16u; k++)
+        if (app_key(k) && ((own >> app_key(k)) & 1u)) p.pass_keys |= PM_KEY(k);
     pm_set_policy(&pm, &p);
 }
 /* the last step of both power-offs: dark, the hold released. USB power or a held Power key can keep the supply up:
@@ -1137,13 +1154,24 @@ static void power_off(void)
     drop_power();
 }
 
-/* keys the policy lets through while the screen is off go to the player, not to the (sleeping) UI */
+/* keys the policy lets through while the screen is off go to the player, not to the (sleeping) UI: the user's key
+   actions, where they are the player's; Left and Right by themselves are the previous and the next track here */
+static uint8_t off_down;                         /* the key that went down with the screen off, 0 none */
 static void key_while_off(uint8_t key, uint8_t type)
 {
-    if (type != INPUT_PRESS) return;
-    if (key == KEY_START) player_cmd(PLAYER_PAUSE, 0);
-    if (key == KEY_RIGHT) player_cmd(PLAYER_NEXT, 0);
-    if (key == KEY_LEFT) player_cmd(PLAYER_PREV, 0);
+    _Static_assert(INPUT_PRESS == 1 && INPUT_LONG == 2 && INPUT_SHORT_RELEASE == 4 && INPUT_LONG_RELEASE == 5, "ev");
+    set.lock(set.lock_ctx);
+    uint8_t a = settings_key_off(&set.v, &off_down, app_key(key), type);
+    set.unlock(set.lock_ctx);
+    switch (a) {
+    case APP_KEY_PLAY: player_cmd(PLAYER_PAUSE, 0); break;
+    case APP_KEY_RIGHT: case 17: player_cmd(PLAYER_NEXT, 0); break;
+    case APP_KEY_LEFT: case 18: player_cmd(PLAYER_PREV, 0); break;
+    case 19: player_cmd(PLAYER_SEEK, 1); break;
+    case 20: player_cmd(PLAYER_SEEK, -1); break;
+    case 21: player_cmd(PLAYER_MUTE, !player_st.muted); break;
+    default: break;                              /* a menu's action has no meaning without the screen */
+    }
 }
 
 /* ---- USB storage mode (phase 2; M13a's driver and class): the two volumes read-only, the music plays on --------- */
@@ -1279,26 +1307,41 @@ static const struct k_task_def rd_def = { "usbrd", rd_entry, 0,
                                           USB_STACK_WORDS, 12 };
 
 /* ---- the base ------------------------------------------------------------------------------------------------- */
-static void base_entry(void *arg)
+/* the apps' system page: the battery, USB, the screen, the uptime */
+static void system_page(uint32_t t, unsigned resume_in)
+{
+    struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned,
+                            (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
+                            (uint8_t)!pm_is_off(&pm), t / 1000u, read_errs + ifl_errs, (uint8_t)resume_in };
+    sysapp_update(&sysa, &n);
+}
+
+/* the panel's start takes about 0.26 s, nearly all of it waiting: a task of its own (the USB task's struct and stack,
+   free until that starts), so the storage and the settings come up beside it */
+static void panel_entry(void *arg)
 {
     (void)arg;
-    k_wd_register(k_self(), 2000u * MS);
     rk_vop_init();
     panel_init();
     rk_vop_timing(1, 1, 1);
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
-    gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);   /* full until the settings are read */
-    bl_lit = 1;
+    k_signal(&t_base, BIT_PANEL);
+}
+static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE,
+                                             USB_STACK_WORDS, 11 };
+#define PANEL_SHOWN_MS 40u                       /* a whole frame sent (about 15 ms), then a refresh of the glass */
+#define BAT_FIRST_MS   200u                      /* the input service's battery mean has its first samples */
+
+static void base_entry(void *arg)
+{
+    (void)arg;
+    k_wd_register(k_self(), 2000u * MS);
+    k_task_create(&t_usb, &panel_def);
     rk_dmac1_init();
-    disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
     mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
     mshc_sleep_while_waiting(1);
     mshc_set_presence(MSHC_SDMMC, slot_has_card);   /* a card pulled during a read: known in ms, not at its limit */
-    bat_init(&bat, 0);
-    k_sleep(200u * MS);                          /* the input service's battery average fills */
-    if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present()))
-        battery_off("BATTERY TOO LOW TO START");
     iflash_up();                                 /* first: the flash store (option flash_settings) needs it */
 #if CFG_AP30_PLAYER_FLASH_SETTINGS
     settings_open_flash();
@@ -1306,13 +1349,23 @@ static void base_entry(void *arg)
     pm_init(&pm, &pm_ops, &pm_policy_default, now_ms());
     pm_policy_from_settings();
     backlight_pct = set.v.backlight;
-    bl_set(1);                                   /* the stored Backlight setting */
-    card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
     eq_apply();
     phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     ivol_up();
+    uint32_t got_panel = 0;
+    while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
+    while (t_usb.state != K_EXITED) k_sleep(1u * MS);
+    disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
+    bat_init(&bat, 0);
+    while (now_ms() < BAT_FIRST_MS) k_sleep(5u * MS);
+    if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present())) {
+        bl_set(1);
+        battery_off("BATTERY TOO LOW TO START");
+    }
+    card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
+    uint32_t card_t = now_ms();
     if (!card_err || ivol_ok) player_start(!card_err);
     else log_msg("NO VOLUME: THE PLAYER WAITS FOR A CARD");
     luns[0].present = ipm.valid && ipm.user_end > ipm.user;
@@ -1339,6 +1392,11 @@ static void base_entry(void *arg)
 #endif
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     phase(0x11);
+    while (now_ms() - card_t < PANEL_SHOWN_MS) k_sleep(1u * MS);
+    bl_set(1);                                   /* the stored Backlight setting, on a finished picture */
+    (void)bat_sample(&bat, input_battery_mv(), usb_present(), now_ms());
+    system_page(now_ms(), 0);                    /* before the UI starts: it draws nothing until it reads "screen on" */
+    plapp_update(&pla);                          /* and its first picture has the volume and the track */
     (void)start_app();
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
     struct pm_hold hold = { 0 };
@@ -1368,6 +1426,7 @@ static void base_entry(void *arg)
             int was_off = pm_is_off(&pm);
             if (pm_key(&pm, pk, e.type, t) != PM_PASS) continue;   /* Power, a waking press, or held back */
             if (was_off) { key_while_off(e.key, e.type); continue; }
+            off_down = 0;
             uint8_t k = app_key(e.key);
             if (app_running && k && !input_power_down())     /* the chord (Power + B) stays with the system */
                 inapp_push(&ina, k, app_type(e.type), 0, e.t_ms);
@@ -1410,10 +1469,7 @@ static void base_entry(void *arg)
             if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
             if (be & BAT_EV_OFF) battery_off("BATTERY EMPTY: POWER OFF");
             if (usb_pc) pm_activity(&pm, t);     /* a computer reading the disks keeps the screen on */
-            struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned,
-                                    (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
-                                    (uint8_t)!pm_is_off(&pm), t / 1000u, read_errs + ifl_errs, (uint8_t)resume_in };
-            sysapp_update(&sysa, &n);
+            system_page(t, resume_in);
             resume_track(t);
             (void)settings_poll(&set, t, 0);        /* RAM only here; takes the settings lock while it writes */
             last_sys = t;

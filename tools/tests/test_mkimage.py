@@ -183,5 +183,46 @@ class EmbeddedBlobs(unittest.TestCase):
             self.assertFalse(mk.EMBEDDED.match(n), n)
 
 
+class FirstStage(unittest.TestCase):
+    """an image whose loader-copied part is a first stage: the main image is two blobs in the store"""
+    MAIN = (bytes(0x400), struct.pack("<II", 0x03004000, mk.STAGE3_BASE | 1) + bytes(0xE0))
+
+    def image(self, code=MAIN[0], data=MAIN[1], blobs=None, code_pa=mk.FIRST_BASE):
+        res = blobs if blobs is not None else list(zip(mk.MAIN_BLOBS, (code, data)))
+        return sample(data=struct.pack("<II", 0x03004000, mk.FIRST_BASE | 1) + bytes(0xE0), code_pa=code_pa,
+                      bss_pa=mk.FIRST_BASE + 0x200, resources=res)
+
+    def test_good(self):
+        errs, info = mk.verify(self.image())
+        self.assertEqual(errs, [])
+        self.assertTrue(any(i.startswith("main image: vector table") for i in info))
+
+    def test_first_stage_must_not_lie_where_the_main_image_goes(self):
+        self.assertTrue(any("section 0 code" in e for e in mk.verify(self.image(code_pa=mk.STAGE3_BASE))[0]))
+
+    def test_no_main_image(self):
+        self.assertTrue(any("section 0 code" in e for e in mk.verify(self.image(blobs=[("a", b"x")]))[0]))
+        self.assertTrue(any("go together" in e
+                            for e in mk.verify(self.image(blobs=[("main.code", self.MAIN[0])]))[0]))
+
+    def test_main_image_is_checked_like_any_other(self):
+        bad = struct.pack("<II", 0x03004000, mk.FIRST_BASE | 1) + bytes(0xE0)      # its reset vector is not in its code
+        self.assertTrue(any(e.startswith("main image: reset vector") for e in mk.verify(self.image(data=bad))[0]))
+        big = bytes(0x03088000 - mk.STAGE3_BASE + 4)
+        self.assertTrue(any(e.startswith("main image:") and "loader-owned" in e
+                            for e in mk.verify(self.image(code=big))[0]))
+
+    def test_main_image_storage_check(self):
+        code = struct.pack("<I", mk.STORAGE_MMIO[0]) + bytes(0x1FC)
+        img = self.image(code=code)
+        ranges = [(mk.STAGE3_BASE, mk.STAGE3_BASE + 4)]
+        fn = [(mk.STAGE3_BASE, mk.STAGE3_BASE + 0x100, "other")]
+        first = ([], [])
+        errs = mk.verify(img, data_ranges=ranges, storage_in="mshc_", functions=fn, first=first)[0]
+        self.assertTrue(any(e.startswith("main image: SD/eMMC") for e in errs))
+        ok = [(mk.STAGE3_BASE, mk.STAGE3_BASE + 0x100, "mshc_read")]
+        self.assertEqual(mk.verify(img, data_ranges=ranges, storage_in="mshc_", functions=ok, first=first)[0], [])
+
+
 if __name__ == "__main__":
     unittest.main()

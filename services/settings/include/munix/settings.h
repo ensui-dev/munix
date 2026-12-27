@@ -129,4 +129,13 @@ int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned
    SET_EINVAL (out of range: nothing changed). A limit below the volume lowers the volume with it */
 int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms);
 
+/* The key actions (SET_K_KEYMAP) for a key used with the screen off, where no app sees it. ev: 1 press, 2 held long
+   enough, 4 / 5 let go after a short / long press (services/input's values); key: 1-8 as in the map; down: the caller's
+   byte, 0 at the start (the key being held, so one that went down with the screen on does nothing here). Returns what
+   to do now: 0 nothing, key itself its own action (no entry), 8 play / pause, 17-21 as the map gives them. As with the screen on, a key with an
+   action for a long press acts when it is let go or held; any other key acts at once. */
+uint8_t settings_key_off(const struct set_values *v, uint8_t *down, uint8_t key, unsigned ev);
+/* the keys the user gave an action of the player (8, 17-21), short or long: bit k for key k (1-8) */
+uint16_t settings_keys_set(const struct set_values *v);
+
 #endif

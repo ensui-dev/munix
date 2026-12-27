@@ -3,7 +3,8 @@
 /*
  * Host harness for the tag readers (services/library/tags.c), driven by tools/tests/test_tags_host.py:
  *   test_tags FILE...      one line per file: found bits | title | artist | album | track | year | the
- *                          picture's kind | type | offset | length | the skipped parts (offset+length ...)
+ *                          picture's kind | type | offset | length | the skipped parts (offset+length ...) |
+ *                          rate | frames | channels | bits
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,7 +51,9 @@ int main(int argc, char **argv)
             at = k->off + k->len;
             printf("%s%u+%u", j ? " " : "", (unsigned)k->off, (unsigned)k->len);
         }
-        printf("\n");
+        struct tags_format q;                   /* | rate | frames | channels | bits (tags_format) */
+        if (tags_format(rd, &b, (uint32_t)n, &q) != (q.rate != 0) || (!q.rate && (q.frames || q.ch || q.bits))) return 4;
+        printf("|%u|%u|%u|%u\n", (unsigned)q.rate, (unsigned)q.frames, q.ch, q.bits);
         free(p);
     }
     return 0;

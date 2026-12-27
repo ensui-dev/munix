@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The first stage (MUNIX specs platform.md, Behaviour 1a): the boot loader copies only this small program; it reads the
+# main image from the resource store of its own slot, checks it and starts it. It has no scheduler: kstub.c stands in
+# for the few kernel calls the storage and DMA drivers name.
+[component]
+name = "soc-rknanod-first"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel", "part", "first-stage"]
+requires = ["mshc", "sdcard", "dmac", "clk", "res", "port-soc"]
+sources = ["first.c", "kstub.c", "../../../services/storage/part.c"]
+include = ["../include", "../../../kernel/include", "../../../services/storage/include"]

@@ -402,7 +402,7 @@ struct detail {
     uint16_t track_no, year;
     uint32_t pic_off, pic_len;
     struct tags_skip skip[TAGS_SKIPS];
-    uint8_t nskip;
+    uint8_t nskip, asked;                       /* asked: paused_facts() has looked */
     char title[32], artist[32], album[32];
 };
 static struct detail det[NDETAIL];
@@ -550,6 +550,20 @@ static void copy_field(char *dst, const char *src)
     dst[n] = 0;
 }
 
+/* tag_read() reads track t's file from here on; 0 = it cannot */
+static int tag_file(int t)
+{
+    struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
+    uint32_t total = 0;
+    tcache = io;                                /* free between feed steps: each one reads and copies at once */
+    tgroup = io_sect < TAG_GROUP ? (io_sect ? io_sect : 1u) : TAG_GROUP;
+    tcache_grp = 0xFFFFFFFFu;
+    tx = truns;
+    if (fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns) return 0;
+    ntx = ntruns;
+    return 1;
+}
+
 /* track t's details, read now if no slot has them (the least recently used slot is taken): the player task only */
 static struct detail *dt(int t)
 {
@@ -561,17 +575,7 @@ static struct detail *dt(int t)
     for (int i = 1; i < NDETAIL; i++)
         if (det[i].used < d->used) d = &det[i];
     static struct tags tg;                      /* 3 x 128 bytes: off the task's stack */
-    struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
-    uint32_t total = 0;
-    int ok = 0;
-    tcache = io;                                /* free between feed steps: each one reads and copies at once */
-    tgroup = io_sect < TAG_GROUP ? (io_sect ? io_sect : 1u) : TAG_GROUP;
-    tcache_grp = 0xFFFFFFFFu;
-    tx = truns;
-    if (!(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns)) {
-        ntx = ntruns;
-        ok = tags_read(tag_read, 0, tk[t].size, &tg);
-    }
+    int ok = tag_file(t) && tags_read(tag_read, 0, tk[t].size, &tg);
     det_begin();
     *d = (struct detail){ .t1 = t + 1, .used = ++det_clock, .tags = 1 };
     if (ok) {
@@ -589,6 +593,24 @@ static struct detail *dt(int t)
     }
     det_end();
     return d;
+}
+/* the paused track's: also its rate and length, from the file's header, while core B has not told them: the time shown
+   before Play, and the length of a seek's step (M-060) */
+static int rate_index(uint32_t fs);
+static void paused_facts(int t)
+{
+    struct detail *d = dt(t);                    /* (its tags: what a UI shows while paused) */
+    if (d->rate || d->asked) return;
+    struct tags_format f = { .rate = 0 };
+    if (tag_file(t)) (void)tags_format(tag_read, 0, tk[t].size, &f);
+    if (rate_index(f.rate) < 0) f = (struct tags_format){ .rate = 0 };   /* not one the output can run at */
+    det_begin();
+    d->asked = 1;
+    d->rate = f.rate;
+    d->frames = f.frames;
+    d->ch = f.ch;
+    d->bits = f.bits;
+    det_end();
 }
 static uint32_t rate_of(int t) { struct detail *d = det_find(t); return d ? d->rate : 0u; }
 static uint32_t frames_of(int t) { struct detail *d = det_find(t); return d ? d->frames : 0u; }
@@ -1609,24 +1631,41 @@ static volatile int cmd_open;
 static struct fs_entry open_dir;
 static volatile uint32_t open_hash;
 static volatile unsigned open_vol;
+static uint32_t open_frame;                      /* player_open_at's: where in the track, */
+static uint8_t open_how;                         /* and OPEN_* */
+#define OPEN_AT 1u                               /* as at start-up: a missing track leaves it paused */
+#define OPEN_PAUSED 2u
+#define OPEN_CFG 4u                              /* the configured folder, not open_dir */
 
 void player_open(const struct fs_entry *d, uint32_t name_hash) { player_open_on(cur_vol, d, name_hash); }
 
-void player_open_on(unsigned vol, const struct fs_entry *d, uint32_t name_hash)
+static void open_post(unsigned vol, const struct fs_entry *d, uint32_t name_hash, uint32_t frame, unsigned how)
 {
     uint32_t k = port_crit_enter();
     open_vol = vol && cfg->read2 ? 1u : 0u;
-    open_dir.cluster = d->cluster;
-    open_dir.size = d->size;
-    open_dir.contiguous = d->contiguous;
-    open_dir.attr = FS_ATTR_DIR;
-    int i = 0;
-    for (int m = (int)fs_utf8_fit(d->name, sizeof player_st.folder_name - 1u); i < m; i++) open_dir.name[i] = d->name[i];
-    open_dir.name[i] = 0;
+    if (d) {
+        open_dir.cluster = d->cluster;
+        open_dir.size = d->size;
+        open_dir.contiguous = d->contiguous;
+        open_dir.attr = FS_ATTR_DIR;
+        int i = 0;
+        for (int m = (int)fs_utf8_fit(d->name, sizeof player_st.folder_name - 1u); i < m; i++)
+            open_dir.name[i] = d->name[i];
+        open_dir.name[i] = 0;
+    }
     open_hash = name_hash;
+    open_frame = frame;
+    open_how = (uint8_t)(how | (d ? 0u : OPEN_CFG));
     cmd_open = 1;
     port_crit_exit(k);
     if (me) k_signal(me, EV_CMD);
+}
+
+void player_open_on(unsigned vol, const struct fs_entry *d, uint32_t name_hash) { open_post(vol, d, name_hash, 0, 0); }
+
+void player_open_at(unsigned vol, const struct fs_entry *d, uint32_t name_hash, uint32_t frame, int paused)
+{
+    open_post(vol, d, name_hash, frame, OPEN_AT | (paused ? OPEN_PAUSED : 0u));
 }
 
 void player_cmd(enum player_cmd c, int arg)
@@ -1692,8 +1731,7 @@ static void do_pause(void)
     }
 }
 
-/* Next / Previous / Seek while paused move the paused position: resume starts there (with the screen off,
-   pause then skip must not lose the skip) */
+/* the seek presses since the last look, + forward, - back */
 static int take_seek(void)
 {
     uint32_t k = port_crit_enter();
@@ -1703,6 +1741,8 @@ static int take_seek(void)
     return d;
 }
 
+/* Next / Previous / Seek while paused move the paused position: resume starts there (with the screen off,
+   pause then skip must not lose the skip) */
 static int paused_move(void)
 {
     if (!player_st.paused || pause_t < 0 || pause_t >= ntrk)
@@ -1750,14 +1790,15 @@ static int mount_cur(void)
                    : fs_mount(&vol, vol_read, 0, cfg->part_start, cfg->part_sectors);
 }
 
-/* player_open: another folder, from the track with that name hash (else its first) */
+/* player_open, _on, _at: another folder, from the track with that name hash (else its first) */
 static void open_folder(void)
 {
     struct player_stats *s = &player_st;
     uint32_t k = port_crit_enter();
     struct fs_entry d = open_dir;
     uint32_t h = open_hash;
-    unsigned v = open_vol;
+    unsigned v = open_vol, how = open_how;
+    uint32_t f = open_frame;
     cmd_open = 0;
     port_crit_exit(k);
     stop_streams();
@@ -1776,21 +1817,28 @@ static void open_folder(void)
         if (v) { s->card_out = 0; card_lost = 0; }   /* the card's state is not this volume's */
     }
     k_time_t ts0 = k_now();
-    scan_dir(&d, d.name, h);
+    if (how & OPEN_CFG) scan(h);
+    else scan_dir(&d, d.name, h);
     s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     int t = find_hash(h);
-    if (t < 0) t = ntrk ? 0 : -1;
+    if (t < 0) {
+        t = ntrk ? 0 : -1;
+        f = 0;
+        if (how & OPEN_AT) how |= OPEN_PAUSED;
+    } else if (how & OPEN_AT) {
+        s->resumed = 1;
+    }
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_str(&l, s->folder); l_str(&l, ": ");
     l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES");
     if (t >= 0) { l_str(&l, ", FROM "); l_up(&l, tk_name(t), 16); }
     log_line(&l);
     if (t < 0) return;
-    s->paused = 0;
     pause_t = t;
-    pause_f = 0;
+    pause_f = f;
     nseg = 0;
-    jump(t, 0);
+    s->paused = how & OPEN_PAUSED ? 1 : 0;       /* (Play goes on from pause_t: do_pause) */
+    if (!s->paused) jump(t, f);
 }
 
 /* the wheel, also with nothing playing, the card out or the player unable to start (M-034): the DAC takes the new volume
@@ -2334,8 +2382,8 @@ void player_task(void *arg)
         volume_cmd();
         if (!s->card_out)
             commands();
-        if (!s->card_out && s->paused && pause_t >= 0 && pause_t < ntrk && !det_find(pause_t))
-            (void)dt(pause_t);                   /* the paused track's tags: what a UI shows while paused */
+        if (!s->card_out && s->paused && pause_t >= 0 && pause_t < ntrk)
+            paused_facts(pause_t);
         if (dsp_dirty && s->out_on)
             dsp_send(s->out_fs);
         numbers_settled();

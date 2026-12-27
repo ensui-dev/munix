@@ -51,4 +51,10 @@ typedef int (*tags_read_fn)(void *ctx, uint32_t off, void *dst, uint32_t n);
    the TAGS_* bits found (0 = no tags; the fields are then empty). */
 int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t);
 
+/* what the file's header says about its sound, for a track not decoded yet (M-060). rate: the output's (DSD: the PCM
+   made of it); 0 = not known. frames at that rate; 0 = not known. An MP3's length is Xing's count, else estimated from
+   its first frame's bitrate. FLAC, WAV, MP3, DSF, Opus (without its length). 1 = the rate is known. */
+struct tags_format { uint32_t rate, frames; uint8_t ch, bits; };
+int tags_format(tags_read_fn rd, void *ctx, uint32_t size, struct tags_format *f);
+
 #endif
