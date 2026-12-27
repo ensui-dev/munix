@@ -269,6 +269,37 @@ class StorageHost(unittest.TestCase):
         self.assertNotIn("a.flacc", got)
         self.assertNotIn("noext", got)
 
+    def test_exfat_cut_sets(self):
+        """what a write cut in the middle leaves of an entry's records: the rest is not listed, and it takes no
+        healthy file behind it out of the list (M-071). At every place in a sector, so also across its end"""
+        whole = fsimage._file_set("a long name in three records.flac", 0x20, 9, 700, True)
+        rec = [whole[i:i + 32] for i in range(0, len(whole), 32)]
+        self.assertEqual(len(rec), 5)
+        off = [bytes([r[0] & 0x7F]) + r[1:] for r in rec]              # a record marked unused
+        rests = {"first alone": rec[:1], "first, the others unused": rec[:1] + off[1:], "no names": rec[:2],
+                 "no names, the others unused": rec[:2] + off[2:], "one name": rec[:3], "two names": rec[:4],
+                 "stream alone": rec[1:2], "names alone": rec[2:], "twice": rec[:1] + rec[:2]}
+        img = os.path.join(self.tmp, "cut.img")
+        for what, rest in rests.items():
+            for before in range(16):
+                x = fsimage.ExFat(8000)
+                root, want = [off[0]] * before, []
+                for i in range(3):
+                    blob = fsimage.data(60 + i, 700)
+                    cs = x.alloc(x.ncl(len(blob)), chain=False)
+                    x.put(cs, blob)
+                    want.append("whole%d.flac" % i)
+                    root.append(fsimage._file_set(want[-1], 0x20, cs[0], len(blob), True))
+                    if i < 2:
+                        root.extend(rest)
+                x.finish(root)
+                with open(img, "wb") as fh:
+                    fh.write(x.img)
+                r = subprocess.run([self.exe, img, "0"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                got = [l.split(" ")[1].lstrip("/") for l in r.stdout.splitlines() if l.startswith("F ")]
+                self.assertEqual(got, want, (what, before))
+
     def test_garbage_is_rejected(self):
         img = os.path.join(self.tmp, "junk.img")
         with open(img, "wb") as fh:

@@ -78,6 +78,7 @@
 #include "munix/eq.h"
 #include "munix/rk_usbd.h"
 #include "munix/usbmsc.h"
+#include "munix/lend.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -1306,12 +1307,19 @@ static void key_while_off(uint8_t key, uint8_t type)
 #define BIT_USB       1u
 #define BIT_READ_REQ  1u                         /* to the reader */
 #define BIT_READ_DONE 4u                         /* to the USB task */
+#define BIT_BUFS      8u                         /* to the USB task: its lent buffers are back */
 #define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
 static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_AP30_PLAYER_MSC_BASE;
 #define msc (*mscp)
 #define MSC_BUFS 0x400u                          /* the state, then the two transfer buffers */
 _Static_assert(sizeof(struct usbmsc) <= MSC_BUFS && MSC_BUFS + USBMSC_BUF_BYTES <= CFG_BUF_AP30_PLAYER_MSC_SIZE, "msc buffer");
 static struct k_task t_usb, t_rd;
+/* The transfer buffers are used only while a computer talks to the player: until then they may be lent (munix/lend.h).
+   A charger never asks for them. */
+static void bufs_back(void) { k_signal(&t_usb, BIT_BUFS); }
+static struct lend msc_bufs = { (void *)(CFG_BUF_AP30_PLAYER_MSC_BASE + MSC_BUFS), USBMSC_BUF_BYTES, bufs_back, 0, 0, 0 };
+static uint8_t bufs_want;                        /* a command of the computer waits for them (USB task only) */
+static void buf_want(void) { bufs_want = 1; }
 static int lun_int(void *ctx, uint32_t lba, uint32_t n, void *buf)
 {
     (void)ctx;
@@ -1352,7 +1360,7 @@ static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
 static const struct usbmsc_io usb_io = {
     rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
     rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
-    read_start, USBMSC_CHUNK * 512u, 0,          /* (its buffers are never lent yet) */
+    read_start, USBMSC_CHUNK * 512u, buf_want,
 };
 static const struct usbd_ops usb_ops = {
     usbmsc_reset, usbmsc_enum_done, usbmsc_setup, usbmsc_out, usbmsc_in_done, usbmsc_suspend,
@@ -1388,15 +1396,18 @@ static void usb_entry(void *arg)
 {
     (void)arg;
     usbmsc_init(&msc, &usb_io, luns, 2, serial);
-    (void)usbmsc_buffers(&msc, (void *)(CFG_BUF_AP30_PLAYER_MSC_BASE + MSC_BUFS));
     int vbus = 0;
     uint32_t vbus_since = 0;
     for (;;) {
         uint32_t got = 0;
-        (void)k_wait(BIT_USB | BIT_READ_DONE, (usb_on ? (msc.retry ? 2u : 20u) : 200u) * MS, &got);
+        (void)k_wait(BIT_USB | BIT_READ_DONE | BIT_BUFS, (usb_on ? (msc.retry ? 2u : 20u) : 200u) * MS, &got);
         uint32_t t = now_ms();
         if (got & BIT_USB) rk_usbd_service();
         if (got & BIT_READ_DONE) usbmsc_read_done(&msc, rq.err);
+        if (bufs_want) {                         /* now, or once BIT_BUFS says that the borrower has let go */
+            void *p = lend_own(&msc_bufs);
+            if (p) { bufs_want = 0; (void)usbmsc_buffers(&msc, p); }
+        } else if (!usb_on && msc.buf && usbmsc_buffers(&msc, 0) == 0) lend_free(&msc_bufs);
         if (card_changed) {                      /* a card swap: LUN 1 follows (UNIT ATTENTION, medium changed) */
             card_changed = 0;
             luns[1].present = card_ok;
@@ -1416,6 +1427,8 @@ static void usb_entry(void *arg)
             rk_usbd_stop();
             msc.config = 0;                      /* not usbmsc_reset(): the controller's clock is off now */
             msc.state = MSC_OFF;
+            msc.have_pending = 0;
+            if (bufs_want) { bufs_want = 0; lend_free(&msc_bufs); }
             usb_on = 0;
             log_msg("USB DISCONNECT");
         }

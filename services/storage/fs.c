@@ -402,8 +402,10 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
 {
     const uint8_t *r;
     uint16_t u[255];                             /* the name's UTF-16 units: the filter looks at its end first */
+    int held = 0;                                /* r is a record not looked at yet */
     for (;;) {
-        int g = next_rec(d, &r);
+        int g = held ? 1 : next_rec(d, &r);
+        held = 0;
         if (g <= 0)
             return g;
         if (r[0] == 0x00u) {                     /* end of directory */
@@ -425,8 +427,11 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
             continue;
         if ((g = next_rec(d, &r)) <= 0)
             return g < 0 ? g : FS_EFORMAT;
-        if (r[0] != 0xC0u)                       /* stream extension must follow */
+        if (r[0] != 0xC0u) {                     /* a stream extension must follow; else a set cut off in the middle (a
+                                                    power cut), and this record may be the next set's first */
+            held = 1;
             continue;
+        }
         uint32_t name_len = r[3];
         e->contiguous = (r[1] & 0x02u) ? 1u : 0u;
         e->cluster = le32(r + 20);
@@ -437,11 +442,14 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
         for (uint32_t k = 2; k <= sec_count; k++) {
             if ((g = next_rec(d, &r)) <= 0)
                 return g < 0 ? g : FS_EFORMAT;
+            if (r[0] < 0xC0u) { held = 1; break; }       /* cut off, as above */
             if (r[0] != 0xC1u)                   /* file name entries; others (vendor) are skipped */
                 continue;
             for (int i = 0; i < 15 && units < name_len; i++, units++)
                 u[units] = (uint16_t)le16(r + 2 + 2 * i);
         }
+        if (held)
+            continue;
         if (!(attr & 0x10u) && !ext_ok(d, u, units))
             continue;                            /* filtered out: no name built */
         uint16_t hi = 0;

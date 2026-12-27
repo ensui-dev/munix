@@ -82,6 +82,7 @@ static const char *volatile why = "";            /* S_STOP: what is missing */
 static volatile int rc[8];                       /* the plan's steps, 99 = not run */
 static volatile uint32_t t_create, t_mkdir, t_delete, t_write, t_max, bad_sectors, loop_n, left_over;
 static volatile uint32_t t_seq, m_seq, t_far, m_far;   /* 1,024 single sectors, in a row and scattered: ms, the slowest in us */
+static volatile uint32_t m_after, late_w, late_r;   /* the slowest read right after one of them, us; how many of each took over 20 ms */
 static volatile int loop_rc, keep_rc = 99;
 static volatile uint32_t key_cmd;
 static volatile uint32_t lists, lists_bad, top_sum; /* the second task: listings, those that differ from the first */
@@ -130,7 +131,8 @@ static int check(const struct fsw_file *f, uint32_t round)
 }
 
 /* SINGLES single sectors of the file written, step apart: what an index that is built a sector at a time costs. The
-   contents are those fill(round) left, so its next reading still holds */
+   contents are those fill(round) left, so its next reading still holds. After each, a sector elsewhere in the file is
+   read, as the player's next read would be: a card may do its housekeeping then */
 #define SINGLES 1024u
 static int singles(const struct fsw_file *f, uint32_t step, uint32_t round, volatile uint32_t *ms, volatile uint32_t *slowest)
 {
@@ -144,6 +146,13 @@ static int singles(const struct fsw_file *f, uint32_t step, uint32_t round, vola
         if (e) return e;
         sum += us;
         if (us > top) top = us;
+        if (us > 20000u) late_w++;
+        t0 = port_now();
+        e = blk_read(&blk, f->lba + (s + f->sectors / 2u) % f->sectors, 1, sec);
+        us = us_since(t0);
+        if (e) return e;
+        if (us > m_after) m_after = us;
+        if (us > 20000u) late_r++;
     }
     *ms = sum / 1000u;
     *slowest = top;
@@ -162,6 +171,7 @@ static void plan(void)
     rc[1] = fill(&f, 1);
     rc[2] = fsw_find(&w, &home, PLAN, &f);
     if (!rc[2]) rc[3] = fill(&f, 2);
+    m_after = late_w = late_r = 0;
     if (!rc[3]) rc[7] = singles(&f, 1, 2, &t_seq, &m_seq);
     if (!rc[7]) rc[7] = singles(&f, 1021, 2, &t_far, &m_far);
     if (!rc[7]) rc[7] = check(&f, 2);
@@ -307,6 +317,8 @@ static void draw(void)
     step("SINGLE SECTORS  ", 7, 0, 0);
     l_init(&l); l_str(&l, " 1024 IN A ROW MS "); l_dec(&l, t_seq, 0); l_str(&l, "  SLOWEST US "); l_dec(&l, m_seq, 0); row(&l, GREY);
     l_init(&l); l_str(&l, " 1024 SCATTERED MS "); l_dec(&l, t_far, 0); l_str(&l, "  SLOWEST US "); l_dec(&l, m_far, 0); row(&l, GREY);
+    l_init(&l); l_str(&l, " READ AFTER, SLOWEST US "); l_dec(&l, m_after, 0); l_str(&l, "  >20 MS W "); l_dec(&l, late_w, 0);
+    l_str(&l, " R "); l_dec(&l, late_r, 0); row(&l, GREY);
     step("DELETE          ", 4, "  US ", t_delete);
     step("IS GONE         ", 5, 0, 0);
     step("NEW FOLDER      ", 6, "  US ", t_mkdir);
