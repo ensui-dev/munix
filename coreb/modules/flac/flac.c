@@ -6,8 +6,9 @@
  * Written from the FLAC format specification, IETF RFC 9639 (stream layout, metadata blocks, frame header, subframe
  * types, residual coding, inter-channel decorrelation, CRCs). No code from any other decoder.
  *
- * Supported: 1-2 channels, 4-24 bits per sample, block sizes up to MAX_BLOCK (4608: every block size the reference
- * encoder uses by default, and the streamable subset at <= 48 kHz), fixed and variable block size streams, all
+ * Supported: 1-2 channels, 4-24 bits per sample, block sizes up to MAX_BLOCK (8192: every block size the reference
+ * encoder uses by default, the streamable subset at <= 48 kHz, and what ffmpeg writes up to 96 kHz; its 16384 at
+ * 176.4 and 192 kHz would need 128 KiB and are refused), fixed and variable block size streams, all
  * subframe types, both residual coding methods, escaped partitions, wasted bits, all stereo modes. A SEEKTABLE is
  * used when present; otherwise seeking estimates the byte position from the stream size. Frames are found by their
  * sync code and checked with the header CRC-8; a frame whose CRC-16 fails plays as silence.
@@ -29,7 +30,7 @@
 #define HOT
 #endif
 
-#define MAX_BLOCK 4608u
+#define MAX_BLOCK 8192u
 #define MAX_CH 2u
 #define INBUF 4096u
 #define MAX_SEEK 96u
@@ -188,7 +189,17 @@ static inline int32_t sext(uint32_t v, unsigned n)
 static void align_byte(void) { bp = (bp + 7u) & ~7u; }
 
 /* ---- frame state ----------------------------------------------------------------------------------- */
-static int32_t smp[MAX_CH][MAX_BLOCK];          /* decoded samples of the current block */
+/* decoded samples of the current block, a buffer for each channel. Both do not fit the 48 KiB data slot: the second
+   lies in this module's own code slot, behind its code (module.ld checks that it fits) */
+static int32_t smp0[MAX_BLOCK];
+#ifdef __arm__
+extern int32_t __code_end[];
+__asm__(".globl __code_extra\n.set __code_extra, 32768\n");
+_Static_assert(MAX_BLOCK * 4u == 32768u, "__code_extra is the second channel's buffer");
+#define smp1 __code_end
+#else
+static int32_t smp1[MAX_BLOCK];
+#endif
 #define VERIFY_MAX 1024u                        /* HIFIACC verify mode: subframes up to this many samples */
 static int32_t vbuf[VERIFY_MAX];
 static uint32_t blk_len, blk_pos;               /* frames in the block, next one to hand out */
@@ -539,7 +550,7 @@ static int decode_frame(void)
         if ((ch_code == CH_LEFT_SIDE && c == 1u) || (ch_code == CH_SIDE_RIGHT && c == 0u) ||
             (ch_code == CH_MID_SIDE && c == 1u))
             cbps++;                             /* the side channel has one more bit */
-        if (subframe(smp[c], n, cbps))
+        if (subframe(c ? smp1 : smp0, n, cbps))
             bad = 1;
     }
     if (!bad) {
@@ -561,11 +572,11 @@ static int decode_frame(void)
         errors++;                               /* a broken frame plays as silence; decoding goes on at the next */
         for (unsigned c = 0; c < nch; c++)
             for (uint32_t i = 0; i < n; i++)
-                smp[c][i] = 0;
+                (c ? smp1 : smp0)[i] = 0;
         if ((bp >> 3) <= start)
             bp = (start + 1u) * 8u;
     } else if (nch == 2u) {
-        int32_t *a = smp[0], *b = smp[1];
+        int32_t *a = smp0, *b = smp1;
         if (ch_code == CH_LEFT_SIDE) {
             for (uint32_t i = 0; i < n; i++) b[i] = W(U(a[i]) - U(b[i]));
         } else if (ch_code == CH_SIDE_RIGHT) {
@@ -710,9 +721,9 @@ static HOT int flac_decode(int32_t *out, uint32_t max)
         }
         uint32_t n = avail < max ? avail : max;
         unsigned sh = 32u - si_bps;
-        const int32_t *a = smp[0] + blk_pos;
+        const int32_t *a = smp0 + blk_pos;
         if (si_ch == 2u) {
-            const int32_t *b = smp[1] + blk_pos;
+            const int32_t *b = smp1 + blk_pos;
             for (uint32_t i = 0; i < n; i++) {
                 out[2u * i] = (int32_t)((uint32_t)a[i] << sh);
                 out[2u * i + 1u] = (int32_t)((uint32_t)b[i] << sh);

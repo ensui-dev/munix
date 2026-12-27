@@ -226,9 +226,17 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 4b71612805d9a35893b0c3ade9be8c352b544026938bc501b10513168ba8fdb3.
+Image sha256 08ed5128836725248b094da5bb8423d50fb7fbef5e78a2c12d3a3b27d4341d24.
 
 ## Runs
+2026-12-27, the image of this commit (sha256 08ed5128...), the same owner and card (queue row 33, its first part):
+* **USB power arriving during playback (F-012, M-044):** the sound is back when the countdown ends, so the 5 s stay.
+* **Play during the countdown:** the track runs on without sound until the output returns; as intended, and accepted
+  by its user.
+* The settings, the theme among them, were back at their defaults after the update: they live in RAM until the flash
+  store is switched on (M12b).
+* Not tried yet: the same with the screen off, and ten insertions in a row.
+
 2026-12-27, the image of munix 1f34869 (sha256 46738a59...), the same owner and card:
 * **As expected, by its user's word:** Now playing opens at once and the cover fills in line by line; the volume
   overlay shows with the wheel on volume only; several quick presses of Next; the card pulled while a cover was

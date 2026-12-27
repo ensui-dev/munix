@@ -21,12 +21,15 @@ int plug_tick(struct plug *p, int vbus, int playing, int paused, int can_play, u
         }
     }
     if (p->rose && now_ms - p->rise_ms > 0x40000000u) p->rose = 0;      /* long before the clock wraps */
+    if (p->resumed && now_ms - p->resume_ms > PLUG_LATE_MS) p->resumed = 0;
     if (!p->holding) return PLUG_NONE;
     if (paused) p->seen_paused = 1;
     else if (p->seen_paused || now_ms - p->hold_ms > PLUG_PAUSE_MS) p->holding = 0;
     if (!can_play) p->holding = 0;
     if (p->holding && now_ms - p->hold_ms >= PLUG_HOLD_MS) {
         p->holding = 0;
+        p->resumed = 1;
+        p->resume_ms = now_ms;
         return PLUG_RESUME;
     }
     return PLUG_NONE;
@@ -50,4 +53,11 @@ int plug_ghost(struct plug *p, int press, uint32_t now_ms)
     if (!had || !p->rose) return 0;
     uint32_t after = p->press_ms - p->rise_ms, before = p->rise_ms - p->press_ms;
     return after <= PLUG_GHOST_MS || before <= PLUG_GHOST_MS;
+}
+
+int plug_late_play(struct plug *p, int press, uint32_t now_ms)
+{
+    /* signed: the press may be stamped a moment before the turn that let the music go on */
+    if (press) p->late = p->resumed && (int32_t)(now_ms - p->resume_ms) <= (int32_t)PLUG_LATE_MS;
+    return p->late;
 }

@@ -19,7 +19,8 @@ SECTIONS
         KEEP(*(.module_entry))      /* struct coreb_module (first, so mkmod finds it by symbol anyway) */
         *(.text .text.*)
         *(.rodata .rodata.*)
-        . = ALIGN(4);
+        . = ALIGN(8);
+        __code_end = .;             /* the rest of the code slot is the module's own: __code_extra bytes used there */
     } > CODE
 
     .data : {
@@ -32,6 +33,9 @@ SECTIONS
         *(COMMON)
         . = ALIGN(4);
     } > DATA
+
+    PROVIDE(__code_extra = 0);
+    ASSERT(__code_end + __code_extra <= 0xD000 || __code_extra == 0, "the buffer behind the code leaves the smaller code slot")
 
     /DISCARD/ : {
         *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*)

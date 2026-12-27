@@ -357,6 +357,8 @@ static HOT void copy_bytes(uint8_t *d, const volatile uint8_t *s, uint32_t n)
         *d++ = *sp++;
 }
 
+static uint32_t wait_us;                        /* of the decode() running: how long it waited for input */
+
 static uint32_t in_take(uint8_t *dst, uint32_t n)
 {
     int waited = 0;
@@ -385,9 +387,11 @@ static uint32_t in_take(uint8_t *dst, uint32_t n)
             CTRL->in_waits++;
             waited = 1;
         }
+        uint32_t t0 = time_us();
         process_cmds();
         if (!abort_req)
             doze();
+        wait_us += time_us() - t0;
     }
     in_read = 0;
     return got;
@@ -561,6 +565,7 @@ static void decode_step(void)
         doze();
         return;
     }
+    wait_us = 0;
     uint32_t t0 = time_us();
     int n = cm->decode(SCRATCH, COREB_PCM_CHUNK);
     uint32_t dt = time_us() - t0;
@@ -585,6 +590,10 @@ static void decode_step(void)
                12 ms): the lead again from here (M-046) */
             fresh = 0;
             uint32_t have = CTRL->pcm_wr - CTRL->pcm_rd, want = pcm_lead(out_rate);
+            /* a slow block (8192 frames of loud 24-bit FLAC: 40 ms and more): what this one took without its waits for
+               input, and a quarter */
+            uint32_t us = dt - wait_us, slow = (us > 100000u ? 100000u : us) * (out_rate / 100u) / 8000u;
+            if (slow > want) want = slow > COREB_PCM_LEAD_MAX ? COREB_PCM_LEAD_MAX : slow;
             if (have < want) {
                 pcm_zero(CTRL->pcm_wr, want - have);
                 cpu_dsb();

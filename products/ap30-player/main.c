@@ -1344,6 +1344,7 @@ static void base_entry(void *arg)
             unsigned pk = e.key == INPUT_KEY_POWER ? PM_KEY_POWER : e.key;
             if (pk == PM_KEY_POWER && (e.type == INPUT_PRESS || e.type == INPUT_SHORT_RELEASE) &&
                 plug_ghost(&plug, e.type == INPUT_PRESS, e.t_ms)) continue;   /* no one's press (M-045) */
+            if (e.key == KEY_START && plug_late_play(&plug, e.type == INPUT_PRESS, e.t_ms)) continue;       /* M-050 */
             int was_off = pm_is_off(&pm);
             if (pm_key(&pm, pk, e.type, t) != PM_PASS) continue;   /* Power, a waking press, or held back */
             if (was_off) { key_while_off(e.key, e.type); continue; }

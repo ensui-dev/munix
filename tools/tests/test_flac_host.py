@@ -145,6 +145,9 @@ class FlacHost(unittest.TestCase):
         ("s24_l0", 2, 24, 96000, 20000, ["-0"]),
         ("s24_lax", 2, 24, 96000, 20000, ["-8", "--lax", "-l", "32", "-q", "15", "-b", "4608"]),
         ("s24_192k", 2, 24, 192000, 30000, ["-5"]),
+        ("s24_b8192", 2, 24, 96000, 40000, ["-8", "-b", "8192"]),        # what ffmpeg writes at 88.2 and 96 kHz
+        ("s24_b8192i", 2, 24, 96000, 30000, ["-5", "-b", "8192", "--no-mid-side"]),
+        ("m24_b8192", 1, 24, 96000, 30000, ["-5", "-b", "8192"]),
         ("m24", 1, 24, 48000, 20000, ["-5"]),
         ("m16", 1, 16, 44100, 20000, ["-8"]),
         ("m8", 1, 8, 22050, 15000, ["-5"]),
@@ -177,6 +180,11 @@ class FlacHost(unittest.TestCase):
                 path, frames = self.encode(name, 2, bps, 44100, 20000, [], ffmpeg=opts + (["-sample_fmt", "s32"] if bps == 24 else []))
                 self.check_exact(path, frames, 2, bps)
 
+    def test_refuses_larger_blocks(self):
+        path, _ = self.encode("b16384", 2, 24, 192000, 40000, ["-5", "-b", "16384"])     # ffmpeg at 176.4 and 192 kHz
+        r = subprocess.run([self.exe, path, path + ".out"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 6, r.stdout + r.stderr)
+
     def test_refuses_32_bit(self):
         path, _ = self.encode("s32", 2, 32, 44100, 1000, ["-5"])
         r = subprocess.run([self.exe, path, path + ".out"], capture_output=True, text=True)
@@ -202,6 +210,10 @@ class FlacHost(unittest.TestCase):
     def test_seek_without_table(self):
         path, _ = self.encode("seek_n", 2, 24, 48000, 60000, ["-5", "--no-seektable"])
         self.check_seeks(path, 2, [0, 5000, 23456, 48000, 59999])
+
+    def test_seek_large_blocks(self):
+        path, _ = self.encode("seek_b", 2, 24, 96000, 60000, ["-5", "-b", "8192", "--no-seektable"])
+        self.check_seeks(path, 2, [0, 8191, 8192, 8193, 30000, 57343, 59999])
 
     # ---- damage -----------------------------------------------------------------------------------------
     def test_damaged_file_decodes_safely(self):

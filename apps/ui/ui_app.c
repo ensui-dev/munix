@@ -311,7 +311,8 @@ static const struct brs_item *item_at(int i)
 static const char *f_title(void *c) { (void)c; return vlist ? "Folders" : ftitle_s; }
 static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
 /* the track the player has open is row i (S-2): its place among the folder's files (they are the list's last rows, in
-   the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder's id (M-027) */
+   the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder's id (M-027). A folder's row: the folder that
+   track is in, by its id (A-9) */
 static struct pl_status pl;
 static int vol_past;                             /* the last volume news was a detent past the limit (L-14) */
 static int same(const char *a, const char *b, unsigned max)      /* up to a's end; the whole of b unless a is cut */
@@ -322,7 +323,8 @@ static int same(const char *a, const char *b, unsigned max)      /* up to a's en
 }
 static int is_playing(const struct brs_item *b, int i)
 {
-    if (!b || (pl.state != PL_ST_PLAYING && pl.state != PL_ST_PAUSED)) return 0;
+    if (!b || !pl.tracks || (pl.state != PL_ST_PLAYING && pl.state != PL_ST_PAUSED)) return 0;   /* (no track yet: none) */
+    if (b->kind == BRS_FOLDER) return pl.folder_id && pl.folder_id == b->size;
     return pl.folder_id && pl.folder_id == list_id && i == f_count(0) - (int)pl.tracks + (int)pl.track &&
            same(pl.file, b->name, sizeof pl.file - 1u);
 }
@@ -350,7 +352,7 @@ static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
     } else {
         b = item_at(i);
     }
-    it->icon = b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : is_playing(b, i) ? UI_ICON_PLAY : UI_ICON_NOTE;
+    it->icon = is_playing(b, i) ? UI_ICON_PLAY : b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : UI_ICON_NOTE;
     scpy(l, ls, b ? b->name : "?");
     if (vs) v[0] = 0;
 }

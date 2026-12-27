@@ -250,6 +250,38 @@ int main(int argc, char **argv)
             }
         printf("number: %d cases, %d without it, %d lines cut beside it\n", cases, none, cut);
     }
+    for (int th = 0; th < UI_THEMES; th++)       /* the status bar's longest names, whole beside 100 % and -38.5 dB: the
+                                                    same pixels as a bar told that nothing is loaded, and no ellipsis */
+        for (int k = 0; k < 2; k++) {
+            static const char *const names[] = { "Settings", "EQ bands", "Folders" };
+            for (unsigned i = 0; i < 3; i++) {
+                struct ui_canvas ca, cb;
+                struct ui u, v;
+                ui_canvas_rows(&ca, a, W, H, W);
+                ui_canvas_rows(&cb, b, W, H, W);
+                ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+                ui_init(&v, &cb, &ui_themes[th], 0, inset, 62);
+                u.bar = v.bar = &ui_themes[th].type[k];
+                u.batt_pct = v.batt_pct = 1;
+                char nm[16];
+                snprintf(nm, sizeof nm, "%s", names[i]);
+                for (char *q = nm; ui_themes[th].retro && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+                int l, r, w = ui_text_width(u.bar->caption, nm);
+                int sl, sr;
+                ui_content(&u, ui_m.s, ui_m.status_h - ui_m.s, &l, &r);
+                ui_span(&u, ui_m.s, ui_m.status_h - ui_m.s, &sl, &sr);
+                if (l < sl + ui_m.s) l = sl + ui_m.s;
+                if (r > sr - ui_m.s) r = sr - ui_m.s;
+                unsigned vol = UI_VOL_ON | 41u | UI_VOL_DB(77);
+                int px = r - ui_m.icon - 8 - ui_m.s - ui_text_width(u.bar->caption, "100%") - ui_m.m -
+                         ui_text_width(u.bar->caption, "-38.5") - ui_m.s - ui_m.icon;
+                CHECK(w <= px - ui_m.s - l);
+                ui_status_bar(&u, names[i], 1, 100, vol);
+                ui_status_bar(&v, names[i], -1, 100, vol);
+                int icon = w <= px - 2 * ui_m.l - ui_m.icon - l;   /* room for the icon too: it stays */
+                CHECK((memcmp(a, b, sizeof a[0] * W * (unsigned)ui_m.status_h) != 0) == icon);
+            }
+        }
     for (int th = 0; th < UI_THEMES; th++)       /* the plug-in countdown fits its panel in every text set */
         for (int k = 0; k < 4; k++) {
             struct ui_canvas ca;

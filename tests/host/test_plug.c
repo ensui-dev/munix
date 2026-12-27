@@ -51,6 +51,12 @@ static void run(uint32_t t0)
     CHECK(plug_tick(&p, 1, 1, 1, 1, t + 3050) == PLUG_NONE && plug_resume_in_s(&p, t + 3050) == 5);
     CHECK(plug_tick(&p, 1, 1, 1, 1, t + 8000) == PLUG_NONE);
     CHECK(plug_tick(&p, 1, 1, 1, 1, t + 8050) == PLUG_RESUME);
+    /* Play just after the music went on by itself: dropped with its release, once; later it pauses as always */
+    CHECK(plug_late_play(&p, 1, t + 8030) == 1 && plug_late_play(&p, 0, t + 8150) == 1);
+    CHECK(plug_late_play(&p, 1, t + 8550) == 1 && plug_late_play(&p, 0, t + 9000) == 1);
+    CHECK(plug_late_play(&p, 1, t + 8551) == 0 && plug_late_play(&p, 0, t + 8700) == 0);
+    (void)plug_tick(&p, 1, 1, 0, 1, t + 8600);
+    CHECK(plug_late_play(&p, 1, t + 8600) == 0);
     /* a player that never pauses: given up, never toggled again */
     t += 20000;
     (void)plug_tick(&p, 0, 1, 0, 1, t);
@@ -72,6 +78,7 @@ static void run(uint32_t t0)
         CHECK(dropped == g[i].drop);
     }
     struct plug q = { 0 };                       /* no power ever: every press counts */
+    CHECK(plug_late_play(&q, 1, t0) == 0 && plug_late_play(&q, 0, t0 + 100) == 0);
     (void)plug_tick(&q, 0, 0, 0, 1, t0);
     (void)plug_ghost(&q, 1, t0 + 10);
     CHECK(plug_ghost(&q, 0, t0 + 200) == 0);
