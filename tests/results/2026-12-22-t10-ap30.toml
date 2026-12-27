@@ -9,7 +9,7 @@ procedure = "docs/t10.md"
 result = "pass"
 
 [build]
-source_commit = "434fb9a"
+source_commit = "c8d0566"
 image_file = "T10.IMG"
 image_sha256 = "e2bbcf8d28aae9015b344e573589e973656e994dfad8d49431d0b8d23401f6e5"
 rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t10/image.toml"

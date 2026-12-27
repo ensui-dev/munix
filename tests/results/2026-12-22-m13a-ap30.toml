@@ -9,7 +9,7 @@ procedure = "docs/m13a.md"
 result = "partial"
 
 [build]
-source_commit = "3f2a374"
+source_commit = "ec054df"
 image_file = "M13A.IMG"
 image_sha256 = "aa8f2e33ffd913e60801eaa7909ee4f6704420d4a9a27f4f521e8e4e804a9a70"
 rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m13a/image.toml"

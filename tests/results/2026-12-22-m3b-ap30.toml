@@ -9,7 +9,7 @@ procedure = "docs/m3b.md"
 result = "pass"
 
 [build]
-source_commit = "434fb9a"
+source_commit = "c8d0566"
 image_file = "M3B.IMG"
 image_sha256 = "3c24ed1b2aeacac19ff2d7be49e8849ddfe3380451a34f32c6ca33764b2e0f47"
 rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/m3b/image.toml"

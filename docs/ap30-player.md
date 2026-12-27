@@ -253,7 +253,7 @@ Image sha256 d07a21992569aefb471b0df06ccd496bb30637f69aefaf996bd2d97e65950741.
 * **The key actions work;** their owner has nothing to change for now. No detail yet on how long a hold should take.
 * Lowering Max volume, high sample rates while scrolling and the covers: no fault reported, nothing said about each.
 
-2026-12-27, the image of munix a865135 (sha256 1809dd8e...), the same owner and card: 1 h of use with 0 underruns, 0
+2026-12-27, the image of munix 22b9836 (sha256 1809dd8e...), the same owner and card: 1 h of use with 0 underruns, 0
 skipped files and 0 read errors (About).
 
 2026-12-27, the image of this commit (sha256 08ed5128...), the same owner and card (queue row 33, its first part):
@@ -265,7 +265,7 @@ skipped files and 0 read errors (About).
 * The pause and the countdown's end work with the screen off too.
 * Not tried yet: ten insertions in a row.
 
-2026-12-27, the image of munix 1f34869 (sha256 46738a59...), the same owner and card:
+2026-12-27, the image of munix 970e4f5 (sha256 46738a59...), the same owner and card:
 * **As expected, by its user's word:** Now playing opens at once and the cover fills in line by line; the volume
   overlay shows with the wheel on volume only; several quick presses of Next; the card pulled while a cover was
   loading: the song resumes once it is back and the cover loads again from its start.
@@ -273,10 +273,10 @@ skipped files and 0 read errors (About).
   USB power silences the output for 4 to 5 s (M-044); the screen went off once by itself, which may have been the
   timeout (M-045).
 
-2026-12-27, the image of munix 858654c (sha256 ced58204...), further use: the card pulled during playback pauses, and
+2026-12-27, the image of munix de5b026 (sha256 ced58204...), further use: the card pulled during playback pauses, and
 the song goes on at the same time once it is back.
 
-2026-12-26, the image of munix 858654c (sha256 ced58204...), used by its owner with a card of 134 and more tracks:
+2026-12-26, the image of munix de5b026 (sha256 ced58204...), used by its owner with a card of 134 and more tracks:
 * **As expected:** the battery level after a start on USB power (M-033); the wheel before the first track (M-034); the
   time after a pause (M-035); Function to Now playing and back; About's values while scrolled (M-036, by the user's
   impression); track 128 into 129 without a gap, as far as heard.
