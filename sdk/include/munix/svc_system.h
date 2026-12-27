@@ -19,6 +19,8 @@ enum {
     SYSI_POLICY = 3,    /* w1 = screen off after (s, 0 = never), w2 = backlight (0-100 %): applied and saved */
     SYSI_STATE_SAVE = 4,/* w1 = data, w2 = length (<= SYSI_STATE_MAX): kept in RAM for this app id's next start */
     SYSI_STATE_LOAD = 5,/* w1 = buffer, w2 = its size -> w1 = the length kept (0: none) */
+    SYSI_STAY_PAUSED = 6,/* ends the pause that would go on by itself (resume_in_s): the music stays paused. Nothing to end:
+                           APP_OK. An older system: SYS_EINVAL */
 };
 #define SYSI_STATE_MAX 256u
 enum { SYSI_USB_NONE = 0, SYSI_USB_CHARGER, SYSI_USB_PC };
@@ -37,7 +39,8 @@ struct sys_status {
     uint32_t can;                       /* SYSI_CAN_*: what this image can do; fixed from the start (appended 2026-12-26) */
     uint8_t resume_in_s, pad3[3];       /* USB power arrived while music played: the output is silent for some seconds, so
                                            the system paused it and goes on by itself in this many seconds (0: no such
-                                           pause; Play goes on at once). c_usb moves with it (appended 2026-12-27) */
+                                           pause). Play or another song in that time changes what plays then, not when.
+                                           c_usb moves with it (appended 2026-12-27) */
 };
 #define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 
@@ -48,6 +51,11 @@ static inline const volatile struct sys_status *sysi_status_page(void)
     if (app_req(APP_CAP_SYSTEM, &m) != APP_OK || m.w[3] != SYSI_STATUS_VERSION)
         return 0;
     return (const volatile struct sys_status *)(uintptr_t)m.w[1];
+}
+static inline int32_t sysi_stay_paused(void)
+{
+    sys_msg m = { { SYSI_STAY_PAUSED, 0, 0, 0, 0, 0 } };
+    return app_req(APP_CAP_SYSTEM, &m);
 }
 static inline int32_t sysi_state_save(const void *d, uint32_t len)
 {

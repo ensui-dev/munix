@@ -66,7 +66,7 @@ static int fup(void *c) { (void)c; return 0; }
 static void pp(void *c) { (void)c; }
 static void nop(void *c, int d) { (void)c; (void)d; }
 static void apply(void *c, const struct ui_prefs *p) { (void)c; (void)p; applied++; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, apply, 0, t_item, t_load, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, apply, 0, t_item, t_load, 0, 0, 0, 0, 0, 0 };
 
 static void step(void)
 {

@@ -196,6 +196,9 @@ struct ui_shell_ops {
        0: it could not (the listed folder may have changed) */
     int (*track)(void *ctx, int row, int go);
     const struct ui_lib_ops *lib;                /* the library (L-7); NULL: its tile says "soon" */
+    /* ends the countdown of a pause at a plug-in: the music stays paused (L-15); 1 done, 0 the system can't (it goes on
+       counting); NULL: likewise */
+    int (*stay_paused)(void *ctx);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
@@ -237,6 +240,9 @@ struct ui_shell {
     uint8_t resume_s;                            /* the system paused the music for a plug-in and goes on in so many seconds
                                                     (0: no): a popup counts them down on every screen; the owner's, with
                                                     UI_EV_STATE at each change */
+    uint8_t resume_was, resume_hid;              /* resume_s at the last UI_EV_STATE; no popup for this countdown: 1 too
+                                                    little was left to read it (the status bar has the seconds), 2 Back
+                                                    ended it (nothing shows it until the owner's resume_s is 0) */
     uint32_t full, partial;                      /* draws, for the report */
     struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
     int ndrawn;
@@ -245,6 +251,8 @@ struct ui_shell {
 /* p: the stored preferences (copied), NULL = the defaults */
 void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inset, int inset_rows,
                    const struct ui_prefs *p, const struct ui_shell_ops *ops, struct ui_now *now);
+/* a popup covers part of the screen: the volume, or the plug-in countdown (a cover waits meanwhile) */
+int ui_shell_popup(const struct ui_shell *sh);
 /* new preferences from outside (another app, a reset): the whole screen redraws in them */
 void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
 /* arg: UI_EV_WHEEL its detents; UI_EV_UP / DOWN / LEFT / RIGHT 1 when the key repeats (held; Left and Right repeat

@@ -111,7 +111,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -645,6 +645,7 @@ static int p_track(void *c, int row, int go)
     return 0;
 }
 static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
+static int p_stay(void *c) { (void)c; return sysi_stay_paused() == APP_OK; }
 static void p_off(void *c)                       /* Settings > Power off: the system saves and switches off; it comes back
                                                     only where it cannot */
 {
@@ -723,6 +724,7 @@ static void now_from_page(void)
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
     now.playing = now_playing(&pl);
+    if (now.playing > 0 && ss.resume_in_s) now.playing = 0;   /* (a song chosen while a plug-in mutes the output: it waits, L-15) */
     /* the player failed (UI backlog L-12): the cause and the fix. No volume at all mounted includes the internal
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
     now.problem = now.fix = now.msg_head = 0;
@@ -1062,7 +1064,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb, p_act, p_track, 0 };   /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb, p_act, p_track, 0, p_stay };   /* (power_off: set where the system can) */
 static struct ui_lib_ops lib_ops;
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
@@ -1162,6 +1164,7 @@ static void system_news(uint32_t ms)
     ss = n;
     if (sh.resume_s != n.resume_in_s) {          /* (the page's fields past an older system's stay 0) */
         sh.resume_s = n.resume_in_s;
+        now_from_page();
         ui_shell_event(&sh, UI_EV_STATE, 0, ms);
     }
     now.battery = ss.battery_pct;
@@ -1249,7 +1252,7 @@ int app_main(const struct app_start *st)
         if (ops.lib) ul_seen(sh.sel[UI_SCR_LIB]);   /* (drawn above: found again when the lists change) */
         /* the cover, a slice a pass: only on Now playing, and not while the volume shows over it */
         if (sh.scr != UI_SCR_NOW) cov.due = cov.run = 0;
-        int cover = cov.due && !sh.vol_shown && !sh.resume_s && (!ssp || ss.screen_on);
+        int cover = cov.due && !sh.vol_shown && !ui_shell_popup(&sh) && (!ssp || ss.screen_on);
         if (cover) {
             (void)app_gfx_sync(&lease);
             cover_step();

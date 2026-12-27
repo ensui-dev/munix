@@ -33,8 +33,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     flushes (`dispapp_hold`), so nothing is sent to a sleeping panel; on wake the app draws what changed.
 * **USB power arriving (F-012, `services/power/plug.c`):** it silences the AP30's headphone output for about 4.5 s,
   from a charger as from a computer (M-044, T24). So when music plays, the base pauses it for 5 s and goes on by
-  itself; the system page counts the seconds (`resume_in_s`) and the UI shows them. Play goes on at once; a card
-  taken out in that time leaves it paused. A short press of Power that begins within 1 s of the power's arrival is
+  itself; the system page counts the seconds (`resume_in_s`) and the UI shows them. Nothing that would be heard is lost:
+  Play changes nothing in that time, another song starts from its beginning when the time is over, and so does the first
+  song started after the cable went in. "Stay paused" (`SYSI_STAY_PAUSED`) ends the countdown; so does a card taken out. A short press of Power that begins within 1 s of the power's arrival is
   ignored, because the line can rise by itself then (M-045).
 * **The battery:** the level on the system page, the low-battery warning in the log, power-off when the cell is
   empty, no start below the boot threshold without USB.
@@ -273,7 +274,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 9293fbe818763a8509a59da545f26e3638ad4b630a7bb1ac79eeb4467ea28d92.
+Image sha256 2c9bbd0e5770037e837865d84e4a66ad12c6b8f99f0d379f3840654c1e5425ec.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and
@@ -289,7 +290,7 @@ skipped files and 0 read errors (About).
 2026-12-27, the image of this commit (sha256 08ed5128...), the same owner and card (queue row 33, its first part):
 * **USB power arriving during playback (F-012, M-044):** the sound is back when the countdown ends, so the 5 s stay.
 * **Play during the countdown:** the track runs on without sound until the output returns; as intended, and accepted
-  by its user.
+  by its user. (Changed the same day at the user's wish: the player now stays paused until the output is back, above.)
 * The settings, the theme among them, were back at their defaults after the update: they live in RAM until the flash
   store is switched on (M12b).
 * The pause and the countdown's end work with the screen off too.

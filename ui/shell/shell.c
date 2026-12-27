@@ -698,11 +698,26 @@ static void go(struct ui_shell *sh, int scr)
     sh->dirty = UI_DIRTY_ALL;
 }
 
+/* the key that means Back (Settings > Keys can move it): the first one, B if none does */
+static unsigned back_key(const struct ui_shell *sh)
+{
+    for (unsigned k = 1; k <= UI_KEYS; k++) if (ui_key_action(vals(sh), k) == UI_KEY_B) return k;
+    return UI_KEY_B;
+}
+
 /* the overlay to draw: the volume while it changes, else the countdown of a pause at a plug-in; 0 none */
 static unsigned overlay(const struct ui_shell *sh)
 {
     if (sh->vol_shown && (sh->now->volume & UI_VOL_ON)) return sh->now->volume;
-    return sh->resume_s ? UI_VOL_RESUME(sh->resume_s) : 0u;
+    if (!sh->resume_s || sh->resume_hid) return 0u;
+    return UI_VOL_RESUME(sh->resume_s, back_key(sh));
+}
+int ui_shell_popup(const struct ui_shell *sh) { return overlay(sh) != 0u; }
+/* what the draw takes from the countdown: the key's name, and the seconds in the status bar while no popup has them */
+static void resume_draw(struct ui_shell *sh)
+{
+    sh->u.stay_key = key_labels[back_key(sh) - 1u];
+    sh->u.resume_s = sh->resume_hid == 2u || (overlay(sh) & UI_VOL_RESUME(0, 0)) ? 0u : sh->resume_s;
 }
 
 /* the volume overlay (L-9): the level large while it turns */
@@ -781,6 +796,12 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     if (arg && (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) &&
         !(s == UI_SCR_SETTINGS && !sh->sub && sh->sel[s] == UI_SET_VLIMIT))
         return;                                  /* held: only Max volume's hundred levels repeat */
+    if (ev == UI_EV_BACK && (overlay(sh) & UI_VOL_RESUME(0, 0))) {
+        /* the music stays paused (L-15); nothing else goes back. A system that can't: the countdown goes on */
+        sh->resume_hid = o && o->stay_paused && o->stay_paused(o->ctx) ? 2 : 1;
+        sh->dirty = UI_DIRTY_ALL;
+        return;
+    }
     switch (ev) {
     case UI_EV_PLAY:
         if (o && o->play_pause) o->play_pause(o->ctx);
@@ -793,7 +814,12 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         if (s == UI_SCR_NOW) now_leave(sh);
         else go(sh, UI_SCR_NOW);
         return;
-    case UI_EV_STATE:                            /* (the next draw finds what changed: ui_shell_draw_scene) */
+    case UI_EV_STATE:
+        if (!sh->resume_s) sh->resume_hid = 0;
+        else if (!sh->resume_was && sh->resume_s < 2u) sh->resume_hid = 1;   /* (gone before it is read) */
+        sh->resume_was = sh->resume_s;
+        sh->dirty = UI_DIRTY_ALL;
+        return;                                  /* (the next draw finds what changed: ui_shell_draw_scene) */
     case UI_EV_TICK:
     case UI_EV_TRACK:
     case UI_EV_BATTERY:
@@ -1044,6 +1070,7 @@ int ui_shell_draw(struct ui_shell *sh)
     sh->ndrawn = 0;
     if (!sh->dirty) return 0;
     sh->dirty = 0;
+    resume_draw(sh);
     struct ui *u = &sh->u;
     int s = sh->scr;
     struct ui_item it[16];
@@ -1097,6 +1124,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     sh->ndrawn = 0;
     if (!sh->dirty) return 0;
     sh->dirty = 0;
+    resume_draw(sh);
     struct ui *u = &sh->u;
     const struct ui_prefs *v = vals(sh);
     int s = sh->scr, layout = v->np_layout;

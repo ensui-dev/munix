@@ -37,6 +37,8 @@ void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int fo
     u->inset_rows = inset ? inset_rows : 0;
     u->batt_pct = ui_m.status_percent;            /* the product's default; the shell sets the user's (L-10) */
     u->thm = 0;                                  /* (a theme file's marks: the shell sets them) */
+    u->resume_s = 0;                             /* (the shell's, before each draw) */
+    u->stay_key = 0;
 }
 
 /* a theme's own parts (UI backlog S-4, S-5): one ink for everything on its bars when it fills them with its colour;
@@ -350,18 +352,24 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
         px = vx;
     }
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
-    int x0 = l + ui_m.icon + ui_m.l, x1 = px - ui_m.l;   /* the title's span, between the icon and the volume */
+    int lw = ui_m.icon;                          /* the icon, and beside it the seconds until playback goes on (L-15) */
+    char sec[] = "0 s";
+    sec[0] = (char)('0' + u->resume_s % 10u);
+    if (u->resume_s && !playing) lw += ui_m.s + ui_text_width(u->bar->caption, sec);
+    int x0 = l + lw + ui_m.l, x1 = px - ui_m.l;  /* the title's span, between the icon and the volume */
     char buf[64], fitted[96];
     const char *ct = cased(u, title, buf, sizeof buf);
     int cw = ct ? ui_text_width(u->bar->caption, ct) : 0;
-    if (cw > x1 - x0) {                          /* the title would be cut beside the icon: the icon goes, since the now */
+    if (cw > x1 - x0 && lw == ui_m.icon) {       /* the title would be cut beside the icon: the icon goes, since the now */
         x0 = l;                                  /* bar below has it too (a percentage and dB leave little room) */
         x1 = px - ui_m.s;
         playing = -1;
     }
     if (playing >= 0)                            /* < 0: nothing loaded, no play / pause icon (UI backlog L-5) */
         ui_icon(u, st, l, (h - ui_m.icon) / 2, t->bars_on ? t->on_surface : t->retro ? t->icon_col[st] : t->accent, t->surface);
-    int half = c->w / 2, a = half - (l + ui_m.icon + ui_m.l), b2 = (px - ui_m.l) - half;
+    if (lw > ui_m.icon)
+        vtext(u, l + ui_m.icon + ui_m.s, 0, h, sec, u->bar->caption, BAR_INK(t, t->text), t->surface);
+    int half = c->w / 2, a = half - (l + lw + ui_m.l), b2 = (px - ui_m.l) - half;
     int tw = ct ? ui_text_width(u->bar->title, ct) : 0;
     if (tw <= 2 * (a < b2 ? a : b2)) {           /* centred on the screen */
         vtext(u, (c->w - tw) / 2, 0, h, ct ? ct : "", u->bar->title, BAR_INK(t, t->text), t->surface);
@@ -503,14 +511,32 @@ unsigned ui_vol_text(char b[8], unsigned vol)
     return n;
 }
 
-struct ui_box ui_volume_overlay_box(struct ui *u)
+static int cap_h(const struct ui *u) { return TEXT_H(u->bar->caption) + 2 * ui_m.xs; }
+static int resume_h(const struct ui *u, const struct ui_font *g)
+{
+    return TEXT_H(u->ty->title) + ui_m.s + TEXT_H(g) + ui_m.l + cap_h(u);
+}
+struct ui_box ui_volume_overlay_box(struct ui *u, unsigned vol)
 {
     int mw = VOL_BLOCKS * ui_m.segment - ui_m.xs;
     int w = mw + 2 * ui_m.l, h = ui_m.l + TEXT_H(u->ty->hero) + ui_m.m + (ui_m.segment - ui_m.xs) + ui_m.l;
+    if (vol & UI_VOL_RESUME(0, 0)) h = resume_h(u, u->ty->caption) + 2 * ui_m.l;
     if (u->t->retro) { w += 8; h += 8; }          /* (the window's frame) */
     int top = ui_m.status_h, bot = u->c->h - ui_m.now_h;
     int x0 = (u->c->w - w) / 2, y0 = top + (bot - top - h) / 2;
     return (struct ui_box){ x0, y0, x0 + w - 1, y0 + h - 1 };
+}
+int ui_key_cap(struct ui *u, int x, int y, const char *name)
+{
+    const struct ui_theme *t = u->t;
+    const struct ui_font *f = u->bar->caption;
+    char buf[16];
+    name = cased(u, name, buf, sizeof buf);
+    int x1 = x + ui_text_width(f, name) + 2 * ui_m.s;
+    uint16_t bg = t->retro ? t->text : t->select;
+    ui_round_rect(u->c, x, y, x1 - 1, y + cap_h(u) - 1, t->retro ? 0 : ui_m.s, bg);
+    ui_text_bg(u->c, x + ui_m.s, y + ui_m.xs, name, f, t->retro ? t->window : t->sel_on ? t->on_select : t->text, bg);
+    return x1;
 }
 /* an overlay's panel in b: a retro window, else a rounded panel (with a rim of the ground around it where the panels'
    shade is also the empty cover's and the quiet number's, M-025); returns the inner box, bg = the shade to draw on */
@@ -564,19 +590,27 @@ void ui_volume_overlay(struct ui *u, unsigned vol)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
-    struct ui_box b = ui_volume_overlay_box(u);
+    struct ui_box b = ui_volume_overlay_box(u, vol);
     uint16_t bg;
     b = overlay_panel(u, b, &bg);
-    if (vol & UI_VOL_RESUME(0)) {                /* the pause at a plug-in: what comes and when, then how to skip it;
-                                                    the two lines centred in the panel as one group */
+    if (vol & UI_VOL_RESUME(0, 0)) {             /* the pause at a plug-in (L-15): the output is mute for some seconds,
+                                                    whatever is pressed, so nothing here offers to go on sooner */
         char m[] = "Resuming playback in 0 s", buf[32];
         m[sizeof m - 4] = (char)('0' + (vol & 0xFFu) % 10u);
-        const struct ui_font *f = u->ty->title, *g = u->ty->caption;
-        int y = (b.y0 + b.y1 + 1 - TEXT_H(f) - ui_m.m - TEXT_H(g)) / 2;
+        const struct ui_font *f = u->ty->title, *g = u->ty->caption, *k = u->bar->caption;
+        int y = (b.y0 + b.y1 + 1 - resume_h(u, g)) / 2;
         const char *s = cased_value(u, m, buf, sizeof buf);
         ui_text_bg(c, (c->w - ui_text_width(f, s)) / 2, y, s, f, t->text, bg);
-        s = cased(u, "Press Play to resume now", buf, sizeof buf);
-        ui_text_bg(c, (c->w - ui_text_width(g, s)) / 2, y + TEXT_H(f) + ui_m.m, s, g, t->text, bg);
+        y += TEXT_H(f) + ui_m.s;
+        s = cased(u, "USB mutes sound briefly", buf, sizeof buf);
+        ui_text_bg(c, (c->w - ui_text_width(g, s)) / 2, y, s, g, t->text_dim, bg);
+        y += TEXT_H(g) + ui_m.l;
+        const char *key = u->stay_key ? u->stay_key : "B";
+        char kb[16];
+        s = cased(u, "Stay paused", buf, sizeof buf);
+        int x = (c->w - ui_text_width(k, cased(u, key, kb, sizeof kb)) - 2 * ui_m.s - ui_m.s - ui_text_width(k, s)) / 2;
+        x = ui_key_cap(u, x, y, key) + ui_m.s;
+        ui_text_bg(c, x, y + ui_m.xs, s, k, t->text, bg);
         return;
     }
     unsigned lv = vol & 0xFFu, mx = vol >> 24;

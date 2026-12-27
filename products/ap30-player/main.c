@@ -1141,6 +1141,9 @@ static void sys_power_off(void *c)
     for (;;) k_sleep(1000u * MS);
 }
 
+static volatile uint8_t stay_req;
+static void sys_stay_paused(void *c) { (void)c; stay_req = 1; k_signal(&t_base, BIT_INPUT); }
+
 /* ---- input to the app ----------------------------------------------------------------------------------------- */
 static uint8_t app_key(uint8_t k)
 {
@@ -1559,7 +1562,11 @@ static void base_entry(void *arg)
             power_off();
         }
         card_watch(t);
-        /* USB power arrives: the output is silent for some seconds (M-044), so the music waits for it */
+        /* USB power arrives: the output is silent for some seconds (M-044), so the music waits for it, whoever starts it */
+        if (stay_req) {
+            stay_req = 0;
+            if (plug_stay(&plug, t) == PLUG_PAUSE && !player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+        }
         int pd = plug_tick(&plug, usb_present(), player_st.out_on, player_st.paused, !player_st.card_out, t);
         if (pd == PLUG_PAUSE && !player_st.paused) { log_msg("USB POWER: PAUSED"); player_cmd(PLAYER_PAUSE, 0); }
         if (pd == PLUG_RESUME && player_st.paused) { log_msg("USB POWER: ON AGAIN"); player_cmd(PLAYER_PAUSE, 0); }
@@ -1618,7 +1625,6 @@ static void base_entry(void *arg)
             unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);
             if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
             if (be & BAT_EV_OFF) battery_off("BATTERY EMPTY: POWER OFF");
-            if (usb_pc) pm_activity(&pm, t);     /* a computer reading the disks keeps the screen on */
             system_page(t, resume_in);
             resume_track(t);
             (void)settings_poll(&set, t, keys_in_use(t));
@@ -1708,6 +1714,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     plapp_where(&pla, where_playing, 0);
     setapp_init(&seta, &srv, &set, now_ms, set_changed, 0);
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
+    sysa.stay_paused = sys_stay_paused;
     sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);
 
     k_task_create(&t_beat, &beat_def);

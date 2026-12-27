@@ -193,6 +193,8 @@ static k_msg_t msg(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, u
 static int brs_folder(void *ctx, const struct k_task *t, struct fs_entry *d) { return brapp_folder(ctx, t, d); }
 
 static int where_n;
+static int stays;
+static void stay_paused(void *c) { (void)c; stays++; }
 static int where_cb(void *ctx, uint32_t *path, unsigned *vol)
 {
     (void)ctx;
@@ -222,6 +224,7 @@ int main(int argc, char **argv)
     set.lock = lk; set.unlock = ulk;
     setapp_init(&sta, &srv, &set, now_ms, changed, 0);
     sysapp_init(&sya, &srv, power_off, policy, 0);
+    sya.stay_paused = stay_paused;
 
     /* grants: what the server serves and the app may use, each slot with its badge */
     uint32_t got = appsrv_grant(&srv, &app, MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_PLAYER | MAPP_P_MUSIC);
@@ -666,6 +669,9 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
     m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    m = msg(SYSI_STAY_PAUSED, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK);
+    CHECK(stays == 1);
     sysapp_app(&sya, "org.munix.ui", 12);
     memcpy(region + 3000, "screen=2", 8);
     m = msg(SYSI_STATE_SAVE, (uint32_t)(uintptr_t)(region + 3000), 8, 0, 0, 0);

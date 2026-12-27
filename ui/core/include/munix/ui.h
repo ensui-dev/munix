@@ -108,6 +108,9 @@ struct ui {
     int inset_rows;
     int under;                                   /* the scene: the background under this paint is painted already */
     int batt_pct;                                /* the battery percentage beside its icon (UI backlog L-10) */
+    unsigned resume_s;                           /* the status bar: the pause at a plug-in ends in so many seconds, shown
+                                                    beside the pause icon (while no popup says it); 0: none (L-15) */
+    const char *stay_key;                        /* the name of the key that ends it, paused; NULL: "B" */
     int library;                                 /* the main menu's Library can be opened (L-7), else it says "soon" */
     const struct ui_thm *thm;                    /* the theme file's marks (S-2, S-3; munix/ui_themefile.h), or NULL */
 };
@@ -153,7 +156,9 @@ char *ui_fmt_time(char *b, unsigned secs);
 #define UI_VOL_LIMIT(m) ((unsigned)(m) << 24)        /* the highest level allowed (1..100), marked on the overlay's meter;
                                                         0: not marked */
 #define UI_VOL_REFUSED 0x800u                        /* the wheel was turned past the limit: the overlay says so */
-#define UI_VOL_RESUME(n) (0x2000u | (unsigned)(n))   /* (for the overlay only) no volume: playback goes on in n seconds */
+#define UI_VOL_RESUME(n, key) (0x2000u | (unsigned)(n) | (unsigned)(key) << 16)   /* (for the overlay only) no volume:
+                                                        playback goes on in n seconds; key: struct ui stay_key's number,
+                                                        so that another key is another picture */
 #define UI_VOL_PCT 0x1000u                           /* the level with a percent sign */
 /* the volume's text: the level ("64", "64%"), or with UI_VOL_DB the dB ("-38.5", "Off"); returns its length */
 unsigned ui_vol_text(char b[8], unsigned vol);
@@ -161,7 +166,9 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned batter
 /* the volume overlay while the wheel turns (L-9): the level at the hero size above the segmented meter, in a panel
    centred in the content band; its box */
 void ui_volume_overlay(struct ui *u, unsigned vol);
-struct ui_box ui_volume_overlay_box(struct ui *u);
+struct ui_box ui_volume_overlay_box(struct ui *u, unsigned vol);   /* (the plug-in countdown's is taller) */
+/* a key's name in a cap, which stands for the button, its top left corner at (x, y) on bg; returns the x after it */
+int ui_key_cap(struct ui *u, int x, int y, const char *name);
 /* the letter a held Up / Down has reached (L-7), at the hero size in a panel at the list's right, where it hides the
    least of the names; ch = its code point; its box */
 void ui_letter_overlay(struct ui *u, unsigned ch);

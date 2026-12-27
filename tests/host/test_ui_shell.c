@@ -42,6 +42,8 @@ static int fopen_(void *c, int i) { (void)c; if (!depth) { depth = 1; folder = i
 static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1 + folder; } return 0; }
 static struct ui_now now;
 static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
+static int stays, stay_can;
+static int stay(void *c) { (void)c; stays++; return stay_can; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
 static unsigned acts, last_act;
@@ -72,7 +74,7 @@ static int track(void *c, int row, int go)
     if (go) { shown++; depth = 1; folder = 2; return 13; }
     return 1;
 }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -210,6 +212,50 @@ int main(void)
             CHECK(step() >= 1);
             ev(UI_EV_STATE, 0);
             CHECK(step() == 0);
+        }
+        CHECK(!sh.resume_hid);
+        {   /* Back ends the countdown, paused, and does nothing else; a system that can't goes on counting: the seconds
+               are in the status bar then */
+            int s0 = sh.scr, sel0 = sh.sel[sh.scr], pl0 = plays, was = now.playing;
+            now.playing = 0;
+            for (int can = 0; can < 2; can++) {
+                stay_can = can;
+                stays = 0;
+                sh.resume_s = 5;
+                ev(UI_EV_STATE, 0);
+                CHECK(ui_shell_popup(&sh) && step() >= 1);
+                ev(UI_EV_DOWN, 0);               /* (the other keys work under it) */
+                ev(UI_EV_UP, 0);
+                CHECK(ui_shell_popup(&sh) && sh.sel[sh.scr] == sel0 && !stays);
+                (void)step();
+                ev(UI_EV_BACK, 0);
+                CHECK(stays == 1 && !ui_shell_popup(&sh) && sh.scr == s0 && sh.sel[sh.scr] == sel0 && plays == pl0);
+                CHECK(step() >= 1 && (sh.u.resume_s == 0) == (can == 1));
+                for (int n = 4; n > 0; n--) {
+                    sh.resume_s = (uint8_t)n;
+                    ev(UI_EV_STATE, 0);
+                    CHECK(!ui_shell_popup(&sh) && step() == !can);   /* (the status bar alone, or nothing) */
+                }
+                sh.resume_s = 0;
+                ev(UI_EV_STATE, 0);
+                CHECK(step() == !can && !sh.resume_hid);
+                sh.resume_s = 3;                 /* a song chosen while the output is still mute: counts again */
+                ev(UI_EV_STATE, 0);
+                CHECK(ui_shell_popup(&sh) && step() >= 1);
+                sh.resume_s = 0;
+                ev(UI_EV_STATE, 0);
+                CHECK(step() >= 1);
+            }
+            now.playing = was;
+            ev(UI_EV_STATE, 0);
+            (void)step();
+            sh.resume_s = 1;                     /* a song started late in those seconds: too short for a popup */
+            ev(UI_EV_STATE, 0);
+            CHECK(!ui_shell_popup(&sh));
+            (void)step();
+            sh.resume_s = 0;
+            ev(UI_EV_STATE, 0);
+            (void)step();
         }
         ev(UI_EV_PLAY, 0);                       /* Play anywhere: the owner toggles, then STATE */
         ev(UI_EV_STATE, 0);

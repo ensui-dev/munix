@@ -47,12 +47,13 @@ static void n_fill(struct ui_scene *s, uint16_t key, struct ui_box b, uint16_t c
     f->col = col;
 }
 
-struct a_status { int playing, pct_on; unsigned pct, vol; };
+struct a_status { int playing, pct_on; unsigned pct, vol, resume_s; };
 static void p_status(struct ui *u, const void *a)
 {
     const struct a_status *t = a;
     struct ui v = *u;                            /* (the paint from its arguments only: the setting is one) */
     v.batt_pct = t->pct_on;
+    v.resume_s = t->resume_s;
     ui_status_bar(&v, ui_scene_str(a, sizeof *t, 0), t->playing, t->pct, t->vol);
 }
 static void n_status(struct ui_scene *s, struct ui *u, const char *title, const struct ui_now *now)
@@ -63,6 +64,7 @@ static void n_status(struct ui_scene *s, struct ui *u, const char *title, const 
     t->pct = now->battery;
     t->pct_on = u->batt_pct;
     t->vol = now->volume;
+    t->resume_s = u->resume_s;
 }
 
 /* the volume overlay (L-9), in two nodes, so that a detent repaints the overlay alone and never what is under it
@@ -74,13 +76,14 @@ struct a_vol { unsigned vol; };
 static void p_vol(struct ui *u, const void *a) { ui_volume_overlay(u, ((const struct a_vol *)a)->vol); }
 void ui_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol)
 {
-    struct ui_box b = ui_volume_overlay_box(u), core = b;
+    struct ui_box b = ui_volume_overlay_box(u, vol), core = b;
     int r = u->t->retro ? 0 : ui_m.r_row;        /* (the retro window paints its whole box) */
     core.y0 += r;
     core.y1 -= r;
     struct a_vol *f = ui_scene_add(s, K_VOLUME, b, UI_NODE_OVER, p_vol, 0, sizeof *f, 0, 0);
     if (f)
-        f->vol = UI_VOL_ON;                      /* (the rest is in the core, which hides the frame's there) */
+        f->vol = vol & UI_VOL_RESUME(0, 0) ? UI_VOL_RESUME(0, 0) : UI_VOL_ON;   /* (the rest is in the core, which
+                                                    hides the frame's there) */
     struct a_vol *v = ui_scene_add(s, K_VOLUME_CORE, core, UI_NODE_OPAQUE, p_vol, 0, sizeof *v, 0, 0);
     if (v)
         v->vol = vol;
