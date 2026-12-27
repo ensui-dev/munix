@@ -194,7 +194,10 @@ static void fetch(struct gc *c, unsigned s, const uint32_t *cps, uint32_t n)
 {
     while (n) {
         uint32_t bytes = 0, done = 0;
-        if (c->io->glyphs(s, cps, n, fetch_buf, sizeof fetch_buf, &bytes, &done) || !done) return;
+        int32_t r = c->io->glyphs(s, cps, n, fetch_buf, sizeof fetch_buf, &bytes, &done);
+        if (r && r != SYS_EINVAL) c->failed = 1;   /* a read failed: worth another try (SYS_EINVAL: that strike is gone,
+                                                      a new font set tells when to ask again) */
+        if (r || !done) return;
         c->fetches++;
         uint32_t at = 0;
         for (uint32_t i = 0; i < done && at + HDR <= bytes; i++) {
@@ -282,6 +285,7 @@ int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size)
     c->io = io ? io : &svc_io;
 #endif
     c->hits = c->misses = c->fetches = c->evicted = 0;
+    c->failed = c->due = c->tries = 0;
     reset(c);
     ext = (struct ui_font_ext){ glyph, c, prefetch };
     int r = read_strikes(c);
@@ -316,6 +320,28 @@ int gc_check(struct gc *c)
     reset(c);
     (void)read_strikes(c);
     c->kept_gen = c->gen;
+    return 1;
+}
+
+#define AGAIN_MS 250u
+#define AGAIN_TRIES 7u                           /* (250 ms << 7 = 32 s) */
+int gc_again(struct gc *c, uint32_t ms, uint32_t *wait)
+{
+    if (!c->failed) {                            /* all there */
+        c->due = c->tries = 0;
+        return 0;
+    }
+    if (!c->due) {
+        c->due = 1;
+        c->again_ms = ms + (AGAIN_MS << c->tries);
+    }
+    int32_t left = (int32_t)(c->again_ms - ms);
+    if (left > 0) {
+        if ((uint32_t)left < *wait) *wait = (uint32_t)left;
+        return 0;
+    }
+    c->failed = c->due = 0;
+    if (c->tries < AGAIN_TRIES) c->tries++;
     return 1;
 }
 

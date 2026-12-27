@@ -38,6 +38,9 @@ struct gc {
     uint32_t wrap_at, nrec;                      /* where the ring wraps (all ones: it doesn't), its records */
     struct ui_glyph g;                           /* the glyph ui_glyph_lookup gets (until the next lookup) */
     uint32_t hits, misses, fetches, evicted;     /* for the measurements */
+    uint8_t failed;                              /* a request failed since text was last asked to be drawn again */
+    uint8_t due, tries;                          /* gc_again: again_ms holds; how often in a row it was in vain */
+    uint32_t again_ms;
     uint8_t *ring;                               /* the lent memory: records (word-aligned) */
     uint32_t ring_size;
 };
@@ -49,6 +52,10 @@ int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size);
 void gc_flush(struct gc *c);
 /* about once a second: a new font set empties the cache (and reads the strikes again); 1 when it changed */
 int gc_check(struct gc *c);
+/* After drawing: the service could not read some of the characters just now, so boxes were drawn (M-069). 1 when it is
+   time to draw the text again; until then *wait is lowered to the time left. After 0.25 s at first, twice as long each
+   time it was in vain, up to 32 s (a file that stays unreadable costs little) */
+int gc_again(struct gc *c, uint32_t ms, uint32_t *wait);
 /* the fallback to install: ui_font_set_ext(gc_ext(c)) */
 const struct ui_font_ext *gc_ext(struct gc *c);
 /* a metrics-only font (a Large size, F-5): 1 if the list has its complete strike (style and size) */

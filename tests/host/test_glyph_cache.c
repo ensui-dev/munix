@@ -42,13 +42,15 @@ static int32_t io_info(uint32_t s, uint32_t w[5])
     return 0;
 }
 static int requests;
+static int fail_n;                               /* that many requests fail: the file can't be read just now */
 static int32_t io_glyphs(uint32_t s, const uint32_t *cps, uint32_t n, void *out, uint32_t size, uint32_t *bytes,
                          uint32_t *done)
 {
     requests++;
+    if (fail_n) { fail_n--; return SYS_ESTATE; }
     struct fontfile *f = s < ffi.nstrikes ? &ffi : &ff;
     if (f == &ff) s -= ffi.nstrikes;
-    if (f == &ff && card_out) return -22;       /* (SYS_EINVAL: past the list) */
+    if (f == &ff && card_out) return SYS_EINVAL; /* (past the list) */
     uint32_t used = 0, k = 0;
     for (; k < n; k++) {
         int r = ff_glyph(f, s, cps[k], (uint8_t *)out + used, size - used);
@@ -185,6 +187,42 @@ int main(int argc, char **argv)
         printf("weights %d linked requests %d\n", two, requests - r0);
         if (!two || requests != r0) bad++;
     }
+    {   /* reads that fail for a while (M-069): boxes, then the text drawn again until it is whole; the gaps grow */
+        static const char kana[] = "\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86";   /* あいう */
+        gc_flush(&gcache);
+        memset(a, 0, sizeof a);
+        ui_font_set_ext(&ref_ext);
+        (void)ui_text(&ca, 2, 4, kana, fonts[0], 0xFFFF);
+        ui_font_set_ext(gc_ext(&gcache));
+        fail_n = 12;                             /* (prefetch and three single ones: the first three drawings) */
+        uint32_t ms = 0xFFFFFF00u, at[8] = { 0 }, wait = ~0u;   /* (the clock runs over meanwhile) */
+        int again = 0, whole = 0, early = gc_again(&gcache, ms, &wait) || wait != ~0u;
+        for (int t = 0; t < 8 && !whole; t++) {
+            memset(b, 0, sizeof b);
+            (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
+            whole = !memcmp(a, b, sizeof a);
+            wait = ~0u;
+            if (gc_again(&gcache, ms, &wait)) early = 1;
+            if (wait == ~0u) break;
+            at[again++] = wait;
+            uint32_t w = wait;
+            if (gc_again(&gcache, ms + w - 1u, &wait) || wait != 1u) early = 1;
+            ms += w;
+            if (!gc_again(&gcache, ms, &wait)) early = 1;
+        }
+        printf("again %d whole %d early %d gaps %u %u %u\n", again, whole, early, at[0], at[1], at[2]);
+        if (again != 3 || !whole || early || at[0] != 250 || at[1] != 500 || at[2] != 1000) bad++;
+        for (int t = 0; t < 12; t++) {           /* never readable: every 32 s in the end */
+            gcache.failed = 1;
+            wait = ~0u;
+            (void)gc_again(&gcache, ms, &wait);
+            if (wait != ~0u) ms += wait;
+            (void)gc_again(&gcache, ms, &wait);
+        }
+        if (wait != 32000u) { bad++; printf("longest gap %u\n", wait); }
+        gcache.failed = 0;
+        (void)gc_again(&gcache, ms, &wait);
+    }
     if (ffi.nstrikes) {                          /* the card pulled: what is cached stays drawn, as on a set with no file */
         static const char kana[] = "\xe3\x81\x82\xe3\x81\x84";   /* あい */
         ui_font_set_ext(gc_ext(&gcache));
@@ -205,7 +243,7 @@ int main(int argc, char **argv)
         gen++;
         int back = gc_check(&gcache) == 1;
         printf("cardout kept %d same %d requests %d back %d\n", kept, same, asked, back);
-        if (!kept || !same || asked || !back) bad++;
+        if (!kept || !same || asked || !back || gcache.failed) bad++;
     }
     printf("lines %d bad %d hits %u misses %u fetches %u evicted %u requests %d\n", lines, bad, gcache.hits,
            gcache.misses, gcache.fetches, gcache.evicted, requests);

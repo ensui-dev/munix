@@ -1062,8 +1062,8 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb, p_act, p_track, 0 };
-static struct ui_lib_ops lib_ops; /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb, p_act, p_track, 0 };   /* (power_off: set where the system can) */
+static struct ui_lib_ops lib_ops;
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
 #define STATE_MAGIC 0x34534955u                  /* "UIS4": with the folder path, the track menu's and the library's place */
@@ -1278,6 +1278,11 @@ int app_main(const struct app_start *st)
                 continue;
             }
             if (IDLE_MSG_MS - d < wait) wait = IDLE_MSG_MS - d;
+        }
+        if (gc_on && (!ssp || ss.screen_on) && gc_again(&gcache, sys_time_ms(), &wait)) {   /* (M-069) */
+            ui_font_changed();
+            sh.dirty = UI_DIRTY_ALL;
+            continue;
         }
         if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;
