@@ -66,4 +66,23 @@ static inline void ringcopy_in(uint8_t *ring, uint32_t size, uint32_t pos, const
         ringcopy_bytes(ring, s + first, n - first);
 }
 
+/* n zero bytes into the ring at ring position pos (a cover left out: player.c feed_step) */
+static inline RINGCOPY_NO_LIBCALL void ringcopy_zero(uint8_t *ring, uint32_t size, uint32_t pos, uint32_t n)
+{
+    while (n) {
+        uint32_t at = pos & (size - 1u);
+        if (!(at & 3u) && n >= 4u) {
+            uint32_t k = (size - at < n ? size - at : n) & ~3u;
+            ringcopy_w *w = (ringcopy_w *)(void *)(ring + at), *e = w + k / 4u;
+            while (w < e) *w++ = 0;
+            pos += k;
+            n -= k;
+        } else {
+            ring[at] = 0;
+            pos++;
+            n--;
+        }
+    }
+}
+
 #endif /* MUNIX_RINGCOPY_H */

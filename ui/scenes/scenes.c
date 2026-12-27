@@ -131,7 +131,8 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     ui_scene_add(s, K_NB_SURF, bx(0, g.y, c->w - 1, c->h - 1), UI_NODE_OPAQUE, p_nbsurf, 0, 0, 0, 0);
     const struct ui_font *cap = u->bar->caption, *body = u->bar->body;
     char tm[32], line[128], fitted[96];
-    ui_now_bar_time(u, now->elapsed, now->length, tm);
+    tm[0] = 0;                                   /* (nothing loaded: no time either) */
+    if (now->playing >= 0) ui_now_bar_time(u, now->elapsed, now->length, tm);
     int tw = ui_text_width(cap, tm);
     uint16_t nbf = ui_nb_fill(t);                /* (the bar's fill and ink, S-5: as ui_now_bar) */
     ui_scene_text(s, K_NB_TIME, g.r - tw, g.y + (g.band - TEXT_H(cap)) / 2, tm, cap,
@@ -478,15 +479,17 @@ void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int l
     /* ui_progress clears its band first, over whatever the rows above drew into it */
     n_fill(s, K_PBAND, bx(g.l - ui_m.handle, g.y - ui_m.handle / 2, g.r0 + ui_m.handle, g.ty + TEXT_H(u->ty->caption) - 1),
            t->bg);
-    struct a_pbar *pb = ui_scene_add(s, K_PBAR, pbar_box(&g, t), 0, p_pbar, d_pbar, sizeof *pb, 0, 0);
-    pb->g = g;
-    pb->pos = ui_progress_pos(u, &g, now->elapsed, now->length);
-    char a[16], b[20];
-    ui_progress_times(u, now->elapsed, now->length, a, b);
     const struct ui_font *cap = u->ty->caption;
-    uint16_t col = t->retro ? t->text : t->text_dim;
-    ui_scene_text(s, K_PEL, g.l, g.ty, a, cap, col, t->bg);
-    ui_scene_text(s, K_PREM, g.r - ui_text_width(cap, b), g.ty, b, cap, col, t->bg);
+    if (now->playing >= 0) {                     /* nothing loaded: no line, no times (as ui_progress) */
+        struct a_pbar *pb = ui_scene_add(s, K_PBAR, pbar_box(&g, t), 0, p_pbar, d_pbar, sizeof *pb, 0, 0);
+        pb->g = g;
+        pb->pos = ui_progress_pos(u, &g, now->elapsed, now->length);
+        char a[16], b[20];
+        ui_progress_times(u, now->elapsed, now->length, a, b);
+        uint16_t col = t->retro ? t->text : t->text_dim;
+        ui_scene_text(s, K_PEL, g.l, g.ty, a, cap, col, t->bg);
+        ui_scene_text(s, K_PREM, g.r - ui_text_width(cap, b), g.ty, b, cap, col, t->bg);
+    }
     y = g.ty + TEXT_H(cap) + ui_m.m;
     ui_content(u, y, y + TEXT_H(cap), &l, &r);
     const char *str[2] = { now->format, now->levels };

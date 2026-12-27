@@ -988,6 +988,16 @@ static uint32_t itun_delay, itun_pad, itun_total;
 static void smpb_feed(const uint8_t *p, uint32_t n)
 {
     for (uint32_t i = 0; i < n; i++) {
+        /* core A feeds a cover as zeros (M-052), up to megabytes of them: sixteen at a time */
+        while (n - i >= 16u && !p[i]) {
+            uint32_t w[4];
+            __builtin_memcpy(w, p + i, 16);     /* (unaligned loads: fine on the Cortex-M3) */
+            if (w[0] | w[1] | w[2] | w[3])
+                break;
+            i += 16u;
+        }
+        if (i == n)
+            break;
         uint8_t c = p[i];
         if (!c)
             continue;

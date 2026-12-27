@@ -24,5 +24,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     /* every field ends inside itself */
     if (strlen(t.title) >= TAGS_TEXT || strlen(t.artist) >= TAGS_TEXT || strlen(t.album) >= TAGS_TEXT)
         __builtin_trap();
+    /* the skipped parts: large, inside the file, ascending, apart from each other */
+    uint32_t at = 0;
+    if (t.nskip > TAGS_SKIPS) __builtin_trap();
+    for (unsigned i = 0; i < t.nskip; i++) {
+        const struct tags_skip *k = &t.skip[i];
+        if (k->len < TAGS_SKIP_MIN || k->off < at || k->off > b.n || k->len > b.n - k->off) __builtin_trap();
+        at = k->off + k->len;
+    }
     return 0;
 }

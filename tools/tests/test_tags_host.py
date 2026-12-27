@@ -264,6 +264,45 @@ class TagsHost(unittest.TestCase):
         bad = f[:len(f) - 100 - len(jpg) // 2]
         self.assertEqual(self.pic(bad)[0], 0)
 
+    def skips(self, blob):
+        r = subprocess.run([self.exe, self.write("s", blob)], capture_output=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        f = r.stdout.decode("utf-8", errors="replace").split("\n")[0].split("|")[10]
+        return [tuple(int(v) for v in x.split("+")) for x in f.split()]
+
+    def test_skipped_parts(self):
+        """the large parts a decoder only skips: every cover, also those without a usable picture range; never text or a
+        comment (iTunes' gapless values), nor FLAC's STREAMINFO, seek table and comments"""
+        def at(blob, *datas):
+            return [(blob.index(d), len(d)) for d in datas]
+        big = [b"\0image/jpeg\0" + bytes([t]) + b"\0" + os.urandom(20000 + t) for t in range(3, 9)]
+        comm = b"\0eng" + b"c" * 30000
+        for ver in (3, 4):
+            tag = id3(ver, [frame(ver, "APIC", big[0]), frame(ver, "COMM", comm), frame(ver, "TIT2", b"\0" + b"t" * 20000),
+                            frame(ver, "APIC", big[1]), frame(ver, "PRIV", big[2])]) + MP3_BODY
+            self.assertEqual(self.skips(tag), at(tag, *big[:3]))
+        tag = id3(2, [frame(2, "COM", comm), frame(2, "PIC", big[0])]) + MP3_BODY
+        self.assertEqual(self.skips(tag), at(tag, big[0]))
+        uns = big[0].replace(b"\xff", b"\xff\0")               # v2.4: the frame's size counts the bytes in the file
+        tag = id3(4, [frame(4, "APIC", uns, flags=0x0002)], flags=0x80) + MP3_BODY
+        self.assertEqual(self.skips(tag), at(tag, uns))
+        self.assertEqual(self.pic(tag)[0], 0)
+        small = os.urandom(16383)                               # one byte under the limit, and at it
+        tag = id3(3, [frame(3, "APIC", small), frame(3, "APIC", small + b"x")]) + MP3_BODY
+        self.assertEqual(self.skips(tag), [(tag.rindex(small), 16384)])
+        tag = id3(3, [frame(3, "APIC", d) for d in big]) + MP3_BODY             # no more than there is room for
+        self.assertEqual(self.skips(tag), at(tag, *big[:4]))
+
+        def block(kind, d, last=False):
+            return bytes([kind | (0x80 if last else 0)]) + struct.pack(">I", len(d))[1:] + d
+        front = id3(3, [frame(3, "APIC", big[0])])
+        seek = os.urandom(18000)
+        f = front + b"fLaC" + block(0, b"\0" * 34) + block(3, seek) + vorbis_block(["TITLE=" + "x" * 20000], last=False) + \
+            block(6, big[1]) + block(6, big[2]) + block(1, bytes(17000), last=True) + b"\xff\xf8" + b"\1" * 64
+        pad = len(f) - 66 - 17000
+        self.assertEqual(self.skips(f), at(f, *big[:3]) + [(pad, 17000)])
+        self.assertEqual(self.skips(f[:pad - 100]), at(f, *big[:2]))            # cut inside the last picture
+
     def test_mutated_files(self):
         seeds = [
             id3(3, [frame(3, "TIT2", text(1, "Seed")), frame(3, "TPE1", text(0, "A"))]) + MP3_BODY
@@ -271,6 +310,7 @@ class TagsHost(unittest.TestCase):
             id3(4, [frame(4, "TIT2", text(3, "x" * 50), flags=0x0003)], flags=0x80) + MP3_BODY,
             flac(["TITLE=Seed", "ARTIST=B"]),
             riff(info=[("INAM", "Seed")], id3chunk=id3(2, [frame(2, "TT2", text(0, "C"))])),
+            id3(3, [frame(3, "APIC", b"\0image/png\0\3\0" + bytes(20000)), frame(3, "PRIV", bytes(17000))])[:200] + bytes(40000),
         ]
         rnd = random.Random(3)
         blobs = []

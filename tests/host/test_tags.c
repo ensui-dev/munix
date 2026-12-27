@@ -2,7 +2,8 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * Host harness for the tag readers (services/library/tags.c), driven by tools/tests/test_tags_host.py:
- *   test_tags FILE...      one line per file: found bits | title | artist | album | track | year
+ *   test_tags FILE...      one line per file: found bits | title | artist | album | track | year | the
+ *                          picture's kind | type | offset | length | the skipped parts (offset+length ...)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,8 +41,16 @@ int main(int argc, char **argv)
         struct buf b = { p, (uint32_t)n };
         struct tags t;
         int r = tags_read(rd, &b, (uint32_t)n, &t);
-        printf("%d|%s|%s|%s|%u|%u|%u|%u|%u|%u\n", r, clean(t.title), clean(t.artist), clean(t.album), t.track, t.year,
+        printf("%d|%s|%s|%s|%u|%u|%u|%u|%u|%u|", r, clean(t.title), clean(t.artist), clean(t.album), t.track, t.year,
                t.pic_kind, t.pic_type, (unsigned)t.pic_off, (unsigned)t.pic_len);
+        uint32_t at = 0;                        /* large, inside the file, ascending, apart: also for mutated files */
+        for (unsigned j = 0; j < t.nskip; j++) {
+            const struct tags_skip *k = &t.skip[j];
+            if (j >= TAGS_SKIPS || k->len < TAGS_SKIP_MIN || k->off < at || k->off > b.n || k->len > b.n - k->off) return 3;
+            at = k->off + k->len;
+            printf("%s%u+%u", j ? " " : "", (unsigned)k->off, (unsigned)k->len);
+        }
+        printf("\n");
         free(p);
     }
     return 0;

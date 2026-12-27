@@ -47,6 +47,18 @@ int main(void)
                 if (r[(pos + i) & 63u] != pattern[(pos & 7u) + i]) { fails++; break; }
             if (((uint32_t *)ring)[0] != 0xEEEEEEEEu || ((uint32_t *)ring)[17] != 0xEEEEEEEEu) fails++;
         }
+    /* zeros into the ring: only the bytes asked for, wherever they start and wrap */
+    for (uint32_t pos = 0; pos < 200; pos++)
+        for (uint32_t n = 0; n <= 64; n++) {
+            uint32_t ring[16 + 2];
+            memset(ring, 0xEE, sizeof ring);
+            uint8_t *r = (uint8_t *)ring + 4;
+            ringcopy_zero(r, 64, pos, n);
+            checks++;
+            for (uint32_t i = 0; i < 64; i++)
+                if (r[(pos + i) & 63u] != (i < n ? 0u : 0xEEu)) { fails++; break; }
+            if (((uint32_t *)ring)[0] != 0xEEEEEEEEu || ((uint32_t *)ring)[17] != 0xEEEEEEEEu) fails++;
+        }
     printf("%ld checks, %d failures\n", checks, fails);
     return fails != 0;
 }

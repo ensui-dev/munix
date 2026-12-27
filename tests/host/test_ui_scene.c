@@ -290,6 +290,17 @@ static void script(void)
     step(NAV);
     ev(UI_EV_OK, 0); step(SCREEN);                /* Now playing in the other layout */
     ticks(30);
+    struct ui_now was = now;                      /* nothing loaded, then a track whose length is not known yet, and its
+                                                     length: on Now playing and in the now-playing bar */
+    for (int k = 0; k < 2; k++) {
+        now.playing = -1; now.elapsed = now.length = 0;
+        ev(UI_EV_STATE, 0); step(STATE);
+        now.playing = 0;
+        ev(UI_EV_STATE, 0); step(STATE);
+        now.playing = was.playing; now.elapsed = was.elapsed; now.length = was.length;
+        ev(UI_EV_STATE, 0); step(STATE);
+        if (!k) { ev(UI_EV_BACK, 0); step(SCREEN); }
+    }
 }
 
 #if defined(MUNIX_APP)

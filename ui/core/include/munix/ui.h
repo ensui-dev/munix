@@ -203,10 +203,11 @@ int ui_progress_pos(const struct ui *u, const struct ui_pgeom *g, unsigned elaps
 void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos);
 /* a segmented modern progress's handle (S-4): its centre's x for pos lit segments */
 int ui_progress_handle_x(const struct ui_pgeom *g, int pos);
+/* a length of 0 is not known yet: no remaining time (b empty), and the now-playing bar shows the elapsed time alone */
 void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, char a[16], char b[20]);
 /* Now playing's progress and times at row y (their band cleared first, so it can be redrawn alone); returns the row
-   below the times */
-int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length);
+   below the times. playing < 0: nothing loaded, the band stays empty (UI backlog L-6) */
+int ui_progress(struct ui *u, int y, int playing, unsigned elapsed, unsigned length);
 void ui_info_line(struct ui *u, int y, const char *left, const char *right);
 void ui_eq_sprite(struct ui *u, int x, int y, const uint8_t h[4]);
 /* the retro word mark (role hero, a colour per letter, shadow) centred at row y; returns its height */

@@ -123,6 +123,17 @@ static void id3_frame(struct tags *t, const char *id, uint8_t *d, uint32_t n)
     }
 }
 
+/* a part no decoder reads: noted if it is large, inside the file and behind the one before */
+static void skippable(struct src *s, struct tags *t, uint32_t off, uint32_t len)
+{
+    if (len < TAGS_SKIP_MIN || off > s->size || len > s->size - off || t->nskip >= TAGS_SKIPS)
+        return;
+    if (t->nskip && off < t->skip[t->nskip - 1u].off + t->skip[t->nskip - 1u].len)
+        return;
+    t->skip[t->nskip].off = off;
+    t->skip[t->nskip++].len = len;
+}
+
 /* a picture at [off, off + len) of a kind named by mime (or a v2.2 three-letter format): keep the front cover, else
    the first one */
 static void picture(struct src *s, struct tags *t, uint32_t off, uint32_t len, const uint8_t *mime, uint32_t mn,
@@ -227,6 +238,8 @@ static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
             char id[4] = { (char)fh[0], (char)fh[1], (char)fh[2], ver == 2 ? 0 : (char)fh[3] };
             id3_frame(t, id, d + skip, n - skip);
         }
+        /* (the MP3 module looks through a tag for iTunes' gapless values: text or a comment, never another frame) */
+        if (fh[0] != 'T' && !same(fh, "COM", 3)) skippable(s, t, p, fl);
         int apic = ver == 2 ? same(fh, "PIC", 3) : same(fh, "APIC", 4);
         if (apic && !compressed && !tag_unsync && !(ver == 4 && (fflags & 0x02))) {
             uint32_t dli = ver == 4 && (fflags & 0x01) ? 4u : 0u;    /* data length indicator */
@@ -306,11 +319,13 @@ static void flac(struct src *s, uint32_t off, struct tags *t)
         uint32_t len = (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
         p += 4;
         if (len > s->size - p) return;                          /* broken */
-        if ((h[0] & 0x7F) == 4) vorbis(s, p, len, t);
-        if ((h[0] & 0x7F) == 6 && len >= 32) {                  /* PICTURE (RFC 9639 8.8) */
+        unsigned type = h[0] & 0x7Fu;
+        if (type == 1 || type == 2 || type == 6) skippable(s, t, p, len);      /* PADDING, APPLICATION, PICTURE */
+        if (type == 4) vorbis(s, p, len, t);
+        if (type == 6 && len >= 32) {                           /* PICTURE (RFC 9639 8.8) */
             uint8_t b[8];
             if (get(s, p, b, 8)) return;
-            uint32_t type = be32(b), mn = be32(b + 4);
+            uint32_t ptype = be32(b), mn = be32(b + 4);
             if (mn <= 64 && 8u + mn + 4u <= len) {
                 uint8_t mime[64], dl[4];
                 if (get(s, p + 8, mime, mn) || get(s, p + 8 + mn, dl, 4)) return;
@@ -322,7 +337,7 @@ static void flac(struct src *s, uint32_t off, struct tags *t)
                     uint32_t plen = be32(pl);
                     q += 4;
                     if (plen <= len - q)
-                        picture(s, t, p + q, plen, mime, mn, type > 255 ? 0u : type);
+                        picture(s, t, p + q, plen, mime, mn, ptype > 255 ? 0u : ptype);
                 }
             }
         }
@@ -377,6 +392,7 @@ int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t)
     t->found = 0;
     t->pic_kind = t->pic_type = 0;
     t->pic_off = t->pic_len = 0;
+    t->nskip = 0;
     uint8_t m[12], head[12];
     int have_head = !get(&s, 0, head, 12);      /* read once: the RIFF check below must not cost a second read */
     uint32_t off = id3v2(&s, 0, t);

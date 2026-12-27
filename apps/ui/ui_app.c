@@ -310,9 +310,9 @@ static const struct brs_item *item_at(int i)
 }
 static const char *f_title(void *c) { (void)c; return vlist ? "Folders" : ftitle_s; }
 static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
-/* the track the player has open is row i (S-2): its place among the folder's files (they are the list's last rows, in
-   the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder's id (M-027). A folder's row: the folder that
-   track is in, by its id (A-9) */
+/* the track the player has open is row i (S-2): its place among the folder's files (they are the list's last rows,
+   in the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder's id (M-027). A
+   folder's row: the folder that track is in, by its id (A-9) */
 static struct pl_status pl;
 static int vol_past;                             /* the last volume news was a detent past the limit (L-14) */
 static int same(const char *a, const char *b, unsigned max)      /* up to a's end; the whole of b unless a is cut */
@@ -630,7 +630,8 @@ static void now_from_page(void)
     now.tracks = pl.tracks;
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
-    now.playing = pl.state == PL_ST_PLAYING ? 1 : pl.state == PL_ST_STOPPED ? -1 : 0;   /* -1: nothing loaded */
+    now.playing = pl.state == PL_ST_PLAYING ? 1 : pl.state == PL_ST_STOPPED ? -1 : 0;   /* -1: nothing loaded; */
+    if (pl.state == PL_ST_PAUSED && !pl.tracks) now.playing = -1;   /* the player starts paused, with no track yet */
     /* the player failed (UI backlog L-12): the cause and the fix. No volume at all mounted includes the internal
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
     now.problem = now.fix = 0;

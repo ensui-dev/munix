@@ -226,7 +226,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 08ed5128836725248b094da5bb8423d50fb7fbef5e78a2c12d3a3b27d4341d24.
+Image sha256 562a967e9ebbda6737ea5c9226632d415663dcc474f4559b7ddb3f9cc8cabc36.
 
 ## Runs
 2026-12-27, the image of this commit (sha256 08ed5128...), the same owner and card (queue row 33, its first part):
@@ -235,7 +235,8 @@ Image sha256 08ed5128836725248b094da5bb8423d50fb7fbef5e78a2c12d3a3b27d4341d24.
   by its user.
 * The settings, the theme among them, were back at their defaults after the update: they live in RAM until the flash
   store is switched on (M12b).
-* Not tried yet: the same with the screen off, and ten insertions in a row.
+* The pause and the countdown's end work with the screen off too.
+* Not tried yet: ten insertions in a row.
 
 2026-12-27, the image of munix 1f34869 (sha256 46738a59...), the same owner and card:
 * **As expected, by its user's word:** Now playing opens at once and the cover fills in line by line; the volume

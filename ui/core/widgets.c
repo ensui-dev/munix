@@ -354,8 +354,8 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
     char buf[64], fitted[96];
     const char *ct = cased(u, title, buf, sizeof buf);
     int cw = ct ? ui_text_width(u->bar->caption, ct) : 0;
-    if (cw > x1 - x0 && cw <= px - ui_m.s - l) { /* only without the icon the title is whole: it goes, since the now bar */
-        x0 = l;                                  /* below has it too (a percentage and dB leave little room) */
+    if (cw > x1 - x0) {                          /* the title would be cut beside the icon: the icon goes, since the now */
+        x0 = l;                                  /* bar below has it too (a percentage and dB leave little room) */
         x1 = px - ui_m.s;
         playing = -1;
     }
@@ -388,7 +388,7 @@ void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char
 {
     char b2[12];
     ui_fmt_time(tm, elapsed);
-    if (!u->t->now_elapsed) {
+    if (!u->t->now_elapsed && length) {          /* (0: not known yet) */
         unsigned n = 0;
         while (tm[n]) n++;
         tm[n++] = ' '; tm[n++] = '/'; tm[n++] = ' ';
@@ -464,7 +464,8 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
     ui_now_bar_geom(u, &g);
     ui_now_bar_surface(u);
     char tm[32], line[128];
-    ui_now_bar_time(u, elapsed, length, tm);
+    tm[0] = 0;                                   /* (nothing loaded: no time either) */
+    if (playing >= 0) ui_now_bar_time(u, elapsed, length, tm);
     int tw = ui_text_width(u->bar->caption, tm);
     vtext(u, g.r - tw, g.y, g.band, tm, u->bar->caption, ui_nb_ink(t, t->retro ? t->text : t->text_dim), ui_nb_fill(t));
     enum ui_icon st = playing ? UI_ICON_PLAY : UI_ICON_PAUSE;
@@ -795,6 +796,8 @@ void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos)
 void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, char a[16], char b[20])
 {
     ui_fmt_time(a, elapsed);
+    b[0] = 0;
+    if (!length) return;                         /* not known yet (a track not opened) */
     /* the remaining time with a minus sign (U+2212; retro: '-') */
     unsigned n = 0;
     if (u->t->retro) {
@@ -805,7 +808,7 @@ void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, ch
     ui_fmt_time(b + n, length > elapsed ? length - elapsed : 0u);
 }
 
-int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
+int ui_progress(struct ui *u, int y, int playing, unsigned elapsed, unsigned length)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
@@ -813,13 +816,15 @@ int ui_progress(struct ui *u, int y, unsigned elapsed, unsigned length)
     ui_progress_geom(u, y, &g);
     /* its band back to the background first: the progress is redrawn on its own every second */
     ui_fill(c, g.l - ui_m.handle, y - ui_m.handle / 2, g.r0 + ui_m.handle, g.ty + TEXT_H(u->ty->caption) - 1, t->bg);
+    int end = g.ty + TEXT_H(u->ty->caption);
+    if (playing < 0) return end;                 /* nothing loaded: no line, no times (UI backlog L-6) */
     ui_progress_bar(u, &g, ui_progress_pos(u, &g, elapsed, length));
     char a[16], b[20];
     ui_progress_times(u, elapsed, length, a, b);
     uint16_t col = t->retro ? t->text : t->text_dim;
     ui_text_bg(c, g.l, g.ty, a, u->ty->caption, col, t->bg);
     ui_text_bg(c, g.r - ui_text_width(u->ty->caption, b), g.ty, b, u->ty->caption, col, t->bg);
-    return g.ty + TEXT_H(u->ty->caption);
+    return end;
 }
 
 void ui_info_line(struct ui *u, int y, const char *left, const char *right)

@@ -401,6 +401,8 @@ struct detail {
     uint8_t ch, bits, tags, pic_kind;
     uint16_t track_no, year;
     uint32_t pic_off, pic_len;
+    struct tags_skip skip[TAGS_SKIPS];
+    uint8_t nskip;
     char title[32], artist[32], album[32];
 };
 static struct detail det[NDETAIL];
@@ -581,6 +583,8 @@ static struct detail *dt(int t)
         d->pic_kind = tg.pic_kind;
         d->pic_off = tg.pic_off;
         d->pic_len = tg.pic_len;
+        d->nskip = tg.nskip;
+        for (unsigned i = 0; i < tg.nskip; i++) d->skip[i] = tg.skip[i];
         player_st.tag_files++;
     }
     det_end();
@@ -784,7 +788,10 @@ static struct fs_extent runs_own[MAXRUNS];
 static struct fs_extent *runs;                  /* player_cfg's, else the own */
 static uint32_t runs_max;
 static uint32_t nruns;
-struct feed { int active, t; uint32_t id, fpos, fend; };
+struct feed { int active, t; uint32_t id, fpos, fend;
+    unsigned nskip;                             /* large parts the decoder only skips, such as covers (open_feed) */
+    struct tags_skip skip[TAGS_SKIPS];
+};
 static struct feed fd;
 static uint32_t next_id;
 static int id_track[16];                         /* stream id % 16 -> track */
@@ -870,11 +877,17 @@ static int open_feed(int t)
     id_track[id % 16u] = t;
     uint32_t w[6] = { id, tk_fmt(t), in_wr, tk[t].size, 0, 0 };
     if (send(COREB_R_OPEN, w)) { nruns = 0; return -1; }   /* (runs[] holds t's runs, fd still the old stream) */
-    fd = (struct feed){ 1, t, id, 0, tk[t].size };
+    fd = (struct feed){ .active = 1, .t = t, .id = id, .fend = tk[t].size };
     lost_run = 0;
     opens_ahead++;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_dec(&l, id); l_str(&l, " "); l_up(&l, tk_name(t), 30); log_line(&l);
-    (void)dt(t);                                /* its tags, after the open: core B starts on the stream meanwhile */
+    const struct detail *d = dt(t);             /* its tags, after the open: core B starts on the stream meanwhile */
+    /* the FLAC and MP3 modules skip a cover without a look at it, so for them it is not read from the card, only counted
+       as fed (feed_step): 1.8 MB took longer to pass than the PCM ring lasts, a gap between two tracks (M-052) */
+    if (tk_fmt(t) == FMT_FLAC || tk_fmt(t) == FMT_MP3) {
+        for (unsigned i = 0; i < d->nskip; i++) fd.skip[i] = d->skip[i];
+        fd.nskip = d->nskip;
+    }
     return 0;
 }
 
@@ -954,6 +967,14 @@ static int read_at_answer(int refuse)
     return 1;
 }
 
+/* the skipped part the feed is in or comes to next, 0 = none */
+static const struct tags_skip *feed_skip(void)
+{
+    for (unsigned i = 0; i < fd.nskip; i++)
+        if (fd.fpos < fd.skip[i].off + fd.skip[i].len) return &fd.skip[i];
+    return 0;
+}
+
 static void early_chunk(void);
 /* one read of the file being fed into the input ring; 1 = did something */
 static int feed_step(void)
@@ -978,10 +999,27 @@ static int feed_step(void)
     uint32_t space = COREB_IN_SIZE - used;
     if (space < 4096u)
         return 0;
+    const struct tags_skip *sk = feed_skip();
+    if (sk && fd.fpos >= sk->off) {
+        uint32_t k = sk->off + sk->len - fd.fpos;
+        if (k > space) k = space;
+        /* zeros, not what the ring held: the MP3 module looks for iTunes' gapless values while it skips a tag, and those
+           of the track before could still lie there. One ring's length of them serves the whole cover */
+        if (fd.fpos - sk->off < COREB_IN_SIZE)
+            ringcopy_zero((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, k);
+        cpu_dsb();
+        in_wr += k;
+        CB->in_wr = in_wr;
+        player_st.in_wr = in_wr;
+        fd.fpos += k;
+        ring_data();
+        return 1;
+    }
     uint32_t lba, left;
     if (!file_lba(fd.fpos, &lba, &left)) { mark_bad(fd.t, "SHORT FILE"); fd.active = 0; return 1; }
     uint32_t o = fd.fpos % 512u;
     uint32_t want = fd.fend - fd.fpos;
+    if (sk && want > sk->off - fd.fpos) want = sk->off - fd.fpos;    /* up to the skipped part, no byte of it */
     if (want > space) want = space;
     if (want > 16384u) want = 16384u;                                /* keep the loop short at 192 kHz */
     uint32_t ns = (o + want + 511u) / 512u;
@@ -1415,7 +1453,7 @@ static void handle_event(const struct coreb_rec *r)
                    the position back to 0 for good (M-035) */
                 for (uint32_t q = evq_t; q != evq_h; q++)
                     if (evq[q % EVQ].type == COREB_E_SEGMENT && evq[q % EVQ].w[0] == r->w[0]) evq[q % EVQ].type = 0;
-                fd = (struct feed){ 1, t, r->w[0], x.w[0], tk[t].size };
+                fd = (struct feed){ .active = 1, .t = t, .id = r->w[0], .fpos = x.w[0], .fend = tk[t].size };
                 in_wr = x.w[2];                  /* = core B's input position after the flush */
                 CB->in_wr = in_wr;
             }
@@ -1435,8 +1473,10 @@ static void handle_event(const struct coreb_rec *r)
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         if (st < 0) {
             if (!tk_bad(t)) mark_bad(t, dec_err(st));
-            if (fd.active && fd.id == r->w[0]) fd.fpos = fd.fend;  /* stop feeding it; feed_step opens the next */
         }
+        /* stop feeding it, feed_step opens the next: also at a natural end, whose file may go on for longer than the
+           input ring holds (a cover behind the audio); core B takes none of that, so playback stood still (M-053) */
+        if (fd.active && fd.id == r->w[0]) fd.fpos = fd.fend;
         return;
     }
     default:
@@ -2295,7 +2335,10 @@ void player_task(void *arg)
                of 64 left), woken at
                once by a read_at request (core B waits for each answer), a command or core B's events */
             uint32_t got;
-            (void)k_wait(EV_RD | EV_CMD | EV_MB0, 10u * MS, &got);
+            /* (inside a cover core B only skips, 64 KB in half a millisecond: 10 ms a turn was most of M-052's gap) */
+            const struct tags_skip *sk = fd.active && !s->card_out ? feed_skip() : 0;
+            int in_hole = sk && fd.fpos >= sk->off;
+            (void)k_wait(EV_RD | EV_CMD | EV_MB0, (in_hole ? 1u : 10u) * MS, &got);
         }
     }
 }

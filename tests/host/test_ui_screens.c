@@ -253,8 +253,8 @@ int main(int argc, char **argv)
     for (int th = 0; th < UI_THEMES; th++)       /* the status bar's longest names, whole beside 100 % and -38.5 dB: the
                                                     same pixels as a bar told that nothing is loaded, and no ellipsis */
         for (int k = 0; k < 2; k++) {
-            static const char *const names[] = { "Settings", "EQ bands", "Folders" };
-            for (unsigned i = 0; i < 3; i++) {
+            static const char *const names[] = { "Settings", "EQ bands", "Folders", "A card's longer name" };
+            for (unsigned i = 0; i < 4; i++) {
                 struct ui_canvas ca, cb;
                 struct ui u, v;
                 ui_canvas_rows(&ca, a, W, H, W);
@@ -263,7 +263,7 @@ int main(int argc, char **argv)
                 ui_init(&v, &cb, &ui_themes[th], 0, inset, 62);
                 u.bar = v.bar = &ui_themes[th].type[k];
                 u.batt_pct = v.batt_pct = 1;
-                char nm[16];
+                char nm[24];
                 snprintf(nm, sizeof nm, "%s", names[i]);
                 for (char *q = nm; ui_themes[th].retro && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
                 int l, r, w = ui_text_width(u.bar->caption, nm);
@@ -275,7 +275,7 @@ int main(int argc, char **argv)
                 unsigned vol = UI_VOL_ON | 41u | UI_VOL_DB(77);
                 int px = r - ui_m.icon - 8 - ui_m.s - ui_text_width(u.bar->caption, "100%") - ui_m.m -
                          ui_text_width(u.bar->caption, "-38.5") - ui_m.s - ui_m.icon;
-                CHECK(w <= px - ui_m.s - l);
+                CHECK(i == 3 || w <= px - ui_m.s - l);   /* (the last is cut, without the icon) */
                 ui_status_bar(&u, names[i], 1, 100, vol);
                 ui_status_bar(&v, names[i], -1, 100, vol);
                 int icon = w <= px - 2 * ui_m.l - ui_m.icon - l;   /* room for the icon too: it stays */
@@ -312,6 +312,27 @@ int main(int argc, char **argv)
             int end = g.ty + 2 * TH(u.ty->caption) + ui_m.m;
             CHECK(end <= H);
         }
+    for (int th = 0; th < UI_THEMES; th++) {     /* nothing loaded: Now playing's progress band is empty and keeps its
+                                                    height; a length not known yet: the elapsed time alone */
+        struct ui_canvas ca;
+        struct ui u;
+        ui_canvas_rows(&ca, a, W, H, W);
+        ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+        ui_fill(&ca, 0, 0, W - 1, H - 1, u.t->bg);
+        int y = ui_scr_now_progress_y(&u, 0), e = ui_progress(&u, y, 1, 83, 245), ink = 0;
+        for (int i = 0; i < W * H; i++) ink += a[i] != u.t->bg;
+        CHECK(ink > 0 && ui_progress(&u, y, -1, 0, 0) == e);
+        ink = 0;
+        for (int i = 0; i < W * H; i++) ink += a[i] != u.t->bg;
+        CHECK(ink == 0);
+        char el[16], rem[20], bar[32];
+        ui_progress_times(&u, 0, 0, el, rem);
+        CHECK(!strcmp(el, "0:00") && !rem[0]);
+        ui_now_bar_time(&u, 0, 0, bar);
+        CHECK(!strcmp(bar, "0:00"));
+        ui_progress_times(&u, 245, 245, el, rem);     /* (the end of a track of a known length keeps it) */
+        CHECK(!strcmp(el, "4:05") && strstr(rem, "0:00"));
+    }
     char t[16];
     CHECK(strcmp(ui_fmt_time(t, 0), "0:00") == 0 && strcmp(ui_fmt_time(t, 245), "4:05") == 0 &&
           strcmp(ui_fmt_time(t, 3725), "1:02:05") == 0 && strcmp(ui_fmt_time(t, 36000), "10:00:00") == 0);

@@ -352,7 +352,7 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         y += line(u, l, y, r, aa, u->ty->body, t->text_dim, 1) + ui_m.s;
     }
     (void)y;                                     /* the rows above end where progress_y says (one source) */
-    y = ui_progress(u, ui_scr_now_progress_y(u, layout), now->elapsed, now->length) + ui_m.m;
+    y = ui_progress(u, ui_scr_now_progress_y(u, layout), now->playing, now->elapsed, now->length) + ui_m.m;
     ui_info_line(u, y, now->format, now->levels);
     /* no title on Now playing: the screen is self-evident, and the bar holds state there (the volume, L-9), as the
        audience's players do */

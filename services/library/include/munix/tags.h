@@ -13,6 +13,8 @@
  * Also where the embedded cover picture is (ID3v2 APIC / PIC, FLAC PICTURE; the front cover when there are
  * several): its byte range in the file and its kind, for services/image to decode in place. A picture inside
  * unsynchronised or compressed ID3 data has no usable raw range and is left out.
+ * And the large parts a decoder only skips (TAGS_SKIP_MIN bytes and more: every cover, usable or not, other binary
+ * frames, FLAC padding), in the file's order: the player need not read them for it (M-052).
  * Every length in the file is untrusted: the reader goes through a callback with bounds, reads at most TAGS_BUDGET
  * bytes per file, and skips frames it does not need (embedded pictures) without reading them. Text is kept as UTF-8,
  * truncated at a character boundary. Portable C (host-tested and fuzzed: tools/tests/test_tags_host.py).
@@ -25,6 +27,10 @@
 #define TAGS_TEXT 48u                   /* bytes per field, NUL included */
 #define TAGS_BUDGET 65536u              /* bytes read per file, at most */
 
+#define TAGS_SKIPS 4u                   /* ranges kept, at most; further ones are not reported */
+#define TAGS_SKIP_MIN 16384u
+struct tags_skip { uint32_t off, len; };
+
 struct tags {
     char title[TAGS_TEXT], artist[TAGS_TEXT], album[TAGS_TEXT];
     uint16_t track, year;
@@ -32,6 +38,8 @@ struct tags {
     uint8_t pic_kind;                   /* TAGS_PIC_*: 0 = no picture */
     uint8_t pic_type;                   /* the APIC / PICTURE type: 3 = front cover */
     uint32_t pic_off, pic_len;          /* the picture's bytes in the file */
+    struct tags_skip skip[TAGS_SKIPS];  /* ascending, apart from each other, inside the file */
+    uint8_t nskip;
 };
 enum { TAGS_PIC_JPEG = 1, TAGS_PIC_PNG = 2, TAGS_PIC_OTHER = 3 };
 enum { TAGS_ID3V2 = 1, TAGS_ID3V1 = 2, TAGS_VORBIS = 4, TAGS_RIFF = 8 };
