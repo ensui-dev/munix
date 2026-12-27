@@ -1309,7 +1309,8 @@ static void key_while_off(uint8_t key, uint8_t type)
 #define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
 static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_AP30_PLAYER_MSC_BASE;
 #define msc (*mscp)
-_Static_assert(sizeof(struct usbmsc) <= CFG_BUF_AP30_PLAYER_MSC_SIZE, "msc buffer");
+#define MSC_BUFS 0x400u                          /* the state, then the two transfer buffers */
+_Static_assert(sizeof(struct usbmsc) <= MSC_BUFS && MSC_BUFS + USBMSC_BUF_BYTES <= CFG_BUF_AP30_PLAYER_MSC_SIZE, "msc buffer");
 static struct k_task t_usb, t_rd;
 static int lun_int(void *ctx, uint32_t lba, uint32_t n, void *buf)
 {
@@ -1351,7 +1352,7 @@ static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
 static const struct usbmsc_io usb_io = {
     rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
     rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
-    read_start, USBMSC_CHUNK * 512u,
+    read_start, USBMSC_CHUNK * 512u, 0,          /* (its buffers are never lent yet) */
 };
 static const struct usbd_ops usb_ops = {
     usbmsc_reset, usbmsc_enum_done, usbmsc_setup, usbmsc_out, usbmsc_in_done, usbmsc_suspend,
@@ -1387,6 +1388,7 @@ static void usb_entry(void *arg)
 {
     (void)arg;
     usbmsc_init(&msc, &usb_io, luns, 2, serial);
+    (void)usbmsc_buffers(&msc, (void *)(CFG_BUF_AP30_PLAYER_MSC_BASE + MSC_BUFS));
     int vbus = 0;
     uint32_t vbus_since = 0;
     for (;;) {

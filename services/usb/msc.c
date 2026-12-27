@@ -479,7 +479,7 @@ static void cbw(struct usbmsc *m, const uint8_t *p, unsigned len)
 void usbmsc_init(struct usbmsc *m, const struct usbmsc_io *io, struct usbmsc_lun *luns, unsigned nlun,
                  const char *serial)
 {
-    zero(m, sizeof *m - sizeof m->buf);
+    zero(m, sizeof *m);
     m->io = io;
     m->lun = luns;
     m->nlun = nlun > USBMSC_MAX_LUN ? USBMSC_MAX_LUN : (nlun ? nlun : 1u);
@@ -490,6 +490,19 @@ void usbmsc_init(struct usbmsc *m, const struct usbmsc_io *io, struct usbmsc_lun
     for (; i < 12u; i++)
         m->serial[i] = '0';
     m->serial[12] = 0;
+}
+
+int usbmsc_buffers(struct usbmsc *m, void *buf)
+{
+    if (!buf && (m->reading || m->have_pending || (m->state != MSC_OFF && m->state != MSC_IDLE)))
+        return -1;
+    m->buf = buf;
+    m->bst[0] = m->bst[1] = B_EMPTY;
+    if (buf && m->have_pending && !m->reading && m->state == MSC_IDLE) {
+        m->have_pending = 0;
+        cbw(m, m->pending, m->pending_len);
+    }
+    return 0;
 }
 
 void usbmsc_reset(void *ctx)
@@ -648,12 +661,13 @@ void usbmsc_out(void *ctx, unsigned ep, const uint8_t *data, unsigned len)
     if (ep != (USBMSC_EP_OUT & 0x7Fu))
         return;
     if (m->state == MSC_IDLE) {
-        if (m->reading) {                        /* an abandoned fill still owns a buffer: wait for it */
+        if (m->reading || !m->buf) {             /* an abandoned fill still owns a buffer, or both are lent: wait */
             unsigned k = len < sizeof m->pending ? len : (unsigned)sizeof m->pending;
             for (unsigned i = 0; i < k; i++) m->pending[i] = data[i];
             m->pending_len = (uint8_t)k;
             m->have_pending = 1;
-            m->abandoned = 1;
+            if (m->reading) m->abandoned = 1;
+            else if (m->io->buf_want) m->io->buf_want();
             return;
         }
         cbw(m, data, len);

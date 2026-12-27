@@ -140,7 +140,8 @@ static void make_serial(void)
 /* ---- USB --------------------------------------------------------------------------------- */
 static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_M13A_MSC_BASE;
 #define msc (*mscp)
-_Static_assert(sizeof(struct usbmsc) <= CFG_BUF_M13A_MSC_SIZE, "msc buffer");
+#define MSC_BUFS 0x400u                          /* the state, then the two transfer buffers */
+_Static_assert(sizeof(struct usbmsc) <= MSC_BUFS && MSC_BUFS + USBMSC_BUF_BYTES <= CFG_BUF_M13A_MSC_SIZE, "msc buffer");
 static struct k_task t_usb, t_ui, t_rd;
 #define BIT_READ_REQ  1u                         /* to the reader */
 #define BIT_CARD_REQ  2u
@@ -159,7 +160,7 @@ static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
 static struct usbmsc_io io = {
     rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
     rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
-    read_start, USBMSC_CHUNK * 512u,
+    read_start, USBMSC_CHUNK * 512u, 0,
 };
 static volatile int card_in, card_changed;
 static volatile unsigned mode_serial, mode_skip;    /* experiment keys: A = no overlap, B = minimal core reset (U7) */
@@ -236,6 +237,7 @@ static void usb_entry(void *arg)
     while (!storage_done)
         (void)k_wait(BIT_CARD_DONE, 100u * MS, &got0);
     usbmsc_init(&msc, &io, luns, 2, serial);
+    (void)usbmsc_buffers(&msc, (void *)(CFG_BUF_M13A_MSC_BASE + MSC_BUFS));
 
     uint32_t vbus_since = 0;
     for (;;) {

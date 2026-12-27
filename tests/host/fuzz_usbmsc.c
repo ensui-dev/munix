@@ -23,6 +23,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
     luns[1] = (struct usbmsc_lun){ "B", 70, 1, f_read, (void *)1 };
     fake_m = &m;
     usbmsc_init(&m, fake_io_for(n ? d[0] : 0u), luns, 2, "0123456789AB");
+    if (!(n && d[0] & 4u)) (void)usbmsc_buffers(&m, fake_buf);
     usbmsc_enum_done(&m, 0);
     size_t i = 0;
     while (i < n) {
@@ -57,7 +58,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n)
             else usbmsc_media_changed(&m, op & 1u);
             break;
         case 8:
-            if (op & 0x80u) luns[1].present = !luns[1].present;
+            if (op & 0x40u) (void)usbmsc_buffers(&m, m.buf ? 0 : fake_buf);   /* lent, given back */
+            else if (op & 0x80u) luns[1].present = !luns[1].present;
             else F.fifo_full = op & 3u;
             (void)usbmsc_retry(&m);
             break;

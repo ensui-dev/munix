@@ -116,6 +116,7 @@ static void run(unsigned speed, int async)
     luns[1] = (struct usbmsc_lun){ "AP30 MICROSD", 1000, 1, f_read, (void *)1 };
     fake_m = &m;
     usbmsc_init(&m, fake_io_for((unsigned)async), luns, 2, "0123456789AB");
+    CHECK(usbmsc_buffers(&m, fake_buf) == 0);
     usbmsc_reset(&m);
     usbmsc_enum_done(&m, speed);
     unsigned mps = speed ? 64u : 512u;
@@ -235,9 +236,69 @@ static void run(unsigned speed, int async)
     CHECK(!F.mps[0] && !F.mps[1] && m.config == 0);
 }
 
+/* the transfer buffers lent to somebody else: a command waits for them, and nothing touches them meanwhile */
+static void cbw_raw(uint8_t *c, uint32_t lba, uint16_t n)
+{
+    memset(c, 0, 31);
+    memcpy(c, "USBC\x11\x22\x33\x44", 8);
+    c[8] = (uint8_t)(n * 512u); c[9] = (uint8_t)((n * 512u) >> 8); c[10] = (uint8_t)((n * 512u) >> 16);
+    c[12] = 0x80; c[14] = 10;
+    read10(c + 15, lba, n);
+}
+static void lent(int mode)
+{
+    memset(&F, 0, sizeof F);
+    luns[0] = (struct usbmsc_lun){ "AP30 INTERNAL", 442368, 1, f_read, (void *)0 };
+    luns[1] = (struct usbmsc_lun){ "AP30 MICROSD", 1000, 1, f_read, (void *)1 };
+    fake_m = &m;
+    usbmsc_init(&m, fake_io_for((unsigned)mode), luns, 2, "0123456789AB");
+    usbmsc_reset(&m);
+    usbmsc_enum_done(&m, 0);
+    setup(0x00, 9, 1, 0, 0);                     /* configured without buffers: chapter 9 needs none */
+    CHECK(F.out_armed && m.config == 1 && F.wants == 0);
+    memset(fake_buf, 0x5A, sizeof fake_buf);
+    uint8_t c[31];
+    cbw_raw(c, 40, 3);
+    F.out_armed = 0;
+    usbmsc_out(&m, 1, c, 31);
+    CHECK(F.wants == 1 && !F.in_queued && !F.reads && !F.rq_pending && !F.stalled_in && !F.stalled_out);
+    CHECK(usbmsc_buffers(&m, 0) == -1);          /* a command waits */
+    unsigned same = 1;
+    for (unsigned i = 0; i < sizeof fake_buf; i++) same &= ((uint8_t *)fake_buf)[i] == 0x5Au;
+    CHECK(same);
+    CHECK(usbmsc_buffers(&m, fake_buf) == 0);    /* given back: the command runs, with its own tag */
+    CHECK(usbmsc_buffers(&m, 0) == -1 && m.buf);
+    uint32_t got = 0;
+    for (int g = 0; g < 1000 && m.state != MSC_CSW; g++) {
+        if (!F.in_queued) { if (!usbmsc_retry(&m) && !fake_complete()) break; continue; }
+        for (unsigned i = 0; i < F.in_len; i++, got++) if (F.in[i] != fake_byte(0, 40u + got / 512u, got % 512u)) same = 0;
+        F.in_queued = 0;
+        usbmsc_in_done(&m, 1);
+    }
+    CHECK(same && got == 1536u && F.in_len == 13 && !memcmp(F.in, "USBS\x11\x22\x33\x44", 8) && F.in[12] == 0);
+    F.in_queued = 0;
+    usbmsc_in_done(&m, 1);
+    while (fake_complete()) ;
+    CHECK(m.state == MSC_IDLE && usbmsc_buffers(&m, 0) == 0 && !m.buf);
+
+    /* the host gives up on the waiting command: a Bulk-Only reset, or the bus: it does not come back later */
+    F.out_armed = 0;
+    usbmsc_out(&m, 1, c, 31);
+    CHECK(F.wants == 2);
+    setup(0x21, 0xFF, 0, 0, 0);
+    CHECK(!m.have_pending && usbmsc_buffers(&m, 0) == 0);
+    unsigned reads = F.reads;
+    CHECK(usbmsc_buffers(&m, fake_buf) == 0 && !F.in_queued && F.reads == reads && !F.rq_pending);
+    CHECK(usbmsc_buffers(&m, 0) == 0);
+    usbmsc_out(&m, 1, c, 31);
+    usbmsc_reset(&m);
+    CHECK(usbmsc_buffers(&m, fake_buf) == 0 && !F.in_queued && F.reads == reads && !F.rq_pending && m.state == MSC_OFF);
+}
+
 int main(void)
 {
     for (int mode = 0; mode < 4; mode++) {       /* bit 0 asynchronous reads, bit 1 multi-packet IN */
+        lent(mode);
         run(0, mode);                            /* high speed, 512-byte packets */
         run(1, mode);                            /* full speed, 64-byte packets */
     }

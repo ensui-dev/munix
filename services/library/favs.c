@@ -353,7 +353,8 @@ int fav_work(struct fav_store *f)
     /* a change goes first: the move starts again later (not at its header, which may be there already) */
     if (log && f->mv != MV_HEADER) f->mv = MV_NONE;
     if (!f->mv && !log) {
-        if (!fav_unkept(f) && (f->cur < 0 || f->log_next < TIDY_AT)) return FAV_IDLE;
+        /* no half yet: an empty one is made ahead, so that the first favourite takes one sector as any other */
+        if (!fav_unkept(f) && (f->cur < 0 ? f->fails >= TRIES : f->log_next < TIDY_AT)) return FAV_IDLE;
         f->mv = MV_HEADER_OFF;
         f->mv_try = 0;
         f->mv_nchg = f->nchg;

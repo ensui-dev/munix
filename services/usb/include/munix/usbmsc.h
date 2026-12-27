@@ -54,6 +54,9 @@ struct usbmsc_io {
     /* most bytes one ep_write may take (a multi-packet transfer; the buffer stays untouched until in_done);
        0 = one packet. Data is passed in whole packets except at the end of the data phase. */
     unsigned max_in;
+    /* optional: a command came while the class has no transfer buffers (usbmsc_buffers): whoever borrowed them is to
+       give them back. The command waits; the host sees a slow device, not an error. Called for each such command. */
+    void (*buf_want)(void);
 };
 
 struct usbmsc_lun {
@@ -96,13 +99,17 @@ struct usbmsc {
     uint8_t csw[13];
     uint8_t ep0[64];
     struct usbmsc_stats stats;
-    uint32_t buf[2][USBMSC_CHUNK * 128u];        /* 2 x USBMSC_CHUNK sectors, word-aligned (last member: usbmsc_init
-                                                    keeps it) */
+    uint32_t (*buf)[USBMSC_CHUNK * 128u];        /* two of them, the caller's: usbmsc_buffers(); NULL: lent out */
 };
+#define USBMSC_BUF_BYTES (2u * USBMSC_CHUNK * 512u)
 
 /* serial: 12 hex digits (the caller derives them from the device), luns: up to USBMSC_MAX_LUN */
 void usbmsc_init(struct usbmsc *m, const struct usbmsc_io *io, struct usbmsc_lun *luns, unsigned nlun,
                  const char *serial);
+/* the two transfer buffers, USBMSC_BUF_BYTES, word-aligned: after usbmsc_init the class has none. A command that waited
+   for them runs from here. NULL takes them away, to use them for something else while no computer reads: 0 = done,
+   -1 = in use now (a command or a fill under way; nothing has changed). In the class's task */
+int usbmsc_buffers(struct usbmsc *m, void *buf);
 /* struct usbd_ops callbacks (ctx = the struct usbmsc) */
 void usbmsc_reset(void *ctx);
 void usbmsc_enum_done(void *ctx, unsigned speed);

@@ -137,7 +137,7 @@ static void fresh(int junk)
     memset(fl.lost, 0, sizeof fl.lost);
     dead = 0; cut_at = -1; werr_pct = flip_pct = 0;
     fav_open(&f, &ar);
-    CHECK(!f.rdonly && f.total == 0 && state() == 0 && fav_work(&f) == FAV_IDLE);
+    CHECK(!f.rdonly && f.total == 0 && state() == 0);
     start_model();
 }
 
@@ -318,6 +318,56 @@ static void full(void)
     printf("full list: %d writes for 12 changes and a move\n", calls_w);
 }
 
+/* an empty half is made ahead: the first favourite then takes one sector, as any other */
+static void ahead(void)
+{
+    fresh(1);
+    int w0 = calls_w;
+    settle();
+    int all = calls_w - w0;
+    CHECK(f.cur >= 0 && f.total == 0 && all > 2 && all < 25);
+    CHECK(fav_work(&f) == FAV_IDLE && calls_w == w0 + all);      /* once */
+    fav_open(&f, &ar);
+    settle();
+    CHECK(calls_w == w0 + all);                  /* nor after a restart */
+    w0 = calls_w;
+    CHECK(toggle(1) == FAV_OK && step() == FAV_IDLE && calls_w == w0 + 1 && !fav_unkept(&f));
+    restart(kept_at);
+    CHECK(f.total == 1);
+    for (int at = 0; at < all; at++) {           /* a favourite set meanwhile, and power cuts */
+        fresh(1);
+        for (int i = 0; i < at; i++) step();
+        CHECK(toggle(2) == FAV_OK);
+        w0 = calls_w;
+        while (fav_unkept(&f)) step();
+        CHECK(calls_w - w0 <= all + 1);          /* the rest of it, and the change */
+        restart(kept_at);
+        CHECK(f.total == 1);
+        for (cut_how = 0; cut_how < CUTS; cut_how++) {
+            fresh(1);
+            wr_count = 0; cut_at = at;
+            for (int i = 0; i < 60 && !dead; i++) step();
+            restart(0);
+            CHECK(f.total == 0);
+            CHECK(toggle(3) == FAV_OK);
+            settle();
+            restart(kept_at);
+            CHECK(f.total == 1);
+        }
+    }
+    fresh(1);                                    /* a flash that takes nothing: tried a few times, then left alone */
+    werr_pct = 100;
+    int n = 0;
+    while (fav_work(&f) != FAV_IDLE) CHECK(++n < 200);
+    w0 = calls_w;
+    CHECK(fav_work(&f) == FAV_IDLE && calls_w == w0);
+    CHECK(toggle(1) == FAV_OK && fav_work(&f) != FAV_IDLE && calls_w > w0);        /* a favourite is worth another try */
+    werr_pct = 0;
+    settle();
+    restart(kept_at);
+    CHECK(f.total == 1);
+}
+
 static void refusals(void)
 {
     /* no area: changes stay in RAM, and it says so */
@@ -380,6 +430,7 @@ static void at_random(int rounds)
 int main(void)
 {
     same_song();
+    ahead();
     refusals();
     full();
     lost_half();

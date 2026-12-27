@@ -80,7 +80,7 @@ int fav_set(struct fav_store *f, const struct fav_rec *song, int on, uint32_t *b
    is left: call again at a quiet moment, FAV_RETRY the flash refused: call again later, FAV_NEVER changes can't be
    kept in this run */
 int fav_work(struct fav_store *f);
-/* before switching off: writes what waits (a sector a change as a rule; the first favourite ever about 18, the whole
+/* before switching off: writes what waits (a sector a change as a rule; about 18 when no half is there yet, the whole
    list only when the log has no room left) and gives up a move under way. 1 = all kept, 0 = not */
 int fav_flush(struct fav_store *f);
 /* a change is not kept yet */

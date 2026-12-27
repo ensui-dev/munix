@@ -29,7 +29,10 @@ static struct {
     unsigned reads, read_fail_at;                /* fail read number read_fail_at (0 = never) */
     unsigned rq_pending, rq_lun, rq_lba, rq_n;   /* an asynchronous fill waiting to be completed */
     void *rq_buf;
+    unsigned wants;                              /* calls of buf_want */
 } F;
+static uint32_t fake_buf[2][USBMSC_CHUNK * 128u];   /* the transfer buffers */
+static void f_buf_want(void) { F.wants++; }
 
 static void f_ep0_in(const void *d, unsigned len)
 {
@@ -70,7 +73,7 @@ static int f_ep_stalled(unsigned ep) { return ep == 0x81u ? (int)F.stalled_in : 
 
 static const struct usbmsc_io fake_io = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush, 0, 0,
+    f_ep_stall, f_ep_stalled, f_ep_flush, 0, 0, f_buf_want,
 };
 
 /* LUN data: byte i of block b = (b * 7 + i + lun * 13) & 0xFF */
@@ -80,7 +83,7 @@ static int f_read(void *ctx, uint32_t lba, uint32_t n, void *buf)
 {
     unsigned lun = (unsigned)(uintptr_t)ctx;
     if (!n || n > USBMSC_CHUNK || lba >= fake_m->lun[lun].blocks || n > fake_m->lun[lun].blocks - lba) FAKE_FAIL();
-    if (buf != (void *)fake_m->buf[0] && buf != (void *)fake_m->buf[1]) FAKE_FAIL();
+    if (!fake_m->buf || (buf != (void *)fake_buf[0] && buf != (void *)fake_buf[1])) FAKE_FAIL();
     if (++F.reads == F.read_fail_at) return -1;
     uint8_t *p = buf;
     for (uint32_t k = 0; k < n; k++)
@@ -106,16 +109,16 @@ static int fake_complete(void)
 }
 static const struct usbmsc_io fake_io_async = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start, 0,
+    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start, 0, f_buf_want,
 };
 /* the same with multi-packet IN transfers (a whole 16 KiB buffer per write) */
 static const struct usbmsc_io fake_io_multi = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush, 0, USBMSC_CHUNK * 512u,
+    f_ep_stall, f_ep_stalled, f_ep_flush, 0, USBMSC_CHUNK * 512u, f_buf_want,
 };
 static const struct usbmsc_io fake_io_async_multi = {
     f_ep0_in, f_ep0_status, f_ep0_stall, f_set_address, f_ep_open, f_ep_close_all, f_ep_write, f_ep_arm,
-    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start, USBMSC_CHUNK * 512u,
+    f_ep_stall, f_ep_stalled, f_ep_flush, f_read_start, USBMSC_CHUNK * 512u, f_buf_want,
 };
 /* mode bit 0: asynchronous reads, bit 1: multi-packet IN */
 static const struct usbmsc_io *fake_io_for(unsigned mode)
