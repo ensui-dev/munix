@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The Bluetooth module's side of the talk (D-022): power-up, scan, connect, the status poll, the headphones' keys.
+# Hardware-free (host-tested); the image gives it the UART and the power pin. MUNIX specs peripherals.md § 3.
+[component]
+name = "service-bt"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["bt"]
+sources = ["bt.c"]
+include = ["include"]

@@ -44,11 +44,13 @@ soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM res
 soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or DMAC1 reads; guarded PIO block writes
                     only with the option `writes` (M12b, D-017)
+services/bt/        the Bluetooth module's protocol, hardware-free (host-tested, T27)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
 services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
+soc/rknanod/uart/   UART1, route A, 8N1: receive by interrupt, given out as bursts between pauses (T27)
 soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins; I2S0 receiver on the internal ACODEC (M7)
 soc/rknanod/acodec/ ACODEC input side (M7c): reference, ADC, input mux, mic boost, its I2S transmitter to I2S0
 soc/rknanod/usb/    USB OTG controller, device mode (M13a): PHY / clocks, core reset, events served in the owner task, EP0, bulk
@@ -134,6 +136,7 @@ tests/images/t20/   T20: the Bluetooth module, listen only: every byte it sends 
 tests/images/t24/   T24: USB power arriving silences the output: do two lines at stock's level change it?
 tests/images/t25/   T25: the first files written on a microSD card (a spare one)
 tests/images/t26/   T26: a service loaded on demand: start, work, stop, a crash, a hang, a hundred rounds
+tests/images/t27/   T27: the talk with the Bluetooth module, by hand: search, connect, keys, leave
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t27"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "boards/ap30/panel", "ui/console", "services/input", "soc/rknanod/uart", "services/bt",
+              "tests/images/t27"]
+image = "T27.IMG"
+mkimage_flags = "--forbid-storage"
+
+[image]
+data_limit = 0x03010000

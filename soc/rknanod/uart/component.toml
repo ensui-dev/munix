@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# UART1 on route A, 8N1: received bytes by interrupt into a ring, given out as bursts between pauses of the line.
+# MUNIX specs peripherals.md § 3, 5; TRM UART chapter, CRU_CLKSEL9_CON.
+[component]
+name = "soc-rknanod-uart"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["uart"]
+requires = ["port-soc", "kernel"]
+sources = ["uart.c"]
+include = ["include", "../include"]
