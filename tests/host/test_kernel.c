@@ -623,6 +623,32 @@ static void test_seals_and_monitor(void)
     CHECK(corrupt_what == K_CORRUPT_SEAL && corrupt_where == (uintptr_t)b);
     b->stack_words--;
     CHECK(k_task_seal_ok(b));
+    /* a kernel task that waits below its stack: found as it leaves (the lowest words themselves may be untouched); at
+       the very start of the stack it is still whole */
+    uint32_t *sp = b->sp;
+    k_cur = b;
+    b->sp = b->stack_base;
+    corrupt_what = 0;
+    if (setjmp(corrupt_jmp) == 0)
+        fake_switch();
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == 0);
+    k_cur = b;
+    b->sp = b->stack_base - 1;
+    if (setjmp(corrupt_jmp) == 0)
+        fake_switch();
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == K_CORRUPT_STACK && corrupt_where == (uintptr_t)b);
+    b->sp = sp;
+    /* a user task there ends, its canary untouched or not */
+    struct k_task *d = mk_user(3, "d", 7, 0, 0);
+    k_cur = d;
+    d->sp = d->stack_base - 1;
+    corrupt_what = 0;
+    if (setjmp(corrupt_jmp) == 0)
+        fake_switch();
+    fake_crit_depth = 0;
+    CHECK(corrupt_what == 0 && d->state == K_EXITED && d->death == K_DEATH_STACK);
     /* a user task's struct: found as it leaves, before the stack checks read its fields */
     struct k_task *c = mk_user(2, "c", 7, 0, 0);
     k_cur = c;

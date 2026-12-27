@@ -64,7 +64,7 @@ enum k_death {
     K_DEATH_NONE = 0,   /* running, or never started */
     K_DEATH_EXIT,       /* returned / called exit; k_task.exit_code */
     K_DEATH_FAULT,      /* CPU fault in its own code; fault_pc, fault_info (port: CFSR) */
-    K_DEATH_STACK,      /* stack canary overwritten */
+    K_DEATH_STACK,      /* stack canary overwritten, or the stack pointer below the stack */
     K_DEATH_KILLED,     /* k_task_kill() by another task */
     K_DEATH_SYSCALL,    /* a misuse of the syscall entry */
     K_DEATH_GUARD,      /* wrote into a guard zone next to its region (M11) */
@@ -74,6 +74,7 @@ enum k_death {
 enum k_corrupt_what {
     K_CORRUPT_SEAL = 1,     /* a task struct's fixed fields changed (where = the struct) */
     K_CORRUPT_REGION = 2,   /* a checked memory range changed (where = the start of the 4 KiB chunk), kernel/guard */
+    K_CORRUPT_STACK = 3,    /* a kernel task left the CPU with its stack pointer below its stack (where = the struct) */
 };
 
 typedef struct { uint32_t w[K_MSG_WORDS]; } k_msg_t;

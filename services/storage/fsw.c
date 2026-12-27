@@ -408,15 +408,22 @@ static unsigned make_rec(const struct fs_vol *v, uint8_t *r, const char *name, u
     return 3;
 }
 
+/* 0: there is such a name, FSW_ENOENT: there is none. Never inlined: what a search needs (0.3 KB) is off the stack again
+   before anything is written */
+static __attribute__((noinline)) int there(struct fsw *w, const struct fs_entry *dir, const char *name)
+{
+    struct found f;
+    return find(w, dir, name, &f);
+}
+
 /* n clusters used and named by an entry; on an error after the marking they are given back where that is safe */
 static int add(struct fsw *w, const struct fs_entry *dir, const char *name, uint32_t attr, uint32_t c, uint32_t n,
                uint32_t bytes)
 {
     uint8_t rec[96];
-    struct found f;
     int e = insert(w, dir, rec, make_rec(w->v, rec, name, attr, c, bytes));
     if (e) {                                     /* (after an I/O error the entry may be there all the same) */
-        if (e == FSW_EDIRFULL && find(w, dir, name, &f) == FSW_ENOENT) (void)mark(w, c, n, 0);
+        if (e == FSW_EDIRFULL && there(w, dir, name) == FSW_ENOENT) (void)mark(w, c, n, 0);
         return e;
     }
     info(w, n, 0);
@@ -426,10 +433,9 @@ static int add(struct fsw *w, const struct fs_entry *dir, const char *name, uint
 int fsw_mkdir(struct fsw *w, const struct fs_entry *dir, const char *name, struct fs_entry *made)
 {
     struct fs_vol *v = w->v;
-    struct found f;
     uint32_t c;
     if (!v) return FSW_ESTALE;
-    int e = find(w, dir, name, &f);
+    int e = there(w, dir, name);
     if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
     if ((e = find_run(w, 1, &c))) return e;
     for (unsigned i = 0; i < 128u * w->nwin; i++) w->win[i] = 0;     /* emptied while still free: the folder is never
@@ -460,11 +466,10 @@ int fsw_mkdir(struct fsw *w, const struct fs_entry *dir, const char *name, struc
 int fsw_create(struct fsw *w, const struct fs_entry *dir, const char *name, uint32_t sectors, struct fsw_file *o)
 {
     struct fs_vol *v = w->v;
-    struct found f;
     uint32_t c, n;
     if (!v) return FSW_ESTALE;
     if (!sectors || sectors >= 0x800000u) return FSW_EPARAM;         /* below 4 GiB */
-    int e = find(w, dir, name, &f);
+    int e = there(w, dir, name);
     if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
     n = (sectors + v->spc - 1u) / v->spc;
     if ((e = find_run(w, n, &c)) || (e = mark(w, c, n, 1)) || (e = add(w, dir, name, 0x20u, c, n, sectors * 512u))) return e;

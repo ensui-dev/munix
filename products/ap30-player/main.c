@@ -96,6 +96,13 @@ static volatile struct persist *const persist = (volatile struct persist *)CFG_B
 static uint32_t prev_code, prev_phase, boots;
 static void record(uint32_t code) { persist->magic = PERSIST_MAGIC; persist->code = code; cpu_dsb(); }
 static void phase(uint32_t p) { persist->phase = p; cpu_dsb(); }
+/* the kernel found its own state changed, or a task of the base below its stack: nothing here can be trusted */
+static void corrupt(uint32_t what, uintptr_t where)
+{
+    phase((uint32_t)where);
+    record(0x40u | what);
+    cpu_system_reset();
+}
 
 /* ---- the log (the app's SYS_LOG lines and the base's own) ------------------------------------------------------- */
 #define LINE_CH 49
@@ -1687,6 +1694,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     port_user_init();
     k_init();
     k_sys_log = app_log;
+    k_corrupt_hook = corrupt;
 
 #if !CFG_AP30_PLAYER_FLASH_SETTINGS
     settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);   /* PMU-SRAM keeps it through a reset */

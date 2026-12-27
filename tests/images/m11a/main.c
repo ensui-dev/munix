@@ -695,7 +695,7 @@ static void draw(void)
     l_init(&l); l_str(&l, "M11A GUARDED  "); l_str(&l, folder); l_str(&l, "  PAGE "); l_dec(&l, (uint32_t)page + 1u, 1);
     l_str(&l, "/2"); row(&l, YELLOW, BLACK);
     if (prev_code >= 0x40u && prev_code < 0x50u) {
-        l_init(&l); l_str(&l, "REBOOTED: "); l_str(&l, prev_what == K_CORRUPT_SEAL ? "TASK STRUCT " : "MEMORY ");
+        l_init(&l); l_str(&l, "REBOOTED: "); l_str(&l, prev_what == K_CORRUPT_SEAL ? "TASK STRUCT " : prev_what == K_CORRUPT_STACK ? "STACK OF " : "MEMORY ");
         l_hex(&l, prev_where, 8); l_str(&l, " CHANGED"); row(&l, YELLOW, BLACK);
     }
     l_init(&l); l_str(&l, "PREV "); l_hex(&l, prev_code, 2); l_str(&l, " PH "); l_hex(&l, prev_phase, 2);

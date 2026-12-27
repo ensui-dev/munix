@@ -202,7 +202,9 @@ void k_corrupt(uint32_t what, uintptr_t where)
 }
 
 /* Called by the port's context switch, with the critical section held. A user task leaving the CPU with its
- * stack canary or a guard zone overwritten has overrun its memory: it ends here. A task struct whose seal no longer
+ * stack canary or a guard zone overwritten has overrun its memory: it ends here. A kernel task has no zone, and what
+ * it writes below its stack is somebody else's: its saved stack pointer is compared with the stack's start, which
+ * finds every overrun that waits for something while it is down there. A task struct whose seal no longer
  * matches means kernel state is corrupted: k_corrupt(). The seal is checked for the task switched in, before it
  * runs on its fields, and for a user task leaving, whose stack and region fields the checks below read; a kernel
  * task leaving is checked when it comes back, and every task by kernel/guard's scan (design review K6). */
@@ -213,11 +215,12 @@ struct k_task *k_switch(struct k_task *cur)
         if (cur->seal != seal_of(cur))
             k_corrupt(K_CORRUPT_SEAL, (uintptr_t)cur);
         checked = cur;
-        if (!canary_ok(cur))
+        if (cur->sp < cur->stack_base || !canary_ok(cur))
             k_task_end(cur, K_DEATH_STACK, 0, 0);
         else if (!guard_ok(cur))
             k_task_end(cur, K_DEATH_GUARD, 0, 0);
-    }
+    } else if (cur && cur->sp < cur->stack_base && cur->state != K_EXITED)
+        k_corrupt(K_CORRUPT_STACK, (uintptr_t)cur);
     struct k_task *next = rq[sched_top_prio()];
     if (next != checked && next->seal != seal_of(next))
         k_corrupt(K_CORRUPT_SEAL, (uintptr_t)next);
