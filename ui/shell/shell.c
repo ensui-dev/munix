@@ -617,7 +617,7 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
 static int empty_row(const struct ui_shell *sh, struct ui_item *it)
 {
     if (sh->scr != UI_SCR_FOLDERS) return 0;
-    it[0] = (struct ui_item){ UI_ICON_NONE, 0, "No music here", 0, { 0, 0 } };
+    it[0] = (struct ui_item){ UI_ICON_NONE, 0, sh->folder_empty ? sh->folder_empty : "No music here", 0, { 0, 0 } };
     return 1;
 }
 

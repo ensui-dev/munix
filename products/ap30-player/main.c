@@ -162,6 +162,8 @@ static uint32_t silent_from[3];                  /* now_ms() of each one's first
 #define RESTART_SEEN 1u                          /* the card went silent (the block server's task) */
 #define RESTART_READY 2u                         /* the base has let go of it (card_watch) */
 static volatile uint8_t card_restart;
+static volatile uint8_t card_stayed;             /* went silent and was not seen leaving the slot since, however many
+                                                    identifications that takes (card_present() 2 or 3, M-064) */
 static int slot_has_card(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
 static int card_in_slot_for(unsigned who)
 {
@@ -197,6 +199,7 @@ static int card_reinit(void)                     /* the block server's task only
     card_silent = 0;                             /* identified again: the silent card is over for everyone */
     return 0;
 }
+_Static_assert(MSHC_ENODATA == BLK_ENODATA, "a card's unreadable place, as blk_read's callers know it");
 static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
@@ -209,6 +212,7 @@ static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
         silent_from[SEEN_PLAYER] = silent_from[SEEN_BASE] = 0;
         card_silent = SEEN_PLAYER | SEEN_BASE;
         card_restart = RESTART_SEEN;
+        card_stayed = 1;
         port_crit_exit(c);
         log_msg("MICROSD SILENT: INIT AGAIN");
     }
@@ -257,11 +261,13 @@ static const struct k_task_def player_def = { "player", player_task, &pcfg, s_pl
 
 static void resume_lookup(int card);
 static int card_attach(uint32_t *start, uint32_t *sectors);
-static int card_present(void)                    /* 0 out, 1 in, 2 in again without having left the slot */
+/* 0 out, 1 in, 2 in again without having left the slot, 3 the same but not ready to be attached at once: the base still
+   has its old view of the card, or an identification has failed since */
+static int card_present(void)
 {
-    if (!slot_has_card()) card_restart = 0;      /* it did leave: an insertion, with its settling time */
+    if (!slot_has_card()) card_restart = card_stayed = 0;   /* it did leave: an insertion, with its settling time */
     if (!card_in_slot_for(SEEN_PLAYER)) return 0;
-    return card_restart == RESTART_READY ? 2 : 1;
+    return card_restart == RESTART_READY ? 2 : card_stayed ? 3 : 1;
 }
 static volatile uint8_t player_up;
 /* the card at boot, or one put in while the player does not read it (base task): identified and mounted */

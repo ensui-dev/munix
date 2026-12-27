@@ -37,6 +37,10 @@ enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, 
 /* PL_ST_FAILED: the player could not start (struct pl_status fail says why) and plays nothing until a restart */
 enum { PL_ST_STOPPED = 0, PL_ST_PLAYING, PL_ST_PAUSED, PL_ST_CARD_OUT, PL_ST_FAILED };
 enum { PL_FAIL_NONE = 0, PL_FAIL_COREB, PL_FAIL_NO_VOLUME };   /* COREB: core B, the module store or no module left */
+/* struct pl_status open_fail: why the last folder asked for did not open, until the next one opens or the card goes.
+   Without it a folder that can't be read looks like one without music: PL_ST_STOPPED, 0 tracks */
+enum { PL_OPEN_OK = 0, PL_OPEN_VOLUME,  /* its volume can't be read */
+       PL_OPEN_FOLDER };                /* the folder can't be read */
 /* struct pl_status dsp_off: why the EQ runs fewer bands than chosen for the file playing, or none */
 enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
        PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD) */
@@ -68,9 +72,10 @@ struct pl_status {
     char file[40];                      /* the file's name */
     char folder[48];                    /* the folder's name, cut at a character; empty at a volume's top */
     uint32_t underruns, skipped;        /* since boot: for a diagnostics screen */
-    uint8_t dsp_off, card_swaps, pad2[2];           /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
+    uint8_t dsp_off, card_swaps;        /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
                                         /* card_swaps: a counter, +1 each time the card went (c_state moves with it):
                                            it may be back before the page shows PL_ST_CARD_OUT (M-057) */
+    uint8_t open_fail, pad2;            /* PL_OPEN_*; c_err moves with it. Always 0 from a player older than it */
     uint32_t folder_id;                 /* which folder it is, as svc_browser.h's BRS_ID and folder rows give it (0:
                                            none); c_track moves with it (since 2026-12-26: size tells a reader) */
     /* c_vol moves with each of these (since 2026-12-27: size tells a reader) */

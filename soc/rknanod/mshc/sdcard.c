@@ -71,20 +71,25 @@ static void long_resp(uint32_t dst[4], const struct mshc_cmd *m)
    card cannot read may be answered by an error bit and no data at all. Then every later command waits for the end of
    that data. CMD12 is the only one the host sends without waiting, so it comes first, also after a single-block read;
    a card already back in its transfer state does not answer it (an illegal command there, which the CMD13 clears).
-   The error reported stays the read's */
-static void end_read(struct sd_card *c)
+   The error reported stays the read's, except for a timeout: with the card back in its transfer state it did not go
+   silent, it only had no data for that place: MSHC_ENODATA (M-065). Returns the error to report */
+static int end_read(struct sd_card *c, int e)
 {
     int err = c->err;
     uint8_t err_cmd = c->err_cmd;
     uint32_t err_rint = c->err_rint, st = 0;
     for (int t = 0; t < 2; t++) {
         (void)cmd(c, 12, 0, MSHC_R_SHORT, 0);
-        if (cmd(c, 13, c->rca << 16, MSHC_R_SHORT, &st) == MSHC_OK && R1_STATE(st) != ST_DATA)
+        if (cmd(c, 13, c->rca << 16, MSHC_R_SHORT, &st) == MSHC_OK && R1_STATE(st) != ST_DATA) {
+            if (e == MSHC_ETIMEOUT && R1_STATE(st) == ST_TRAN)
+                e = err = MSHC_ENODATA;
             break;
+        }
     }
     c->err = err;
     c->err_cmd = err_cmd;
     c->err_rint = err_rint;
+    return e;
 }
 
 static uint32_t csd_sectors(const uint32_t csd[4])
@@ -269,7 +274,7 @@ int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
         e = run(c, &m);
         if (!e || e == MSHC_EPARAM || e == MSHC_EREFUSED)
             break;
-        end_read(c);
+        e = end_read(c, e);
         if (e != MSHC_ECRC && e != MSHC_EDATA)
             break;
         if (t + 1 < SD_READ_TRIES)
@@ -286,7 +291,7 @@ int sd_read_multi(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
                           .buf = buf, .dma = c->dma };
     int e = run(c, &m);
     if (e && e != MSHC_EPARAM && e != MSHC_EREFUSED)
-        end_read(c);
+        e = end_read(c, e);
     return e;
 }
 

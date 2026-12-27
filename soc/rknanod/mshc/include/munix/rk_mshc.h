@@ -44,6 +44,8 @@
 #define MSHC_ECRC     (-3)                       /* response CRC */
 #define MSHC_EDATA    (-4)                       /* data CRC, data timeout, FIFO or start-bit error */
 #define MSHC_EPARAM   (-5)
+#define MSHC_ENODATA  (-6)                       /* sd_read*: the data of a read never came, but the card still answers
+                                                    (a sector it cannot read); each try costs the read's time limit */
 
 enum mshc_resp { MSHC_R_NONE, MSHC_R_SHORT, MSHC_R_LONG, MSHC_R_SHORT_NOCRC };
 

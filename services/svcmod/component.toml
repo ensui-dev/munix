@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Services loaded on demand (D-041; specs architecture.md § 6.7): a service in the slot's resource store is read into
+# its RAM slot when it is switched on, runs as a user task and gives the RAM back when it ends.
+[component]
+name = "svcmod"
+layer = "app-runtime"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["svcmod"]
+requires = ["sdk-headers", "app-loader", "res", "kernel", "kernel-user"]
+sources = ["svcmod.c"]
+include = ["include"]

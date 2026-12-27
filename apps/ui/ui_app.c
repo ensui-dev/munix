@@ -25,6 +25,7 @@
 #include "munix/ui_scene.h"
 #include "munix/ui_shell.h"
 #include "munix/jpeg.h"
+#include "ui_nowmsg.h"
 
 static struct app_lease lease;
 static struct ui_canvas cv;
@@ -264,6 +265,13 @@ static void vols_probe(void)
         if (m.w[1] >> v & 1u) vols[nvols++] = (uint8_t)v;
 }
 
+/* no rows, and it may be worth another look (each second, by the main loop): AGAIN_ALWAYS while no volume answers (its
+   card may be starting); a folder that could not be read AGAIN_BAD times, each costing the card's time, then only when
+   it is opened again or a volume comes or goes (M-066); an empty one never */
+#define AGAIN_BAD 3
+#define AGAIN_ALWAYS 255
+static uint8_t again_n;
+static int bad_folder;                           /* the listed folder could not be read */
 static void browser_reopen(void);
 static void folder_info(void)
 {
@@ -276,6 +284,11 @@ static void folder_info(void)
         again = 0;
         return;
     }
+    int bad = r != APP_OK || (!m.w[2] && m.w[5]);
+    if (!bad) again_n = 0;
+    else if (!bad_folder) again_n = AGAIN_BAD;
+    bad_folder = bad;
+    sh.folder_empty = bad ? "Can't read this folder" : 0;
     if (r == APP_OK) entries = (int)m.w[2];
     else { entries = 0; ftitle_s[0] = 0; }
     list_id = r == APP_OK && brs_call(BRS_ID, 0, 0, 0, 0, &m) == APP_OK ? m.w[1] : 0u;
@@ -370,6 +383,7 @@ static int fill_page(void)
 static int f_open(void *c, int i)
 {
     (void)c;
+    bad_folder = 0;                              /* (opened by the user: worth all its looks) */
     if (vlist) {                                 /* a volume: its root */
         if (i < 0 || i >= nvols || !vol_root(vols[i])) return 0;
         cur_v = want_v = vols[i];
@@ -405,6 +419,7 @@ static int f_open(void *c, int i)
 static int f_up(void *c)
 {
     (void)c;
+    bad_folder = 0;
     sys_msg m;
     if (vlist) return 0;                         /* the top: back to the menu */
     if (lost) browser_reopen();                  /* the other volume stands in for the kept folder's: back from that folder
@@ -498,6 +513,9 @@ static void browser_reopen(void)
         entries = 0;
         win_first = -1;
         vlist = 0;
+        bad_folder = 0;
+        again_n = AGAIN_ALWAYS;
+        sh.folder_empty = 0;
         scpy(ftitle_s, sizeof ftitle_s, want ? vol_names[want_v] : "No microSD");
     }
     /* the kept folder again, with as many rows: its selection too, so a card that stopped answering for a moment moves
@@ -684,9 +702,7 @@ static void now_from_page(void)
     now.tracks = pl.tracks;
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
-    now.playing = pl.state == PL_ST_PLAYING ? 1 : pl.state == PL_ST_STOPPED ? -1 : 0;   /* -1: nothing loaded; */
-    if (!pl.tracks && (pl.state == PL_ST_PAUSED || pl.state == PL_ST_CARD_OUT)) now.playing = -1;   /* the player starts
-                                                    paused, with no track yet; the same with its card out */
+    now.playing = now_playing(&pl);
     /* the player failed (UI backlog L-12): the cause and the fix. No volume at all mounted includes the internal
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
     now.problem = now.fix = now.msg_head = 0;
@@ -695,6 +711,12 @@ static void now_from_page(void)
     if (idle == 2) {                             /* nothing loaded, and nothing on its way (L-16) */
         now.msg_head = "Nothing playing";
         now.problem = "Choose a track in Folders";
+    }
+    const char *unopened = now_open_fail(&pl);
+    if (unopened) {                              /* (M-066) */
+        now.msg_head = 0;
+        now.problem = unopened;
+        now.fix = "Choose another in Folders";
     }
     if (pl.state == PL_ST_FAILED) {
         now.msg_head = 0;
@@ -1067,7 +1089,7 @@ static void player_news(uint32_t ms)
     if (!plp || !app_page_read(plp, &n, sizeof n)) return;
     int track = n.c_track != pl.c_track || n.c_tags != pl.c_tags;
     int vol = n.c_vol != pl.c_vol;                /* the status bar's volume only (L-9): no cover refresh */
-    int state = n.c_state != pl.c_state;
+    int state = n.c_state != pl.c_state || n.c_err != pl.c_err || n.open_fail != pl.open_fail;
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
     /* a card swap, as the player saw it; one that was back before the page could show it, by the count (M-057) */
     int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT) || n.card_swaps != pl.card_swaps;
@@ -1142,12 +1164,15 @@ int app_main(const struct app_start *st)
     pic_refresh();
     if (ssp && SYSI_STATUS_HAS(ss.size, can) && (ss.can & SYSI_CAN_POWER_OFF)) ops.power_off = p_off;
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
+    sh.folder_empty = bad_folder ? "Can't read this folder" : 0;   /* (the folder was read before the shell began) */
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
     ui_shell_large_ok(&sh, large_ok());          /* (Large only while the image's strikes are there: F-5) */
     if (p.theme_file[0]) (void)theme_use(sh.p.theme_file);   /* (not there: the built-in theme until it is) */
     state_load();
     ui_scene_init(&scene, &cost);
     logs("UI: RUNNING");
+    uint32_t again_ms = 0;
+    int was_folders = 0;
     for (;;) {
         /* with the screen off nothing is drawn: the shell keeps what changed, and the first pass after the screen
            comes back draws it (the panel kept its picture meanwhile) */
@@ -1179,6 +1204,8 @@ int app_main(const struct app_start *st)
         if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
         /* the folder screen: the volumes looked at again each second (an empty one: no card yet) */
         int folders = sh.scr == UI_SCR_FOLDERS && (!ssp || ss.screen_on);
+        if (sh.scr == UI_SCR_FOLDERS && !was_folders && bad_folder) again_n = AGAIN_BAD;   /* (the screen opened again) */
+        was_folders = sh.scr == UI_SCR_FOLDERS;
         int themes = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_THEME && (!ssp || ss.screen_on);
         int about = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_ABOUT && (!ssp || ss.screen_on);
         if ((folders || about || themes) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
@@ -1223,6 +1250,16 @@ int app_main(const struct app_start *st)
         }
         if (got & APP_EV_SYSTEM) system_news(ms);
         if (themes && vols_changed()) { browser_reopen(); sh.dirty = UI_DIRTY_ALL; }   /* (a card came or went) */
-        if (folders && sh.scr == UI_SCR_FOLDERS && (vols_changed() || (entries == 0 && !vlist))) browser_reopen();
+        if (folders && sh.scr == UI_SCR_FOLDERS) {
+            if (vols_changed()) {
+                bad_folder = 0;
+                browser_reopen();
+            } else if (entries == 0 && !vlist && again_n && ms - again_ms >= 1000u) {
+                again_ms = ms;
+                uint8_t left = again_n;
+                browser_reopen();                /* (by way of the root, which can be read: the count is kept here) */
+                if (bad_folder && left != AGAIN_ALWAYS) again_n = (uint8_t)(left - 1u);
+            }
+        }
     }
 }

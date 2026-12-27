@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "munix/ui_shell.h"
+#include "../../apps/ui/ui_nowmsg.h"
 #include "munix/ui_shell_settings.h"
 #include "munix/ui_scene.h"
 #include "munix/ui_theme_gen.h"
@@ -800,6 +801,33 @@ int main(void)
         ev(UI_EV_OK, 0); ev(UI_EV_DOWN, 0); ev(UI_EV_UP, 0);
         step();
         CHECK(!depth && played == p0 && sh.scr == UI_SCR_FOLDERS && sh.sel[UI_SCR_FOLDERS] == 0);
+        CHECK(!memcmp(was, fa, sizeof was));
+        /* the player's page with no track: every state, a folder that did not open among them (M-066) */
+        static const struct { uint8_t state, tracks, fail; int8_t playing, says; } pg[] = {
+            { PL_ST_PAUSED, 0, PL_OPEN_OK, -1, 0 },          /* just started */
+            { PL_ST_PAUSED, 0, PL_OPEN_FOLDER, -1, 1 },      /* the first folder asked for does not open */
+            { PL_ST_PAUSED, 0, PL_OPEN_VOLUME, -1, 2 },
+            { PL_ST_STOPPED, 0, PL_OPEN_FOLDER, -1, 1 },     /* the same after a track played */
+            { PL_ST_STOPPED, 0, PL_OPEN_VOLUME, -1, 2 },
+            { PL_ST_STOPPED, 0, PL_OPEN_OK, -1, 0 },         /* a folder without music */
+            { PL_ST_PLAYING, 0, PL_OPEN_FOLDER, -1, 1 },
+            { PL_ST_CARD_OUT, 0, PL_OPEN_OK, -1, 0 },        /* the card pulled: its own message, not this one */
+            { PL_ST_CARD_OUT, 9, PL_OPEN_OK, 0, 0 },
+            { PL_ST_PAUSED, 9, PL_OPEN_OK, 0, 0 },
+            { PL_ST_PLAYING, 9, PL_OPEN_OK, 1, 0 } };
+        for (unsigned i = 0; i < sizeof pg / sizeof pg[0]; i++) {
+            struct pl_status ps = { .state = pg[i].state, .tracks = pg[i].tracks, .open_fail = pg[i].fail };
+            const char *m = now_open_fail(&ps);
+            CHECK(now_playing(&ps) == pg[i].playing);
+            CHECK(!m == !pg[i].says && (!m || !strcmp(m, pg[i].says == 1 ? "This folder can't be read"
+                                                                         : "The storage can't be read")));
+        }
+        sh.folder_empty = "Can't read this folder";   /* (M-066) */
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() >= 1 && memcmp(was, fa, sizeof was));
+        sh.folder_empty = 0;
+        ev(UI_EV_TRACK, 0);
+        step();
         CHECK(!memcmp(was, fa, sizeof was));
         root_n = 3;
         ev(UI_EV_TRACK, 0);

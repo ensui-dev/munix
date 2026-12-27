@@ -203,6 +203,7 @@ struct ui_shell {
     int theme_bad;                               /* the list's row that could not be used (a damaged file), -1: none */
     uint32_t ext_gen;                            /* moves with each ui_shell_theme_file */
     int large_ok;                                /* the image's Large strikes can be drawn (F-5): the owner says so */
+    const char *folder_empty;                    /* what a folder screen without rows says; NULL: "No music here" (L-17) */
     const char *eq_note;                         /* (may be NULL) why the file playing runs fewer EQ bands than chosen,
                                                     or none: shown after the EQ row's preset (L-13); the owner's */
     uint8_t resume_s;                            /* the system paused the music for a plug-in and goes on in so many seconds

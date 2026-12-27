@@ -29,6 +29,7 @@
 #include "munix/rk_i2c.h"
 #include "munix/cs43198.h"
 #include "munix/fs.h"
+#include "munix/blk.h"
 #include "munix/pager.h"
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
@@ -451,7 +452,42 @@ static struct detail *det_find(int t)
 }
 
 static unsigned cur_vol;                         /* the mounted volume: 0 the card's, 1 cfg->read2's */
-static int vol_rd(uint32_t lba, uint32_t n, void *dst) { return cur_vol ? cfg->read2(lba, n, dst) : cfg->read(lba, n, dst); }
+
+/* A place where the card goes silent, not just without data (M-064): each try there ends in a new identification, and
+   the track would start again just before it, for ever. The second time in a row it is remembered, and reads of it fail
+   at once like any place without data. Forgotten when the card leaves its slot and when a folder is opened. */
+struct span { uint32_t lba, n; };
+static struct span gone, dead;                  /* the last read the card went silent at; the place not read again */
+static int gone_seen;                           /* since the card was last there: the reads after the first say nothing */
+#define DEAD_NEAR 1024u                          /* sectors: a second such place this close joins the first */
+static int meets(const struct span *a, uint32_t lba, uint32_t n) { return a->n && lba < a->lba + a->n && a->lba < lba + n; }
+static void card_silent_at(uint32_t lba, uint32_t n)
+{
+    if (gone_seen) return;
+    gone_seen = 1;
+    uint32_t a = lba, b = lba + n;
+    if (dead.n && a < dead.lba + dead.n + DEAD_NEAR && dead.lba < b + DEAD_NEAR) {   /* (at once: it is that place again) */
+        if (dead.lba < a) a = dead.lba;
+        if (dead.lba + dead.n > b) b = dead.lba + dead.n;
+    } else if (meets(&gone, lba, n)) {           /* what both reads asked for */
+        if (gone.lba > a) a = gone.lba;
+        if (gone.lba + gone.n < b) b = gone.lba + gone.n;
+    } else {
+        gone = (struct span){ lba, n };
+        return;
+    }
+    dead = (struct span){ a, b - a };
+}
+static void dead_forget(void) { gone.n = dead.n = 0; }
+
+static int vol_rd(uint32_t lba, uint32_t n, void *dst)
+{
+    if (cur_vol) return cfg->read2(lba, n, dst);
+    if (meets(&dead, lba, n)) return BLK_ENODATA;
+    int e = cfg->read(lba, n, dst);
+    if (e && cfg->card_present && !cfg->card_present()) card_silent_at(lba, n);
+    return e;
+}
 static int early_service(void);
 static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
@@ -717,18 +753,20 @@ static void scan_dir(const struct fs_entry *d, const char *label, uint32_t h)
     read_fail_t = -1;
     player_st.left_out = player_st.bad_tracks = 0;
     player_st.wtotal = 0;
+    player_st.open_fail = PLAYER_OPEN_OK;
     int own = cfg->page_keys && cfg->page_counts;
     struct pg_key *sm = own ? cfg->page_keys : psamp_def;
     uint16_t *cn = own ? cfg->page_counts : pcount_def;
     unsigned ns = own ? cfg->npage_keys : 2u;
     if (pg_open(&ppg, &vol, d, keep_track, pl_page, PLAYER_MAX_TRACKS, sm, cn, ns, pheap, &dir, &ent))
-        return;
+        goto unread;
     page_cnt = ppg.total > pl_page ? 2u : ppg.total ? 1u : 0u;
     player_st.left_out = ppg.left_out;
     player_st.wtotal = ppg.total;
-    if (!page_cnt) return;
-    if (page_cnt > 1 && h && read_chunk(0, h) > 0 && find_hash(h) >= 0) return;
-    (void)load_chunk(0);
+    if (!page_cnt || (page_cnt > 1 && h && read_chunk(0, h) > 0 && find_hash(h) >= 0) || load_chunk(0) >= 0)
+        return;                                  /* (a folder without tracks is no failure) */
+unread:
+    player_st.open_fail = PLAYER_OPEN_FOLDER;
 }
 
 static void scan(uint32_t h)                    /* (h: as scan_dir) */
@@ -822,7 +860,8 @@ static uint32_t started_id;                      /* newest stream id core B has 
 static uint32_t in_wr;                           /* our copy of CB->in_wr */
 
 /* A failed stream read is tried READ_TRIES times in all: one bad block (a dirty card contact, a CRC error) costs
-   nothing. If it still fails, that piece of the stream is fed as zeros, so core B is never left waiting for bytes
+   nothing. A place without data (BLK_ENODATA) is not tried again: each try takes 0.2 s, and at 192 kHz the output has
+   0.1 s in hand. If it still fails, that piece of the stream is fed as zeros, so core B is never left waiting for bytes
    that will not come (it would stall and the output ring would repeat its last audio): WAV plays it as silence with
    its frame alignment kept, FLAC drops the frame on its CRC, MP3 finds the next frame. A second lost piece in a row
    ends the track: the main loop moves to the next one, as a skip does. */
@@ -999,6 +1038,7 @@ static const struct tags_skip *feed_skip(void)
 
 static void early_chunk(void);
 /* one read of the file being fed into the input ring; 1 = did something */
+static void underrun_look(void);
 static int feed_step(void)
 {
     if (!fd.active)
@@ -1047,14 +1087,21 @@ static int feed_step(void)
     uint32_t ns = (o + want + 511u) / 512u;
     if (ns > io_sect) ns = io_sect;
     if (ns > left) ns = left;
+    int known = !cur_vol && meets(&dead, lba, ns);   /* a place not read again: the pieces end where it begins and ends */
+    if (known) {
+        uint32_t end = dead.lba + dead.n;
+        if (lba < dead.lba) { ns = dead.lba - lba; known = 0; }
+        else if (lba + ns > end) ns = end - lba;
+    }
     k_time_t t0 = port_now();
     int e = vol_rd(lba, ns, io);
-    for (unsigned k = 1; e && k < READ_TRIES; k++) {
+    for (unsigned k = 1; e && e != BLK_ENODATA && k < READ_TRIES; k++) {
         player_st.read_errs++;                   /* every failed attempt counts */
         if (!cur_vol && cfg->card_present && !cfg->card_present()) break;   /* gone: no use trying again */
         e = vol_rd(lba, ns, io);
     }
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
+    if (us > 20000u) underrun_look();            /* (core B may have caught up by the main loop's next look) */
     player_st.reads++;
     player_st.read_us_sum += us;
     player_st.read_bytes += ns * 512u;
@@ -1067,7 +1114,9 @@ static int feed_step(void)
             mark_bad(fd.t, "READ ERROR");        /* the card was pulled: card_lost, handled by the main loop */
             return 1;
         }
-        if (++lost_run >= 2u) {
+        /* (a known place no longer than one read counts once, however many pieces it takes) */
+        if (!known || !lost_run || dead.n > 40u) lost_run++;
+        if (lost_run >= 2u) {
             mark_bad(fd.t, "READ ERROR");
             fd.active = 0;
             read_fail_t = fd.t;
@@ -1335,6 +1384,21 @@ static uint32_t last_seg_id, last_end_id;        /* an underrun counts only whil
 static uint32_t last_seg_at;                     /* and has written audio since its segment began here (M-041) */
 static uint32_t play_logged;                     /* the stream whose PLAY line was logged */
 static int in_underrun;
+/* has the output passed what core B wrote? Until its first audio is written, a stream that opens slowly has only silence
+   to play: no underrun */
+static void underrun_look(void)
+{
+    struct player_stats *s = &player_st;
+    uint32_t wr = CB->pcm_wr;
+    int under = s->coreb_ok && s->out_on && !s->paused && !fmt_wait && last_seg_id != last_end_id &&
+                (int32_t)(wr - last_seg_at) > 0 && (int32_t)(s->played - wr) > 0;
+    if (under && !in_underrun) {
+        s->underruns++;
+        struct line l; l_init(&l); l_str(&l, "UNDERRUN AT "); l_dec(&l, s->played); l_str(&l, " WR ");
+        l_dec(&l, wr); l_str(&l, " ID "); l_dec(&l, last_seg_id); log_line(&l);
+    }
+    in_underrun = under;
+}
 
 static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
 {
@@ -1801,6 +1865,7 @@ static void open_folder(void)
     uint32_t f = open_frame;
     cmd_open = 0;
     port_crit_exit(k);
+    dead_forget();                               /* (asked for by the user: every place gets its chance again) */
     stop_streams();
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
@@ -1811,6 +1876,7 @@ static void open_folder(void)
             log_msg("OPEN: NO VOLUME");
             cur_vol = was;
             (void)mount_cur();
+            s->open_fail = PLAYER_OPEN_VOLUME;
             return;
         }
         s->vol = (int)v;
@@ -2007,6 +2073,8 @@ static void card_out(void)
         f = pause_f;
     } else if (!player_head(&t, &f)) {           /* (the first track, not heard yet) */
         t = -1;
+    } else {                                     /* on its way to playing: it goes on when the card is back */
+        card_was_playing = card_lost || fd.active || opens_ahead;
     }
     struct coreb_rec x;
     if (call(COREB_R_FLUSH, 0, &x) == 0) {
@@ -2032,6 +2100,7 @@ static void card_out(void)
     }
     pause_t = t;
     pause_f = f;
+    s->open_fail = PLAYER_OPEN_OK;               /* (the card's coming back lists the folder anew) */
     s->card_out = 1;
     s->card_swaps++;                             /* after card_out: who sees the count knows the card was away */
     card_lost = 0;
@@ -2051,6 +2120,7 @@ static void card_in(void)
         return;
     }
     k_time_t ts0 = k_now();
+    gone_seen = 0;
     numbers_change();                            /* the status page keeps the track's name until it is found again */
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
@@ -2089,7 +2159,8 @@ static void card_poll(void)
     if (!player_st.card_out) {
         if (card_lost || (!p && now - card_since >= CARD_OUT_MS))
             card_out();
-    } else if (p && (c == 2 || now - card_since >= CARD_IN_MS)) {       /* (2: it never left the slot) */
+    } else if (p && (c == 2 || now - card_since >= CARD_IN_MS)) {
+        if (c == 1) dead_forget();               /* (2 and 3: it never left the slot) */
         card_in();
     }
 }
@@ -2289,16 +2360,7 @@ void player_task(void *arg)
             play_poll();
             ring_data();
             if (rk_i2s1_status() & 2u) { if (!s->paused) s->i2s_underruns++; rk_i2s1_clear_underrun(); }
-            /* (until its first audio is written, a stream that opens slowly has only silence to play: no underrun) */
-            int under = s->coreb_ok && !s->paused && !fmt_wait && last_seg_id != last_end_id &&
-                        (int32_t)(CB->pcm_wr - last_seg_at) > 0 &&
-                        (int32_t)(s->played - CB->pcm_wr) > 0;
-            if (under && !in_underrun) {
-                s->underruns++;
-                struct line l; l_init(&l); l_str(&l, "UNDERRUN AT "); l_dec(&l, s->played); l_str(&l, " WR ");
-                l_dec(&l, CB->pcm_wr); l_str(&l, " ID "); l_dec(&l, last_seg_id); log_line(&l);
-            }
-            in_underrun = under;
+            underrun_look();
             if (!rk_dma_busy(DMA_CH)) { s->ring_stops++; s->out_on = 0; log_msg("DMA RING STOPPED"); }
         }
         /* unmute once the play position reaches new audio: the stale frames and the silent lead pass muted */

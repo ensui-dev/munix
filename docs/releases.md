@@ -34,7 +34,7 @@ longer use, then the freeze of the interfaces.
 | A-12 | Copying music over USB: the computer writes the card and the user volume (D-017 stage 2) | **open**: the USB class is read-only today |
 | A-13 | The updater (D-010, D-017 stage 3): FW2 = the last good version, header-last writes, trial boot, return to it by itself; the official firmware always accepted | **open**: designed (architecture.md § 8.3); a tool on the computer installs with a saved way back |
 | A-14 | AAC, our own decoder, AAC-LC first (D-021) | **open** |
-| A-15 | Bluetooth: MUNIX powers and drives the JieLi module (D-022), as a service loaded only when it is switched on (D-041) | **open**: the commands are known from the stock firmware (peripherals.md § 3); [T20](t20.md) listens to it first |
+| A-15 | Bluetooth: MUNIX powers and drives the JieLi module (D-022), as a service loaded only when it is switched on (D-041) | **open**: loading a service on demand works in ap30emu ([T26](t26.md)); the module's commands are known from the stock firmware (peripherals.md § 3); [T20](t20.md) listens to it first |
 | A-16 | USB DAC mode: the audio path handed to the Realtek chip (D-022), loaded on demand in the same way (D-041) | **open**: the switch order is known from the stock firmware, some pins' roles are not |
 | A-17 | A friendly build tool and the configurator (D-033): choose by needs, see at once what fits, get an image | **open** |
 

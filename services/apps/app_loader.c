@@ -70,7 +70,8 @@ int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, s
         return len < sizeof h ? APP_LOAD_EFORMAT : APP_LOAD_ENOMEM;
     for (unsigned i = 0; i < sizeof h; i++)
         ((uint8_t *)&h)[i] = a[i];
-    if (h.magic != MAPP_MAGIC || h.version != MAPP_VERSION || h.type != MAPP_TYPE_APP)
+    if (h.magic != MAPP_MAGIC || h.version != MAPP_VERSION ||
+        h.type != (flags & APP_PLACE_SERVICE ? MAPP_TYPE_SERVICE : MAPP_TYPE_APP))
         return APP_LOAD_EFORMAT;
     if ((h.abi >> 16) != (abi >> 16) || (h.abi & 0xFFFFu) > (abi & 0xFFFFu))
         return APP_LOAD_EABI;

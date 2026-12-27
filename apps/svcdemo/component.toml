@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# A service loaded on demand (D-041), for the tests: it asks its host for work, and misbehaves when told to (T26).
+[component]
+name = "app-svcdemo"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["svcdemo.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "svcdemo"
+name = "Demo service"
+id = "org.munix.svcdemo"
+version = "1.0.0"
+service = true
+stack = 1024

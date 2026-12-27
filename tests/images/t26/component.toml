@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T26: a service loaded on demand (D-041, services/svcmod): start, work, stop, crash, hang, a hundred rounds.
+[component]
+name = "t26"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "panel",
+            "console", "input", "mshc", "sdcard", "part", "sdk-headers", "app-loader", "res", "svcmod"]
+sources = ["main.c"]
+include = [".", "../../../apps/svcdemo"]
+uses = ["powerhold", "backlight", "bt_power"]
+
+[[buffer]]
+name = "t26_slot"
+region = "PMUSRAM"
+base = 0x03094000
+size = 0x1000

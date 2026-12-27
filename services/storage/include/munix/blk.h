@@ -24,7 +24,9 @@ struct blk_srv {
 /* before or after k_start(): creates the server task (prio = its own priority when idle) */
 int blk_srv_start(struct blk_srv *b, uint32_t *stack, uint32_t stack_words, uint8_t prio,
                   int (*read)(void *ctx, uint32_t lba, uint32_t n, void *dst), void *ctx);
-/* read n sectors at lba into dst through the server; 0 = ok */
+/* read n sectors at lba into dst through the server; 0 = ok, else the read function's error. BLK_ENODATA: the medium
+   is there and answers, but had no data for this place within the time limit (about 0.2 s, each time it is asked) */
+#define BLK_ENODATA (-6)
 int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst);
 /* the device's write function (the caller's guard and driver decide what may be written); before any blk_write */
 void blk_srv_writer(struct blk_srv *b, int (*write)(void *ctx, uint32_t lba, uint32_t n, const void *src));

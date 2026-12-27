@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t26"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "boards/ap30/panel", "ui/console", "services/input", "services/storage", "services/apps", "services/res",
+              "services/svcmod", "apps/svcdemo", "apps/hello", "tests/images/t26"]
+image = "T26.IMG"
+mkimage_flags = "--storage-in mshc_"
+
+[[resource]]
+name = "demo.svc"
+app = "svcdemo"
+arena = "t26_slot"
+arena_reserve = 128
+
+# an app, which svcmod must refuse
+[[resource]]
+name = "hello.mapp"
+app = "hello"
+
+[image]
+data_limit = 0x03012000

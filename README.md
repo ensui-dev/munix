@@ -46,6 +46,7 @@ soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or D
                     only with the option `writes` (M12b, D-017)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
+services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
 soc/rknanod/i2s/    I2S1 transmitter, master mode, DMA fed, I2S1A pins; I2S0 receiver on the internal ACODEC (M7)
@@ -131,6 +132,7 @@ tests/images/t22/   T22: calibration probes for the emulator
 tests/images/t23/   T23: the UI as an app
 tests/images/t20/   T20: the Bluetooth module, listen only: every byte it sends after power-up, at four rates
 tests/images/t24/   T24: USB power arriving silences the output: do two lines at stock's level change it?
+tests/images/t26/   T26: a service loaded on demand: start, work, stop, a crash, a hang, a hundred rounds
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

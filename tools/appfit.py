@@ -17,6 +17,7 @@ HDR = 128                    # sizeof(struct mapp_header), munix/mapp.h
 APP_START = 36               # sizeof(struct app_start) on the target (munix/app.h; checked in services/apps)
 MAPP_MAGIC = 0x5050414D
 MAPP_TYPE_APP = 1
+MAPP_TYPE_SERVICE = 3        # a service loaded on demand (services/svcmod): the same layout
 
 
 def need(blob: bytes):
@@ -24,7 +25,7 @@ def need(blob: bytes):
     if len(blob) < HDR:
         raise ValueError("shorter than its header")
     magic, _ver, typ = struct.unpack_from("<IHH", blob, 0)
-    if magic != MAPP_MAGIC or typ != MAPP_TYPE_APP:
+    if magic != MAPP_MAGIC or typ not in (MAPP_TYPE_APP, MAPP_TYPE_SERVICE):
         raise ValueError("not a native app container")
     code, data, bss, stack = struct.unpack_from("<4I", blob, 24)
     start_at = (HDR + code + data + bss + 7) & ~7

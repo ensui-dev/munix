@@ -53,6 +53,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   its requests have drained, the playing folder is found again by its path, the player picks up where it was
   (playing if it was), the UI app opens the root and its kept folder path again, and USB reports UNIT ATTENTION
   (medium may have changed). A boot without a card starts the player when the first card goes in.
+* **Places the card can't read (M-064 to M-066):** a read that fails while the card still answers is not a pulled card:
+  that piece plays as silence and the track goes on; the second lost piece in a row ends the track and the next one
+  plays. ap30emu, one unreadable sector: 93 ms of silence at 44.1 kHz, 168 ms at 192 kHz. A card that goes silent at such
+  a place is identified again; the second time in a row the player leaves the place out until the card leaves its slot
+  or a folder is opened. A folder that can't be read says so in Folders, and Now playing says why nothing plays.
 * **The internal user volume (2026-12-24):** the 216 MiB FAT32 volume in part 2 of the internal flash (its MBR,
   the volume at +0x40) is mounted at boot, read-only, and the player and the browser use it as volume 1. Folders
   starts on a list of the two (microSD, Internal) when both are there, and goes straight to the one that is;
@@ -260,7 +265,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 61e79f9adf30859f66eb2b3faaa6ba91b6421c113c3cbb3c2659a16f0409e7b9.
+Image sha256 62111c1deeba743b7ba02fb1426d070264f3fd99fba0390e618d736b0ffdf4ca.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

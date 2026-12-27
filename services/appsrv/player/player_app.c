@@ -129,7 +129,10 @@ void plapp_update(struct plapp *p)
     uint8_t swaps = (uint8_t)player_st.card_swaps;
     uint8_t st5[5] = { state, (uint8_t)player_st.repeat, (uint8_t)player_st.muted, fail, swaps };
     uint32_t hs = fnv(2166136261u, st5, 5);
-    uint32_t err[2] = { player_st.underruns, skipped };
+    _Static_assert((int)PL_OPEN_VOLUME == (int)PLAYER_OPEN_VOLUME && (int)PL_OPEN_FOLDER == (int)PLAYER_OPEN_FOLDER,
+                   "the page gives the player's own values");
+    uint8_t open_fail = (uint8_t)player_st.open_fail;
+    uint32_t err[3] = { player_st.underruns, skipped, open_fail };
     uint32_t he = fnv(2166136261u, err, sizeof err);
     uint8_t level = player_st.vol_level, limit = player_st.vol_limit, refused = player_st.vol_refused;
     uint32_t hdb = pl_vol_hdb(level), vol = (uint32_t)level | (uint32_t)limit << 8 | (uint32_t)refused << 16;
@@ -153,6 +156,7 @@ void plapp_update(struct plapp *p)
     if (dsp != p->last_dsp) g->c_dsp++;
     g->state = state;
     g->fail = fail;
+    g->open_fail = open_fail;
     g->dsp_on = dsp_on;
     g->dsp_off = dsp_off;
     g->card_swaps = swaps;

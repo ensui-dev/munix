@@ -77,7 +77,8 @@ struct fs_extent;                                /* munix/fs.h */
 #define PLAYER_TRACK_BYTES 16u                   /* one track's entry in player_cfg.tracks */
 #define PLAYER_CHUNK 128u                        /* the most tracks of a folder held at a time (a chunk) */
 struct player_cfg {
-    int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst) */
+    int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst); 0 = ok, blk.h's BLK_ENODATA:
+                                                           the card is there but has no data for this place */
     uint32_t part_start, part_sectors;          /* the volume on the card (volume 0) */
     /* a second volume (volume 1, e.g. the internal user volume; read2 NULL: none): player_open_on plays folders on
        it, the card's swaps then leave playback alone. start_vol: the volume the start-up folder is on. */
@@ -113,7 +114,7 @@ struct player_cfg {
        stops where it is (no track is marked bad for the failed reads); back: remount, rescan, and the same file
        resumes at the same frame (playing or paused as before), else the folder starts from its first file.
        card_present may return 2 for a card that never left the slot and answers again: attached at once, without the
-       0.5 s an insertion gets to settle. */
+       0.5 s an insertion gets to settle; 3 for one that never left either, but has to get that time. */
     int (*card_present)(void);
     int (*card_attach)(uint32_t *part_start, uint32_t *part_sectors);
     /* 1: at start-up, scan the folder but play nothing (unless a resume point is set), and wait for player_open or
@@ -194,6 +195,8 @@ void player_open_at(unsigned vol, const struct fs_entry *dir, uint32_t name_hash
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 
+enum { PLAYER_OPEN_OK = 0, PLAYER_OPEN_VOLUME, PLAYER_OPEN_FOLDER };    /* its volume, or the folder, can't be read */
+
 struct player_stats {
     volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log; -1 core B or a
                                                    module, -2 no volume, -3 no track tables) */
@@ -228,6 +231,8 @@ struct player_stats {
     volatile uint8_t dsp_off;                   /* why the EQ runs fewer bands than chosen: PL_DSPOFF_* of the app ABI
                                                    (munix/svc_player.h), 0 = none; at the end, so the fields above
                                                    keep their places */
+    volatile uint8_t open_fail;                 /* PLAYER_OPEN_*: why the folder last opened has no list; 0
+                                                   again once the card is out or its folder is listed anew */
 };
 extern struct player_stats player_st;
 
