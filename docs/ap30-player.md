@@ -99,6 +99,10 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   The emulator times PMU-SRAM as SYSRAM0; T10's page 6 measures it on the device. Per 192 kHz minute the player loads
   about 24 000 times from these tables, 455 000 times for a file in 203 pieces (ap30emu), so a slower PMU-SRAM costs
   little.
+* **The volume, 0 to 100 (F-011):** 0 is silent; 1 to 41 are -80 to -40 dB and 81 to 100 are -20 to -1 dB in 1 dB
+  steps, 41 to 81 are -40 to -20 dB in 0.5 dB steps. The wheel stops at the highest level the user allows (Settings >
+  Max volume, 81 at first; above it the setting asks). A lowered limit brings a louder volume down at once, and an app
+  can only ask for steps, never for a level. A volume stored before the levels is taken over at the same loudness.
 * **Theme files (UI backlog S-1):** `.mthm` files in `MUNIX/THEMES` on the internal volume and the card, at most 32,
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
@@ -217,7 +221,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 46738a5952f78980004cfe3ce230702d6996045d035a8807bf2a8df40967165a.
+Image sha256 9d4c9ef0fbf826d3b0c31d4b0288c190eaf8a467cb59597f552551c20e1dee2f.
 
 ## Runs
 2026-12-26, the image of munix 858654c (sha256 ced58204...), used by its owner with a card of 134 and more tracks:

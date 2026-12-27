@@ -23,7 +23,8 @@
 #include <stdint.h>
 #include "munix/cfgstore.h"
 
-#define SET_K_VOLUME      0x0100u                /* u8: attenuation in dB, SET_VOL_MIN..SET_VOL_MAX */
+#define SET_K_VOLUME_DB   0x0100u                /* the volume before the levels, u8: attenuation in dB, 20..80. Only read,
+                                                    when SET_K_VOL_LEVEL is missing; gone with the next write */
 #define SET_K_THEME       0x0101u                /* u8: 0 dark, 1 light, 2 retro, 3 retro LCD (D-029) */
 #define SET_K_WHEEL       0x0102u                /* u8: 0 volume only, 1 volume on Now playing + lists scroll */
 #define SET_K_KEYMAP      0x0103u                /* n x {u8 from, u8 to}: key remaps, n <= SET_KEYMAP_MAX */
@@ -34,6 +35,9 @@
 #define SET_K_BATT_PCT    0x0108u                /* u8: the battery percentage beside its icon, 0 off, 1 on */
 #define SET_K_TEXT_SIZE   0x0109u                /* u8: text size, 0 normal, 1 large (the UI maps it to its fonts) */
 #define SET_K_THEME_FILE  0x010Au                /* a theme file's short name, 1-15 printable ASCII; absent: none */
+#define SET_K_VOL_LEVEL   0x010Bu                /* u8: the volume, 0 (silent) .. 100 (munix/svc_player.h pl_vol_hdb) */
+#define SET_K_VOL_LIMIT   0x010Cu                /* u8: the highest level the wheel reaches, 1..100 */
+#define SET_K_VOL_SHOW    0x010Du                /* u8: the volume shown as 0 its level, 1 dB, 2 its level with a % sign */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
@@ -41,8 +45,9 @@
 #define SET_K_SCREEN_OFF  0x0130u                /* u16: seconds until the screen goes off, 0 = never */
 #define SET_K_BACKLIGHT   0x0131u                /* u8: percent, SET_BL_MIN..100 */
 
-#define SET_VOL_MIN       20u                    /* dB attenuation (player_cfg.vol_db range) */
-#define SET_VOL_MAX       80u
+#define SET_VOL_MAX       100u
+#define SET_VOL_DEF       41u                    /* -40 dB: a moderate start */
+#define SET_VOL_LIMIT_DEF 81u                    /* -20 dB; also what an invalid limit becomes, never the loudest */
 #define SET_THEME_NAMEC   16u                    /* with its end */
 #define SET_KEYMAP_MAX    8u
 #define SET_EQ_BANDS      10u
@@ -59,7 +64,8 @@ struct set_band {                                /* = struct eq_band's fields (m
 };
 
 struct set_values {
-    uint8_t volume, theme, wheel, backlight;
+    uint8_t vol_level, vol_limit, vol_show;      /* vol_level <= vol_limit, after a load and after a new limit */
+    uint8_t theme, wheel, backlight;
     uint8_t np_layout, density, accent, font;
     uint8_t batt_pct, text_size;
     uint16_t screen_off_s;
@@ -114,8 +120,9 @@ int settings_flush(struct settings *s, uint32_t now_ms);
 #define SET_ESIZE  (-4)
 #define SET_VALUE_BYTES 96u                      /* the longest value: the EQ, 4 + 10 x 9 bytes */
 int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned size);
-/* one key from its stored bytes, checked as at load, then settings_changed; 0, SET_EKEY (unknown, or the resume point,
-   which only the player writes), SET_EINVAL (out of range: nothing changed) */
+/* one key from its stored bytes, checked as at load, then settings_changed; 0, SET_EKEY (unknown, or the resume point or
+   the volume, which only the player writes: an app moves the volume with a player command, within the limit),
+   SET_EINVAL (out of range: nothing changed). A limit below the volume lowers the volume with it */
 int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms);
 
 #endif

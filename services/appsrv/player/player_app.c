@@ -8,8 +8,6 @@
 
 _Static_assert((int)PL_C_NEXT == (int)PLAYER_NEXT && (int)PL_C_VOLUME == (int)PLAYER_VOLUME, "the app's commands are the player's");
 _Static_assert(PL_DSP_ON == 1u, "player_dsp_info's flag");
-_Static_assert(PLAYER_VOL_DB_LOUD == PL_VOL_DB_LOUD && PLAYER_VOL_DB_QUIET == PL_VOL_DB_QUIET,
-               "the app's volume range is the player's");
 _Static_assert(PLAYER_DSPOFF_NONE == PL_DSPOFF_NONE && PLAYER_DSPOFF_FORMAT == PL_DSPOFF_FORMAT &&
                PLAYER_DSPOFF_BUDGET == PL_DSPOFF_BUDGET, "the app's dsp_off reasons are the player's");
 
@@ -112,7 +110,8 @@ void plapp_update(struct plapp *p)
     uint32_t hs = fnv(2166136261u, st4, 4);
     uint32_t err[2] = { player_st.underruns, skipped };
     uint32_t he = fnv(2166136261u, err, sizeof err);
-    uint8_t vol = (uint8_t)player_st.vol_db;
+    uint8_t level = player_st.vol_level, limit = player_st.vol_limit, refused = player_st.vol_refused;
+    uint32_t hdb = pl_vol_hdb(level), vol = (uint32_t)level | (uint32_t)limit << 8 | (uint32_t)refused << 16;
     uint8_t dsp_on = 0;                          /* any stage core B runs */
     for (unsigned i = 0;; i++) {
         uint32_t id = 0, size = 0, flags = 0;
@@ -137,7 +136,11 @@ void plapp_update(struct plapp *p)
     g->dsp_off = dsp_off;
     g->repeat = (uint8_t)player_st.repeat;
     g->muted = (uint8_t)player_st.muted;
-    g->vol_db = vol;
+    g->vol_db = (uint8_t)(level ? (hdb + 1u) / 2u : 80u);   /* silent: the quietest a reader of whole dB knows */
+    g->vol_level = level;
+    g->vol_hdb = (uint8_t)hdb;
+    g->vol_limit = limit;
+    g->vol_refused = refused;
     g->track = (uint16_t)(at < 0 ? 0 : at);
     g->tracks = (uint16_t)n;
     g->pos_ms = cur ? ms_of(f, cur->rate) : 0u;

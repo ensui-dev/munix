@@ -24,6 +24,7 @@ static const struct ui_now now = {
     "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
     "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0,
 };
+
 #define TH(f) ((f)->ascent + (f)->descent)
 
 /* a synthetic cover: a gradient with a ring, through ui_cover_row as the JPEG decoder would feed it */
@@ -69,7 +70,7 @@ static void draw(struct ui *u, int scr)
     case 1: ui_scr_list(u, "Ambient", folder, 9, 2, 0, 14, 1, &now); break;
     case 2: ui_scr_now(u, &now_c, 0); break;
     case 3: ui_scr_now(u, &now_c, 1); break;
-    case 5: ui_scr_now(u, &now_c, 0); ui_volume_overlay(u, now_c.volume | UI_VOL_RANGE(60)); break;   /* L-9 */
+    case 5: ui_scr_now(u, &now_c, 0); ui_volume_overlay(u, now_c.volume | UI_VOL_LIMIT(81)); break;   /* L-9 */
     case 6: {                                    /* the player failed (L-12) */
         struct ui_now f = now_c;
         f.playing = -1;
@@ -192,35 +193,62 @@ int main(int argc, char **argv)
         CHECK(ui_scr_now_a_plan(&u, x, r, top - 2, bottom, "Morning Light", t1, t2, &al, &yr) == 2 && al && !yr &&
               strcmp(t1, "Morning") == 0 && strcmp(t2, "Light") == 0);
     }
-    {   /* the theme's number (S-3) keeps its place with a title of two lines: the year line under it is short and ends
-           beside the number, never on it; a line as wide as the column still takes the room */
+    {   /* the theme's number (S-3, M-043): there with every title in every text setting, always in the same place, and
+           no text touches it. Every smooth base (a theme file's base is one), both fonts, both text sizes, titles of one
+           and two lines, without a space, empty and not Latin, each line there or not and as long as it gets, and the
+           sizes a theme pack's numbers have */
+        static const char *const ti[] = { "Rain", "Morning Light", "Morning Light Again", "The Long Way Home Tonight",
+            "A Very Long Title That Never Ends On Any Small Screen", "Unbreakablewordthatislong", "",
+            "\xe5\xa4\x9c\xe6\x98\x8e\xe3\x81\x91\xe3\x81\xae\xe6\xad\x8c \xe3\x81\x9d\xe3\x81\xae\xe4\xba\x8c" };
+        static const char *const al[] = { "", "Sky", "Harbour Songs", "The Complete Studio Recordings, Volume Two" };
+        static const uint16_t yt[][3] = { { 0, 0, 0 }, { 2021, 0, 0 }, { 0, 3, 12 }, { 2021, 1, 12 }, { 2021, 188, 256 } };
+        static const uint8_t size[][2] = { { 28, 34 }, { 34, 34 }, { 35, 34 }, { 43, 22 }, { 67, 34 } };
         static struct ui_thm_file tf;
         struct ui_thm thm = { &tf, { 0 } };
         struct ui_canvas ca;
         struct ui u;
-        struct ui_box one, two;
-        char yt[32];
-        int l, r, top = ui_m.status_h + ui_m.l, foot = top + ui_m.cover_a;
-        tf.mark[UI_THM_QUIET].w = 36;            /* as large as the pack's */
-        tf.mark[UI_THM_QUIET].h = 34;
+        int cases = 0, cut = 0, none = 0;
         ui_canvas_rows(&ca, a, W, H, W);
-        for (int th = 0; th < UI_THEMES; th++) {
-            if (ui_themes[th].retro) continue;   /* (a theme file's base is a smooth one) */
-            ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
-            u.thm = &thm;
-            ui_content(&u, top, top + ui_m.cover_a, &l, &r);
-            int x = l + ui_m.cover_a + ui_m.xl, xn = x + 10 + ui_m.l;
-            struct ui_now n = now_c;
-            n.year = 2021; n.track = 188; n.tracks = 256;     /* the longest year line */
-            ui_scr_now_yt(&n, yt);
-            int xs = x + ui_text_width(u.ty->caption, yt);
-            int wide = top - 2 + TH(u.ty->heading) + ui_m.m + 2 * (TH(u.ty->body) + ui_m.s);
-            CHECK(ui_quiet_box(&u, xn, r, wide, wide + TH(u.ty->caption), xs, foot, &one));
-            wide += TH(u.ty->heading);
-            CHECK(ui_quiet_box(&u, xn, r, wide, wide + TH(u.ty->caption), xs, foot, &two));
-            CHECK(!memcmp(&one, &two, sizeof one) && two.y0 >= wide + ui_m.s && two.x0 >= xs + ui_m.l);
-            CHECK(!ui_quiet_box(&u, xn, r, wide, wide + TH(u.ty->caption), r, foot, &two));
-        }
+        for (int th = 0; th < UI_THEMES; th++)
+            for (unsigned c = 0; c < 4u * 5u * 8u * 4u * 5u * 2u; c++) {
+                unsigned k = c, set = k % 4u, sz = (k /= 4u) % 5u, t = (k /= 5u) % 8u, b = (k /= 8u) % 4u, y = (k /= 4u) % 5u;
+                if (ui_themes[th].retro) break;
+                struct ui_now n = now_c;
+                n.title = ti[t]; n.album = al[b]; n.year = yt[y][0]; n.track = yt[y][1]; n.tracks = yt[y][2];
+                n.artist = k / 5u ? "The Orchestra of the Old Town Hall" : "The Lanterns";
+                ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+                u.ty = set < 2 ? &ui_themes[th].type[set] : &ui_themes[th].type_large[set - 2u];
+                tf.mark[UI_THM_QUIET].w = size[sz][0];
+                tf.mark[UI_THM_QUIET].h = size[sz][1];
+                u.thm = &thm;
+                int l, r, top = ui_m.status_h + ui_m.l;
+                ui_content(&u, top, top + ui_m.cover_a, &l, &r);
+                int x = l + ui_m.cover_a + ui_m.xl;
+                struct ui_now_text nt;
+                struct ui_box q;
+                ui_scr_now_a(&u, &n, x, r, top, &nt);
+                CHECK(ui_quiet_box(&u, r, top + ui_m.cover_a, &q) && nt.quiet && !memcmp(&q, &nt.q, sizeof q));
+                cases++;
+                none += !nt.quiet;
+                CHECK((nt.y[UI_NT_ALBUM] >= 0) <= (al[b][0] != 0) && nt.y[UI_NT_TITLE] >= 0 && nt.y[UI_NT_ARTIST] >= 0);
+                for (int i = 0; i < UI_NT_LINES; i++) {
+                    const char *s = i == UI_NT_TITLE ? (nt.y[UI_NT_TITLE2] >= 0 ? nt.t1 : n.title) : i == UI_NT_TITLE2 ? nt.t2
+                                  : i == UI_NT_ARTIST ? n.artist : i == UI_NT_ALBUM ? n.album : nt.yt;
+                    const struct ui_font *f = i <= UI_NT_TITLE2 ? u.ty->heading : i == UI_NT_YEAR ? u.ty->caption : u.ty->body;
+                    char out[96];
+                    if (nt.y[i] < 0) continue;
+                    (void)ui_scr_fit_line(&u, x, nt.r[i], s, f, 0, out);
+                    int e = x + ui_text_width(f, out), under = nt.y[i] + TH(f) + ui_m.xs > q.y0;
+                    CHECK(e <= r && (!under || e + ui_m.l <= q.x0) && nt.y[i] + TH(f) <= top + ui_m.cover_a);
+                    CHECK(i > UI_NT_ARTIST || size[sz][0] > 43 || nt.r[i] == r);   /* the title and the artist are never cut */
+                    CHECK(i != UI_NT_YEAR || size[sz][0] > 43 || !strcmp(out, s));   /* nor a figure of the year line */
+                    cut += under && strcmp(out, s) != 0;
+                }
+                u.thm = 0;                       /* a theme without a number: every line has the whole column */
+                ui_scr_now_a(&u, &n, x, r, top, &nt);
+                for (int i = 0; i < UI_NT_LINES; i++) CHECK(!nt.quiet && nt.r[i] == r);
+            }
+        printf("number: %d cases, %d without it, %d lines cut beside it\n", cases, none, cut);
     }
     for (int th = 0; th < UI_THEMES; th++)       /* cover on top: the progress line's cleared band (its handle is taller
                                                     than the line) starts below the artist's descenders (M-025), and

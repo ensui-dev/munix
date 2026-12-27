@@ -28,5 +28,10 @@ struct eq_band {
 int eq_coef(const struct eq_band *b, uint32_t fs, struct peq_coef *out);
 /* the preamp for a gain in 0.1 dB (<= 0), Q3.28 */
 int32_t eq_preamp(int16_t gain_db10);
+/* the factor (Q3.28, <= 1) that keeps a full-scale sine of any frequency from 20 Hz to 20 kHz within full scale after
+   the bands together: 1 / the peak of their responses' product, within 0.2 dB (tools/tests/test_peq_host.py).
+   Neighbouring boosts add up, so it can be less than the largest boost asks for (M-042). The bands must be ones
+   eq_coef() takes at fs. */
+int32_t eq_room(const struct eq_band *b, unsigned n, uint32_t fs);
 
 #endif

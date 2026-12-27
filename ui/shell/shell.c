@@ -32,7 +32,8 @@ static const struct ui_theme *theme_of(const struct ui_shell *sh)
 void ui_prefs_defaults(struct ui_prefs *p)
 {
     *p = (struct ui_prefs){ .eq = 0, .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 0, .backlight = 60,
-                            .screen_off_s = 30, .batt_pct = ui_m.status_percent };
+                            .screen_off_s = 30, .batt_pct = ui_m.status_percent,
+                            .vol_limit = UI_VOL_LIMIT_ASK };
 }
 
 static const struct ui_prefs *vals(const struct ui_shell *sh) { return &sh->p; }
@@ -238,7 +239,15 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
         s = changed ? "Remapped" : "Default";
         break;
     }
-    case UI_SET_POWER: s = sh->off_ask ? "Press again" : ""; break;
+    case UI_SET_POWER: s = sh->asked == UI_SET_POWER ? "Press again" : ""; break;
+    case UI_SET_VSHOW: s = v->vol_show == 1 ? "dB" : v->vol_show ? "%" : "Level"; break;
+    case UI_SET_VLIMIT:
+        if (sh->asked == UI_SET_VLIMIT) { s = "Hearing risk. OK?"; break; }
+        (void)ui_vol_text(num, v->vol_limit | (v->vol_show == 1 && sh->ops && sh->ops->vol_hdb
+                                               ? UI_VOL_DB(sh->ops->vol_hdb(v->vol_limit)) : 0u) |
+                          (v->vol_show == 2 ? UI_VOL_PCT : 0u));
+        s = num;
+        break;
     default: s = "MUNIX"; break;
     }
     unsigned k = 0;
@@ -255,7 +264,8 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
 
 static const char *const set_labels[NSET] = {
     [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_TEXT] = "Text size", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Now playing",
-    [UI_SET_BATT] = "Battery %", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
+    [UI_SET_BATT] = "Battery %", [UI_SET_VSHOW] = "Volume shown as",
+    [UI_SET_VLIMIT] = "Max volume", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
     [UI_SET_BACKLIGHT] = "Backlight", [UI_SET_EQ] = "EQ", [UI_SET_EQB] = "EQ bands", [UI_SET_KEYS] = "Keys",
     [UI_SET_ABOUT] = "About", [UI_SET_POWER] = "Power off",
 };
@@ -457,6 +467,16 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
     case UI_SET_DENSITY: v->density = (uint8_t)((v->density + 3u + (unsigned)dir) % 3u); all = 1; break;
     case UI_SET_NOW: v->np_layout ^= 1u; break;
     case UI_SET_BATT: v->batt_pct ^= 1u; all = 1; break;   /* (the status bar on every screen) */
+    case UI_SET_VSHOW:                           /* level, percent, dB (the values 0, 2, 1: one step back in the ring);
+                                                    the owner's now->volume follows in apply */
+        v->vol_show = (uint8_t)((v->vol_show + 3u - (unsigned)dir) % 3u);
+        break;
+    case UI_SET_VLIMIT: {                        /* past UI_VOL_LIMIT_ASK only after the question (ui_shell_event) */
+        int l = v->vol_limit + dir;
+        if (l < 1 || l > 100) return 0;
+        v->vol_limit = (uint8_t)l;
+        break;
+    }
     case UI_SET_WHEEL: v->wheel ^= 1u; break;
     case UI_SET_SCREEN_OFF: {
         int k = 0;
@@ -519,7 +539,8 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0, { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS) {
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro), set_labels[k],
+            it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro),
+                                      k == UI_SET_VLIMIT && sh->asked == k ? "Louder?" : set_labels[k],   /* (room for the risk) */
                                       val[i][0] ? val[i] : 0, { 0, 0 } };
         } else {
             lab[i][0] = 0;
@@ -596,11 +617,14 @@ void ui_shell_themes_changed(struct ui_shell *sh)
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms)
 {
     const struct ui_shell_ops *o = sh->ops;
-    int s = sh->scr, ask = sh->off_ask;
+    int s = sh->scr, ask = sh->asked;
     if (ev <= UI_EV_WHEEL && ask) {              /* any key answers the question: only OK with yes */
-        sh->off_ask = 0;
+        sh->asked = 0;
         sh->dirty = UI_DIRTY_ALL;
     }
+    if (arg && (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) &&
+        !(s == UI_SCR_SETTINGS && !sh->sub && sh->sel[s] == UI_SET_VLIMIT))
+        return;                                  /* held: only Max volume's hundred levels repeat */
     switch (ev) {
     case UI_EV_PLAY:
         if (o && o->play_pause) o->play_pause(o->ctx);
@@ -692,7 +716,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             list_move(sh, 0, 1);
         } else if (sh->sel[s] == UI_SET_POWER && (ev == UI_EV_OK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
             if (ev == UI_EV_OK && ask) o->power_off(o->ctx);
-            else sh->off_ask = ev == UI_EV_OK;   /* (Up from the first row lands here: one press is not enough) */
+            else sh->asked = ev == UI_EV_OK ? UI_SET_POWER : 0;   /* (Up from the first row lands here: one press is not enough) */
             sh->dirty = UI_DIRTY_ALL;
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
             (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS ||
@@ -704,6 +728,11 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
+        } else if (sh->sel[s] == UI_SET_VLIMIT && (ev == UI_EV_RIGHT || ev == UI_EV_OK) &&
+                   sh->p.vol_limit == UI_VOL_LIMIT_ASK && !(ev == UI_EV_OK && ask)) {
+            sh->asked = UI_SET_VLIMIT;           /* louder than the player starts with: only OK answers, so a held Right
+                                                    stops here (L-14) */
+            sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (setting_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
                 sh->first[s] = 0;

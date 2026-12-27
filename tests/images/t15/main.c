@@ -157,7 +157,7 @@ static const struct player_dsp *const dsp[1] = { &eq_stage };   /* the EQ (servi
 static struct player_cfg pcfg = {
     .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 3,
     .dsp = dsp, .ndsp = 1,
-    .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = phase,
+    .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = phase,
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 12 };

@@ -108,7 +108,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -313,6 +313,7 @@ static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
 /* the track the player has open is row i (S-2): its place among the folder's files (they are the list's last rows, in
    the player's order), the file's name (the player's copy is cut at 39 bytes) and the folder's id (M-027) */
 static struct pl_status pl;
+static int vol_past;                             /* the last volume news was a detent past the limit (L-14) */
 static int same(const char *a, const char *b, unsigned max)      /* up to a's end; the whole of b unless a is cut */
 {
     unsigned k = 0;
@@ -644,10 +645,9 @@ static void now_from_page(void)
     }
     now.format = n_format;
     now.levels = n_levels;
-    /* the volume as its step level, 0 the quietest, as the audience's small players show it (UI backlog L-9) */
-    now.volume = UI_VOL_ON | UI_VOL_RANGE(PL_VOL_DB_QUIET - PL_VOL_DB_LOUD)
-                 | (pl.vol_db >= PL_VOL_DB_QUIET ? 0u : (unsigned)(PL_VOL_DB_QUIET - pl.vol_db))
-                 | (pl.muted ? UI_VOL_MUTED : 0u);
+    /* the volume, 0 to 100 or in dB (UI backlog L-9, L-14) */
+    now.volume = UI_VOL_ON | pl.vol_level | UI_VOL_LIMIT(pl.vol_limit) | (pl.muted ? UI_VOL_MUTED : 0u)
+                 | (sh.p.vol_show == 1 ? UI_VOL_DB(pl.vol_hdb) : sh.p.vol_show ? UI_VOL_PCT : 0u) | (vol_past ? UI_VOL_REFUSED : 0u);
 }
 
 /* ---- the cover: the playing track's embedded picture, decoded here straight into the canvas ---------------------- */
@@ -878,6 +878,10 @@ static void prefs_load(struct ui_prefs *p)
     p->font = (uint8_t)get_u(SETK_FONT, p->font, 1);
     p->screen_off_s = (uint16_t)get_u(SETK_SCREEN_OFF, p->screen_off_s, 2);
     p->backlight = (uint8_t)get_u(SETK_BACKLIGHT, p->backlight, 1);
+    uint32_t vs = get_u(SETK_VOL_SHOW, 0, 1);
+    p->vol_show = vs <= 2u ? (uint8_t)vs : 0;
+    uint32_t vl = get_u(SETK_VOL_LIMIT, p->vol_limit, 1);
+    if (vl >= 1u && vl <= 100u) p->vol_limit = (uint8_t)vl;
     uint8_t eq[96];                             /* the EQ key's block (up to 4 + 10 x 9 bytes): its preset, or Custom */
     uint8_t km[2 * UI_KEYS];
     int32_t kn = set_get(SETK_KEYMAP, km, sizeof km);
@@ -895,6 +899,11 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     if (tk < tn || kept.theme_file[tn]) (void)set_put(SETK_THEME_FILE, p->theme_file, tn);
     if (p->wheel != kept.wheel) put_u8(SETK_WHEEL, p->wheel);
     if (p->batt_pct != kept.batt_pct) put_u8(SETK_BATT_PCT, p->batt_pct);
+    if (p->vol_limit != kept.vol_limit) put_u8(SETK_VOL_LIMIT, p->vol_limit);   /* (the base has the player keep to it) */
+    if (p->vol_show != kept.vol_show) {
+        put_u8(SETK_VOL_SHOW, p->vol_show);
+        if (plp) now_from_page();                /* (the status bar's text) */
+    }
     if (p->text_size != kept.text_size) put_u8(SETK_TEXT_SIZE, p->text_size);
     if (p->np_layout != kept.np_layout) put_u8(SETK_NP_LAYOUT, p->np_layout);
     if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
@@ -924,7 +933,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0 };             /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb }; /* (power_off: set where the system can) */
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
 #define STATE_MAGIC 0x32534955u                  /* "UIS2": with the folder path */
@@ -996,8 +1005,8 @@ static void input(uint32_t ms)
         case APP_KEY_PLAY: ev = UI_EV_PLAY; break;
         default: break;
         }
-        if (ev && !(e.type == APP_IN_REPEAT && ev != UI_EV_UP && ev != UI_EV_DOWN))
-            ui_shell_event(&sh, ev, e.type == APP_IN_REPEAT, ms);   /* (a held Up / Down pages, B-2) */
+        if (ev && !(e.type == APP_IN_REPEAT && ev != UI_EV_UP && ev != UI_EV_DOWN && ev != UI_EV_LEFT && ev != UI_EV_RIGHT))
+            ui_shell_event(&sh, ev, e.type == APP_IN_REPEAT, ms);   /* (a held Up / Down pages, B-2; Left / Right: L-14) */
     }
 }
 
@@ -1011,6 +1020,9 @@ static void player_news(uint32_t ms)
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
     int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT);   /* a card swap, as the player saw it */
     int dsp = n.c_dsp != pl.c_dsp;                /* the EQ runs or not, or fewer bands (M-022, L-13) */
+    if (vol) vol_past = n.vol_refused != pl.vol_refused;   /* a detent past the limit (L-14) */
+    int limit = n.vol_limit != pl.vol_limit;      /* Max volume was set, and may have lowered the volume: only the bar
+                                                    changes, an overlay would hide the row being set */
     pl = n;
     if (card) browser_reopen();
     now_from_page();
@@ -1019,7 +1031,7 @@ static void player_news(uint32_t ms)
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
     }
     if (state || (dsp && !track)) ui_shell_event(&sh, UI_EV_STATE, 0, ms);   /* (the info line's EQ, the EQ row) */
-    if (vol && !track) ui_shell_event(&sh, UI_EV_VOLUME, 0, ms);
+    if (vol && !track) ui_shell_event(&sh, limit ? UI_EV_STATE : UI_EV_VOLUME, 0, ms);
     if (sec && !track) ui_shell_event(&sh, UI_EV_TICK, 0, ms);
 }
 

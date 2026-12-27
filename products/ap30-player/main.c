@@ -233,7 +233,7 @@ _Static_assert(STAGE_SECT * 512u >= 128u * sizeof(struct pg_slot), "a page of sl
 _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
-    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 1, .coreb_hz = 100000000u, .vol_db = 40, .log = plog,
+    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 1, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
     .phase = pphase, .start_idle = 1,
     .page_keys = (struct pg_key *)CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE,
     .page_counts = (uint16_t *)(CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE + PAGE_KEYS * sizeof(struct pg_key)),
@@ -378,7 +378,8 @@ static uint32_t folder_hash(const char *name)
 static void resume_lookup(int card)
 {
     const struct set_values *v = &set.v;
-    pcfg.vol_db = v->volume >= 20u && v->volume <= 80u ? v->volume : 40;
+    pcfg.vol_level = v->vol_level;               /* within the limit: the settings see to it */
+    pcfg.vol_limit = v->vol_limit;
     pcfg.start_vol = card ? 0u : 1u;             /* without a resume point: the card if there is one */
     /* the resume point's volume (settings: 1 the microSD, 0 the internal user volume), if it is there */
     struct fs_vol *rv = v->res_volume == 1u ? (card ? &bvol : 0) : (ivol_ok ? &ivol : 0);
@@ -422,11 +423,11 @@ static void resume_track(uint32_t t)
 {
     static int last_t = -1, last_paused = -1, last_vol = -1;
     if (!player_st.state) return;                /* the player has not taken the stored volume yet */
-    if (player_st.vol_db != last_vol) {
-        last_vol = player_st.vol_db;
-        if (set.v.volume != (uint8_t)player_st.vol_db) {
+    if (player_st.vol_level != last_vol) {
+        last_vol = player_st.vol_level;
+        if (set.v.vol_level != (uint8_t)last_vol) {
             set.lock(set.lock_ctx);
-            set.v.volume = (uint8_t)player_st.vol_db;
+            set.v.vol_level = (uint8_t)last_vol;
             set.unlock(set.lock_ctx);
             settings_changed(&set, t);
         }
@@ -720,6 +721,7 @@ static void set_changed(void *ctx, uint16_t key)
     }
 #endif
     if (key == SET_K_EQ) eq_apply();
+    if (key == SET_K_VOL_LIMIT) player_cmd(PLAYER_VOL_LIMIT, set.v.vol_limit);   /* a louder volume comes down now */
     if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT) policy_dirty = 1;
 }
 

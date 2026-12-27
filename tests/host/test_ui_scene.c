@@ -52,7 +52,7 @@ static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, 0, 0, 0, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, 0, 0, 0, 0, 0 };
 
 static uint8_t disk[64 * 512];
 static int rd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }
@@ -246,7 +246,9 @@ static void script(void)
     now.volume = UI_VOL_ON | 40u; ev(UI_EV_VOLUME, 0); step(STATE);       /* the volume (L-9): shown, */
     now.volume = UI_VOL_ON | 9u; ev(UI_EV_VOLUME, 0); step(STATE);        /* narrower, */
     now.volume = UI_VOL_ON | 100u; ev(UI_EV_VOLUME, 0); step(STATE);      /* wider, */
-    now.volume |= UI_VOL_MUTED; ev(UI_EV_VOLUME, 0); step(STATE);         /* muted */
+    now.volume |= UI_VOL_MUTED; ev(UI_EV_VOLUME, 0); step(STATE);         /* muted, */
+    now.volume = UI_VOL_ON | 81u | UI_VOL_LIMIT(81) | UI_VOL_DB(40); ev(UI_EV_VOLUME, 0); step(STATE);   /* in dB, */
+    now.volume |= UI_VOL_REFUSED; ev(UI_EV_VOLUME, 0); step(STATE);       /* and at the limit (L-14) */
     ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
     ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
     ev(UI_EV_OK, 0); step(SCREEN);                /* Now playing */

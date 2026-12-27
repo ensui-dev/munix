@@ -23,7 +23,7 @@ struct plapp {
     void *folder_ctx;
     uint32_t h_track, h_tags, h_state, h_err;    /* what the page last showed, hashed */
     uint8_t last_dsp;                            /* dsp_on | dsp_off << 1, as last shown */
-    uint8_t last_vol;
+    uint32_t last_vol;                           /* the level, the limit and the refused steps */
 };
 
 void plapp_init(struct plapp *p, struct appsrv *srv,

@@ -36,6 +36,7 @@
 #include "ringcopy.h"
 #include "chunkwalk.h"
 #include "munix/player.h"
+#include "munix/player_vol.h"
 #include "munix/tags.h"
 
 #define MS K_TICKS_PER_MS
@@ -1134,7 +1135,14 @@ static void unmute_lines(void)
     gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 0);
 }
 
-static uint8_t vol_code(void) { return (uint8_t)(2 * player_st.vol_db); }
+/* the DAC's volume register: half dB of attenuation, 0xFF at level 0 (silent, apart from the mute state) */
+static uint8_t vol_code(void) { return (uint8_t)pl_vol_hdb(player_st.vol_level); }
+static void vol_set(unsigned level)
+{
+    player_st.vol_level = (uint8_t)level;
+    uint32_t h = pl_vol_hdb(level);
+    player_st.vol_db = (int)((h + 1u) / 2u);
+}
 
 /* I2S + DMA at rates[cur] over a silent PCM ring; the DMA starts at ring index 0 */
 static uint32_t fifo_wait_ms = 20u;             /* DMA on, FIFO filled, then the clocks: 20 ms at first start */
@@ -1264,6 +1272,7 @@ static uint32_t pending_seek_id, pending_seek_frame;
 static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
 static uint32_t fmt_rate, last_end_pcm;
 static uint32_t last_seg_id, last_end_id;        /* an underrun counts only while a started stream has not ended */
+static uint32_t last_seg_at;                     /* and has written audio since its segment began here (M-041) */
 static uint32_t play_logged;                     /* the stream whose PLAY line was logged */
 static int in_underrun;
 
@@ -1366,6 +1375,7 @@ static void handle_event(const struct coreb_rec *r)
     case COREB_E_SEGMENT:
         if ((int32_t)(r->w[0] - started_id) > 0) { started_id = r->w[0]; if (opens_ahead) opens_ahead--; }
         last_seg_id = r->w[0];
+        last_seg_at = r->w[1];
         playing_fmt = tk_fmt(t);
         {   /* DSD takes most of core B (ap30emu at 100 MHz: DSD64 about 80 %): the stages are told, the EQ stays off.
                Opus leaves less than the PCM formats (ap30emu at 100 MHz: 34 % at 88 kbit/s, 44 % at 257, 48 % at 513,
@@ -1465,6 +1475,7 @@ static void jump(int t, uint32_t frame)
     nseg = 0;
     fmt_wait = 0;
     evq_t = evq_h;                               /* events of the dropped streams no longer matter */
+    last_seg_id = last_end_id;                   /* nothing has started until the new stream's segment (M-041) */
     if (open_from(t, 1) == 0) jump_t = fd.t;    /* (the tracks before it could not be opened) */
     pending_seek_id = next_id;
     pending_seek_frame = frame;
@@ -1546,7 +1557,8 @@ static void dsp_send(uint32_t fs)
 }
 
 /* ---- commands ----------------------------------------------------------------------------------- */
-static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_vol;
+static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_limit;
+static struct vol_turn cmd_vol;
 static volatile int cmd_open;
 static struct fs_entry open_dir;
 static volatile uint32_t open_hash;
@@ -1581,7 +1593,8 @@ void player_cmd(enum player_cmd c, int arg)
     case PLAYER_PAUSE: cmd_pause = 1; break;
     case PLAYER_REPEAT: cmd_repeat = 1; break;
     case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
-    case PLAYER_VOLUME: cmd_vol += arg; break;
+    case PLAYER_VOLUME: vol_turned(&cmd_vol, arg, now_ms()); break;
+    case PLAYER_VOL_LIMIT: cmd_limit = arg < 1 ? 1 : arg > (int)PL_VOL_MAX ? (int)PL_VOL_MAX : arg; break;
     }
     port_crit_exit(k);
     if (me) k_signal(me, EV_CMD);
@@ -1726,18 +1739,20 @@ static void open_folder(void)
    now if it runs, else with its set-up at the first output start (dac_start) */
 static void volume_cmd(void)
 {
+    if (!cmd_vol.steps && !cmd_limit) return;
     uint32_t k = port_crit_enter();
-    int w = cmd_vol;
-    cmd_vol = 0;
+    struct vol_turn w = cmd_vol;
+    int limit = cmd_limit;
+    cmd_vol.steps = cmd_vol.extra = 0;
+    cmd_limit = 0;
     port_crit_exit(k);
-    if (w) {
-        int v = player_st.vol_db - w;
-        if (v < (int)PLAYER_VOL_DB_LOUD) v = (int)PLAYER_VOL_DB_LOUD;
-        if (v > (int)PLAYER_VOL_DB_QUIET) v = (int)PLAYER_VOL_DB_QUIET;
-        if (v != player_st.vol_db) {
-            player_st.vol_db = v;
-            if (dac_up) (void)cs43198_set_volume(&dac, vol_code());
-        }
+    if (limit) player_st.vol_limit = (uint8_t)limit;      /* (a lower one takes a louder volume down with it) */
+    uint8_t refused = player_st.vol_refused;
+    unsigned v = vol_apply(&w, player_st.vol_level, player_st.vol_limit, &refused);
+    player_st.vol_refused = refused;
+    if (v != player_st.vol_level) {
+        vol_set(v);
+        if (dac_up) (void)cs43198_set_volume(&dac, vol_code());   /* (the DAC ramps to it: no click) */
     }
 }
 
@@ -2048,8 +2063,9 @@ void player_task(void *arg)
 {
     cfg = (const struct player_cfg *)arg;
     me = k_self();
-    player_st.vol_db = cfg->vol_db < (int)PLAYER_VOL_DB_LOUD ? (int)PLAYER_VOL_DB_LOUD
-                     : cfg->vol_db > (int)PLAYER_VOL_DB_QUIET ? (int)PLAYER_VOL_DB_QUIET : cfg->vol_db;
+    unsigned lim = cfg->vol_limit < 1 || cfg->vol_limit > (int)PL_VOL_MAX ? PL_VOL_LIMIT_DEF : (unsigned)cfg->vol_limit;
+    player_st.vol_limit = (uint8_t)lim;
+    vol_set(cfg->vol_level < 0 ? 0u : (unsigned)cfg->vol_level > lim ? lim : (unsigned)cfg->vol_level);
     player_st.folder[0] = '-';
     /* the audio lines GPIO2_1, GPIO2_2, GPIO2_14, GPIO1_4 and GPIO0_12 as GPIO; driven only by this task */
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x003Cu, 0u);
@@ -2164,7 +2180,9 @@ void player_task(void *arg)
             play_poll();
             ring_data();
             if (rk_i2s1_status() & 2u) { if (!s->paused) s->i2s_underruns++; rk_i2s1_clear_underrun(); }
+            /* (until its first audio is written, a stream that opens slowly has only silence to play: no underrun) */
             int under = s->coreb_ok && !s->paused && !fmt_wait && last_seg_id != last_end_id &&
+                        (int32_t)(CB->pcm_wr - last_seg_at) > 0 &&
                         (int32_t)(s->played - CB->pcm_wr) > 0;
             if (under && !in_underrun) {
                 s->underruns++;

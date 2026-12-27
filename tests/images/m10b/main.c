@@ -673,7 +673,7 @@ static const struct player_mod mods[3] = {
 _Static_assert(CFG_BUF_M10B_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_M10B_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
-    .mods = mods, .nmods = 3, .coreb_hz = 100000000u, .vol_db = 40, .log = plog, .phase = pphase,
+    .mods = mods, .nmods = 3, .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = pphase,
 };
 static struct k_task t_player;
 static uint32_t s_player[1536] __attribute__((aligned(8)));

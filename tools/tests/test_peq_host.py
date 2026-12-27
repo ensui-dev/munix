@@ -9,6 +9,7 @@ services/eq/eq.c builds; the builder keeps to core B's time budget."""
 import cmath
 import math
 import os
+import random
 import shutil
 import subprocess
 import tempfile
@@ -97,6 +98,50 @@ class PeqHost(unittest.TestCase):
         want = response_db([cookbook(*b, 192000) for b in bands], 3000, 192000)
         got = float(self.run_("gain", 192000, 3000, 0, *[x for b in bands for x in b])[0])
         self.assertAlmostEqual(got, want, delta=0.02)
+
+    @staticmethod
+    def peak_db(bands, fs):
+        """the bands' summed response at its highest, 20 Hz to 20 kHz (0 at least): a fine grid and the bands' own"""
+        c = [cookbook(*b, fs) for b in bands]
+        fr = [20 * 1000 ** (k / 600) for k in range(601)] + [min(b[1] * m, 20000) for b in bands for m in (0.98, 1, 1.02)]
+        return max([0.0] + [response_db(c, f, fs) for f in fr if 20 <= f < fs / 2])
+
+    def test_room(self):
+        """the reduction that keeps the bands' sum within full scale (M-042) against the float response"""
+        rnd = random.Random(42)
+        five = [(LOW, 60, 120, 70), (PEAK, 250, 120, 100), (PEAK, 1000, 120, 100), (PEAK, 4000, 120, 100),
+                (HIGH, 12000, 120, 70)]
+        sets = [(fs, five) for fs in (44100, 48000, 96000, 192000)]
+        sets += [(192000, [(LOW, 20, 120, 70)]), (48000, [(PEAK, 1000, 120, 2000)]), (48000, [(PEAK, 1000, -120, 50)]),
+                 (44100, [(PEAK, 1000, 120, 100)] * 10), (8000, [(PEAK, 3000, 60, 100)])]
+        for _ in range(150):
+            fs = rnd.choice((32000, 44100, 48000, 96000, 192000))
+            sets.append((fs, [(rnd.randrange(3), int(20 * 700 ** rnd.random()), rnd.randrange(-120, 121),
+                               int(30 * 30 ** rnd.random())) for _ in range(rnd.randrange(1, 11))]))
+        worst = 0
+        for fs, bands in sets:
+            got = -20 * math.log10(int(self.run_("room", fs, *[x for b in bands for x in b])[0]) / 2 ** 28)
+            want = self.peak_db(bands, fs)
+            worst = max(worst, abs(got - want))
+            self.assertAlmostEqual(got, want, delta=0.1, msg=f"fs {fs} {bands}")
+        print("eq_room: %d sets, at most %.3f dB off" % (len(sets), worst))
+
+    def test_room_used(self):
+        """what core B gets: the larger of the block's preamp and the room the sum needs"""
+        five = [x for f, t in ((60, LOW), (250, PEAK), (1000, PEAK), (4000, PEAK), (12000, HIGH))
+                for x in (t, f, 120, 70 if t else 100)]
+        five[3] = 70                                          # (Q as the band editor sends it; shelves ignore it)
+        pre = lambda p, bands: -20 * math.log10(int(self.run_("budget", 48000, 100000000, 0, p, *bands)[3]) / 2 ** 28)
+        self.assertAlmostEqual(pre(-120, five), 14.0, delta=0.15)      # neighbours add up
+        self.assertAlmostEqual(pre(-160, five), 16.0, delta=0.01)      # the block asks for more
+        # one boost, or none: the block's own preamp to the bit, as with a cut, where nothing is to be found out
+        word = lambda p, *bands: self.run_("budget", 48000, 100000000, 0, p, *bands)[3]
+        for p, g in ((-60, 60), (-40, 40), (-120, 120)):
+            cut = word(p, PEAK, 1000, -g, 100)
+            for t, f in ((LOW, 105), (HIGH, 6000), (PEAK, 1000)):
+                self.assertEqual(word(p, t, f, g, 100), cut)
+        self.assertEqual(word(0), str(2 ** 28))               # flat: unity
+        self.assertEqual(word(0, PEAK, 1000, 0, 100), str(2 ** 28))
 
     def test_refused(self):
         self.assertEqual(self.run_("coef", PEAK, 25000, 60, 100, 48000), ["err"])      # above fs / 2

@@ -93,15 +93,22 @@ int eq_params(const struct player_dsp_env *env, void *out, uint32_t max)
         }
         drop[best] = 1;
     }
+    int boost = 0;                               /* the kept bands' boosts together, 0.1 dB: no peak is higher */
     for (unsigned i = 0; i < n; i++) {
         if (drop[i] || eq_coef(&b[i], env->fs, &p->c[used])) { skipped++; continue; }
-        used++;
+        if (b[i].gain_db10 > 0) boost += b[i].gain_db10;
+        b[used++] = b[i];
     }
     p->nbands = used;
     /* the preamp makes room for the bands' boosts; a stream that leaves no time for any band (DSD: env->heavy)
        gets none either, so it is not made quieter for an EQ that does not run (ap30emu: Loudness took 5.1 dB off
        an Opus file) */
     p->pre = used || (pre && !env->heavy) ? eq_preamp(pre) : PEQ_ONE;
+    /* neighbouring boosts add up: a preamp of only the largest one would let loud music clip (M-042) */
+    if (boost > -pre) {
+        int32_t room = eq_room(b, used, env->fs);
+        if (room < p->pre) p->pre = room;
+    }
     eq_st.bands = used;
     eq_st.skipped = skipped;
     eq_st.cut = n > keep ? n - keep : 0u;

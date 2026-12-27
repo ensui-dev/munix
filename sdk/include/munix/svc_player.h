@@ -36,17 +36,25 @@ enum { PL_FAIL_NONE = 0, PL_FAIL_COREB, PL_FAIL_NO_VOLUME };   /* COREB: core B,
 enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
        PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD) */
        PL_DSPOFF_BUDGET };              /* some left out for time (a costlier decoder, today Opus; a high rate) */
-/* struct pl_status vol_db's range (the player clamps to it; the settings' SET_VOL_MIN / SET_VOL_MAX): a UI's step
-   level is PL_VOL_DB_QUIET - vol_db, 0 = the quietest */
-#define PL_VOL_DB_LOUD  20u                      /* the least attenuation, the loudest */
-#define PL_VOL_DB_QUIET 80u                      /* the most */
+/* The volume is a level, 0 to 100: 0 is silent, 1 to 100 are -80 to -1 dB in steps the DAC has exactly: 1 dB up to
+   level 41 (-40 dB), 0.5 dB up to 81 (-20 dB), 1 dB above. The user sets the highest level the wheel reaches (the
+   limit, munix/svc_settings.h SETK_VOL_LIMIT). pl_vol_hdb: a level's attenuation in half dB, the DAC's own unit */
+#define PL_VOL_MAX       100u
+#define PL_VOL_LIMIT_DEF 81u
+#define PL_VOL_SILENT    0xFFu
+static inline uint32_t pl_vol_hdb(uint32_t level)
+{
+    if (!level) return PL_VOL_SILENT;
+    if (level > PL_VOL_MAX) level = PL_VOL_MAX;
+    return level <= 41u ? 2u * (81u - level) : level <= 81u ? 121u - level : 2u * (101u - level);
+}
 #define PL_STATUS_VERSION 1u
 struct pl_status {
     volatile uint32_t seq;              /* odd while the player writes the page */
     uint16_t size, version;
     /* change counters: a UI redraws the parts whose counter moved */
     uint16_t c_track, c_state, c_tags, c_vol, c_dsp, c_err;
-    uint8_t state, repeat, muted, vol_db;   /* vol_db: attenuation, dB */
+    uint8_t state, repeat, muted, vol_db;   /* vol_db: attenuation, whole dB (vol_hdb is exact) */
     uint16_t track, tracks;             /* the track's index in its folder, the folder's playable files */
     uint32_t pos_ms, len_ms;            /* the position (every 100 ms at most) and the length (0: unknown) */
     uint32_t fmt, rate;                 /* FourCC of the format, the rate in Hz */
@@ -58,6 +66,9 @@ struct pl_status {
     uint8_t dsp_off, pad2[3];           /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
     uint32_t folder_id;                 /* which folder it is, as svc_browser.h's BRS_ID and folder rows give it (0:
                                            none); c_track moves with it (since 2026-12-26: size tells a reader) */
+    /* c_vol moves with each of these (since 2026-12-27: size tells a reader) */
+    uint8_t vol_level, vol_hdb, vol_limit;  /* the level, pl_vol_hdb of it, the highest level allowed */
+    uint8_t vol_refused;                /* a counter: +1 for each step up that the limit refused */
 };
 
 #if !defined(__wasm__)

@@ -100,7 +100,8 @@ struct player_cfg {
     unsigned ndsp;
     uint32_t coreb_hz;                          /* core-B clock to ask for (100 MHz with a 200 MHz system) */
     uint32_t accel_mode;                        /* COREB_ACC_CPU (0) / _HIFI / _VERIFY: FLAC on HIFIACC (design_review A3) */
-    int vol_db;                                 /* starting attenuation, 20..80 dB */
+    int vol_level;                              /* the starting volume, 0..100 (munix/svc_player.h pl_vol_hdb) */
+    int vol_limit;                              /* the highest level the wheel reaches, 1..100; 0: the default, 81 */
     void (*log)(const char *line);              /* log lines (may be NULL) */
     void (*phase)(uint32_t p);                  /* breadcrumbs for a reset record (may be NULL) */
     int resume_paused;                          /* with a resume point: come back paused there (Play starts it) */
@@ -136,12 +137,14 @@ struct player_cfg {
     unsigned nruns_max;
 };
 
-enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME };
+enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME,
+                  PLAYER_VOL_LIMIT };
 
 /* the task body; arg = const struct player_cfg *, which must outlive it */
 void player_task(void *arg);
 /* PLAYER_SEEK: arg > 0 forward 10 s, < 0 back; PLAYER_MUTE: arg 0 / 1; PLAYER_VOLUME: arg = wheel detents (+ =
-   louder); the others ignore arg */
+   louder), a step each, two when they come fast (munix/player_vol.h); PLAYER_VOL_LIMIT: arg = the highest level from
+   now on (a louder volume comes down to it at once), not for apps: the settings hand it on; the others ignore arg */
 void player_cmd(enum player_cmd c, int arg);
 /* the track and frame at the play head (before its first sample is heard: the track about to play, at its start);
    0 = nothing playing */
@@ -185,11 +188,6 @@ void player_open_on(unsigned vol, const struct fs_entry *dir, uint32_t name_hash
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 
-/* The volume's range, as attenuation in dB (vol_db): the loudest and the quietest. The app ABI's PL_VOL_DB_LOUD and
-   PL_VOL_DB_QUIET (munix/svc_player.h) are the same numbers, checked where both are seen (the player's app service). */
-#define PLAYER_VOL_DB_LOUD  20u
-#define PLAYER_VOL_DB_QUIET 80u
-
 struct player_stats {
     volatile int state;                         /* 0 starting, 1 running, < 0 failed at start (see log; -1 core B or a
                                                    module, -2 no volume, -3 no track tables) */
@@ -198,7 +196,9 @@ struct player_stats {
     volatile int vol;                           /* the volume playing from: 0 the card's, 1 the second */
     volatile uint32_t wbase, wtotal;            /* a folder of pages (F-005): the page's first track, the tracks */
     volatile uint32_t card_swaps, card_resumes; /* removals seen; insertions that found the same file again */
-    volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;
+    volatile int coreb_ok, out_on, paused, muted, repeat, vol_db;   /* vol_db: vol_level's attenuation, whole dB */
+    volatile uint8_t vol_level, vol_limit;
+    volatile uint8_t vol_refused;               /* counts the steps up that the limit refused */
     volatile uint32_t coreb_hz, out_fs, mclk_hz, in_wr, played;
     char folder[16];                            /* the folder as the log and the test pages show it: '/', capitals, cut */
     char folder_name[48];                       /* its real name, cut at a whole character; "" at a volume's top */

@@ -9,6 +9,8 @@
 #include <stdio.h>
 #include <string.h>
 #include "munix/settings.h"
+#include "munix/svc_player.h"
+#include "munix/svc_settings.h"
 
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
@@ -33,13 +35,14 @@ int main(void)
     /* fresh: defaults, nothing written by loading */
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&s, &st);
-    CHECK(s.v.volume == 40 && s.v.theme == 0 && s.v.wheel == 0 && s.v.screen_off_s == 30 && s.fixed == 0);
+    CHECK(s.v.vol_level == 41 && s.v.vol_limit == 81 && s.v.vol_show == 0 && s.v.theme == 0 && s.v.wheel == 0 &&
+          s.v.screen_off_s == 30 && s.fixed == 0);
     CHECK(s.v.np_layout == 0 && s.v.density == 1 && s.v.accent == 0);
     CHECK(settings_poll(&s, 100000, 0) == 0 && nwrites == 0);
     CHECK(settings_flush(&s, 100000) == CFG_OK && nwrites == 0);
 
     /* every field round trip */
-    s.v.volume = 55; s.v.theme = 1; s.v.wheel = 1; s.v.backlight = 80; s.v.screen_off_s = 0;
+    s.v.vol_level = 55; s.v.vol_limit = 90; s.v.vol_show = 1; s.v.theme = 1; s.v.wheel = 1; s.v.backlight = 80; s.v.screen_off_s = 0;
     s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1;
     memcpy(s.v.theme_file, "Amber", 6);
     s.v.nkeymap = 1; s.v.keymap[0][0] = 8; s.v.keymap[0][1] = 6;
@@ -50,7 +53,7 @@ int main(void)
     settings_resume(&s, 1000, 1, 0x1111, 0x2222, 44100, 1, 0);
     CHECK(settings_flush(&s, 1000) == CFG_OK && nwrites == 1);
     reopen();
-    CHECK(s.v.volume == 55 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
+    CHECK(s.v.vol_level == 55 && s.v.vol_limit == 90 && s.v.vol_show == 1 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
     CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 &&
           s.v.text_size == 1 && !strcmp(s.v.theme_file, "Amber"));
@@ -72,8 +75,8 @@ int main(void)
           s.v.res_flags == SET_RESUME_PLAYING && s.fixed == 0);
 
     /* invalid values: only those fields fall back; test keys below 0x0100 are kept */
-    uint8_t bad = 99;
-    CHECK(cfg_set(&st, SET_K_VOLUME, &bad, 1) == CFG_OK);            /* > 80 */
+    uint8_t bad = 101;
+    CHECK(cfg_set(&st, SET_K_VOL_LEVEL, &bad, 1) == CFG_OK);         /* > 100 */
     CHECK(cfg_set(&st, SET_K_THEME, "xy", 2) == CFG_OK);             /* wrong length */
     uint8_t eqbad[13] = { 1, 1, 0, 0, 0, 10, 0, 0, 0, 0, 0, 100, 0 }; /* f0 = 10 Hz: out of range */
     CHECK(cfg_set(&st, SET_K_EQ, eqbad, sizeof eqbad) == CFG_OK);
@@ -84,7 +87,7 @@ int main(void)
     CHECK(cfg_set_u32(&st, 0x0003, 1234) == CFG_OK);                 /* an M12b test key */
     CHECK(cfg_commit(&st) == CFG_OK);
     reopen();
-    CHECK(s.fixed == 5 && s.v.volume == 40 && s.v.theme == 0 && s.v.eq_on == 0 && s.v.eq_n == 0 && s.v.nkeymap == 0);
+    CHECK(s.fixed == 5 && s.v.vol_level == 41 && s.v.vol_limit == 90 && s.v.theme == 0 && s.v.eq_on == 0 && s.v.eq_n == 0 && s.v.nkeymap == 0);
     CHECK(s.v.accent == 0 && s.v.density == 2);
     CHECK(s.v.wheel == 1 && s.v.backlight == 80 && s.v.res_name == 0x2222);  /* the valid ones kept */
     settings_changed(&s, 0);
@@ -95,7 +98,7 @@ int main(void)
     /* quiet time: twenty wheel steps 200 ms apart are one write, 3 s after the last */
     uint32_t w0 = nwrites, t = 10000;
     for (int i = 0; i < 20; i++, t += 200) {
-        s.v.volume = (uint8_t)(30 + i);
+        s.v.vol_level = (uint8_t)(30 + i);
         settings_changed(&s, t);
         CHECK(settings_poll(&s, t, 0) == 0);
     }
@@ -139,11 +142,11 @@ int main(void)
     CHECK(settings_poll(&s, t + 5000, 0) == 0);
 
     /* flush at power-off: during a transition too, whatever is pending */
-    s.v.volume = 33; settings_changed(&s, 500000);
+    s.v.vol_level = 33; settings_changed(&s, 500000);
     settings_resume(&s, 500000, 1, 1, 3, 7, 1, 0);
     CHECK(settings_flush(&s, 500001) == CFG_OK);
     reopen();
-    CHECK(s.v.volume == 33 && s.v.res_name == 3 && s.v.res_frame == 7);
+    CHECK(s.v.vol_level == 33 && s.v.res_name == 3 && s.v.res_frame == 7);
 
     /* the resume folder's path: written with the resume point, read back; the same path again changes nothing */
     {
@@ -168,14 +171,27 @@ int main(void)
     /* by key, for apps (munix/svc_settings.h): the stored bytes, checked as at load */
     st.rdonly = 0;
     uint8_t kb[SET_VALUE_BYTES];
-    CHECK(settings_get_key(&s, SET_K_VOLUME, kb, sizeof kb) == 1 && kb[0] == 33);
+    CHECK(settings_get_key(&s, SET_K_VOL_LEVEL, kb, sizeof kb) == 1 && kb[0] == 33);
     CHECK(settings_get_key(&s, SET_K_SCREEN_OFF, kb, 1) == SET_ESIZE);
     CHECK(settings_get_key(&s, 0x0999, kb, sizeof kb) == SET_EKEY);
     uint8_t v8 = 55;
-    CHECK(settings_put_key(&s, SET_K_VOLUME, &v8, 1, 800000) == 0 && s.v.volume == 55 && s.user_dirty);
-    v8 = 200;                                    /* out of range: refused, unchanged */
-    CHECK(settings_put_key(&s, SET_K_VOLUME, &v8, 1, 800000) == SET_EINVAL && s.v.volume == 55);
-    CHECK(settings_put_key(&s, SET_K_VOLUME, kb, 2, 800000) == SET_EINVAL);
+    CHECK(settings_put_key(&s, SET_K_VOL_LEVEL, &v8, 1, 800000) == SET_EKEY && s.v.vol_level == 33);   /* the player's */
+    CHECK(settings_put_key(&s, SET_K_VOL_LIMIT, &v8, 1, 800000) == 0 && s.v.vol_limit == 55 && s.v.vol_level == 33 &&
+          s.user_dirty);
+    v8 = 20;                                     /* below the volume: the volume follows */
+    CHECK(settings_put_key(&s, SET_K_VOL_LIMIT, &v8, 1, 800000) == 0 && s.v.vol_limit == 20 && s.v.vol_level == 20);
+    v8 = 55;                                     /* raised again: the volume stays */
+    CHECK(settings_put_key(&s, SET_K_VOL_LIMIT, &v8, 1, 800000) == 0 && s.v.vol_limit == 55 && s.v.vol_level == 20);
+    v8 = 101;                                    /* out of range: refused, unchanged */
+    CHECK(settings_put_key(&s, SET_K_VOL_LIMIT, &v8, 1, 800000) == SET_EINVAL && s.v.vol_limit == 55);
+    v8 = 0;
+    CHECK(settings_put_key(&s, SET_K_VOL_LIMIT, &v8, 1, 800000) == SET_EINVAL && s.v.vol_limit == 55);
+    CHECK(settings_put_key(&s, SET_K_VOL_LIMIT, kb, 2, 800000) == SET_EINVAL);
+    CHECK(settings_put_key(&s, SET_K_VOLUME_DB, &v8, 1, 800000) == SET_EKEY);
+    v8 = 2;                                      /* shown as: a level, dB, a level with a % sign */
+    CHECK(settings_put_key(&s, SET_K_VOL_SHOW, &v8, 1, 800000) == 0 && s.v.vol_show == 2);
+    v8 = 3;
+    CHECK(settings_put_key(&s, SET_K_VOL_SHOW, &v8, 1, 800000) == SET_EINVAL && s.v.vol_show == 2);
     v8 = 1;                                      /* the UI's on / off keys: 0-1 */
     CHECK(settings_put_key(&s, SET_K_BATT_PCT, &v8, 1, 800000) == 0 && s.v.batt_pct == 1);
     CHECK(settings_put_key(&s, SET_K_TEXT_SIZE, &v8, 1, 800000) == 0 && s.v.text_size == 1);
@@ -193,12 +209,55 @@ int main(void)
     CHECK(settings_put_key(&s, SET_K_EQ, eq, sizeof eq, 800000) == SET_EINVAL && s.v.eq[0].gain_db10 == 30);
     CHECK(settings_poll(&s, 900000, 0) == 1);
     reopen();
-    CHECK(s.v.volume == 55 && s.v.eq_n == 1 && s.v.eq[0].gain_db10 == 30 && s.v.batt_pct == 1 && s.v.text_size == 1);
+    CHECK(s.v.vol_level == 20 && s.v.vol_limit == 55 && s.v.eq_n == 1 && s.v.eq[0].gain_db10 == 30 && s.v.batt_pct == 1 && s.v.text_size == 1);
+
+    /* the volume from before the levels: the same loudness, for every value it could have */
+    for (uint32_t db = 20; db <= 80; db++) {
+        uint8_t d = (uint8_t)db;
+        CHECK(cfg_del(&st, SET_K_VOL_LEVEL) == CFG_OK && cfg_del(&st, SET_K_VOL_LIMIT) == CFG_OK);
+        CHECK(cfg_set(&st, SET_K_VOLUME_DB, &d, 1) == CFG_OK);
+        settings_load(&s, &st);
+        CHECK(s.fixed == 0 && s.v.vol_limit == 81 && s.v.vol_level >= 1 && pl_vol_hdb(s.v.vol_level) == 2 * db);
+        settings_changed(&s, 0);
+        CHECK(settings_flush(&s, 0) == CFG_OK && cfg_get(&st, SET_K_VOLUME_DB, kb, sizeof kb) == CFG_ENOENT &&
+              cfg_get(&st, SET_K_VOL_LEVEL, kb, sizeof kb) == 1 && kb[0] == s.v.vol_level);
+    }
+    {
+        uint8_t lv = 90, db = 30, no = 99;
+        CHECK(cfg_set(&st, SET_K_VOL_LEVEL, &lv, 1) == CFG_OK && cfg_set(&st, SET_K_VOLUME_DB, &db, 1) == CFG_OK);
+        settings_load(&s, &st);                  /* a level is stored: the old value is not looked at; above the limit */
+        CHECK(s.fixed == 0 && s.v.vol_level == 81 && s.v.vol_limit == 81);
+        CHECK(cfg_set(&st, SET_K_VOL_LIMIT, &no, 1) == CFG_OK);
+        settings_load(&s, &st);
+        CHECK(s.v.vol_level == 90 && s.v.vol_limit == 99);
+        no = 0;                                  /* an invalid limit: the default one, not the loudest */
+        CHECK(cfg_set(&st, SET_K_VOL_LIMIT, &no, 1) == CFG_OK);
+        settings_load(&s, &st);
+        CHECK(s.fixed == 1 && s.v.vol_level == 81 && s.v.vol_limit == 81);
+        no = 99;                                 /* neither the level nor the old value is valid */
+        CHECK(cfg_del(&st, SET_K_VOL_LEVEL) == CFG_OK && cfg_set(&st, SET_K_VOLUME_DB, &no, 1) == CFG_OK &&
+              cfg_del(&st, SET_K_VOL_LIMIT) == CFG_OK);
+        settings_load(&s, &st);
+        CHECK(s.fixed == 1 && s.v.vol_level == 41);
+        settings_changed(&s, 0);
+        CHECK(settings_flush(&s, 0) == CFG_OK);
+        reopen();
+        CHECK(s.fixed == 0);
+    }
+    /* the levels: louder with each step, by 0.5 or 1 dB; the ends and the default limit */
+    for (uint32_t l = 1; l < PL_VOL_MAX; l++) {
+        uint32_t d = pl_vol_hdb(l) - pl_vol_hdb(l + 1);
+        CHECK(d == 1 || d == 2);
+    }
+    CHECK(pl_vol_hdb(0) == PL_VOL_SILENT && pl_vol_hdb(1) == 160 && pl_vol_hdb(41) == 80 && pl_vol_hdb(100) == 2 &&
+          pl_vol_hdb(255) == 2 && pl_vol_hdb(SET_VOL_LIMIT_DEF) == 40);
+    CHECK(SET_VOL_MAX == PL_VOL_MAX && SET_VOL_LIMIT_DEF == PL_VOL_LIMIT_DEF && SETK_VOL_LEVEL == SET_K_VOL_LEVEL &&
+          SETK_VOL_LIMIT == SET_K_VOL_LIMIT && SETK_VOL_SHOW == SET_K_VOL_SHOW);
 
     /* a read-only store: nothing tried */
     st.rdonly = 1;
     w0 = nwrites;
-    s.v.volume = 34; settings_changed(&s, 600000);
+    s.v.vol_level = 34; settings_changed(&s, 600000);
     CHECK(settings_poll(&s, 700000, 0) == 0 && settings_flush(&s, 700000) == CFG_ERDONLY && nwrites == w0);
 
     printf("%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);

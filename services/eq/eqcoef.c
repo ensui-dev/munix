@@ -109,3 +109,97 @@ int eq_coef(const struct eq_band *b, uint32_t fs, struct peq_coef *out)
     *out = (struct peq_coef){ (int32_t)c[0], (int32_t)c[1], (int32_t)c[2], (int32_t)c[3], (int32_t)c[4] };
     return 0;
 }
+
+/* The bands' summed response, from their analogue prototypes: the bilinear transform with its frequency warping makes a
+   biquad's gain at f the prototype's at x = (tan(pi f / fs) / tan(pi f0 / fs))^2. With x = a / b and A = 10^(dB / 40):
+     peak         (Q^2 (b - a)^2 + A^2 a b) / (Q^2 (b - a)^2 + a b / A^2)
+     low shelf    A^2 (A^2 b^2 + a^2) / (b^2 + A^2 a^2)          (slope 1)
+     high shelf   A^2 (b^2 + A^2 a^2) / (A^2 b^2 + a^2)
+   as a power. No differences of nearly equal numbers, so low corners at high rates are as exact as the others. */
+struct pw { uint32_t m; int e; };               /* m / 2^31 * 2^e, m >= 2^31 */
+
+static uint32_t top32(uint64_t v, int *e)       /* v = the result * 2^*e, the result's bit 31 set (v != 0) */
+{
+    int s = 32 - __builtin_clzll(v);
+    *e = s;
+    return (uint32_t)(s >= 0 ? v >> s : v << -s);
+}
+static struct pw pw_ratio(uint64_t n, uint64_t d)
+{
+    int en, ed;
+    uint64_t nm = top32(n, &en), dm = top32(d, &ed), q = (nm << 31) / dm;     /* 2^30 .. 2^32 */
+    int e = en - ed;
+    if (q >> 32) q = 0xFFFFFFFFu;
+    if (!(q >> 31)) { q <<= 1; e--; }
+    return (struct pw){ (uint32_t)q, e };
+}
+static struct pw pw_mul(struct pw x, struct pw y)
+{
+    uint64_t p = ((uint64_t)x.m * y.m) >> 31;   /* 2^31 .. 2^33 */
+    int e = x.e + y.e;
+    if (p >> 32) { p >>= 1; e++; }
+    return (struct pw){ (uint32_t)p, e };
+}
+static uint32_t isqrt(uint64_t v)
+{
+    uint32_t r = 0;
+    for (uint32_t bit = 1u << 31; bit; bit >>= 1)
+        if ((uint64_t)(r | bit) * (r | bit) <= v) r |= bit;
+    return r;
+}
+
+int32_t eq_room(const struct eq_band *b, unsigned n, uint32_t fs)
+{
+    static const uint32_t eighth[8] = { 65536u, 71468u, 77936u, 84990u, 92682u, 101070u, 110218u, 120194u };  /* 2^(k / 8) */
+    int64_t s0[PEQ_BANDS], c0[PEQ_BANDS];
+    uint32_t a2[PEQ_BANDS];                     /* A^2, Q12 */
+    if (n > PEQ_BANDS) n = PEQ_BANDS;
+    for (unsigned i = 0; i < n; i++) {
+        sincos_turns((uint32_t)(((uint64_t)b[i].f0 << 31) / fs), &s0[i], &c0[i]);     /* half the angle */
+        a2[i] = (uint32_t)((exp2_q28(db10_log2(2 * (int64_t)b[i].gain_db10)) + (1 << 15)) >> 16);
+    }
+    const uint64_t most = (uint64_t)(fs / 2u > 20000u ? 20000u : fs / 2u - 1u) << 16;      /* the last frequency */
+    struct pw top = { 1u << 31, 0 };            /* at least 1: the EQ is never made louder */
+    /* 20 Hz up in eighths of an octave, then each band's own frequency and one on each side, a sixth of its width away (a
+       neighbour's slope moves a narrow peak a little) */
+    for (unsigned k = 0; k < 81u + 3u * n; k++) {
+        uint64_t f16;
+        if (k < 81u) {
+            f16 = (uint64_t)eighth[k & 7u] * (20u << (k >> 3));
+        } else {
+            const struct eq_band *o = &b[(k - 81u) / 3u];
+            uint32_t q = o->type == EQ_PEAK ? o->q100 : 70u, side = 65536u * 100u / (6u * (q < 50u ? 50u : q));
+            f16 = (uint64_t)o->f0 * ((k - 81u) % 3u == 0 ? 65536u : (k - 81u) % 3u == 1 ? 65536u - side : 65536u + side);
+        }
+        if (f16 > most) f16 = most;
+        if (f16 < (uint64_t)20u << 16) continue;
+        int64_t sn, cs;
+        sincos_turns((uint32_t)((f16 << 15) / fs), &sn, &cs);
+        struct pw p = { 1u << 31, 0 };
+        for (unsigned i = 0; i < n; i++) {
+            uint64_t u = (uint64_t)((sn * c0[i]) >> 28), v = (uint64_t)((cs * s0[i]) >> 28);
+            uint64_t a = u * u, c = v * v, m = a > c ? a : c;     /* x = a / c */
+            if (!m) continue;
+            int s = 50 - __builtin_clzll(m);    /* the larger one to 14 bits */
+            if (s >= 0) { a >>= s; c >>= s; } else { a <<= -s; c <<= -s; }
+            uint64_t A2 = a2[i], hi, lo;
+            if (b[i].type == EQ_PEAK) {
+                uint64_t d = a > c ? a - c : c - a, q2 = ((uint64_t)b[i].q100 * b[i].q100 * (d * d)) << 12;
+                hi = q2 + 10000u * A2 * (a * c);
+                lo = q2 + 10000u * ((1u << 24) / A2) * (a * c);
+            } else {
+                hi = A2 * (c * c) + ((a * a) << 12);
+                lo = A2 * (a * a) + ((c * c) << 12);
+                if (b[i].type == EQ_HIGHSHELF) { uint64_t t = hi; hi = lo; lo = t; }
+                hi *= A2;
+                lo <<= 12;
+            }
+            if (hi && lo) p = pw_mul(p, pw_ratio(hi, lo));
+        }
+        if (p.e > top.e || (p.e == top.e && p.m > top.m)) top = p;
+    }
+    if (top.e == 0 && top.m == 1u << 31) return (int32_t)ONE28;
+    uint64_t m = (uint64_t)top.m << (top.e & 1);                  /* the peak = m / 2^31 * 2^(an even exponent) */
+    uint32_t root = isqrt(m << 30);                               /* sqrt(m / 2^31) * 2^30.5 */
+    return (int32_t)((((uint64_t)SQRT2_Q28 << 30) / root) >> (top.e >> 1));
+}

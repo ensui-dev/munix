@@ -141,11 +141,17 @@ char *ui_fmt_time(char *b, unsigned secs);
 
 /* the components (ui.md § Components) */
 /* playing: 1 playing, 0 paused, < 0 nothing loaded (no play / pause icon; the now-playing bar has no progress line) */
-/* the volume beside the battery (UI backlog L-9): vol = UI_VOL_ON | the level (0..255), | UI_VOL_MUTED when muted;
+/* the volume beside the battery (UI backlog L-9, L-14): vol = UI_VOL_ON | the level (0..100), | UI_VOL_MUTED when muted;
    0 shows none (a zeroed struct ui_now shows no volume) */
 #define UI_VOL_ON 0x100u
 #define UI_VOL_MUTED 0x200u
-#define UI_VOL_RANGE(m) ((unsigned)(m) << 16)        /* the level's maximum (1..255): the overlay's meter */
+#define UI_VOL_DB(hdb) (0x400u | (unsigned)(hdb) << 16)   /* shown in dB: the attenuation in half dB (level 0: "Off") */
+#define UI_VOL_LIMIT(m) ((unsigned)(m) << 24)        /* the highest level allowed (1..100), marked on the overlay's meter;
+                                                        0: not marked */
+#define UI_VOL_REFUSED 0x800u                        /* the wheel was turned past the limit: the overlay says so */
+#define UI_VOL_PCT 0x1000u                           /* the level with a percent sign */
+/* the volume's text: the level ("64", "64%"), or with UI_VOL_DB the dB ("-38.5", "Off"); returns its length */
+unsigned ui_vol_text(char b[8], unsigned vol);
 void ui_status_bar(struct ui *u, const char *title, int playing, unsigned battery_pct, unsigned vol);
 /* the volume overlay while the wheel turns (L-9): the level at the hero size above the segmented meter, in a panel
    centred in the content band; its box */
@@ -169,11 +175,10 @@ static inline uint16_t ui_nb_ink(const struct ui_theme *t, uint16_t col)
 {
     return !t->bars_on ? col : t->nb2_on ? t->on_nowbar : t->on_surface;
 }
-/* the quiet number on Now playing with the cover left (S-3): from the theme file, in the free zone at the foot of the
-   info column x..r (r: the content's right edge), its foot on the cover's (the row above foot); y: the row under the
-   lines that can be as wide as the column, ys and xs: the row under the short last line and its end: a title of two
-   lines brings that one beside the number. 1 and its box, 0 when there is none or no room */
-int ui_quiet_box(const struct ui *u, int x, int r, int y, int ys, int xs, int foot, struct ui_box *b);
+/* the quiet number on Now playing with the cover left (S-3): from the theme file, at the foot of the info column, its right
+   edge on the content's (r), its foot on the cover's (the row above foot). 1 and its box, 0 when the theme has none. The
+   lines beside it end before it (ui_scr_now_a) */
+int ui_quiet_box(const struct ui *u, int r, int foot, struct ui_box *b);
 void ui_quiet(struct ui *u, const struct ui_box *b);
 void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char tm[32]);
 void ui_now_bar_title(const struct ui *u, const char *title, const char *artist, char out[128]);

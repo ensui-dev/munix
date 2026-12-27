@@ -56,6 +56,14 @@ int main(int argc, char **argv)
         printf("%d %d %d %d %d\n", c.b0, c.b1, c.b2, c.a1, c.a2);
         return 0;
     }
+    if (argc >= 3 && !strcmp(argv[1], "room")) {     /* fs, then bands: eq_room() */
+        struct eq_band b[PEQ_BANDS];
+        unsigned n = 0;
+        for (int i = 3; i + 3 < argc && n < PEQ_BANDS; i += 4)
+            b[n++] = (struct eq_band){ (uint8_t)atoi(argv[i]), (uint32_t)atoi(argv[i + 1]), (int16_t)atoi(argv[i + 2]), (uint16_t)atoi(argv[i + 3]) };
+        printf("%d\n", eq_room(b, n, (uint32_t)atoi(argv[2])));
+        return 0;
+    }
     if (argc >= 5 && !strcmp(argv[1], "gain")) {
         uint32_t fs = (uint32_t)atoi(argv[2]);
         double f = atof(argv[3]);

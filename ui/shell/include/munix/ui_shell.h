@@ -53,11 +53,17 @@ struct ui_prefs {
                                                     strikes are there: ui_shell_large_ok) */
     char theme_file[UI_THEME_NAMEC];             /* the theme file chosen (S-1), "": none. theme stays the built-in
                                                     one, shown while the file is not there */
+    uint8_t vol_show;                            /* the volume shown as (L-14): 0 the level, 1 dB, 2 the level with a
+                                                    percent sign (the settings key's values) */
+    uint8_t vol_limit;                           /* the highest level the volume takes, 1..100 (L-14) */
 };
-/* Settings' rows, in their order: the look first (theme, font, text size, rows, Now playing, the battery percentage), then the
+/* the volume's limit at first, the loudest level before there was a limit: raising it past this needs a second OK */
+#define UI_VOL_LIMIT_ASK 81u
+/* Settings' rows, in their order: the look first (theme, font, text size, rows, Now playing, the battery percentage, the
+   volume's form), then the volume's limit, the
    controls, the sound, the keys, About, and Power off (only with ui_shell_ops.power_off) */
 enum ui_set_row {
-    UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
+    UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_VSHOW, UI_SET_VLIMIT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
     UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT,
     UI_SET_POWER, UI_SET_ROWS
 };
@@ -138,6 +144,8 @@ struct ui_shell_ops {
     int (*theme_load)(void *ctx, int i);
     /* Settings > Power off, pressed twice: switch the player off (returns only when it cannot); NULL: no such row */
     void (*power_off)(void *ctx);
+    /* the attenuation of a volume level in half dB, for Max volume while the volume is shown in dB; NULL: the level */
+    uint32_t (*vol_hdb)(uint32_t level);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
@@ -154,7 +162,8 @@ struct ui_shell {
     struct ui_now *now;
     int scr, prev;
     int sel[UI_SCRS], first[UI_SCRS];
-    int off_ask;                                 /* Power off was pressed once: the next OK does it */
+    int asked;                                   /* the Settings row whose question is open: the next OK says yes (Power
+                                                    off; Max volume, to go past UI_VOL_LIMIT_ASK). 0: none */
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
@@ -178,7 +187,8 @@ void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inse
                    const struct ui_prefs *p, const struct ui_shell_ops *ops, struct ui_now *now);
 /* new preferences from outside (another app, a reset): the whole screen redraws in them */
 void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
-/* arg: UI_EV_WHEEL its detents; UI_EV_UP / UI_EV_DOWN 1 when the key repeats (held), else 0. In a list a held key
+/* arg: UI_EV_WHEEL its detents; UI_EV_UP / DOWN / LEFT / RIGHT 1 when the key repeats (held; Left and Right repeat
+   only on Max volume), else 0. In a list a held key
    moves a row each repeat, then a page each repeat once held UI_HOLD_PAGE_MS, stopping at the ends; the wheel turned
    fast moves 2 or 3 rows a detent (UI backlog B-2) */
 #define UI_HOLD_PAGE_MS 1200u

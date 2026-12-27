@@ -79,7 +79,7 @@ void ui_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol)
     core.y1 -= r;
     struct a_vol *f = ui_scene_add(s, K_VOLUME, b, UI_NODE_OVER, p_vol, 0, sizeof *f, 0, 0);
     if (f)
-        f->vol = vol & ~(0xFFu | UI_VOL_MUTED);  /* (the level is in the core, which hides the frame's there) */
+        f->vol = UI_VOL_ON;                      /* (the rest is in the core, which hides the frame's there) */
     struct a_vol *v = ui_scene_add(s, K_VOLUME_CORE, core, UI_NODE_OPAQUE, p_vol, 0, sizeof *v, 0, 0);
     if (v)
         v->vol = vol;
@@ -410,31 +410,27 @@ static void now_track(struct ui_scene *s, struct ui *u, const struct ui_now *now
     struct ui_canvas *c = u->c;
     int y, l, r;
     n_bg(s, u, 1);
-    char yt[32];
-    ui_scr_now_yt(now, yt);
     if (layout == 0) {
         int sz = ui_m.cover_a;
         ui_content(u, top, top + sz, &l, &r);
         n_cover(s, now, l + (t->retro ? ui_m.xs : 0), top, sz);
         int x = l + sz + ui_m.xl;
-        y = top - 2;
-        char t1[96], t2[96];
-        int album, year;                         /* (as ui_scr_now: the title is cut last) */
-        if (ui_scr_now_a_plan(u, x, r, y, top + sz - 10, now->title, t1, t2, &album, &year) == 2) {   /* L-3 */
-            ui_scene_text(s, K_LINE0, x, y, t1, u->ty->heading, t->text, t->bg);
-            y += TEXT_H(u->ty->heading);
-            y += n_line(s, u, K_LINE0B, x, y, r, t2, u->ty->heading, t->text, 0) + ui_m.m;
+        struct ui_now_text n;                    /* (as ui_scr_now: one layout) */
+        ui_scr_now_a(u, now, x, r, top, &n);
+        if (n.y[UI_NT_TITLE2] >= 0) {
+            ui_scene_text(s, K_LINE0, x, n.y[UI_NT_TITLE], n.t1, u->ty->heading, t->text, t->bg);
+            (void)n_line(s, u, K_LINE0B, x, n.y[UI_NT_TITLE2], r, n.t2, u->ty->heading, t->text, 0);
         } else
-            y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
-        y += n_line(s, u, K_LINE1, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
-        if (album) y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
-        int yw = year ? ui_text_width(u->ty->caption, yt) : 0, y1 = y;   /* (the year line: short, beside the number) */
-        if (year) y += n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
+            (void)n_line(s, u, K_LINE0, x, n.y[UI_NT_TITLE], r, now->title, u->ty->heading, t->text, 0);
+        (void)n_line(s, u, K_LINE1, x, n.y[UI_NT_ARTIST], n.r[UI_NT_ARTIST], now->artist, u->ty->body, t->text, 0);
+        if (n.y[UI_NT_ALBUM] >= 0)
+            (void)n_line(s, u, K_LINE2, x, n.y[UI_NT_ALBUM], n.r[UI_NT_ALBUM], now->album, u->ty->body, t->text_dim, 0);
+        if (n.y[UI_NT_YEAR] >= 0)
+            (void)n_line(s, u, K_LINE3, x, n.y[UI_NT_YEAR], n.r[UI_NT_YEAR], n.yt, u->ty->caption, t->text_dim, 0);
         int ey = top + sz - 10;
-        struct ui_box q;
-        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y1, y, x + yw, top + sz, &q)) {
-            struct a_quiet *n = ui_scene_add(s, K_QUIET, q, 0, p_quiet, 0, sizeof *n, 0, 0);
-            if (n) n->b = q;
+        if (n.quiet) {
+            struct a_quiet *q = ui_scene_add(s, K_QUIET, n.q, 0, p_quiet, 0, sizeof *q, 0, 0);
+            if (q) q->b = n.q;
         }
         struct a_eq *e = ui_scene_add(s, K_EQ, bx(x, ey, x + 10, ey + 9), 0, p_eq, 0, sizeof *e, 0, 0);
         e->x = x; e->y = ey;

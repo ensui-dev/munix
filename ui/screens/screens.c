@@ -221,6 +221,39 @@ void ui_scr_now_aa(const struct ui_now *now, char aa[128])
     aa[k] = 0;
 }
 
+/* the texts beside the cover, one source for ui_scr_now and the scene. The theme's number keeps its place and its size
+   (S-3): a line that reaches its height ends before it, by its real end, so the number is there with every title in
+   every text setting (M-043) */
+void ui_scr_now_a(struct ui *u, const struct ui_now *now, int x, int r, int top, struct ui_now_text *t)
+{
+    const struct ui_type *ty = u->ty;
+    int foot = top + ui_m.cover_a, y = top - 2, album, year;
+    int two = ui_scr_now_a_plan(u, x, r, y, foot - 10, now->title, t->t1, t->t2, &album, &year) == 2;
+    if (!now->album || !*now->album) {           /* (no album: its height is not kept empty) */
+        album = 0;
+        year = y + (1 + two) * TEXT_H(ty->heading) + ui_m.m + TEXT_H(ty->body) + ui_m.s + TEXT_H(ty->caption) <= foot - 10;
+    }
+    t->quiet = ui_quiet_box(u, r, foot, &t->q) && t->q.x0 >= x + 10 + ui_m.l;   /* (the equalizer stands at the left) */
+    int hh = TEXT_H(ty->heading), hb = TEXT_H(ty->body), hc = TEXT_H(ty->caption);
+    t->y[UI_NT_TITLE] = y; y += hh;
+    t->y[UI_NT_TITLE2] = two ? y : -1; if (two) y += hh;
+    if (t->quiet && y + ui_m.xs > t->q.y0) t->quiet = 0;       /* (a mark so tall that it meets the title: not drawn) */
+    y += ui_m.m;
+    t->y[UI_NT_ARTIST] = y; y += hb + ui_m.s;
+    t->y[UI_NT_ALBUM] = album ? y : -1; if (album) y += hb + ui_m.s;
+    t->y[UI_NT_YEAR] = year ? y : -1;
+    for (int i = 0; i < UI_NT_LINES; i++) {
+        int h = i <= UI_NT_TITLE2 ? hh : i == UI_NT_YEAR ? hc : hb;
+        t->r[i] = t->quiet && t->y[i] >= 0 && t->y[i] + h + ui_m.xs > t->q.y0 ? t->q.x0 - ui_m.l : r;
+    }
+    ui_scr_now_yt(now, t->yt);
+    if (ui_text_width(ty->caption, t->yt) > t->r[UI_NT_YEAR] - x && now->year && now->track) {
+        struct ui_now n = *now;                  /* the year gives way to the track's number, neither is cut */
+        n.year = 0;
+        ui_scr_now_yt(&n, t->yt);
+    }
+}
+
 /* Now playing when the player failed (UI backlog L-12): an error names the cause and the fix, plainly */
 static void msg_text(const struct ui *u, const char *s, char *d, unsigned n)
 {
@@ -289,28 +322,22 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
     struct ui_canvas *c = u->c;
     ui_fill(c, 0, ui_m.status_h, c->w - 1, c->h - 1, t->bg);
     int top = ui_m.status_h + ui_m.l, y, l, r;
-    char yt[32];
-    ui_scr_now_yt(now, yt);
     if (layout == 0) {
         int s = ui_m.cover_a;
         ui_content(u, top, top + s, &l, &r);
         cover(u, now, l + (t->retro ? ui_m.xs : 0), top, s);
         int x = l + s + ui_m.xl;
-        y = top - 2;
-        char t1[96], t2[96];
-        int album, year;
-        if (ui_scr_now_a_plan(u, x, r, y, top + s - 10, now->title, t1, t2, &album, &year) == 2) {
-            ui_text_bg(c, x, y, t1, u->ty->heading, t->text, t->bg);
-            y += TEXT_H(u->ty->heading);
-            y += line(u, x, y, r, t2, u->ty->heading, t->text, 0) + ui_m.m;
+        struct ui_now_text n;
+        ui_scr_now_a(u, now, x, r, top, &n);
+        if (n.y[UI_NT_TITLE2] >= 0) {
+            ui_text_bg(c, x, n.y[UI_NT_TITLE], n.t1, u->ty->heading, t->text, t->bg);
+            (void)line(u, x, n.y[UI_NT_TITLE2], r, n.t2, u->ty->heading, t->text, 0);
         } else
-            y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
-        y += line(u, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
-        if (album) y += line(u, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
-        int yw = year ? ui_text_width(u->ty->caption, yt) : 0, y1 = y;   /* (the year line: short, beside the number) */
-        if (year) y += line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);
-        struct ui_box q;
-        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y1, y, x + yw, top + s, &q)) ui_quiet(u, &q);   /* the theme's number (S-3) */
+            (void)line(u, x, n.y[UI_NT_TITLE], r, now->title, u->ty->heading, t->text, 0);
+        (void)line(u, x, n.y[UI_NT_ARTIST], n.r[UI_NT_ARTIST], now->artist, u->ty->body, t->text, 0);
+        if (n.y[UI_NT_ALBUM] >= 0) (void)line(u, x, n.y[UI_NT_ALBUM], n.r[UI_NT_ALBUM], now->album, u->ty->body, t->text_dim, 0);
+        if (n.y[UI_NT_YEAR] >= 0) (void)line(u, x, n.y[UI_NT_YEAR], n.r[UI_NT_YEAR], n.yt, u->ty->caption, t->text_dim, 0);
+        if (n.quiet) ui_quiet(u, &n.q);          /* the theme's number (S-3) */
         ui_eq_sprite(u, x, top + s - 10, now->eq);
         y = top + s + ui_m.xl;
     } else {

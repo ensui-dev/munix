@@ -19,7 +19,8 @@ static void wr32(uint8_t *p, uint32_t v) { wr16(p, v); wr16(p + 2, v >> 16); }
 void settings_defaults(struct set_values *v)
 {
     __builtin_memset(v, 0, sizeof *v);
-    v->volume = 40;                              /* dB attenuation: a moderate start */
+    v->vol_level = SET_VOL_DEF;
+    v->vol_limit = SET_VOL_LIMIT_DEF;
     v->theme = 0;                                /* dark (D-025) */
     v->wheel = 0;                                /* volume only (D-025) */
     v->backlight = 60;
@@ -34,16 +35,18 @@ static int band_ok(const struct set_band *b)
 }
 
 /* the keys, in the order they are stored */
-static const uint16_t keys[] = { SET_K_VOLUME, SET_K_THEME, SET_K_WHEEL, SET_K_BACKLIGHT, SET_K_NP_LAYOUT,
-                                 SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT, SET_K_BATT_PCT, SET_K_TEXT_SIZE,
-                                 SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
+static const uint16_t keys[] = { SET_K_VOL_LEVEL, SET_K_VOL_LIMIT, SET_K_VOL_SHOW, SET_K_THEME, SET_K_WHEEL,
+                                 SET_K_BACKLIGHT, SET_K_NP_LAYOUT, SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT,
+                                 SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
                                  SET_K_THEME_FILE };
 
 /* a single-byte field and its range */
 static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint32_t *hi)
 {
     switch (key) {
-    case SET_K_VOLUME: *lo = SET_VOL_MIN; *hi = SET_VOL_MAX; return &v->volume;
+    case SET_K_VOL_LEVEL: *lo = 0; *hi = SET_VOL_MAX; return &v->vol_level;
+    case SET_K_VOL_LIMIT: *lo = 1; *hi = SET_VOL_MAX; return &v->vol_limit;
+    case SET_K_VOL_SHOW: *lo = 0; *hi = 2; return &v->vol_show;
     case SET_K_THEME: *lo = 0; *hi = 3; return &v->theme;
     case SET_K_WHEEL: *lo = 0; *hi = 1; return &v->wheel;
     case SET_K_BACKLIGHT: *lo = SET_BL_MIN; *hi = 100; return &v->backlight;
@@ -172,6 +175,9 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
     }
 }
 
+/* the level of an attenuation from before the levels: the same loudness (every whole dB from 20 to 80 has one) */
+static uint8_t level_of_db(uint8_t db) { return (uint8_t)(db >= 40u ? 81u - db : 121u - 2u * db); }
+
 void settings_load(struct settings *s, struct cfg_store *store)
 {
     __builtin_memset(s, 0, sizeof *s);
@@ -182,13 +188,21 @@ void settings_load(struct settings *s, struct cfg_store *store)
     s->last_rc = CFG_OK;
     settings_defaults(&s->v);
     uint8_t b[EQ_MAX_BYTES];
-    int bad = 0;
+    int bad = 0, level = 0;
     for (unsigned k = 0; k < sizeof keys / sizeof keys[0]; k++) {
         int n = cfg_get(store, keys[k], b, sizeof b);
         if (n == CFG_ENOENT)
             continue;                            /* missing: the default stays */
-        bad += n < 0 || field_decode(&s->v, keys[k], b, n) < 0;
+        int ok = n >= 0 && field_decode(&s->v, keys[k], b, n) == 1;
+        bad += !ok;
+        if (keys[k] == SET_K_VOL_LEVEL) level = ok;
     }
+    if (!level) {
+        int n = cfg_get(store, SET_K_VOLUME_DB, b, sizeof b);
+        if (n == 1 && b[0] >= 20u && b[0] <= 80u) s->v.vol_level = level_of_db(b[0]);
+        else bad += n != CFG_ENOENT;
+    }
+    if (s->v.vol_level > s->v.vol_limit) s->v.vol_level = s->v.vol_limit;
     s->fixed = (uint32_t)bad;
 }
 
@@ -208,6 +222,7 @@ static int put_all(struct settings *s)
         else
             r |= cfg_set(s->store, keys[k], b, (uint16_t)n);
     }
+    (void)cfg_del(s->store, SET_K_VOLUME_DB);    /* its level is stored now: never an older volume again */
     unlock(s);
     return r ? CFG_ENOSPC : CFG_OK;
 }
@@ -226,12 +241,13 @@ int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned
 
 int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms)
 {
-    if (key == SET_K_RESUME || key == SET_K_RES_PATH) return SET_EKEY;   /* the player's: settings_resume */
+    if (key == SET_K_RESUME || key == SET_K_RES_PATH || key == SET_K_VOL_LEVEL) return SET_EKEY;   /* the player's */
     if (len > EQ_MAX_BYTES) return SET_EINVAL;
     lock(s);
     struct set_values t = s->v;
     int r = field_decode(&t, key, (const uint8_t *)val, (int)len);
     if (r == 1) {
+        if (t.vol_level > t.vol_limit) t.vol_level = t.vol_limit;
         s->v = t;
         settings_changed(s, now_ms);
     }

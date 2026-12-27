@@ -443,7 +443,7 @@ int main(int argc, char **argv)
     strcpy(trk[1].name, "02 b.flac"); trk[1].bad = 1;
     player_st.bad_tracks = 1;
     head_t = 0; head_f = 44100u * 61u + 22050u;
-    player_st.vol_db = 40;
+    player_st.vol_level = 41; player_st.vol_limit = 81;
     signalled = 0;
     plapp_update(&pla);
     CHECK((ps->seq & 1u) == 0 && ps->seq == 2 && ps->state == PL_ST_PLAYING && ps->pos_ms == 61500 &&
@@ -533,20 +533,48 @@ int main(int argc, char **argv)
     player_st.dsp_off = PL_DSPOFF_NONE;
     plapp_update(&pla);
     CHECK(ps->dsp_off == PL_DSPOFF_NONE && ps->c_dsp == (uint16_t)(cd + 2u));
+    /* the volume: the level, its attenuation, the limit; news for a step the limit refused too */
+    CHECK(ps->vol_level == 41 && ps->vol_hdb == 80 && ps->vol_db == 40 && ps->vol_limit == 81 && ps->vol_refused == 0);
+    {
+        uint16_t cv = ps->c_vol;
+        player_st.vol_level = 81; signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == APP_EV_PLAYER && ps->c_vol == (uint16_t)(cv + 1u) && ps->vol_hdb == 40 && ps->vol_db == 20);
+        player_st.vol_refused++; signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == APP_EV_PLAYER && ps->c_vol == (uint16_t)(cv + 2u) && ps->vol_refused == 1 && ps->vol_level == 81);
+        player_st.vol_limit = 60; player_st.vol_level = 60; signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == APP_EV_PLAYER && ps->c_vol == (uint16_t)(cv + 3u) && ps->vol_limit == 60 && ps->vol_hdb == 61 &&
+              ps->vol_db == 31);
+        player_st.vol_level = 0;                 /* silent, not muted */
+        plapp_update(&pla);
+        CHECK(ps->vol_level == 0 && ps->vol_hdb == PL_VOL_SILENT && ps->vol_db == 80 && !ps->muted);
+        signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == 0);
+        /* an app sets the limit through the settings only */
+        int nc = cmds;
+        m = msg(PL_CMD, (uint32_t)PLAYER_VOL_LIMIT, 100, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EINVAL && cmds == nc);
+    }
     struct pl_status copy;
     CHECK(app_page_read(ps, &copy, sizeof copy) && copy.pos_ms == ps->pos_ms);
 
     /* settings by key: the system's keys only, checked, applied, the lock held */
     appsrv_grant(&srv, &app, MAPP_P_SETTINGS | MAPP_P_SYSTEM);
     uint8_t *v = region + 2048;
-    m = msg(SET_GET, SET_K_VOLUME, (uint32_t)(uintptr_t)v, 4, 0, 0);
-    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && m.w[1] == 1 && v[0] == 40 && locks == 0);
+    m = msg(SET_GET, SET_K_VOL_LIMIT, (uint32_t)(uintptr_t)v, 4, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && m.w[1] == 1 && v[0] == 81 && locks == 0);
     v[0] = 61;
-    m = msg(SET_PUT, SET_K_VOLUME, (uint32_t)(uintptr_t)v, 1, 0, 0);
-    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && set.v.volume == 61 && changed_key == SET_K_VOLUME &&
+    m = msg(SET_PUT, SET_K_VOL_LIMIT, (uint32_t)(uintptr_t)v, 1, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == APP_OK && set.v.vol_limit == 61 && changed_key == SET_K_VOL_LIMIT &&
           set.user_dirty && locks == 0);
-    v[0] = 5;
-    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == SYS_EINVAL && set.v.volume == 61);
+    v[0] = 0;
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == SYS_EINVAL && set.v.vol_limit == 61);
+    v[0] = 90;                                   /* the volume itself is the player's: no way around the limit */
+    m = msg(SET_PUT, SET_K_VOL_LEVEL, (uint32_t)(uintptr_t)v, 1, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) != APP_OK && set.v.vol_level == 41);
     m = msg(SET_GET, 0x5000, (uint32_t)(uintptr_t)v, 4, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SETTINGS, &m) == SYS_EINVAL);      /* not a system key */
     m = msg(SET_GET, 0x0777, (uint32_t)(uintptr_t)v, 4, 0, 0);

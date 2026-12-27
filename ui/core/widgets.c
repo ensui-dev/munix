@@ -291,7 +291,8 @@ static const char *cased_value(const struct ui *u, const char *s, char *buf, uns
         if (c >= '0' && c <= '9') in_num = 1;
         else if (c == ' ') { after_num = in_num; in_num = 0; }
         else if (in_num && c != '.') { in_num = 0; after_num = 0; }   /* "12AB": not a number word */
-        buf[i] = !after_num && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
+        int db = c == 'd' && s[i + 1] == 'B';    /* (dB keeps its case without a number too: Volume shown as) */
+        buf[i] = !after_num && !db && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
     }
     buf[i] = 0;
     return buf;
@@ -338,12 +339,8 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned pct, u
     if (vol & UI_VOL_ON) {                       /* the volume (UI backlog L-9): its icon, space.s, the level, space.m
                                                     before the battery's group (two groups: the gap between them is
                                                     twice the gap inside, the least proximity separates) */
-        char b[4];
-        unsigned v = vol & 0xFFu, n = 0;
-        if (v >= 100u) b[n++] = (char)('0' + v / 100u);
-        if (v >= 10u) b[n++] = (char)('0' + v / 10u % 10u);
-        b[n++] = (char)('0' + v % 10u);
-        b[n] = 0;
+        char b[8];
+        (void)ui_vol_text(b, vol);
         int nw = ui_text_width(u->bar->caption, b);
         enum ui_icon vi = (vol & UI_VOL_MUTED) ? UI_ICON_MUTE : UI_ICON_VOLUME;
         int vx = px - ui_m.m - nw - ui_m.s - ui_m.icon;
@@ -480,6 +477,25 @@ void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist
    player's 60), space.m between them, a space.l pad, the row radius (modern) or a retro window; centred in the content
    band */
 #define VOL_BLOCKS 30
+unsigned ui_vol_text(char b[8], unsigned vol)
+{
+    unsigned v = vol & 0xFFu, n = 0, half = 0;
+    if (vol & UI_VOL_DB(0)) {
+        if (!v) { b[0] = 'O'; b[1] = b[2] = 'f'; b[3] = 0; return 3; }
+        v = vol >> 16 & 0xFFu;
+        half = v & 1u;
+        v >>= 1;
+        b[n++] = '-';
+    }
+    if (v >= 100u) b[n++] = (char)('0' + v / 100u);
+    if (v >= 10u) b[n++] = (char)('0' + v / 10u % 10u);
+    b[n++] = (char)('0' + v % 10u);
+    if (half) { b[n++] = '.'; b[n++] = '5'; }
+    if ((vol & (UI_VOL_PCT | UI_VOL_DB(0))) == UI_VOL_PCT) b[n++] = '%';
+    b[n] = 0;
+    return n;
+}
+
 struct ui_box ui_volume_overlay_box(struct ui *u)
 {
     int mw = VOL_BLOCKS * ui_m.segment - ui_m.xs;
@@ -502,22 +518,28 @@ void ui_volume_overlay(struct ui *u, unsigned vol)
     if (t->sel_on)                               /* the panels' shade is also the empty cover's and the quiet number's */
         ui_round_rect(c, b.x0 + ui_m.xs, b.y0 + ui_m.xs, b.x1 - ui_m.xs, b.y1 - ui_m.xs, ui_m.r_row - ui_m.xs,
                       t->panel);                 /* under it: a rim of the ground keeps them apart (M-025) */
-    unsigned lv = vol & 0xFFu, mx = (vol >> 16) & 0xFFu;
+    unsigned lv = vol & 0xFFu, mx = vol >> 24;
     int muted = (vol & UI_VOL_MUTED) != 0;
-    char s[4];
-    unsigned n = 0;
-    if (lv >= 100u) s[n++] = (char)('0' + lv / 100u);
-    if (lv >= 10u) s[n++] = (char)('0' + lv / 10u % 10u);
-    s[n++] = (char)('0' + lv % 10u);
-    s[n] = 0;
+    char s[12];
+    unsigned n = ui_vol_text(s, vol);
+    if ((vol & UI_VOL_DB(0)) && lv) { s[n++] = ' '; s[n++] = 'd'; s[n++] = 'B'; s[n] = 0; }
     const struct ui_font *f = u->ty->hero;
     int y = b.y0 + ui_m.l;
     ui_text_bg(c, (c->w - ui_text_width(f, s)) / 2, y, s, f, muted ? t->text_dim : t->text, bg);
     int blk = ui_m.segment - ui_m.xs, mw = VOL_BLOCKS * ui_m.segment - ui_m.xs;
     int x = (c->w - mw) / 2, my = y + TEXT_H(f) + ui_m.m;
-    int lit = mx ? (int)((lv * VOL_BLOCKS + mx / 2u) / mx) : 0;
+    if (vol & UI_VOL_REFUSED) {                  /* the limit's name in the meter's place, centred on its line (L-14) */
+        char buf[16];
+        const char *m = cased(u, "Max volume", buf, sizeof buf);
+        f = u->ty->caption;
+        ui_text_bg(c, (c->w - ui_text_width(f, m)) / 2, my + (blk - TEXT_H(f)) / 2, m, f, t->text, bg);
+        return;
+    }
+    /* the whole scale, 0 to 100; past the limit the blocks are low, a part of the scale that is not in use */
+    int lit = (int)((lv * VOL_BLOCKS + 50u) / 100u), open = mx ? (int)((mx * VOL_BLOCKS + 50u) / 100u) : VOL_BLOCKS;
     for (int i = 0; i < VOL_BLOCKS; i++, x += ui_m.segment)
-        ui_fill(c, x, my, x + blk - 1, my + blk - 1, i < lit && !muted ? (t->retro ? t->seg[0] : t->accent) : t->divider);
+        ui_fill(c, x, i < open ? my : my + blk - ui_m.xs, x + blk - 1, my + blk - 1,
+                i < lit && !muted ? (t->retro ? t->seg[0] : t->accent) : t->divider);
 }
 
 struct ui_box ui_window(struct ui *u, struct ui_box b)
@@ -897,7 +919,7 @@ __attribute__((optimize("O2"))) int ui_cover_row(void *cover, uint32_t row, cons
     return 0;
 }
 
-int ui_quiet_box(const struct ui *u, int x, int r, int y, int ys, int xs, int foot, struct ui_box *b)
+int ui_quiet_box(const struct ui *u, int r, int foot, struct ui_box *b)
 {
     if (!u->thm || !ui_thm_has(u->thm, UI_THM_QUIET))
         return 0;
@@ -909,9 +931,7 @@ int ui_quiet_box(const struct ui *u, int x, int r, int y, int ys, int xs, int fo
     b->x0 = r - g->w;
     b->y1 = foot - 1 + over;
     b->y0 = b->y1 - g->h + 1;
-    /* clear of the wide lines above it, and under the short last one or beside it, never touching (Large text can take
-       the room: no number) */
-    return b->x0 >= x && b->y0 >= y + ui_m.s && (b->y0 >= ys + ui_m.s || b->x0 >= xs + ui_m.l);
+    return 1;
 }
 
 void ui_quiet(struct ui *u, const struct ui_box *b)

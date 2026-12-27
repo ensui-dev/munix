@@ -66,7 +66,7 @@ static int fup(void *c) { (void)c; return 0; }
 static void pp(void *c) { (void)c; }
 static void nop(void *c, int d) { (void)c; (void)d; }
 static void apply(void *c, const struct ui_prefs *p) { (void)c; (void)p; applied++; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, apply, 0, t_item, t_load, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, apply, 0, t_item, t_load, 0, 0 };
 
 static void step(void)
 {
@@ -140,7 +140,7 @@ static void tour(void)
     ui_shell_set_prefs(&sh, &p); step();
     p.density = 1;
     ui_shell_set_prefs(&sh, &p); step();
-    now.volume = UI_VOL_ON | 40u | UI_VOL_RANGE(60);
+    now.volume = UI_VOL_ON | 40u | UI_VOL_LIMIT(81);
     ui_shell_event(&sh, UI_EV_WHEEL, 1, 1000); step();
     shot("6volume");
     (void)ui_shell_time(&sh, 99999); step();

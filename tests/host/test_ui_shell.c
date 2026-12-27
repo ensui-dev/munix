@@ -54,7 +54,8 @@ static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 }
 static int offs;
 static void off(void *c) { (void)c; offs++; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off };
+static uint32_t hdb(uint32_t l) { return 2u * (100u - l) + 1u; }   /* (any table: the shell only shows it) */
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -556,18 +557,64 @@ int main(void)
             ui_shell_setting_value(&sh, UI_SET_POWER, b, sizeof b);
             CHECK(!strcmp(b, "Press again") && !offs);
             ev(UI_EV_TICK, 0);                   /* (time passing does not answer) */
-            CHECK(sh.off_ask);
+            CHECK(sh.asked == UI_SET_POWER);
             ev((enum ui_ev)no[i].e, no[i].arg); step();
             ui_shell_setting_value(&sh, UI_SET_POWER, b, sizeof b);
-            CHECK(!b[0] && !sh.off_ask && !offs);
+            CHECK(!b[0] && !sh.asked && !offs);
         }
         sh.scr = UI_SCR_SETTINGS;
         sh.sel[UI_SCR_SETTINGS] = UI_SET_POWER;
         ev(UI_EV_RIGHT, 0);
-        CHECK(!sh.off_ask);
+        CHECK(!sh.asked);
         ev(UI_EV_OK, 0); step();
         ev(UI_EV_OK, 0); step();
-        CHECK(offs == 1 && !sh.off_ask);         /* (it came back: the row as before) */
+        CHECK(offs == 1 && !sh.asked);         /* (it came back: the row as before) */
+        {   /* the volume's rows (L-14) and its text */
+            static const struct { unsigned v; const char *t; } tx[] = {
+                { 0, "0" }, { 7, "7" }, { 81, "81" }, { 100, "100" }, { UI_VOL_DB(0xFF), "Off" }, { 100 | UI_VOL_DB(2), "-1" },
+                { 60 | UI_VOL_DB(61), "-30.5" }, { 1 | UI_VOL_DB(160), "-80" }, { 9 | UI_VOL_MUTED | UI_VOL_REFUSED, "9" },
+                { 64 | UI_VOL_PCT, "64%" }, { UI_VOL_PCT, "0%" }, { 100 | UI_VOL_PCT, "100%" }, { 60 | UI_VOL_DB(61) | UI_VOL_PCT, "-30.5" } };
+            for (unsigned i = 0; i < sizeof tx / sizeof tx[0]; i++)
+                CHECK(ui_vol_text(b, UI_VOL_ON | UI_VOL_LIMIT(100) | tx[i].v) == strlen(tx[i].t) && !strcmp(b, tx[i].t));
+            sh.scr = UI_SCR_SETTINGS;
+            sh.sel[UI_SCR_SETTINGS] = UI_SET_VLIMIT;
+            sh.first[UI_SCR_SETTINGS] = UI_SET_VLIMIT - 2;
+            sh.dirty = UI_DIRTY_ALL;
+            sh.p.vol_limit = 79;
+            for (int i = 0; i < 30; i++) ev(UI_EV_RIGHT, i > 0);   /* held: up to today's loudest, never past it */
+            CHECK(sh.p.vol_limit == UI_VOL_LIMIT_ASK && sh.asked == UI_SET_VLIMIT);
+            ui_shell_setting_value(&sh, UI_SET_VLIMIT, b, sizeof b);
+            CHECK(!strcmp(b, "Hearing risk. OK?") && step() >= 1);
+            ui_shell_setting_value(&sh, UI_SET_POWER, b, sizeof b);
+            CHECK(!b[0]);
+            ev(UI_EV_LEFT, 0);                   /* any other key is a no (and does its own work) */
+            CHECK(sh.p.vol_limit == UI_VOL_LIMIT_ASK - 1u && !sh.asked);
+            ev(UI_EV_OK, 0); ev(UI_EV_OK, 0);    /* up again, then asked */
+            CHECK(sh.p.vol_limit == UI_VOL_LIMIT_ASK && sh.asked);
+            ev(UI_EV_OK, 0);                     /* yes: past it, and from there without a question */
+            CHECK(sh.p.vol_limit == UI_VOL_LIMIT_ASK + 1u && !sh.asked);
+            for (int i = 0; i < 30; i++) ev(UI_EV_RIGHT, 1);
+            CHECK(sh.p.vol_limit == 100 && !sh.asked);
+            for (int i = 0; i < 120; i++) ev(UI_EV_LEFT, 1);
+            CHECK(sh.p.vol_limit == 1);
+            sh.p.vol_limit = 70;
+            ev(UI_EV_UP, 0);                     /* shown as dB: this row too */
+            ev(UI_EV_OK, 0);
+            ui_shell_setting_value(&sh, UI_SET_VLIMIT, b, sizeof b);
+            CHECK(sh.p.vol_show == 2 && !strcmp(b, "70%"));
+            ui_shell_setting_value(&sh, UI_SET_VSHOW, b, sizeof b);
+            CHECK(!strcmp(b, "%"));
+            ev(UI_EV_OK, 0);
+            ui_shell_setting_value(&sh, UI_SET_VLIMIT, b, sizeof b);
+            CHECK(sh.p.vol_show == 1 && !strcmp(b, "-30.5"));
+            ev(UI_EV_RIGHT, 1);                  /* (a held key steps no other setting) */
+            CHECK(sh.p.vol_show == 1);
+            ev(UI_EV_RIGHT, 0);
+            CHECK(sh.p.vol_show == 0);
+            ev(UI_EV_LEFT, 0); ev(UI_EV_LEFT, 0); ev(UI_EV_LEFT, 0);
+            CHECK(sh.p.vol_show == 0);
+            step();
+        }
         struct ui_shell_ops none = ops;          /* an owner that cannot: no row, About is the last */
         none.power_off = 0;
         sh.ops = &none;

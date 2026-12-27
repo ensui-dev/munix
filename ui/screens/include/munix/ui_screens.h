@@ -49,6 +49,16 @@ void ui_scr_list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui
                       int *boxed);
 int ui_scr_now_progress_y(struct ui *u, int layout);
 void ui_scr_now_yt(const struct ui_now *now, char yt[32]);     /* "2021 · 1 / 12" */
+/* the texts beside the cover (layout 0) as they are placed: per line its top (-1: not shown) and where it must end; the
+   title on two lines in t1 / t2 when TITLE2 is shown; the theme's number and its box when it is drawn */
+enum { UI_NT_TITLE, UI_NT_TITLE2, UI_NT_ARTIST, UI_NT_ALBUM, UI_NT_YEAR, UI_NT_LINES };
+struct ui_now_text {
+    char t1[96], t2[96], yt[32];
+    int y[UI_NT_LINES], r[UI_NT_LINES];
+    int quiet;
+    struct ui_box q;
+};
+void ui_scr_now_a(struct ui *u, const struct ui_now *now, int x, int r, int top, struct ui_now_text *t);
 void ui_scr_now_aa(const struct ui_now *now, char aa[128]);    /* "artist · album" */
 /* s cased for the theme and fitted between x and r into out; returns the x it is drawn at */
 int ui_scr_fit_line(struct ui *u, int x, int r, const char *s, const struct ui_font *f, int centred, char out[96]);
