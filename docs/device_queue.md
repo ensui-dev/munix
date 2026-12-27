@@ -5,7 +5,7 @@
 Everything that waits for the AP30, in the order to run it. The experiments of the [design review](design_review.md)
 (choices once taken from the stock firmware, now measured) are part of the M12a, M13a and T11 runs. Each image here is built, checked in the emulator and
 documented; its page has the full procedure, the pass criteria and what to photograph. This page is the checklist:
-what to prepare, the order, and the one routine that every run shares. Status: 2026-12-24.
+what to prepare, the order, and the one routine that every run shares. Status: 2026-12-27.
 
 ## Before the session
 * Tools as in [T0 § Before the session](t0.md): `rk` (the Rockusb client for loader mode), USB autosuspend off,
@@ -16,8 +16,8 @@ what to prepare, the order, and the one routine that every run shares. Status: 2
   (M8b also needs `flac` and `lame` on the computer to make its FLAC and MP3 test files), plus your own WAV / FLAC /
   MP3 files, a few hi-res ones.
 * Phone for photos (and a video for anything that changes too fast to photograph). Earphones (3.5 mm).
-* The runs still open take about 4 hours in all (the alpha's, releases.md gate A-1), most of it the soaks and M3b's
-  matrix; each row below gives its own time.
+* Most of the time of the runs still open (the alpha's, releases.md gate A-1) is the soaks; each row below gives its
+  own time.
 
 ## The routine for every image (FW1 only)
 The player's FW1 holds the firmware you use day to day (Aerogel at the time of writing); every test image overwrites
@@ -77,6 +77,8 @@ If an image hangs or the screen stays dark: step 5 works from any state (the 8 s
 | 33 | **AP30 player: the pause when USB power arrives** (F-012, M-044, M-045; the image from the commit that adds this row on, sha256 on its page) | **First part done 2026-12-27:** the sound is back when the countdown ends, and Play during it works as intended. With the screen off it pauses and goes on too. **Left:** about ten insertions in all: does it ever stay paused, or the screen switch off or on by itself? | 5 min | a charger, a computer, headphones | [ap30-player.md](ap30-player.md) |
 | 34 | **AP30 player: actions on short and long key presses** (UI, B-7, F-010; the image from the commit that adds this row on, sha256 on its page) | **First use 2026-12-27:** the actions work. **Left, when convenient:** Settings > Long press: Left = Back 10 s, Right = Forward 10 s, Function = Play / pause, A = Mute. On Now playing with a track of some minutes: does each hold act once, after about half a second, and does the short press still act when the key is let go? Is that short wait on these four keys annoying in the menus (A = OK above all), or not noticed? Is the hold too short (it fires when a short press was meant) or too long? In a folder: Up and Down held still scroll as before; Function held pauses without leaving the list. Settings > Max volume: Left and Right held still count. Settings > Keys: Play = Next, then back. Last: "Reset to default" in both lists. (The choices are gone after a switch-off until the settings are stored on the internal flash, M12b.) | 10 min | a card with music, headphones | [ap30-player.md](ap30-player.md) |
 | 35 | **AP30 player: faster start, keys with the screen off** (the image from the commit that adds this row on, sha256 on its page) | Time from the loader to the player's USB in the computer's log, 10 restarts: before 2.71 to 2.74 s; the first one with this start took 1.53 s. Switch on 5 times on the battery and 5 times with a cable: the logo, then the menu, never random dots, never a black screen. Without a card, too. Settings > Long press: Right = Forward 10 s, Function = Mute; then with the screen off: hold each, press Right shortly, press A and B (nothing) | 10 min | a computer with a cable, headphones, a card with music | [ap30-player.md](ap30-player.md) |
+| 36 | **AP30 player: settings kept** (base; the image from the commit that adds this row on, sha256 on its page) | Set a theme, key actions, Max volume and the volume; wait 5 s; switch off with Power (about 2 s) and on again: is everything as before, and the song paused at its place? The same after an update. While a high-resolution song plays, change some settings: any gap? (note the format) | 5 min | a card with music, headphones | [ap30-player.md](ap30-player.md) |
+| 39 | **AP30 player: the track menu** (UI, B-8; the image from the commit that adds this row on, sha256 on its page) | Hold Function on Now playing, in a folder and in Settings: does the menu open each time, and does Back lead to the screen as it was? Repeat track: On, let a short track end: does it start again? Off again. EQ: step through the presets with Right: heard at once? Show in Folders from Settings: the track's folder, with the track selected? Press Function shortly: does Now playing still come quickly enough, though it now waits until the key is let go? If an action was set for Function in Settings > Long press, that one acts instead: "Reset to default" there gives the menu back | 5 min | a card with music in folders, headphones | [ap30-player.md](ap30-player.md) |
 
 Why this order: M3b first, because M8b plays from HIGHRAM1 and M3b's soak says whether that is safe (if it is not,
 M8b's ring moves before M8b runs). T10 next: short, no card, and its timings explain any load figure M8a / M8b show.

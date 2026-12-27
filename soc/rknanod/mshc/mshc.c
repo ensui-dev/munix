@@ -101,6 +101,30 @@ static int mshc_wait_clear(unsigned id, uint32_t off, uint32_t bits, uint32_t ms
     return MSHC_OK;
 }
 
+static int sleep_waits;                          /* mshc_sleep_while_waiting */
+#if MSHC_WRITES
+/* the card keeps D0 low while it programs: about 0.3 ms as a rule, but now and then 95 ms on the AP30's internal flash
+   (M12b on the device, 2026-12-27: about one write in twenty). So after the first 0.5 ms from `from` the task sleeps
+   between looks, and tasks below it run meanwhile */
+static void write_wait_step(k_time_t from)
+{
+    if (sleep_waits && k_self() && port_now() - from > MS / 2u)
+        k_sleep(MS / 2u);
+}
+static int mshc_wait_busy(unsigned id, uint32_t ms)
+{
+    k_time_t from = port_now(), end = from + (k_time_t)ms * MS;
+    while (RG(id, R_STATUS) & S_BUSY) {
+        if (port_now() > end)
+            return RG(id, R_STATUS) & S_BUSY ? MSHC_ETIMEOUT : MSHC_OK;   /* (slept past the end: a last look) */
+        write_wait_step(from);
+    }
+    return MSHC_OK;
+}
+#else
+#define mshc_wait_busy(id, ms) mshc_wait_clear(id, R_STATUS, S_BUSY, ms)
+#endif
+
 /* the only store to the CMD register */
 static void mshc_cmd_store(unsigned id, uint32_t w)
 {
@@ -201,7 +225,7 @@ static void mshc_stop(unsigned id)
     k_time_t end = port_now() + 50u * MS;
     while (!(RG(id, R_RINTSTS) & (I_CD | I_RTO)) && port_now() < end) {
     }
-    (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);
+    (void)mshc_wait_busy(id, 500);
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
 }
 
@@ -267,7 +291,6 @@ uint32_t mshc_refused(void) { return refused; }
    up to ~1 ms of card access time). Before D9 it slept in 200 us steps: 1.0-1.8 % of the read rate on the device
    (T11, 2026-12-21). One waiter per channel in use: per controller, or one for both when they share a channel (then
    only one reads at a time). */
-static int sleep_waits;
 static struct k_task *volatile dma_waiter[2];
 static inline unsigned waiter_slot(unsigned id) { return dma_ch[0] == dma_ch[1] ? 0u : id; }
 
@@ -551,7 +574,7 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;         /* FIFO reset */
     if (mshc_wait_clear(id, R_CTRL, 2u, 10))
         return MSHC_ETIMEOUT;
-    if (mshc_wait_clear(id, R_STATUS, S_BUSY, 500))   /* a previous write still programming */
+    if (mshc_wait_busy(id, 500))                 /* a previous write still programming */
         return MSHC_ETIMEOUT;
     RG(id, R_BLKSIZ) = 512u;
     RG(id, R_BYTCNT) = n * 512u;
@@ -584,7 +607,8 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     uint32_t lim = 250u + 2u * bus_ms;
     if (lim > 600u)
         lim = 600u;
-    end = port_now() + lim * MS;
+    k_time_t from = port_now();
+    end = from + lim * MS;
     for (;;) {
         st = RG(id, R_RINTSTS);
         if (st & I_WERR) {
@@ -600,10 +624,11 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
             mshc_abort(id, multi);
             return MSHC_ETIMEOUT;
         }
+        write_wait_step(from);                   /* (the host holds the card clock while the FIFO is empty) */
     }
     if (multi)
         mshc_stop(id);                           /* CMD12 (R1b), then the busy phase */
-    if (mshc_wait_clear(id, R_STATUS, S_BUSY, 600))
+    if (mshc_wait_busy(id, 600))
         return MSHC_ETIMEOUT;
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
     written += n;

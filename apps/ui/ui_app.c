@@ -108,7 +108,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -579,6 +579,33 @@ static void p_act(void *c, unsigned a)           /* a key's action (B-7); the pl
     if (a == UI_ACT_MUTE) (void)pl_cmd(PL_C_MUTE, !pl.muted);
     else (void)pl_cmd(PL_C_SEEK, a == UI_ACT_FWD ? 1 : -1);
 }
+_Static_assert(PL_PATH_MAX <= PATH_MAX_DEPTH, "PL_WHERE's path fits");
+/* the track menu (B-8) */
+static int p_track(void *c, int row, int go)
+{
+    (void)c;
+    if (row == UI_TRK_REPEAT) {
+        if (go) (void)pl_cmd(PL_C_REPEAT, 0);
+        return pl.repeat != 0;
+    }
+    if (row != UI_TRK_SHOW) return 0;
+    uint32_t at[PL_PATH_MAX], v = 0;             /* its folder, from the root down (nothing is read for it) */
+    int32_t n = pl_where(at, &v);
+    if (n < 0 || n > (int32_t)PL_PATH_MAX || !pl.tracks) return 0;
+    if (!go) return 1;
+    if (vlist || lost || list_id != pl.folder_id) {
+        vols_probe();
+        want_v = cur_v = (int)v;
+        vlist = lost = 0;
+        path_n = keep_n = 0;
+        for (int32_t k = 0; k < n; k++) path[k] = at[k];
+        if (!vol_root(cur_v)) { browser_reopen(); return 0; }
+        folder_info();
+        if (!path_enter((int)n) || list_id != pl.folder_id) return 0;    /* (as far as it was found) */
+    }
+    int i = entries - (int)pl.tracks + (int)pl.track;   /* the files are the list's last rows, in the player's order */
+    return i >= 0 && i < entries ? 1 + i : 0;
+}
 static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
 static void p_off(void *c)                       /* Settings > Power off: the system saves and switches off; it comes back
                                                     only where it cannot */
@@ -971,10 +998,10 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb, p_act }; /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb, p_act, p_track }; /* (power_off: set where the system can) */
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
-#define STATE_MAGIC 0x32534955u                  /* "UIS2": with the folder path */
+#define STATE_MAGIC 0x33534955u                  /* "UIS3": with the folder path and the track menu's place */
 struct kept_state {
     uint32_t magic;
     uint8_t scr, depth, pad[2];                  /* depth: path entries kept, 0xFF = deeper than kept */
@@ -985,7 +1012,7 @@ static struct kept_state last_saved;
 static void state_save(void)
 {
     int pn = lost ? keep_n : path_n;             /* (off the kept path: the chosen volume's path) */
-    struct kept_state k = { STATE_MAGIC, (uint8_t)sh.scr, (uint8_t)(pn > PATH_MAX_DEPTH ? 0xFF : pn), { 0 },
+    struct kept_state k = { STATE_MAGIC, (uint8_t)(sh.scr == UI_SCR_TRACK ? sh.trk_from : sh.scr), (uint8_t)(pn > PATH_MAX_DEPTH ? 0xFF : pn), { 0 },
                             { 0 }, { 0 }, { 0 } };
     for (int i = 0; i < UI_SCRS; i++) { k.sel[i] = (int16_t)sh.sel[i]; k.first[i] = (int16_t)sh.first[i]; }
     for (int i = 0; i < PATH_MAX_DEPTH && i < pn; i++) k.path[i] = path[i];
@@ -1007,7 +1034,7 @@ static void state_load(void)
         for (int i = 0; i < k.depth; i++) path[i] = k.path[i];
         whole = path_enter(k.depth);
     }
-    if (k.scr < UI_SCRS) sh.scr = k.scr;
+    if (k.scr < UI_SCR_TRACK) sh.scr = k.scr;
     for (int i = 0; i < UI_SCRS; i++)
         if (i != UI_SCR_FOLDERS || whole) { sh.sel[i] = k.sel[i]; sh.first[i] = k.first[i]; }
     if (sh.sel[UI_SCR_FOLDERS] >= entries || sh.first[UI_SCR_FOLDERS] > sh.sel[UI_SCR_FOLDERS])   /* the folder changed */

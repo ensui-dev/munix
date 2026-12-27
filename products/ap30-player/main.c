@@ -371,7 +371,7 @@ static void settings_open_flash(void)
 
 /* ---- resume (backlog A-3): where the music was, kept through the settings' resume point ---------------------------- */
 /* The folder is kept as its path from the card's root (SET_K_RES_PATH: a hash of each level's name as the browser
-   keeps it, its first BR_NAMEC - 1 characters), up to the browser's 8 levels, and found again level by level; the
+   keeps it: of the whole name), up to the browser's 8 levels, and found again level by level; the
    file by player_name_hash; the frame exactly. A point stored without a path (res_depth 0) names a folder of the root
    by res_folder. The store survives a reset in PMU-SRAM (a crash, the watchdog) and, once the store is on the
    internal flash (M12b), a power-off. */
@@ -381,14 +381,6 @@ static uint32_t play_path[SET_RES_DEPTH];        /* the playing folder's path, f
 static unsigned play_depth;                      /* 0: the root, when play_known */
 static int play_known;                           /* 0: no folder was chosen, the player looks for the default one */
 static const char default_folder[] = "MUSIC";
-static uint32_t folder_hash(const char *name)
-{
-    char b[BR_NAMEC];
-    unsigned i = 0;
-    for (; name[i] && i < BR_NAMEC - 1u; i++) b[i] = name[i];
-    b[i] = 0;
-    return player_name_hash(b);
-}
 static void resume_lookup(int card)
 {
     const struct set_values *v = &set.v;
@@ -406,12 +398,12 @@ static void resume_lookup(int card)
     unsigned depth = v->res_depth;
     const uint32_t *want = v->res_path;
     uint32_t one = v->res_folder;
-    if (!depth && one != folder_hash("")) { depth = 1; want = &one; }   /* a point from before the path */
+    if (!depth && one != player_name_hash("")) { depth = 1; want = &one; }   /* a point from before the path */
     for (unsigned k = 0; k < depth; k++) {       /* before the browser serves anyone */
         int found = 0;
         if (fs_opendir(rv, dp, &at) == 0)
             while (fs_readdir(dp, &e) > 0)
-                if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == want[k]) { found = 1; break; }
+                if ((e.attr & FS_ATTR_DIR) && player_name_hash(e.name) == want[k]) { found = 1; break; }
         if (!found) { log_msg("RESUME: FOLDER GONE"); pcfg.start_vol = card ? 0u : 1u; return; }
         at = e;
         play_path[k] = want[k];
@@ -431,6 +423,16 @@ static void resume_lookup(int card)
     pcfg.resume_frame = v->res_frame;
     pcfg.resume_paused = !(v->res_flags & SET_RESUME_PLAYING);
 }
+/* a save on the internal flash takes up to 95 ms (M12b) and the base task passes the keys on, so a save waits for a
+   pause in their use: 0.4 s without a key or a wheel step, or 3 s of use without one */
+static uint32_t key_t, idle_t;
+static int keys_in_use(uint32_t t)
+{
+    int use = t - key_t < 400u;
+    if (!use) idle_t = t;
+    return use && t - idle_t < 3000u;
+}
+
 /* every 100 ms: the volume (also set before the first track, or with no card); a lowered one is stored 0.5 s after its
    last change (settings.h), which half-second looks would double */
 static void volume_track(uint32_t t)
@@ -446,7 +448,7 @@ static void volume_track(uint32_t t)
             settings_changed(&set, t);
         }
     }
-    if (set.user_dirty) (void)settings_poll(&set, t, 0);
+    if (set.user_dirty) (void)settings_poll(&set, t, keys_in_use(t));
 }
 /* every half second, while something is (or was) playing: the place and the state */
 static void resume_track(uint32_t t)
@@ -463,13 +465,13 @@ static void resume_track(uint32_t t)
     const uint32_t *path = play_path;
     unsigned depth = play_depth;
     if (!play_known) {
-        own = folder_hash(player_st.folder_name);
+        own = player_name_hash(player_st.folder_name);
         path = &own;
         depth = player_st.folder_name[0] != 0;
     }
     settings_resume_path(&set, t, path, depth);
     settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
-                    depth ? path[depth - 1] : folder_hash(""), x.hash, f, !player_st.paused, event);
+                    depth ? path[depth - 1] : player_name_hash(""), x.hash, f, !player_st.paused, event);
 }
 
 /* a card that came after a start without one, while the player has nothing on the internal volume (M-059): the resume
@@ -534,7 +536,7 @@ static void folder_again(void)
         int found = 0;
         if (fs_opendir(&bvol, dp, &at) == 0)
             while (fs_readdir(dp, &e) > 0)
-                if ((e.attr & FS_ATTR_DIR) && folder_hash(e.name) == play_path[k]) { found = 1; break; }
+                if ((e.attr & FS_ATTR_DIR) && player_name_hash(e.name) == play_path[k]) { found = 1; break; }
         if (!found) { play_known = 0; pcfg.folder_dir = 0; pcfg.folder = default_folder; return; }
         at = e;
     }
@@ -699,11 +701,23 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
     struct brapp *b = ctx;
     uint32_t k = port_crit_enter();              /* the browser's task changes the levels while entering */
     unsigned d = (unsigned)b->br.depth < SET_RES_DEPTH ? (unsigned)b->br.depth : SET_RES_DEPTH;
-    for (unsigned i = 0; i < d; i++) play_path[i] = folder_hash(b->br.stack[i + 1].name);
+    for (unsigned i = 0; i < d; i++) play_path[i] = b->br.stack[i + 1].hash;
     play_depth = d;
     play_known = 1;
     port_crit_exit(k);
     return r;
+}
+/* PL_WHERE: the folder of the track open now, as resume_track() stores it */
+static int where_playing(void *ctx, uint32_t *path, unsigned *vol)
+{
+    (void)ctx;
+    uint32_t k = port_crit_enter();
+    unsigned d = play_depth;
+    if (play_known) for (unsigned i = 0; i < d; i++) path[i] = play_path[i];
+    else if ((d = player_st.folder_name[0] != 0) != 0) path[0] = player_name_hash(player_st.folder_name);
+    *vol = player_st.vol;
+    port_crit_exit(k);
+    return (int)d;
 }
 /* the playing (or paused) track's embedded picture, for the UI's cover (BRS_PIC) */
 static int playing_pic(void *ctx, struct brapp_pic *p)
@@ -1122,6 +1136,20 @@ static void drop_power(void)
     }
 }
 
+/* before the power goes: the volume, the settings and the place kept, as paused: a player switched on never starts the
+   music by itself (after a crash or a reset it does go on, from the last saved place) */
+static void keep_all(void)
+{
+    uint32_t t = now_ms();
+    volume_track(t);                             /* a turn of the wheel since the last look */
+    resume_track(t);
+    if (set.v.res_flags & SET_RESUME_PLAYING) {
+        set.v.res_flags &= (uint8_t)~SET_RESUME_PLAYING;
+        set.resume_dirty = 1;
+    }
+    if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
+}
+
 /* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
 static void battery_off(const char *why) __attribute__((noreturn));
 static void battery_off(const char *why)
@@ -1130,6 +1158,7 @@ static void battery_off(const char *why)
     if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
     player_cmd(PLAYER_MUTE, 1);
     if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+    keep_all();
     k_sleep(300u * MS);
     base_screen("BATTERY EMPTY", "");
     k_sleep(1000u * MS);
@@ -1141,13 +1170,10 @@ static void power_off(void) __attribute__((noreturn));
 static void power_off(void)
 {
     log_msg("POWER OFF");
-    uint32_t t = now_ms();
-    volume_track(t);                             /* a turn of the wheel since the last look */
-    resume_track(t);                             /* (before the pause: it comes back playing if it was) */
     if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
     player_cmd(PLAYER_MUTE, 1);
     if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
-    if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
+    keep_all();
     card_screen(UI_CARD_OFF);
     disp_wait();
     k_sleep(700u * MS);
@@ -1419,6 +1445,7 @@ static void base_entry(void *arg)
         if (got & BIT_APP_END) { app_ended(); chord_t0 = 0; continue; }
         struct input_event e;
         while (input_get(&e)) {
+            key_t = t;
             unsigned pk = e.key == INPUT_KEY_POWER ? PM_KEY_POWER : e.key;
             if (pk == PM_KEY_POWER && (e.type == INPUT_PRESS || e.type == INPUT_SHORT_RELEASE) &&
                 plug_ghost(&plug, e.type == INPUT_PRESS, e.t_ms)) continue;   /* no one's press (M-045) */
@@ -1435,6 +1462,7 @@ static void base_entry(void *arg)
         wheel_mode = set.v.wheel;
         set.unlock(set.lock_ctx);
         int32_t w = input_wheel_take();
+        if (w) key_t = t;
         if (w && pm_wheel(&pm, w, t) == PM_PASS) {
             if (wheel_mode && app_running && !pm_is_off(&pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
             else player_cmd(PLAYER_VOLUME, (int)w);  /* volume mode: the system turns it, UI or not (§ 4) */
@@ -1471,7 +1499,7 @@ static void base_entry(void *arg)
             if (usb_pc) pm_activity(&pm, t);     /* a computer reading the disks keeps the screen on */
             system_page(t, resume_in);
             resume_track(t);
-            (void)settings_poll(&set, t, 0);        /* RAM only here; takes the settings lock while it writes */
+            (void)settings_poll(&set, t, keys_in_use(t));
             last_sys = t;
         }
     }
@@ -1554,6 +1582,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     dispapp_init(&dispa, &srv, APP_FB_COLUMNS_RTL, 0x30335041u /* "AP30" */, UI_TABLES_VERSION, &ui_tables_board);
     inapp_init(&ina, &srv);
     plapp_init(&pla, &srv, folder_of, &bra);
+    plapp_where(&pla, where_playing, 0);
     setapp_init(&seta, &srv, &set, now_ms, set_changed, 0);
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
     sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);

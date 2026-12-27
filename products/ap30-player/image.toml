@@ -66,4 +66,6 @@ data_limit = 0x03012000                         # the player's folder tables are
 [options]
 "player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)
 "soc-rknanod-mshc.presence" = true               # a card pulled during a read ends it in ms, not after 200 ms
+"ap30-player.flash_settings" = true               # the settings survive switching off (M12b's store)
+"soc-rknanod-mshc.writes" = true                 # MUNIX's own area only, through the write guard
 "service-usb-msc.chunk_sectors" = 16            # two 8 KiB transfer buffers: the class state fits PMU-SRAM

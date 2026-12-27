@@ -7,14 +7,14 @@ that is not a test image: `products/ap30-player`. It is the integrated alpha ima
 grown from T23 (the UI as an app), which stays the test of the app path.
 
 ## What it has (phase 1)
-* **The base**, owning the hardware and the services, as T23: the player (WAV, FLAC, MP3 and DSD on core B), the
+* **The base**, owning the hardware and the services, as T23: the player (WAV, FLAC, MP3, DSD and Opus on core B), the
   folder browser over the microSD and the internal user volume, the settings, the system page, the display with the frame-buffer lease, the input,
   all served to apps by `services/appsrv`. The base keeps Power, the volume wheel in volume mode and the kill chord
   (Power + B held 1 s), and restarts the UI app with its kept state when it ends (3 ends in 60 s: the recovery
   screen).
 * **The UI app** (`apps/ui`), read from the booted slot's resource store at boot (no benchmark run).
-* **The codec modules from the store too:** `wav.mmod`, `flac.mmod`, `mp3.mmod`, `dsd.mmod` are not linked into the
-  base. The player reads each container's header at start-up and the whole container on demand, straight into the
+* **The codec modules from the store too:** `wav.mmod`, `flac.mmod`, `mp3.mmod`, `dsd.mmod`, `opus.mmod` are not
+  linked into the base. The player reads each container's header at start-up and the whole container on demand, straight into the
   core-B code slot it goes to, where it is checked and placed in place (`player_cfg.mod_read`). The internal flash
   has a block server of its own, so the app's loads and the modules' never meet in the driver; reads into HIGHRAM go
   by PIO (DMAC1's reach into HIGHRAM0 is not established), reads into SYSRAM by DMA.
@@ -40,14 +40,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   empty, no start below the boot threshold without USB.
 * **Resume (backlog A-3):** while something plays, the base updates the settings' resume point every half second
   (the folder by the hash of its name, the file, the exact frame, playing or paused) and the volume setting with it.
-  The store writes it soon after a track change or a pause, otherwise every second here (`resume_every_ms` and
-  `min_gap_ms` 1 s: the store is in PMU-SRAM, so a write costs no flash wear; the defaults, 60 s and 2 s, are for
-  the flash store and come back with it). A reset during playback resumes within about a second of the place, after
-  a pause at the exact frame. ap30emu (2026-12-24, its new `reset` script command): a reset at 0:04 into the first
-  track resumed there, playing; with the 60 s interval the same run went back to the track's start. At boot it finds the folder again by its path from the
+  The store writes it soon after a track change or a pause, otherwise every 60 s (below). A reset in between goes back
+  to the last place stored, so by up to a minute; after a pause it is the exact frame. At boot it finds the folder again by its path from the
   card's root (up to the browser's 8 levels, a hash of each level's name, `SET_K_RES_PATH`) and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
-  Play starts it). The store lives in PMU-SRAM here, so this holds through a reset (a crash, the watchdog), not yet
-  through a power-off. A kept store also keeps its theme: the AP30 default (retro) seeds only a fresh one.
+  Play starts it). It holds through a reset and through switching off. A kept store also keeps its theme: the AP30
+  default (retro) seeds only a fresh one.
 * **Card swaps:** the microSD can be pulled and put back (or swapped) at any time, with or without USB. Out: every
   card read fails at once, one already waiting for data within about 4 ms (ap30emu, M-029: the driver looks at card
   detect meanwhile), the player holds its place (CARD OUT), the browser ends the app's
@@ -69,7 +66,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   decoder, compiled into the app), row by row straight into the cover box through `ui_cover_row`, masked or dithered
   per theme. The base only hands out the picture's bytes: `BRS_PIC` (its kind, length and a token per track, from
   the tag reader's note of where the picture is) and `BRS_PIC_READ` (512 bytes at a time) on the browser server,
-  whose task may block on the card. No whole picture is held anywhere: the app keeps the decoder's tables (8.4 KB)
+  whose task may block on the card. No whole picture is held anywhere: the app keeps the decoder's tables (5.1 KB)
   and a 6 KB work buffer; the base gave up its own FAT volume (4 KB) and keeps 12 bytes per track.
 * **USB storage mode (phase 2,** M13a's driver and class**):** with USB power the device starts. A computer then sees
   LUN 0 "AP30 INTERNAL" (the internal user volume) and LUN 1 "AP30 MICROSD" (the whole card), both **read-only**:
@@ -83,7 +80,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   start from the moment the settings are read until the UI's first frame (nothing waits for it), and for 0.7 s when an
   app asks for the power-off (`SYSI_POWER_OFF`) or Power is held. The base then keeps the place and the settings, ends the app, draws the
   screen and releases the supply; where USB power keeps the chip on it stays dark until Power is pressed anew. A theme
-  file's own screens need its copy on the internal flash, so they come with `flash_settings` (below); until then a theme
+  file's own screens need its copy on the internal flash, so they need `flash_settings` (below); without it a theme
   file shows the built-in theme's.
 * **The start (2026-12-27):** the image has a small first stage (`products/first-stage`, `soc/rknanod/first`): the
   boot loader reads only that, and it reads the rest itself, at the internal flash's full speed. Each part is
@@ -93,21 +90,38 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   after the start-up card is sent (M-058). ap30emu: the menu is drawn 0.40 s after the first stage begins; the
   loader's own time is not in that. On the device, from a restart to the player's USB in the computer's log: 1.53 s with a
   build that has this start and more (one restart), 2.71 to 2.74 s before; device_queue.md row 35 has the rest.
+* **Track menu (UI backlog B-8):** holding Function (400 ms) opens a menu for the track playing, over any screen. It holds
+  Repeat track (On / Off), EQ (the preset, as in Settings) and Show in Folders, which lists the track's folder with the
+  track selected. Show in Folders is dimmed while no track is open or its card is out. OK acts; Left and Right step the
+  first two rows. Back, or Function held again, closes it, and the screen under it is as it was left.
+  * Because Function now has a long press, its short press (Now playing) acts when the key is let go.
+  * A key's own setting comes first: an action chosen for Function in Settings > Long press stays, and the menu then has no
+    key until Track menu is chosen there for one. The same with Nothing. "Reset to default" in that list gives it back to
+    Function.
+  * With the screen off the menu does not open.
+* **Settings on the internal flash (since 2026-12-27, after M12b passed):** everything the user sets, the volume, the
+  key actions and the place in the music are kept through a switch-off, an empty battery and an update.
+  * Saved 3 s after the last change (a lowered volume or limit after about 0.5 s), the place every 60 s and on a pause
+    or a track change. A save waits for a pause in key use, 0.4 s without a key and 3 s at most, because the flash is
+    busy for up to 95 ms now and then.
+  * Switched off by its user or by an empty battery, the player comes back **paused** at its place. After a crash or a
+    reset it goes on playing.
+  * A power cut during a save leaves the old or the new settings (ap30emu, 159 cuts at 8 places). Every write stays in
+    MUNIX's area, the last 1 MiB of part 1.
+  * Going back to an image without this option starts with that image's defaults; the stored settings stay.
+  * How: M12b's ring of slots in MUNIX's area, behind the driver's write guard, written through the internal flash's block
+    server in turn with its reads (`blk_write`). The options are `"ap30-player.flash_settings"` and
+    `"soc-rknanod-mshc.writes"` in `image.toml`. An invalid partition map or an unusable store falls back to a store in
+    RAM: then nothing outlasts a switch-off.
+  * A copy of the chosen theme's file lies behind the settings (16 sectors), written when the theme is chosen or its file
+    has changed, only the sectors that differ; the file's CRCs tell a copy cut short by a power loss. With the card out
+    the UI reads its chosen theme from the copy too.
+* **Known limit (M-061):** uncompressed 192 kHz music on the internal volume can have a 40 ms gap during a long save.
 
 ## Not yet
-* **Settings on the internal flash:** built and off (decided 2026-12-24: on once M12b passes on the device). The
-  product option `flash_settings` puts the store in MUNIX's area of the internal flash (the last 1 MiB of part 1,
-  M12b's ring of slots) behind the driver's write guard, written through the internal flash's block server in turn
-  with its reads (`blk_write`). To switch it on, add to `image.toml`'s `[options]`:
-  `"ap30-player.flash_settings" = true` and `"soc-rknanod-mshc.writes" = true`. The resume point then goes back to
-  the store's flash pacing (every 60 s, and at once on a pause or track change). An invalid partition map or an
-  unusable store falls back to the RAM store. With it the base also keeps a copy of the chosen theme's file behind the
-  settings (16 sectors), written when the theme is chosen or its file has changed, only the sectors that differ; the
-  file's CRCs tell a copy cut short by a power loss. With the card out the UI reads its chosen theme from the copy too.
 * **USB:** writing (copying music onto the player) waits for the storage-write decision, as M13a's does.
 * **Cover art:** JPEG only (PNG and other kinds show the placeholder); a picture in a very fragmented file is read
   through its first eight extents only.
-* **Resume** through a power-off (with the flash store).
 * **Memory:** data and bss use 55 296 of their 57 344 bytes (2026-12-27). PMU-SRAM holds the rarely used state, USB,
   the internal volume's mount (4.4 KB) and, since 2026-12-26, the player's folder tables (13 KB: the pager's keys, one
   chunk of 128 tracks with their names, the playing file's extents; `player.own_tables` off, main.c gives them).
@@ -132,7 +146,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
   files on an exFAT card during playback: 26 ms for the first list, then from RAM, and about 1 ms to read a theme. The
-  chosen name is a setting (0x010A), so like the others it is kept in RAM until the flash store is on.
+  chosen name is a setting (0x010A), kept like the others.
 * **Folders:** up to 4096 playable files, 128 of them held at a time (F-005), names cut at 39 characters.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
@@ -246,9 +260,12 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 d07a21992569aefb471b0df06ccd496bb30637f69aefaf996bd2d97e65950741.
+Image sha256 61e79f9adf30859f66eb2b3faaa6ba91b6421c113c3cbb3c2659a16f0409e7b9.
 
 ## Runs
+2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and
+settings stay after switching off, as far as tried.
+
 2026-12-27, the image of this commit (sha256 4441ea05...), the same owner and card (queue row 34):
 * **The key actions work;** their owner has nothing to change for now. No detail yet on how long a hold should take.
 * Lowering Max volume, high sample rates while scrolling and the covers: no fault reported, nothing said about each.

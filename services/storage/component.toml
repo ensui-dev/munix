@@ -11,7 +11,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["part", "fs", "blk"]
 requires = ["kernel"]
-sources = ["part.c", "fs.c", "blk.c"]
+sources = ["part.c", "area.c", "fs.c", "blk.c"]
 include = ["include"]
 
 [options.fat_window]

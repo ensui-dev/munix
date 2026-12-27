@@ -242,7 +242,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     case UI_SET_LONG: {
         int set = 0;
         for (int k = 0; k < UI_KEYS; k++) set |= v->keylong[k];
-        s = set ? "Set" : "None";
+        s = set ? "Remapped" : "Default";
         break;
     }
     case UI_SET_POWER: s = sh->asked == UI_SET_POWER ? "Press again" : ""; break;
@@ -313,7 +313,7 @@ static const struct { uint8_t act; const char *name; } key_acts[] = {
     { UI_KEY_UP, "Up" }, { UI_KEY_DOWN, "Down" }, { UI_KEY_LEFT, "Left" }, { UI_KEY_RIGHT, "Right" },
     { UI_KEY_A, "OK" }, { UI_KEY_B, "Back" }, { UI_KEY_FN, "Now playing" }, { UI_KEY_PLAY, "Play / pause" },
     { UI_ACT_NEXT, "Next" }, { UI_ACT_PREV, "Previous" }, { UI_ACT_FWD, "Forward 10 s" },
-    { UI_ACT_BACK, "Back 10 s" }, { UI_ACT_MUTE, "Mute" }, { UI_ACT_NONE, "Nothing" }
+    { UI_ACT_BACK, "Back 10 s" }, { UI_ACT_MUTE, "Mute" }, { UI_ACT_TRACK, "Track menu" }, { UI_ACT_NONE, "Nothing" }
 };
 #define KEY_ACTS ((int)(sizeof key_acts / sizeof key_acts[0]))
 #define LONG_ACT0 4                              /* key_acts: the first for a long press */
@@ -351,7 +351,10 @@ void ui_keymap_from_pairs(const uint8_t *b, unsigned n, struct ui_prefs *p)
         if (from >= 1u && from <= UI_KEYS) {
             if (from != to && act_index(to, 0) >= 0) p->keymap[from - 1] = (uint8_t)to;
         } else if (from >= LONG_KEY0 + UI_KEY_LONG && from <= UI_KEYS + UI_KEY_LONG) {
-            if (to != UI_ACT_NONE && act_index(to, LONG_ACT0) >= 0) p->keylong[from - UI_KEY_LONG - 1] = (uint8_t)to;
+            unsigned k = from - UI_KEY_LONG;
+            p->keylong[k - 1] = 0;
+            if (to != (ui_key_long(p, k) ? ui_key_long(p, k) : UI_ACT_NONE) && act_index(to, LONG_ACT0) >= 0)
+                p->keylong[k - 1] = (uint8_t)to;     /* (what the key does at first is kept as 0) */
         }
     }
     if (!ui_keymap_ok(p->keymap))
@@ -366,7 +369,7 @@ static unsigned key_of_row(int lng, int k)
 }
 static unsigned row_action(const struct ui_prefs *v, unsigned key, int lng)
 {
-    return !lng ? ui_key_action(v, key) : v->keylong[key - 1u] ? v->keylong[key - 1u] : UI_ACT_NONE;
+    return !lng ? ui_key_action(v, key) : ui_key_long(v, key) ? ui_key_long(v, key) : UI_ACT_NONE;
 }
 
 void ui_shell_key_value(const struct ui_shell *sh, int lng, int k, char *b, unsigned n)
@@ -390,7 +393,8 @@ static void keys_step(struct ui_shell *sh, int lng, int k, int dir)
         do {                                     /* (ends: the action it has leaves the map usable) */
             a = (a + n + dir) % n;
             unsigned act = key_acts[from + a].act;
-            *f = act == (lng ? UI_ACT_NONE : key) ? 0u : (uint8_t)act;
+            *f = 0;                              /* (what it does at first is kept as 0) */
+            if (act != row_action(v, key, lng)) *f = (uint8_t)act;
         } while (!ui_keymap_ok(v->keymap));
     }
     if (sh->ops && sh->ops->apply)
@@ -540,8 +544,24 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 }
 
 /* ---- list screens: folders and settings ---- */
+static int is_list(int s) { return s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS || s == UI_SCR_TRACK; }
+static int track_op(const struct ui_shell *sh, int row, int go)
+{
+    return sh->ops && sh->ops->track ? sh->ops->track(sh->ops->ctx, row, go) : 0;
+}
+static void track_row(struct ui_shell *sh, int k, struct ui_item *it, char *val)
+{
+    static const char *const labs[UI_TRK_ROWS] = { "Repeat track", "EQ", "Show in Folders" };
+    int on = track_op(sh, k, 0), i = 0;
+    val[0] = 0;
+    if (k == UI_TRK_EQ) ui_shell_setting_value(sh, UI_SET_EQ, val, UI_VAL_MAX);
+    if (k == UI_TRK_REPEAT) for (const char *s = on ? "On" : "Off"; (val[i] = s[i]) != 0; i++) { }
+    int can = k == UI_TRK_EQ || (sh->ops && sh->ops->track && (k == UI_TRK_REPEAT || on));
+    *it = (struct ui_item){ UI_ICON_NONE, (uint8_t)can, labs[k], val[0] ? val : 0, { 0, 0 } };
+}
 static int list_total(struct ui_shell *sh)
 {
+    if (sh->scr == UI_SCR_TRACK) return UI_TRK_ROWS;
     if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT) {   /* the owner's rows, as many as it has */
         int n = 0;
         while (n < ABOUT_MAX && sh->ops && sh->ops->about && sh->ops->about(sh->ops->ctx, n, 0, 0, 0, 0)) n++;
@@ -561,7 +581,9 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
 {
     for (int i = 0; i < n; i++) {
         int k = first + i;
-        if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_EQB) {
+        if (sh->scr == UI_SCR_TRACK) {
+            track_row(sh, k, &it[i], val[i]);
+        } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_EQB) {
             eqb_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, eqb_labels[k], val[i], { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_THEME) {
@@ -657,6 +679,33 @@ static void now_leave(struct ui_shell *sh)
     if (sh->scr == UI_SCR_SETTINGS) list_move(sh, 0, 1);
 }
 
+/* the track menu (B-8): opened over any screen, and closed back to it with everything as it was */
+static void track_open(struct ui_shell *sh)
+{
+    sh->trk_from = sh->scr;
+    sh->trk_prev = sh->prev;
+    sh->scr = UI_SCR_TRACK;
+    sh->sel[UI_SCR_TRACK] = sh->first[UI_SCR_TRACK] = 0;
+    sh->dirty = UI_DIRTY_ALL;
+}
+static void track_close(struct ui_shell *sh)
+{
+    sh->scr = sh->trk_from;
+    sh->prev = sh->trk_prev;
+    if (is_list(sh->scr)) list_move(sh, 0, 1);   /* (in view: the list may be shorter now) */
+    sh->dirty = UI_DIRTY_ALL;
+}
+/* row r - 1 of the list selected, in the middle of the page (M-032) */
+static void sel_mid(struct ui_shell *sh, int r)
+{
+    int s = sh->scr, total = list_total(sh), rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
+    int sel = r <= total ? r - 1 : 0, f = sel - rows / 2;
+    if (f > total - rows) f = total - rows;
+    sh->sel[s] = sel;
+    sh->first[s] = f > 0 ? f : 0;
+    sh->dirty = UI_DIRTY_ALL;
+}
+
 void ui_shell_themes_changed(struct ui_shell *sh)
 {
     sh->theme_bad = -1;
@@ -683,6 +732,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         if (o && o->play_pause) o->play_pause(o->ctx);
         return;
     case UI_EV_NOW:
+        if (s == UI_SCR_TRACK) {                 /* (from the menu: Now playing, also when it was opened there) */
+            track_close(sh);
+            if (sh->scr == UI_SCR_NOW) return;
+        }
         if (s == UI_SCR_NOW) now_leave(sh);
         else go(sh, UI_SCR_NOW);
         return;
@@ -697,7 +750,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         volume_show(sh, now_ms);
         return;
     case UI_EV_WHEEL:
-        if (vals(sh)->wheel && (s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS)) {
+        if (vals(sh)->wheel && is_list(s)) {
             uint32_t dt = now_ms - sh->wheel_t;  /* turned fast: 2 or 3 rows a detent (B-2) */
             int k = dt < 50u ? 3 : dt < 100u ? 2 : 1;
             sh->wheel_t = now_ms;
@@ -732,6 +785,24 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             if (o && o->play_pause) o->play_pause(o->ctx);
         } else if (ev == UI_EV_BACK) {
             now_leave(sh);
+        }
+    } else if (s == UI_SCR_TRACK) {              /* the track menu */
+        int k = sh->sel[s];
+        if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+            key_move(sh, ev, arg, now_ms);
+        } else if (ev == UI_EV_BACK) {
+            track_close(sh);
+        } else if (k == UI_TRK_EQ) {
+            (void)setting_step(sh, UI_SET_EQ, ev == UI_EV_LEFT ? -1 : 1, now_ms);
+            sh->dirty = UI_DIRTY_ALL;
+        } else if (k == UI_TRK_REPEAT) {
+            (void)track_op(sh, k, 1);
+            sh->dirty = UI_DIRTY_ALL;            /* (an owner that learns it later sends UI_EV_STATE then) */
+        } else if (ev != UI_EV_LEFT && track_op(sh, k, 0)) {
+            int r = track_op(sh, k, 1);
+            sh->scr = sh->trk_from;
+            go(sh, UI_SCR_FOLDERS);
+            sel_mid(sh, r > 0 ? r : 1);
         }
     } else if (s == UI_SCR_SETTINGS && sh->sub) {   /* a sub-list: Left / Right (OK: forward) change the row */
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
@@ -812,13 +883,8 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             }
         } else if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
             int r = o && o->folder_up ? o->folder_up(o->ctx) : 0;
-            if (r > 0) {                         /* the folder just left, in the middle of the page (M-032) */
-                int total = list_total(sh), rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
-                int sel = r <= total ? r - 1 : 0, f = sel - rows / 2;
-                if (f > total - rows) f = total - rows;
-                sh->sel[s] = sel;
-                sh->first[s] = f > 0 ? f : 0;
-                sh->dirty = UI_DIRTY_ALL;
+            if (r > 0) {                         /* the folder just left */
+                sel_mid(sh, r);
             } else {
                 go(sh, UI_SCR_MENU);
             }
@@ -840,7 +906,10 @@ static void key_act(struct ui_shell *sh, unsigned a, int repeat, uint32_t now_ms
         sh->asked = 0;
         sh->dirty = UI_DIRTY_ALL;
     }
-    if ((a == UI_ACT_NEXT || a == UI_ACT_PREV) && o && o->skip) o->skip(o->ctx, a == UI_ACT_NEXT ? 1 : -1);
+    if (a == UI_ACT_TRACK) {
+        if (sh->scr == UI_SCR_TRACK) track_close(sh);
+        else track_open(sh);
+    } else if ((a == UI_ACT_NEXT || a == UI_ACT_PREV) && o && o->skip) o->skip(o->ctx, a == UI_ACT_NEXT ? 1 : -1);
     else if (a >= UI_ACT_FWD && a <= UI_ACT_MUTE && o && o->player) o->player(o->ctx, a);
 }
 
@@ -848,7 +917,7 @@ void ui_shell_key(struct ui_shell *sh, unsigned key, unsigned type, uint32_t now
 {
     if (key < 1u || key > UI_KEYS) return;
     const struct ui_prefs *v = vals(sh);
-    unsigned a = ui_key_action(v, key), l = v->keylong[key - 1u];
+    unsigned a = ui_key_action(v, key), l = ui_key_long(v, key);
     int side = a == UI_KEY_LEFT || a == UI_KEY_RIGHT, updown = a == UI_KEY_UP || a == UI_KEY_DOWN;
     if (updown || (side && sh->scr == UI_SCR_SETTINGS && !sh->sub && sh->sel[UI_SCR_SETTINGS] == UI_SET_VLIMIT)) l = 0;
     int waited = sh->key_wait == key;
@@ -868,6 +937,7 @@ static const char *title_of(struct ui_shell *sh)
                                  sh->sub == UI_SUB_LONG ? "Long press" :
                                  sh->sub == UI_SUB_ABOUT ? "About" : sh->sub == UI_SUB_THEME ? "Theme" : "Settings";
     case UI_SCR_NOW: return "Now playing";
+    case UI_SCR_TRACK: return "Track menu";       /* (the now-playing bar names the track) */
     default: return "MUNIX";
     }
 }
@@ -889,7 +959,7 @@ int ui_shell_draw(struct ui_shell *sh)
     int s = sh->scr;
     struct ui_item it[16];
     char lab[16][64], val[16][UI_VAL_MAX];
-    int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
+    int total = is_list(s) ? list_total(sh) : 0;
     int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
@@ -934,7 +1004,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     int s = sh->scr, layout = v->np_layout;
     struct ui_item it[16];
     char lab[16][64], val[16][UI_VAL_MAX];
-    int total = s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS ? list_total(sh) : 0;
+    int total = is_list(s) ? list_total(sh) : 0;
     int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;

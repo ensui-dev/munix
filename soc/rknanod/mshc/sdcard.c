@@ -63,6 +63,30 @@ static void long_resp(uint32_t dst[4], const struct mshc_cmd *m)
         dst[i] = m->r[i];
 }
 
+#define R1_STATE(r) (((r) >> 9) & 0xFu)
+#define ST_TRAN 4u
+#define ST_DATA 5u
+
+/* after a failed read the card may still be in its data state, and the host still waits for the block: a sector the
+   card cannot read may be answered by an error bit and no data at all. Then every later command waits for the end of
+   that data. CMD12 is the only one the host sends without waiting, so it comes first, also after a single-block read;
+   a card already back in its transfer state does not answer it (an illegal command there, which the CMD13 clears).
+   The error reported stays the read's */
+static void end_read(struct sd_card *c)
+{
+    int err = c->err;
+    uint8_t err_cmd = c->err_cmd;
+    uint32_t err_rint = c->err_rint, st = 0;
+    for (int t = 0; t < 2; t++) {
+        (void)cmd(c, 12, 0, MSHC_R_SHORT, 0);
+        if (cmd(c, 13, c->rca << 16, MSHC_R_SHORT, &st) == MSHC_OK && R1_STATE(st) != ST_DATA)
+            break;
+    }
+    c->err = err;
+    c->err_cmd = err_cmd;
+    c->err_rint = err_rint;
+}
+
 static uint32_t csd_sectors(const uint32_t csd[4])
 {
     if (sd_bits(csd, 127, 126) == 1u) {          /* CSD 2.0: (C_SIZE + 1) x 512 KiB */
@@ -243,13 +267,13 @@ int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
         struct mshc_cmd m = { .idx = (uint8_t)(n == 1u ? 17 : 18), .resp = MSHC_R_SHORT,
                               .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf, .dma = c->dma };
         e = run(c, &m);
+        if (!e || e == MSHC_EPARAM || e == MSHC_EREFUSED)
+            break;
+        end_read(c);
         if (e != MSHC_ECRC && e != MSHC_EDATA)
             break;
-        if (t + 1 < SD_READ_TRIES) {
+        if (t + 1 < SD_READ_TRIES)
             c->retried++;
-            if (n > 1u)                          /* a response CRC error returns before any stop: end the read */
-                (void)cmd(c, 12, 0, MSHC_R_SHORT, 0);
-        }
     }
     return e;
 }
@@ -260,7 +284,10 @@ int sd_read_multi(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
         return MSHC_EPARAM;
     struct mshc_cmd m = { .idx = 18, .resp = MSHC_R_SHORT, .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n,
                           .buf = buf, .dma = c->dma };
-    return run(c, &m);
+    int e = run(c, &m);
+    if (e && e != MSHC_EPARAM && e != MSHC_EREFUSED)
+        end_read(c);
+    return e;
 }
 
 void sd_go_idle(struct sd_card *c)
@@ -278,8 +305,6 @@ void sd_go_idle(struct sd_card *c)
    WP_VIOLATION, LOCK_UNLOCK_FAILED, COM_CRC_ERROR, ILLEGAL_COMMAND, CARD_ECC_FAILED, CC_ERROR, ERROR, CSD_OVERWRITE,
    WP_ERASE_SKIP (SD Physical Layer Simplified Specification § 4.10.1) */
 #define R1_ERRORS 0xFDF98008u
-#define R1_STATE(r) (((r) >> 9) & 0xFu)
-#define ST_TRAN 4u
 #define ST_PRG  7u
 
 int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *buf)

@@ -160,7 +160,7 @@ int br_open_root(struct browser *b, struct fs_vol *vol)
 {
     b->vol = vol;
     b->depth = 0;
-    b->stack[0] = (struct br_level){ 0, 0, 0, "/" };
+    b->stack[0] = (struct br_level){ .name = "/" };
     return list(b);
 }
 
@@ -176,6 +176,7 @@ int br_enter(struct browser *b, int i)
     struct br_level *lv = &b->stack[b->depth + 1];  /* the level filled in before the depth names it (another task may */
     lv->cluster = it->cluster;                       /* read the current folder, brapp_folder) */
     lv->size = it->size;
+    lv->hash = it->key.hash;
     lv->contiguous = it->contiguous;
     copy(lv->name, it->name);
     b->depth++;

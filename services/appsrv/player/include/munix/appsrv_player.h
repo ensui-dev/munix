@@ -21,6 +21,9 @@ struct plapp {
        NULL: refused */
     int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir);
     void *folder_ctx;
+    /* PL_WHERE: the open track's folder: its levels' name hashes into path[PL_PATH_MAX], its volume; -> the levels */
+    int (*where)(void *ctx, uint32_t *path, unsigned *vol);
+    void *where_ctx;
     uint32_t h_track, h_tags, h_state, h_err;    /* what the page last showed, hashed */
     uint8_t last_dsp;                            /* dsp_on | dsp_off << 1, as last shown */
     uint32_t last_vol;                           /* the level, the limit and the refused steps */
@@ -28,6 +31,7 @@ struct plapp {
 
 void plapp_init(struct plapp *p, struct appsrv *srv,
                 int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir), void *folder_ctx);
+void plapp_where(struct plapp *p, int (*where)(void *ctx, uint32_t *path, unsigned *vol), void *ctx);
 void plapp_update(struct plapp *p);
 
 #endif

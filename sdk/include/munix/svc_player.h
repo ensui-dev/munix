@@ -18,7 +18,12 @@ enum {
     PL_OPEN = 3,        /* w1 = name hash of a file in the caller's browser folder (0: its first file) */
     PL_DSP_INFO = 4,    /* w1 = stage index -> w1 = FourCC (0: past the last), w2 = parameter size, w3 = PL_DSP_ON */
     PL_DSP_SET = 5,     /* w1 = FourCC, w2 = parameters, w3 = length (0 = off); SYS_ENOSYS: not in this image */
+    /* where the open track is (2026-12-27): w1 = uint32_t[PL_PATH_MAX] -> w1 = the folder's levels below the root
+       (0: the root), w2 = its volume (BRS_ROOT's numbering); the array has each level's name hash, from the root on,
+       as struct brs_item gives them. SYS_ESTATE: no track; SYS_ENOSYS: not in this image */
+    PL_WHERE = 6,
 };
+#define PL_PATH_MAX 8u                  /* the browser goes no deeper */
 /* PL_CMD (as the player's own commands) */
 enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, PL_C_VOLUME };
 #define PL_DSP_ON 1u
@@ -90,6 +95,14 @@ static inline int32_t pl_open(uint32_t name_hash)
 {
     sys_msg m = { { PL_OPEN, name_hash, 0, 0, 0, 0 } };
     return app_req(APP_CAP_PLAYER, &m);
+}
+static inline int32_t pl_where(uint32_t path[PL_PATH_MAX], uint32_t *volume)   /* the levels, or < 0 */
+{
+    sys_msg m = { { PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0 } };
+    int32_t r = app_req(APP_CAP_PLAYER, &m);
+    if (r != APP_OK) return r;
+    *volume = m.w[2];
+    return (int32_t)m.w[1];
 }
 static inline int32_t pl_dsp_set(uint32_t id, const void *params, uint32_t len)
 {

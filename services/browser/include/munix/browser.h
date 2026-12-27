@@ -29,7 +29,8 @@
 #define BR_DEPTH 8                               /* folder levels below the root */
 
 
-struct br_level { uint32_t cluster, size; uint8_t contiguous; char name[BR_NAMEC]; };
+/* name: for display, cut to what a list row keeps; hash: of the whole name (0 at the root) */
+struct br_level { uint32_t cluster, size, hash; uint8_t contiguous; char name[BR_NAMEC]; };
 
 struct br_chunk {
     struct pg_slot item[BR_PAGE];                /* entries first .. first + n - 1 */

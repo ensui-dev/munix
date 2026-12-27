@@ -49,9 +49,29 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         int r = player_dsp_set(m->w[1], buf, len);
         return r == 0 ? APP_OK : r == -1 ? SYS_ENOSYS : SYS_EINVAL;
     }
+    case PL_WHERE: {
+        uint32_t path[PL_PATH_MAX];
+        unsigned vol = 0;
+        if (!p->where) return SYS_ENOSYS;
+        if ((m->w[1] & 3u) || !appsrv_range(c, m->w[1], sizeof path)) return SYS_EFAULT;
+        if (!player_count() || player_st.card_out) return SYS_ESTATE;
+        int d = p->where(p->where_ctx, path, &vol);
+        if (d < 0 || d > (int)PL_PATH_MAX) return SYS_ESTATE;
+        uint32_t *out = (uint32_t *)(uintptr_t)m->w[1];
+        for (int i = 0; i < d; i++) out[i] = path[i];
+        m->w[1] = (uint32_t)d;
+        m->w[2] = vol;
+        return APP_OK;
+    }
     default:
         return SYS_EINVAL;
     }
+}
+
+void plapp_where(struct plapp *p, int (*where)(void *ctx, uint32_t *path, unsigned *vol), void *ctx)
+{
+    p->where = where;
+    p->where_ctx = ctx;
 }
 
 void plapp_init(struct plapp *p, struct appsrv *srv,

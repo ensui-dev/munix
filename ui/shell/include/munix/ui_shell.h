@@ -29,7 +29,9 @@ enum ui_ev {
     UI_EV_VOLUME,                                /* now->volume changed: the overlay shows (UI backlog L-9) */
 };
 
-enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS, UI_SCRS };
+enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS,
+              UI_SCR_TRACK,                      /* the track menu, over the screen it was opened from (B-8) */
+              UI_SCRS };
 
 /* the user's UI preferences (the settings keys of storage.md § Settings keys: theme 0x0101, wheel 0x0102, font
    0x0107, density 0x0105, Now playing layout 0x0104, screen off 0x0130, backlight 0x0131) */
@@ -58,7 +60,8 @@ struct ui_prefs {
                                                     percent sign (the settings key's values) */
     uint8_t vol_limit;                           /* the highest level the volume takes, 1..100 (L-14) */
     uint8_t keylong[8];                          /* per key, as keymap: the action of its long press (UI backlog B-7),
-                                                    0 = none */
+                                                    0 = as at first (ui_key_long: Function's opens the track menu, the
+                                                    others none) */
 };
 /* the volume's limit at first, the loudest level before there was a limit: raising it past this needs a second OK */
 #define UI_VOL_LIMIT_ASK 81u
@@ -80,7 +83,10 @@ enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B
    service takes */
 #define UI_ACT_NONE 16u
 /* the player's actions, for a short or a long press (UI backlog B-7) */
-enum { UI_ACT_NEXT = 17, UI_ACT_PREV, UI_ACT_FWD, UI_ACT_BACK, UI_ACT_MUTE };
+enum { UI_ACT_NEXT = 17, UI_ACT_PREV, UI_ACT_FWD, UI_ACT_BACK, UI_ACT_MUTE,
+       UI_ACT_TRACK };                           /* the track menu; in it: back to the screen it was opened from (B-8) */
+/* the track menu's rows */
+enum ui_track_row { UI_TRK_REPEAT, UI_TRK_EQ, UI_TRK_SHOW, UI_TRK_ROWS };
 /* in the stored pairs a key's long press is the key's code + this. Up and Down have none: held, they scroll */
 #define UI_KEY_LONG 16u
 #define UI_KEYMAP_BYTES 32u                      /* the longest stored value (SETK_KEYMAP: 16 pairs) */
@@ -95,6 +101,12 @@ void ui_keymap_from_pairs(const uint8_t *b, unsigned n, struct ui_prefs *p);
 static inline unsigned ui_key_action(const struct ui_prefs *p, unsigned k)
 {
     return k >= 1u && k <= UI_KEYS && p->keymap[k - 1u] ? p->keymap[k - 1u] : k;
+}
+/* the action of key k's long press, 0: none */
+static inline unsigned ui_key_long(const struct ui_prefs *p, unsigned k)
+{
+    unsigned a = k >= 1u && k <= UI_KEYS ? p->keylong[k - 1u] : 0u;
+    return a == UI_ACT_NONE ? 0u : a ? a : k == UI_KEY_FN ? UI_ACT_TRACK : 0u;
 }
 #define UI_BL_MIN 5u
 
@@ -156,6 +168,10 @@ struct ui_shell_ops {
     uint32_t (*vol_hdb)(uint32_t level);
     /* a key's action on the player (B-7): UI_ACT_FWD, UI_ACT_BACK or UI_ACT_MUTE; may be NULL */
     void (*player)(void *ctx, unsigned act);
+    /* the track menu (B-8), may be NULL (its rows are dimmed). go 0: UI_TRK_REPEAT: the track repeats; UI_TRK_SHOW: its
+       folder can be shown. go 1: UI_TRK_REPEAT: the other way round; UI_TRK_SHOW: list its folder; returns 1 + its row,
+       0: it could not (the listed folder may have changed) */
+    int (*track)(void *ctx, int row, int go);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
@@ -171,6 +187,7 @@ struct ui_shell {
     const struct ui_shell_ops *ops;
     struct ui_now *now;
     int scr, prev;
+    int trk_from, trk_prev;                      /* the screen under the track menu, and that one's prev */
     int sel[UI_SCRS], first[UI_SCRS];
     int asked;                                   /* the Settings row whose question is open: the next OK says yes (Power
                                                     off; Max volume, to go past UI_VOL_LIMIT_ASK). 0: none */

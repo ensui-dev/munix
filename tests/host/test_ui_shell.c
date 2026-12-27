@@ -57,7 +57,16 @@ static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 static int offs;
 static void off(void *c) { (void)c; offs++; }
 static uint32_t hdb(uint32_t l) { return 2u * (100u - l) + 1u; }   /* (any table: the shell only shows it) */
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act };
+static int rep, shown, can_show = 1;             /* the track menu's owner (B-8): the track is row 12 of folder 2 */
+static int track(void *c, int row, int go)
+{
+    (void)c;
+    if (row == UI_TRK_REPEAT) { if (go) rep = !rep; return rep; }
+    if (row != UI_TRK_SHOW || !can_show) return 0;
+    if (go) { shown++; depth = 1; folder = 2; return 13; }
+    return 1;
+}
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -454,7 +463,7 @@ int main(void)
         const uint8_t bad[4] = { UI_KEY_B, UI_ACT_NONE, 9, 1 };   /* B -> nothing (no Back), a key 9: dropped */
         ui_keymap_from_pairs(bad, 4, &mp);
         CHECK(m[UI_KEY_B - 1] == 0 && m[8 - 1] == 0);
-        const uint8_t none[4] = { UI_KEY_FN, UI_ACT_NONE, UI_KEY_PLAY, 22 };   /* (22: no action known here) */
+        const uint8_t none[4] = { UI_KEY_FN, UI_ACT_NONE, UI_KEY_PLAY, 23 };   /* (23: no action known here) */
         ui_keymap_from_pairs(none, 4, &mp);
         CHECK(m[UI_KEY_FN - 1] == UI_ACT_NONE && m[UI_KEY_PLAY - 1] == 0);
         CHECK(ui_keymap_pairs(&mp, b) == 2 && b[0] == UI_KEY_FN && b[1] == UI_ACT_NONE);
@@ -545,14 +554,14 @@ int main(void)
         for (int i = 0; i < 2; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the Play row */
         ev(UI_EV_RIGHT, 0); step();              /* Play: Play / pause -> Next track ... Nothing -> Up, and back */
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NEXT);
-        for (int i = 0; i < 5; i++) { ev(UI_EV_RIGHT, 0); step(); }
+        for (int i = 0; i < 6; i++) { ev(UI_EV_RIGHT, 0); step(); }
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NONE);
         CHECK(set.v.nkeymap == 1 && set.v.keymap[0][0] == UI_KEY_PLAY && set.v.keymap[0][1] == UI_ACT_NONE);
         ev(UI_EV_RIGHT, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_UP);
         ev(UI_EV_LEFT, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NONE);
-        for (int i = 0; i < 6; i++) { ev(UI_EV_LEFT, 0); step(); }
+        for (int i = 0; i < 7; i++) { ev(UI_EV_LEFT, 0); step(); }
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
         ev(UI_EV_LEFT, 0); step();               /* -> Now playing, Function's own action */
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_FN);
@@ -564,10 +573,10 @@ int main(void)
             ev(UI_EV_RIGHT, 0); step();
             CHECK(sh.p.keylong[UI_KEY_LEFT - 1] == UI_KEY_A);   /* Nothing -> OK, never an arrow */
             ev(UI_EV_LEFT, 0); ev(UI_EV_LEFT, 0); step();
-            CHECK(sh.p.keylong[UI_KEY_LEFT - 1] == UI_ACT_MUTE && set.v.nkeymap == 2);
+            CHECK(sh.p.keylong[UI_KEY_LEFT - 1] == UI_ACT_TRACK && set.v.nkeymap == 2);
             char lv[UI_VAL_MAX];
             ui_shell_setting_value(&sh, UI_SET_LONG, lv, sizeof lv);
-            CHECK(!strcmp(lv, "Set"));
+            CHECK(!strcmp(lv, "Remapped"));
             ev(UI_EV_UP, 0); ev(UI_EV_OK, 0); step();   /* the last row: only this list is reset */
             CHECK(!sh.p.keylong[UI_KEY_LEFT - 1] && ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_FN && set.v.nkeymap == 1);
             ev(UI_EV_BACK, 0); ev(UI_EV_UP, 0); ev(UI_EV_OK, 0); step();
@@ -711,6 +720,75 @@ int main(void)
         CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
         sh.ops = &ops;
     }
+    {   /* the track menu (B-8): Function held, over every screen, and back with everything as it was */
+        struct ui_shell was = sh;
+        struct ui_prefs q;
+        uint8_t b[UI_KEYMAP_BYTES];
+        ui_prefs_defaults(&q);
+        CHECK(ui_key_long(&q, UI_KEY_FN) == UI_ACT_TRACK && !ui_key_long(&q, UI_KEY_A) && !ui_keymap_pairs(&q, b));
+        const uint8_t no[2] = { 23, UI_ACT_NONE }, own[2] = { 23, UI_ACT_TRACK };   /* nothing at all; its own: as at first */
+        ui_keymap_from_pairs(no, 2, &q);
+        CHECK(!ui_key_long(&q, UI_KEY_FN) && ui_keymap_pairs(&q, b) == 2 && !memcmp(b, no, 2));
+        ui_keymap_from_pairs(own, 2, &q);
+        CHECK(ui_key_long(&q, UI_KEY_FN) == UI_ACT_TRACK && !ui_keymap_pairs(&q, b));
+        int d0 = depth, f0 = folder, p0 = plays, playing0 = now.playing;
+        for (int k = 0; k < UI_KEYS; k++) sh.p.keymap[k] = sh.p.keylong[k] = 0;
+        #define FN_HELD() do { ui_shell_key(&sh, UI_KEY_FN, 1, clock_ms += 200); ui_shell_key(&sh, UI_KEY_FN, 2, clock_ms += 400); \
+                               ui_shell_key(&sh, UI_KEY_FN, 5, clock_ms += 50); } while (0)
+        for (int s = 0; s < UI_SCR_TRACK; s++) {
+            sh.scr = s; sh.sub = s == UI_SCR_SETTINGS ? UI_SUB_EQB : 0; sh.prev = UI_SCR_FOLDERS; depth = 1;
+            sh.sel[s] = s == UI_SCR_NOW ? 0 : 3; sh.first[s] = 0;
+            sh.dirty = UI_DIRTY_ALL;
+            step();
+            static uint16_t under[W * H];
+            memcpy(under, fa, sizeof under);
+            for (int how = 0; how < 2; how++) {  /* closed by Back, and by Function held again */
+                FN_HELD();
+                CHECK(step() == 2 && sh.scr == UI_SCR_TRACK && sh.sel[UI_SCR_TRACK] == 0);
+                if (how) FN_HELD(); else ev(UI_EV_BACK, 0);
+                step();
+                CHECK(sh.scr == s && sh.prev == UI_SCR_FOLDERS && !memcmp(under, fa, sizeof under));
+            }
+        }
+        sh.scr = UI_SCR_NOW; sh.sub = 0; sh.prev = UI_SCR_MENU;
+        FN_HELD(); step();
+        ev(UI_EV_OK, 0); step();                 /* repeat: on, off */
+        CHECK(rep == 1 && sh.scr == UI_SCR_TRACK);
+        ev(UI_EV_LEFT, 0); step();
+        CHECK(rep == 0);
+        ev(UI_EV_DOWN, 0); step();
+        sh.p.eq = 0;
+        ev(UI_EV_RIGHT, 0); step();
+        CHECK(sh.p.eq == 1 && sh.scr == UI_SCR_TRACK);
+        ev(UI_EV_LEFT, 0); step();
+        CHECK(sh.p.eq == 0);
+        ev(UI_EV_PLAY, 0);
+        CHECK(plays == p0 + 1 && sh.scr == UI_SCR_TRACK);   /* the music is still under the keys */
+        ev(UI_EV_DOWN, 0); step();
+        can_show = 0;
+        ev(UI_EV_OK, 0);
+        CHECK(sh.scr == UI_SCR_TRACK && !shown);   /* its folder is not known: dimmed, and nothing happens */
+        can_show = 1;
+        ev(UI_EV_LEFT, 0);
+        CHECK(sh.scr == UI_SCR_TRACK && !shown);
+        ev(UI_EV_OK, 0);
+        CHECK(step() == 2 && shown == 1 && sh.scr == UI_SCR_FOLDERS && sh.sel[UI_SCR_FOLDERS] == 12 &&
+              sh.first[UI_SCR_FOLDERS] > 0 && sh.first[UI_SCR_FOLDERS] <= 12);
+        FN_HELD(); step();
+        ui_shell_key(&sh, UI_KEY_FN, 1, clock_ms += 200); ui_shell_key(&sh, UI_KEY_FN, 4, clock_ms += 50);
+        CHECK(step() == 2 && sh.scr == UI_SCR_NOW);   /* Function pressed: Now playing, and Back goes to the folder */
+        ev(UI_EV_BACK, 0); step();
+        CHECK(sh.scr == UI_SCR_FOLDERS);
+        now.playing = -1;                        /* nothing loaded: it opens too */
+        FN_HELD(); step();
+        CHECK(sh.scr == UI_SCR_TRACK);
+        ev(UI_EV_BACK, 0); step();
+        now.playing = playing0; depth = d0; folder = f0;
+        sh.p = was.p; sh.scr = was.scr; sh.prev = was.prev; sh.sub = was.sub;
+        for (int s = 0; s < UI_SCRS; s++) { sh.sel[s] = was.sel[s]; sh.first[s] = was.first[s]; }
+        if (sh.ops->apply) sh.ops->apply(0, &sh.p);
+        sh.dirty = UI_DIRTY_ALL; step();
+    }
     {   /* a folder without music (L-17): a row that says so, which nothing selects or opens; then the folders again */
         int s0 = sh.scr, sub0 = sh.sub, sel0 = sh.sel[UI_SCR_FOLDERS], f0 = sh.first[UI_SCR_FOLDERS], d0 = depth, p0 = played;
         sh.scr = UI_SCR_FOLDERS; sh.sub = 0; depth = 0; root_n = 0;
@@ -834,7 +912,7 @@ int main(void)
                 step();
             }
         for (int i = 0; i < UI_KEY_ROWS(0) + UI_KEY_ROWS(1); i++)   /* and every row of Keys and Long press, beside each action */
-            for (unsigned a = 1; a <= UI_ACT_MUTE; a++) {
+            for (unsigned a = 1; a <= UI_ACT_TRACK; a++) {
                 int lng = i >= UI_KEY_ROWS(0), k = lng ? i - UI_KEY_ROWS(0) : i;
                 struct ui_shell s2 = sh;
                 if (k < UI_KEY_ROWS(lng) - 1) (lng ? s2.p.keylong + 2 : s2.p.keymap)[k] = (uint8_t)a;

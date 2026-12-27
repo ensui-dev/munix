@@ -192,6 +192,15 @@ static k_msg_t msg(uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, u
 }
 static int brs_folder(void *ctx, const struct k_task *t, struct fs_entry *d) { return brapp_folder(ctx, t, d); }
 
+static int where_n;
+static int where_cb(void *ctx, uint32_t *path, unsigned *vol)
+{
+    (void)ctx;
+    for (int i = 0; i < where_n && i < (int)PL_PATH_MAX; i++) path[i] = 100u + (uint32_t)i;
+    *vol = 1;
+    return where_n;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2 || !(img = fopen(argv[1], "rb"))) return 2;
@@ -345,6 +354,36 @@ int main(int argc, char **argv)
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && it[0].size == (row_id | 0x80000000u));
     m = msg(PL_OPEN, 77, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && opens == 2 && open_vol == 1 && open_hash == 77);
+    /* PL_WHERE: the open track's folder, for an app that may use the player */
+    {
+        uint32_t *path = (uint32_t *)region;
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ENOSYS);      /* an image that does not tell */
+        plapp_where(&pla, where_cb, 0);
+        where_n = 2;
+        int had = ntrk;
+        ntrk = 0;                                /* no track open */
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ESTATE);
+        ntrk = 1;
+        player_st.card_out = 1;                  /* its card is out */
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ESTATE);
+        player_st.card_out = 0;
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[1] == 2 && m.w[2] == 1 && path[0] == 100 && path[1] == 101);
+        where_n = 0;
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && m.w[1] == 0);
+        where_n = 9;                             /* more than the array holds: refused, nothing past it */
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_ESTATE);
+        m = msg(PL_WHERE, (uint32_t)(uintptr_t)path + 2u, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EFAULT);
+        m = msg(PL_WHERE, 0, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == SYS_EFAULT);
+        ntrk = had;
+    }
     brapp_volume(&bra, 1, 0);
     m = msg(BRS_ROOT, 0, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK);
