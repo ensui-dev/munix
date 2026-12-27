@@ -38,6 +38,11 @@ def _lfn_entries(name, short11):
     return out
 
 
+def stamp(cluster, size):
+    """the time of last change the images give an entry: any value, but another one for each"""
+    return (cluster * 2654435761 ^ size * 40503 ^ 0x5A21C3B4) & 0xFFFFFFFF
+
+
 def _short_entry(short11, attr, cluster, size):
     e = bytearray(32)
     e[0:11] = short11
@@ -45,6 +50,8 @@ def _short_entry(short11, attr, cluster, size):
     struct.pack_into("<HHI", e, 20, cluster >> 16, 0, 0)
     struct.pack_into("<H", e, 26, cluster & 0xFFFF)
     struct.pack_into("<I", e, 28, size)
+    struct.pack_into("<HHH", e, 14, 0x1111, 0x2222, 0x3333)                      # made, last read: not to be taken
+    struct.pack_into("<HH", e, 22, stamp(cluster, size) & 0xFFFF, stamp(cluster, size) >> 16)
     return bytes(e)
 
 
@@ -168,6 +175,7 @@ def _file_set(name, attr, cluster, size, nofatchain):
     f[0] = 0x85
     f[1] = 1 + len(n15)
     struct.pack_into("<H", f, 4, attr)
+    struct.pack_into("<III", f, 8, 0x11111111, stamp(cluster, size), 0x33333333)      # made, changed, last read
     s = bytearray(32)
     s[0] = 0xC0
     s[1] = 0x01 | (0x02 if nofatchain else 0)

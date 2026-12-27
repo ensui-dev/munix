@@ -101,6 +101,8 @@ struct fs_entry {
     uint8_t contiguous;                          /* exFAT NoFatChain: one run of ceil(size / cluster) clusters */
     uint32_t cluster;                            /* first cluster, 0 = empty */
     uint64_t size;
+    uint32_t time;                               /* last changed, as stored (date << 16 | time, steps of 2 s): to compare
+                                                    for equality only. 0: none */
 };
 
 struct fs_dir {

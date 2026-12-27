@@ -393,6 +393,7 @@ static int readdir_fat32(struct fs_dir *d, struct fs_entry *e)
         e->contiguous = 0;
         e->cluster = le16(r + 20) << 16 | le16(r + 26);
         e->size = le32(r + 28);
+        e->time = le16(r + 24) << 16 | le16(r + 22);
         return 1;
     }
 }
@@ -419,6 +420,7 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
             continue;
         uint32_t sec_count = r[1];
         uint8_t attr = (uint8_t)le16(r + 4);
+        uint32_t time = le32(r + 12);
         if (sec_count < 2u)
             continue;
         if ((g = next_rec(d, &r)) <= 0)
@@ -430,6 +432,7 @@ static int readdir_exfat(struct fs_dir *d, struct fs_entry *e)
         e->cluster = le32(r + 20);
         e->size = le64(r + 24);
         e->attr = attr;
+        e->time = time;
         uint32_t n = 0, units = 0;               /* bytes of UTF-8 out, UTF-16 units in */
         for (uint32_t k = 2; k <= sec_count; k++) {
             if ((g = next_rec(d, &r)) <= 0)

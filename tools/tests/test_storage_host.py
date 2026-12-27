@@ -165,6 +165,19 @@ class StorageHost(unittest.TestCase):
         rc, out = self.run_tool(img, "0", "4")
         self.assertIn("fragmented.bin %d ENOSPC 21" % (20 * 512 + 17), out)
 
+    def test_times(self):
+        """the time of last change, FAT32 and exFAT, of files and folders"""
+        for name, build in (("fat32t.img", fsimage.build_fat32), ("exfatt.img", fsimage.build_exfat)):
+            if build is fsimage.build_fat32 and not shutil.which("mkfs.fat"):
+                continue
+            img = os.path.join(self.tmp, name)
+            build(img)
+            r = subprocess.run([self.exe, img, "0"], capture_output=True, text=True, env=dict(os.environ, FS_TIMES="1"))
+            seen = [l.split(" ", 4)[1:4] for l in r.stdout.splitlines() if l.startswith("T ")]
+            self.assertGreaterEqual(len(seen), 5, r.stdout)
+            for t, cluster, size in seen:
+                self.assertEqual(int(t, 16), fsimage.stamp(int(cluster), int(size)), name)
+
     def test_exfat(self):
         img = os.path.join(self.tmp, "exfat.img")
         stored = fsimage.build_exfat(img)

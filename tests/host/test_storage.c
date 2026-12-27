@@ -104,6 +104,7 @@ static int walk(struct fs_vol *v, const struct fs_entry *dir, const char *path, 
     while ((r = fs_readdir(&d, &e)) == 1) {
         char p[1024];
         snprintf(p, sizeof p, "%s/%s", path, e.name);
+        if (getenv("FS_TIMES")) printf("T %08x %u %llu %s\n", e.time, e.cluster, (unsigned long long)e.size, p);
         if (e.attr & FS_ATTR_DIR) {
             printf("D %s\n", p);
             if (depth < 8 && walk(v, &e, p, depth + 1))

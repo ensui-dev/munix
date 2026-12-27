@@ -30,7 +30,7 @@ longer use, then the freeze of the interfaces.
 | A-8 | Loader mode from the computer, without buttons, with a tool that needs no administrator rights | **built**: the reboot is A-5's; the tool needs root today |
 | A-9 | The music library: artists, albums, genres, search by letter, playlists; its index built once and kept, never a rebuild after a power cut | **open**: the tag readers and the folder pager exist; the index and its place do not |
 | A-10 | Favourites that survive a card swap (F-001), and the actions menu for a track (UI backlog B-8) | **in work**: the menu, and marking the playing track as a favourite; the list of favourites comes with the library (A-9) |
-| A-11 | Writes to the card and the user volume: MUNIX's own files first (D-017 stage 1), FAT32 and exFAT | **open** |
+| A-11 | Writes to the card and the user volume: MUNIX's own files first (D-017 stage 1), FAT32 and exFAT | **in work**: creates, overwrites and deletes its own files in ap30emu; T25 on the device with a spare card; not in the player yet |
 | A-12 | Copying music over USB: the computer writes the card and the user volume (D-017 stage 2) | **open**: the USB class is read-only today |
 | A-13 | The updater (D-010, D-017 stage 3): FW2 = the last good version, header-last writes, trial boot, return to it by itself; the official firmware always accepted | **open**: designed (architecture.md § 8.3); a tool on the computer installs with a saved way back |
 | A-14 | AAC, our own decoder, AAC-LC first (D-021) | **open** |
