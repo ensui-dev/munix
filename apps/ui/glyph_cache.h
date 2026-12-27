@@ -5,9 +5,9 @@
  * the characters beyond the built-in font, filled from the font service (munix/svc_font.h, FNT_GLYPHS), a string at
  * a time (the prefetch). The records are kept as they arrive (the 16-byte struct fnt_glyph and its lines) in a ring,
  * found through a small hash index; when the ring is full, the oldest go first. The font set's change counter
- * (FNT_INFO) is checked once a second (gc_check): a new font set empties the cache. The ring is memory the app lends
- * (the UI app: the JPEG decoder's work buffer, idle between cover decodes): gc_flush before the memory is used for
- * something else, and the cache starts over (D-030: no RAM of its own for the glyphs).
+ * (FNT_INFO) is checked once a second (gc_check): a new font set empties the cache. The ring is memory the app gives
+ * it (the UI app: 6 KB of its own, since text is drawn while a cover is being decoded: M-039); gc_flush empties the
+ * cache, so the memory can be used for something else between two uses.
  */
 #ifndef MUNIX_GLYPH_CACHE_H
 #define MUNIX_GLYPH_CACHE_H

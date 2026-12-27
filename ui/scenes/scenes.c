@@ -330,7 +330,8 @@ static void n_cover(struct ui_scene *s, const struct ui_now *now, int x, int y, 
     c->x = x; c->y = y; c->s = sz;
     c->cover = now->cover;
     c->ctx = now->cover_ctx;
-    c->id = fnv(fnv(fnv(2166136261u, now->title), now->artist), now->album);   /* a new track: a new picture */
+    /* a new track: a new picture, unless its owner says which one it is */
+    c->id = now->cover_ctx ? 0u : fnv(fnv(fnv(2166136261u, now->title), now->artist), now->album);
 }
 
 /* one text line as ui/screens' line() draws it; returns its height */
@@ -427,10 +428,11 @@ static void now_track(struct ui_scene *s, struct ui *u, const struct ui_now *now
             y += n_line(s, u, K_LINE0, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += n_line(s, u, K_LINE1, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
         if (album) y += n_line(s, u, K_LINE2, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
+        int yw = year ? ui_text_width(u->ty->caption, yt) : 0, y1 = y;   /* (the year line: short, beside the number) */
         if (year) y += n_line(s, u, K_LINE3, x, y, r, yt, u->ty->caption, t->text_dim, 0);
         int ey = top + sz - 10;
         struct ui_box q;
-        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y, top + sz, &q)) {
+        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y1, y, x + yw, top + sz, &q)) {
             struct a_quiet *n = ui_scene_add(s, K_QUIET, q, 0, p_quiet, 0, sizeof *n, 0, 0);
             if (n) n->b = q;
         }

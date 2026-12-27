@@ -126,9 +126,12 @@ int player_dsp_set(uint32_t id, const void *p, uint32_t len)
 
 /* ---- the card: a FAT32 image ---- */
 static FILE *img;
+static int reads, no_runs;                       /* the reads so far; no_runs: a read of several sectors fails */
 static int rd(void *ctx, uint32_t lba, uint32_t n, void *buf)
 {
     (void)ctx;
+    reads++;
+    if (no_runs && n > 1) return -1;
     if (fseek(img, (long)lba * 512L, SEEK_SET)) return -1;
     return fread(buf, 512, n, img) == n ? 0 : -1;
 }
@@ -142,6 +145,19 @@ static int locks;
 static void lk(void *c) { (void)c; locks++; }
 static void ulk(void *c) { (void)c; locks--; }
 static uint32_t now_ms(void) { return 5000; }
+
+/* ---- the playing track's picture: bytes 700 .. 27,699 of "A song.flac" in the root ---- */
+#define PIC_OFF 700u
+#define PIC_LEN 27000u
+static struct br_chunk chunk2;                   /* the browser's second chunk, lent to BRS_PIC_READ */
+static uint8_t song[30000 + 512];
+static struct fs_entry song_e;
+static int song_pic(void *ctx, struct brapp_pic *p)
+{
+    (void)ctx;
+    p->file = song_e; p->off = PIC_OFF; p->len = PIC_LEN; p->token = 9; p->kind = BRS_PIC_JPEG; p->vol = 0;
+    return 0;
+}
 static uint16_t changed_key;
 static void changed(void *c, uint16_t k) { (void)c; changed_key = k; }
 
@@ -332,6 +348,64 @@ int main(int argc, char **argv)
     brapp_volume(&bra, 1, 0);
     m = msg(BRS_ROOT, 0, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK);
+
+    /* the picture's bytes: the same through every way they are read, with the lists read in between */
+    {
+        static struct fs_dir d;
+        struct fs_entry e;
+        CHECK(fs_opendir(&vol, &d, 0) == 0);
+        while (fs_readdir(&d, &e) > 0)
+            if (strcmp(e.name, "A song.flac") == 0) song_e = e;
+        struct fs_extent x[8];
+        uint32_t nx = 0, tot = 0, got = 0;
+        CHECK(song_e.size == 30000 && fs_extents(&vol, &song_e, x, 8, &nx, &tot) == 0 && nx);
+        for (uint32_t i = 0; i < nx && got + x[i].sectors * 512u <= sizeof song + 4096u; i++)
+            for (uint32_t k = 0; k < x[i].sectors && got + 512u <= sizeof song; k++, got += 512u)
+                CHECK(rd(0, x[i].lba + k, 1, song + got) == 0);
+        brapp_pictures(&bra, song_pic, 0);
+        uint8_t *to = region + 4096;
+        for (int way = 0; way < 3; way++) {      /* no second chunk, one, one with every longer read failing */
+            if (way == 1) br_second_chunk(&bra.br, &chunk2);
+            no_runs = way == 2;
+            m = msg(BRS_PIC, 0, 0, 0, 0, 0);
+            CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == BRS_PIC_JPEG && m.w[2] == PIC_LEN);
+            int r0 = reads;
+            uint32_t off = 0;
+            while (off < PIC_LEN) {              /* in order, as the decoder reads */
+                m = msg(BRS_PIC_READ, off, (uint32_t)(uintptr_t)to, 512, 0, 0);
+                CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] && !memcmp(to, song + PIC_OFF + off, m.w[1]));
+                if (!m.w[1]) break;
+                off += m.w[1];
+            }
+            CHECK(off == PIC_LEN);
+            if (way == 0) CHECK(reads - r0 == 54);
+            if (way == 1) CHECK(reads - r0 <= 5);        /* 54 sectors, 15 a read, the last one perhaps alone */
+            uint32_t rnd = 1;
+            for (int i = 0; i < 400; i++) {      /* anywhere, any length and alignment, a list now and then */
+                rnd = rnd * 1103515245u + 12345u;
+                uint32_t o = (rnd >> 8) % PIC_LEN, n = 1u + (rnd >> 3) % 512u, at = rnd >> 28 & 3u;
+                m = msg(BRS_PIC_READ, o, (uint32_t)(uintptr_t)(to + at), n, 0, 0);
+                CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == (n < PIC_LEN - o ? n : PIC_LEN - o) &&
+                      !memcmp(to + at, song + PIC_OFF + o, m.w[1]));
+                if (i % 7 == 0) {
+                    int enter = i % 2;           /* a list read may take the lent memory back */
+                    m = enter ? msg(BRS_ENTER, 0, 0, 0, 0, 0) : msg(BRS_ROOT, 0, 0, 0, 0, 0);
+                    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK);
+                    m = msg(BRS_READ, 0, 1, (uint32_t)(uintptr_t)region, sizeof *it, 0);
+                    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1);
+                    if (enter) {
+                        CHECK(strcmp(it[0].name, "01 Morning.flac") == 0);
+                        m = msg(BRS_UP, 0, 0, 0, 0, 0);
+                        CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK);
+                    } else {
+                        CHECK(strcmp(it[0].name, "Ambient") == 0);
+                    }
+                }
+            }
+        }
+        no_runs = 0;
+        brapp_pictures(&bra, 0, 0);
+    }
     m = msg(PL_CMD, PL_C_VOLUME, (uint32_t)-2, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_PLAYER, &m) == APP_OK && last_cmd == PLAYER_VOLUME && last_arg == -2);
     m = msg(PL_CMD, 99, 0, 0, 0, 0);

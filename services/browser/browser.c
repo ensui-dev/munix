@@ -117,6 +117,7 @@ const struct pg_slot *br_at(struct browser *b, int i)
         struct br_chunk *c = b->ch[victim];
         struct pg_key key;                      /* (the victim may be the chunk the key is in) */
         if (near) key = near->key;
+        if (victim) b->lent = 0;                /* taken back */
         c->n = 0;
         uint32_t first = 0;
         int got = near ? pg_chunk_near(&b->pg, &key, npos, down, c->item, &first, &b->dir, &b->ent)
@@ -138,6 +139,21 @@ void br_second_chunk(struct browser *b, struct br_chunk *area)
 {
     b->ch[1] = area;
     b->nch = 0;                                  /* (counted again at the next listing) */
+}
+
+void *br_lend(struct browser *b, uint32_t *size)
+{
+    struct br_chunk *c = b->ch[1];
+    *size = c ? (uint32_t)sizeof c->item : 0u;    /* (not its count, which stays the browser's: 0) */
+    if (!c)
+        return 0;
+    if (b->nch == 2 && c->n && b->cur == 1) {    /* it holds the rows on the screen: they move to the browser's own */
+        b->own = *c;
+        b->cur = 0;
+    }
+    c->n = 0;
+    b->lent = 1;
+    return c->item;
 }
 
 int br_open_root(struct browser *b, struct fs_vol *vol)

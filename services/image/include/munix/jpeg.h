@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #define JPEG_OK            0
+#define JPEG_MORE          1      /* jpeg_slice(): the picture is not finished, call again */
 #define JPEG_EIO          (-1)    /* the input ended or a read failed */
 #define JPEG_EFORMAT      (-2)    /* not a JPEG, or broken */
 #define JPEG_EUNSUPPORTED (-3)    /* a JPEG this decoder does not handle (see above) */
@@ -83,6 +84,12 @@ struct jpeg_dec {
     } c[3];
     uint8_t ncomp, hmax, vmax, progressive;
     uint16_t w, h;
+    /* between two slices */
+    uint8_t *work;
+    struct jpeg_info info;
+    uint16_t mx, my, oy;          /* the next MCU, the next output row */
+    uint16_t todo;                /* MCUs left in the restart interval */
+    int8_t rc;                    /* JPEG_MORE while there is more, else how the decode ended */
 };
 
 /* parse up to the first scan, for the size and kind; then jpeg_decode() must be given a fresh reader */
@@ -92,6 +99,17 @@ uint32_t jpeg_work_size(const struct jpeg_dec *d, const struct jpeg_info *in);
 /* the whole picture, fitted into max_w x max_h, row by row to `row` */
 int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, void *work,
                 uint32_t work_size, jpeg_row_fn row, void *wctx, struct jpeg_info *out);
+
+/* The same in slices, for a caller with other things to do meanwhile: jpeg_begin() reads the headers and checks the
+ * work buffer (*out is complete before the first row; no jpeg_info() needed before it), then each jpeg_slice() decodes
+ * at most JPEG_SLICE_BLOCKS blocks (rounded up to an MCU) and never past the end of a row of MCUs. It returns JPEG_MORE
+ * while there is more (it may have given several rows or none), JPEG_OK after the last row, else the error; after the
+ * end it returns the same again. d, work and the reader belong to the decode until it ends or is dropped, which takes
+ * no call. jpeg_info() and jpeg_begin() on the same d drop the decode it held. */
+#define JPEG_SLICE_BLOCKS 384u    /* 64 MCUs of 4:2:0: a row of a picture 1024 wide */
+int jpeg_begin(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, void *work,
+               uint32_t work_size, struct jpeg_info *out);
+int jpeg_slice(struct jpeg_dec *d, jpeg_row_fn row, void *wctx);
 
 /* T22 part 8.5: the decoder's full 8 x 8 inverse DCT of one block (every row present), level-shifted and clamped */
 void jpeg_test_idct(const int32_t blk[64], uint8_t out[64]);

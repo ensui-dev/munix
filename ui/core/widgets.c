@@ -897,7 +897,7 @@ __attribute__((optimize("O2"))) int ui_cover_row(void *cover, uint32_t row, cons
     return 0;
 }
 
-int ui_quiet_box(const struct ui *u, int x, int r, int y, int foot, struct ui_box *b)
+int ui_quiet_box(const struct ui *u, int x, int r, int y, int ys, int xs, int foot, struct ui_box *b)
 {
     if (!u->thm || !ui_thm_has(u->thm, UI_THM_QUIET))
         return 0;
@@ -909,7 +909,9 @@ int ui_quiet_box(const struct ui *u, int x, int r, int y, int foot, struct ui_bo
     b->x0 = r - g->w;
     b->y1 = foot - 1 + over;
     b->y0 = b->y1 - g->h + 1;
-    return b->x0 >= x && b->y0 >= y + ui_m.s;    /* (a long title or Large text takes the room: no number) */
+    /* clear of the wide lines above it, and under the short last one or beside it, never touching (Large text can take
+       the room: no number) */
+    return b->x0 >= x && b->y0 >= y + ui_m.s && (b->y0 >= ys + ui_m.s || b->x0 >= xs + ui_m.l);
 }
 
 void ui_quiet(struct ui *u, const struct ui_box *b)

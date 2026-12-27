@@ -307,9 +307,10 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
             y += line(u, x, y, r, now->title, u->ty->heading, t->text, 0) + ui_m.m;
         y += line(u, x, y, r, now->artist, u->ty->body, t->text, 0) + ui_m.s;
         if (album) y += line(u, x, y, r, now->album, u->ty->body, t->text_dim, 0) + ui_m.s;
+        int yw = year ? ui_text_width(u->ty->caption, yt) : 0, y1 = y;   /* (the year line: short, beside the number) */
         if (year) y += line(u, x, y, r, yt, u->ty->caption, t->text_dim, 0);
         struct ui_box q;
-        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y, top + s, &q)) ui_quiet(u, &q);   /* the theme's number (S-3) */
+        if (ui_quiet_box(u, x + 10 + ui_m.l, r, y1, y, x + yw, top + s, &q)) ui_quiet(u, &q);   /* the theme's number (S-3) */
         ui_eq_sprite(u, x, top + s - 10, now->eq);
         y = top + s + ui_m.xl;
     } else {

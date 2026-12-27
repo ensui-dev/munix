@@ -3,7 +3,8 @@
 /*
  * libFuzzer harness for services/image/jpeg.c: cover art comes from untrusted files. One input = one file; the box
  * comes from its last byte. Per input: jpeg_info, a decode into a work buffer of exactly jpeg_work_size() bytes
- * (capped), a second decode into a buffer one byte too small (must refuse, not overrun). Checked besides
+ * (capped), the same in slices (same rows, same result), a decode into a buffer one byte too small (must refuse, not
+ * overrun). Checked besides
  * AddressSanitizer / UBSan: rows arrive in order, each out_w wide, never more than out_h of them.
  *   clang -g -O1 -fsanitize=fuzzer,address,undefined -Iservices/image/include -Iservices/image \
  *       services/image/jpeg.c tests/host/fuzz_jpeg.c -o fuzz_jpeg
@@ -15,7 +16,7 @@
 
 static const uint8_t *f_data;
 static uint32_t f_size, f_pos;
-static uint32_t rows, want_w, want_h;
+static uint32_t rows, want_w, want_h, sum;
 
 static uint32_t rd(void *ctx, uint8_t *dst, uint32_t n)
 {
@@ -33,8 +34,7 @@ static int row(void *ctx, uint32_t y, const uint16_t *px, uint32_t w)
     (void)ctx;
     if (y != rows || w != want_w || y >= want_h)
         __builtin_trap();
-    volatile uint16_t sink = 0;
-    for (uint32_t i = 0; i < w; i++) sink ^= px[i];   /* every pixel readable */
+    for (uint32_t i = 0; i < w; i++) sum = (sum ^ px[i]) * 16777619u;     /* every pixel readable */
     rows++;
     return 0;
 }
@@ -61,8 +61,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     rows = 0;
     want_w = info.out_w;
     want_h = info.out_h;
+    sum = 0;
     int e = jpeg_decode(&d, rd, 0, box, box, w, need, row, 0, &info);
     if (e == 0 && rows != info.out_h)
+        __builtin_trap();
+    uint32_t rows1 = rows, sum1 = sum;
+    f_pos = 0;
+    rows = 0;
+    sum = 0;
+    if (jpeg_begin(&d, rd, 0, box, box, w, need, &info))
+        __builtin_trap();
+    int g;
+    while ((g = jpeg_slice(&d, row, 0)) == JPEG_MORE) {}
+    if (g != e || rows != rows1 || sum != sum1 || jpeg_slice(&d, row, 0) != e || rows != rows1)
         __builtin_trap();
     free(w);
     if (need > 4u) {                            /* one byte short: refused before any row */

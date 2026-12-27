@@ -168,6 +168,19 @@ class JpegHost(unittest.TestCase):
                         pick += red[k:k + 3]
                 self.assertGreaterEqual(psnr(widen(raw), q565(bytes(pick))), 26.0)
 
+    def test_slices(self):
+        """rows of MCUs longer than a slice, with restart markers that end inside one: the harness checks every picture
+        in slices against the whole decode, and their number"""
+        for i, (w, h, ss) in enumerate(((3000, 90, 2), (3100, 40, 0), (1024, 50, 2), (1025, 50, 2), (6200, 33, None))):
+            with self.subTest(w=w, h=h, ss=ss):
+                p = self.path()
+                im = picture(w, h, 90 + i)
+                if ss is None:
+                    im.convert("L").save(p, quality=80, restart_marker_blocks=37)
+                else:
+                    im.save(p, quality=80, subsampling=ss, restart_marker_blocks=37)
+                self.assertEqual(self.decode(p, seed=i + 1)[0], 0)
+
     def test_refused(self):
         p = self.path()
         picture(64, 64, 3).save(p, quality=80, progressive=True)

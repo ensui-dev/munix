@@ -719,6 +719,10 @@ static void scan(uint32_t h)                    /* (h: as scan_dir) */
     scan_dir(have_sub ? &sub : &root, have_sub ? want : " (ROOT)", h);
 }
 
+/* the facts of the track the card went out on: its time can be shown when the card is back, before the file has opened
+   again and told its rate (a second with a large cover or a slow card) */
+static struct { uint32_t hash, rate, frames; uint8_t ch, bits; } held;
+
 uint32_t player_name_hash(const char *name)
 {
     uint32_t h = 2166136261u;
@@ -755,6 +759,9 @@ int player_track(int i, struct player_track *o)
         if (det_seq != s0) continue;
         o->tags = d.tags;
         o->rate = d.rate; o->frames = d.frames; o->ch = d.ch; o->bits = d.bits;
+        if (!d.rate && held.hash && held.hash == o->hash) {
+            o->rate = held.rate; o->frames = held.frames; o->ch = held.ch; o->bits = held.bits;
+        }
         o->track_no = d.track_no; o->year = d.year;
         o->pic_kind = d.pic_kind; o->pic_off = d.pic_off; o->pic_len = d.pic_len;
         for (int j = 0; j < 32; j++) { o->title[j] = d.title[j]; o->artist[j] = d.artist[j]; o->album[j] = d.album[j]; }
@@ -1891,6 +1898,14 @@ static void card_out(void)
     s->paused = 1;
     resume_hash_c = t >= 0 && t < ntrk ? tk[t].hash : 0u;
     resume_frame_c = f;
+    const struct detail *d = t >= 0 ? det_find(t) : 0;
+    if (d && d->rate) {
+        held.hash = 0;                           /* (a reader never takes one track's hash with another's facts) */
+        __asm volatile("" ::: "memory");
+        held.rate = d->rate; held.frames = d->frames; held.ch = d->ch; held.bits = d->bits;
+        __asm volatile("" ::: "memory");
+        held.hash = resume_hash_c;
+    }
     pause_t = t;
     pause_f = f;
     s->card_out = 1;

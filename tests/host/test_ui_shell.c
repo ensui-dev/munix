@@ -184,6 +184,8 @@ int main(void)
         CHECK(step() == 1);
         ev(UI_EV_VOLUME, 0);
         CHECK(step() == 0);                      /* nothing changed: nothing drawn */
+        CHECK(sh.vol_shown);                     /* (the overlay is up since the first change: its time passes) */
+        CHECK(ui_shell_time(&sh, clock_ms + UI_VOL_OVERLAY_MS) == UI_WAKE_NEVER && step() == 1);
         ev(UI_EV_PLAY, 0);                       /* Play anywhere: the owner toggles, then STATE */
         ev(UI_EV_STATE, 0);
         CHECK(plays == 1 && step() == 1);
@@ -219,6 +221,25 @@ int main(void)
         CHECK(ui_shell_time(&sh, clock_ms + UI_VOL_OVERLAY_MS) == UI_WAKE_NEVER && !sh.vol_shown);
         CHECK(step() == 1 && covers == 1);       /* its time up: the screen without it (the cover under it once) */
         CHECK(ui_shell_time(&sh, clock_ms) == UI_WAKE_NEVER);
+        /* turned by the system (the wheel on "Volume only"): no wheel event, and the overlay all the same (M-040) */
+        now.volume = (v0 & ~0xFFu) | ((v0 & 0xFFu) + 1u);
+        ev(UI_EV_VOLUME, 0);
+        CHECK(sh.vol_shown && step() == 1);
+        CHECK(ui_shell_time(&sh, clock_ms + UI_VOL_OVERLAY_MS) == UI_WAKE_NEVER && step() == 1);
+        /* the owner names the picture (cover_ctx): the next track with the same one keeps it, another one paints it,
+           and a decode drawn after the frame reports nothing of its own here (M-039) */
+        const char *t0 = now.title;
+        now.cover_ctx = &covers;
+        ev(UI_EV_TRACK, 0); step();
+        covers = 0;
+        now.title = "Another song"; now.track++;
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() == 1 && covers == 0);
+        now.cover_ctx = &skips;
+        ev(UI_EV_TRACK, 0);
+        CHECK(step() == 1 && covers == 1);
+        now.title = t0; now.track--;
+        now.cover_ctx = 0;
         now.volume = v0;
         now.cover = 0;
         ev(UI_EV_TRACK, 0);

@@ -171,8 +171,9 @@ static inline uint16_t ui_nb_ink(const struct ui_theme *t, uint16_t col)
 }
 /* the quiet number on Now playing with the cover left (S-3): from the theme file, in the free zone at the foot of the
    info column x..r (r: the content's right edge), its foot on the cover's (the row above foot); y: the row under the
-   last text. 1 and its box, 0 when there is none or no room */
-int ui_quiet_box(const struct ui *u, int x, int r, int y, int foot, struct ui_box *b);
+   lines that can be as wide as the column, ys and xs: the row under the short last line and its end: a title of two
+   lines brings that one beside the number. 1 and its box, 0 when there is none or no room */
+int ui_quiet_box(const struct ui *u, int x, int r, int y, int ys, int xs, int foot, struct ui_box *b);
 void ui_quiet(struct ui *u, const struct ui_box *b);
 void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char tm[32]);
 void ui_now_bar_title(const struct ui *u, const char *title, const char *artist, char out[128]);

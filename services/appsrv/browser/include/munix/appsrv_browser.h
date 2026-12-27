@@ -29,6 +29,8 @@ struct brapp {
     struct fs_extent pic_run[8];
     uint32_t pic_nrun, pic_sect_lba;
     uint8_t pic_sect[512] __attribute__((aligned(4)));
+    uint8_t *pic_ahead;                          /* sectors read ahead, in the browser's second chunk (br_lend) */
+    uint32_t pic_ahead_lba, pic_ahead_n;
 };
 
 void brapp_init(struct brapp *b, struct appsrv *srv, struct fs_vol *microsd, struct fs_vol *internal);

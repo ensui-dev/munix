@@ -26,6 +26,32 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
     return r;
 }
 
+/* sector lba of the picture's volume, left sectors to the end of its extent (1 or more): from the sectors read ahead
+   into the browser's second chunk, lent until a list needs it, else through the one-sector buffer; NULL: a read error */
+#define PIC_AHEAD 16u                           /* at most: a read holds the card for well under a millisecond more */
+static const uint8_t *pic_sector(struct brapp *b, uint32_t lba, uint32_t left)
+{
+    if (b->pic_ahead_n && br_lent(&b->br) && lba - b->pic_ahead_lba < b->pic_ahead_n)
+        return b->pic_ahead + (lba - b->pic_ahead_lba) * 512u;
+    if (lba == b->pic_sect_lba) return b->pic_sect;
+    struct fs_vol *v = b->vol[b->pic.vol <= 1u ? b->pic.vol : 0];
+    if (!v) return 0;
+    uint32_t size = 0;
+    b->pic_ahead_n = 0;
+    b->pic_ahead = br_lend(&b->br, &size);
+    uint32_t n = size / 512u < PIC_AHEAD ? size / 512u : PIC_AHEAD;
+    if (n > left) n = left;
+    if (n > 1u && v->read(v->ctx, lba, n, b->pic_ahead) == 0) {
+        b->pic_ahead_lba = lba;
+        b->pic_ahead_n = n;
+        return b->pic_ahead;
+    }
+    b->pic_sect_lba = 0;                         /* no memory, the extent's last sector, or an error in the run: alone */
+    if (v->read(v->ctx, lba, 1, b->pic_sect)) return 0;
+    b->pic_sect_lba = lba;
+    return b->pic_sect;
+}
+
 static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct browser *br = &b->br;
@@ -84,7 +110,7 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
     case BRS_PIC: {                              /* the playing track's picture: noted for the reads that follow */
         b->pic.kind = 0;
         b->pic_nrun = 0;
-        b->pic_sect_lba = 0;
+        b->pic_sect_lba = b->pic_ahead_n = 0;
         if (b->playing_pic && b->playing_pic(b->pic_ctx, &b->pic) == 0 && b->pic.kind && b->pic.vol <= 1u &&
             b->vol[b->pic.vol]) {
             uint32_t total = 0;
@@ -98,7 +124,7 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         m->w[3] = b->pic.kind ? b->pic.token : 0u;
         return APP_OK;
     }
-    case BRS_PIC_READ: {                         /* bytes of that picture: through one sector buffer */
+    case BRS_PIC_READ: {                         /* bytes of that picture (pic_sector) */
         uint32_t off = m->w[1], n = m->w[3];
         if (n > BRS_PIC_CHUNK) return SYS_EINVAL;
         if (n && !appsrv_range(c, m->w[2], n)) return SYS_EFAULT;
@@ -108,17 +134,18 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         uint8_t *dst = (uint8_t *)(uintptr_t)m->w[2];
         uint32_t done = 0;
         while (done < n) {
-            uint32_t fo = b->pic.off + off + done, sec = fo / 512u, lba = 0;
+            uint32_t fo = b->pic.off + off + done, sec = fo / 512u, lba = 0, left = 0;
             for (uint32_t r = 0, acc = 0; r < b->pic_nrun; acc += b->pic_run[r].sectors, r++)
-                if (sec < acc + b->pic_run[r].sectors) { lba = b->pic_run[r].lba + (sec - acc); break; }
+                if (sec < acc + b->pic_run[r].sectors) {
+                    lba = b->pic_run[r].lba + (sec - acc);
+                    left = b->pic_run[r].sectors - (sec - acc);
+                    break;
+                }
             if (!lba) break;                     /* past the extents kept (a very fragmented file) */
-            if (lba != b->pic_sect_lba) {
-                struct fs_vol *pv = b->vol[b->pic.vol <= 1u ? b->pic.vol : 0];
-                if (!pv || pv->read(pv->ctx, lba, 1, b->pic_sect)) break;
-                b->pic_sect_lba = lba;
-            }
+            const uint8_t *sp = pic_sector(b, lba, left);
+            if (!sp) break;
             uint32_t at = fo % 512u, k = 512u - at < n - done ? 512u - at : n - done;
-            for (uint32_t i = 0; i < k; i++) dst[done + i] = b->pic_sect[at + i];
+            __builtin_memcpy(dst + done, sp + at, k);
             done += k;
         }
         m->w[1] = done;

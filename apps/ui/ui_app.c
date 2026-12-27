@@ -653,16 +653,27 @@ static void now_from_page(void)
 /* ---- the cover: the playing track's embedded picture, decoded here straight into the canvas ---------------------- */
 /* The base only hands out the picture's bytes (BRS_PIC, BRS_PIC_READ); the decoder (services/image) runs in the app,
    row by row into the cover box through ui_cover_row (masked or dithered per theme), so no whole picture is held
-   anywhere: the decoder's tables and one MCU row are all the memory it takes. */
+   anywhere: the decoder's tables and one MCU row are all the memory it takes.
+   A decode takes 0.2 s to seconds, so it never runs inside a frame (M-039): the scene's paint leaves the empty box
+   and notes what of it is due, and the main loop then decodes a slice (one MCU row) a pass, with keys, the time and
+   track changes served in between. */
 static struct jpeg_dec jd;
-static uint8_t jwork[6144] __attribute__((aligned(4)));
-/* characters beyond the built-in font (F-006): the font service's glyphs through a cache whose ring is jwork while
-   no cover is being decoded; none: boxes */
+static uint8_t jwork[6144] __attribute__((aligned(4)));      /* the decoder's between jpeg_begin and the last slice */
+/* characters beyond the built-in font (F-006): the font service's glyphs through a cache; no service: boxes. Its own
+   memory: text is drawn between the slices of a cover */
 static struct gc gcache;
+static uint8_t gring[6144] __attribute__((aligned(4)));
 static int gc_on;
 static uint32_t gc_seen_ms;
-static uint32_t pic_len, pic_token, pic_pos;
+static uint32_t pic_pos;
 static uint32_t pic_kind;
+static struct {
+    uint8_t due, run;                            /* a part of the box is to be drawn; a decode is under way */
+    int x, y, s;                                 /* the box */
+    struct ui_box part;                          /* what of it */
+    struct ui_box sent;                          /* rows drawn and not sent yet (y1 < y0: none) */
+    struct ui_cover c;
+} cov;
 static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
 {
     (void)ctx;
@@ -676,30 +687,87 @@ static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
     }
     return got;
 }
-static int cover_draw(void *ctx, struct ui *u, int x, int y, int s)
+/* the scene paints the cover's box: it stays empty, and this part of it is due (from the first row again) */
+static int cover_paint(void *ctx, struct ui *u, int x, int y, int s)
 {
     (void)ctx;
-    if (pic_kind != BRS_PIC_JPEG) return -1;
-    struct jpeg_info in;
-    pic_pos = 0;
-    if (jpeg_info(&jd, pic_read, 0, (uint16_t)s, (uint16_t)s, &in) != JPEG_OK || jpeg_work_size(&jd, &in) > sizeof jwork)
-        return -1;
-    struct ui_cover cv;
-    ui_cover_start(u, &cv, x, y, s, in.out_w, in.out_h);
-    pic_pos = 0;
-    gc_flush(&gcache);                           /* the decoder takes the glyph cache's memory for a while */
-    return jpeg_decode(&jd, pic_read, 0, (uint16_t)s, (uint16_t)s, jwork, sizeof jwork, ui_cover_row, &cv, &in) ==
-           JPEG_OK ? 0 : -1;
+    const struct ui_canvas *c = u->c;
+    struct ui_box p = { x > c->cx0 ? x : c->cx0, y > c->cy0 ? y : c->cy0,
+                        x + s - 1 < c->cx1 ? x + s - 1 : c->cx1, y + s - 1 < c->cy1 ? y + s - 1 : c->cy1 };
+    if (p.x0 > p.x1 || p.y0 > p.y1) return 0;    /* (its frame alone) */
+    if (cov.due && cov.x == x && cov.y == y && cov.s == s) {
+        if (cov.part.x0 < p.x0) p.x0 = cov.part.x0;
+        if (cov.part.y0 < p.y0) p.y0 = cov.part.y0;
+        if (cov.part.x1 > p.x1) p.x1 = cov.part.x1;
+        if (cov.part.y1 > p.y1) p.y1 = cov.part.y1;
+    }
+    cov.x = x; cov.y = y; cov.s = s;
+    cov.part = p;
+    cov.due = 1;
+    cov.run = 0;
+    return 0;
 }
-/* after a track change: is there a picture, and which one */
+static int cover_row(void *ctx, uint32_t row, const uint16_t *px, uint32_t w)
+{
+    int y = cov.c.oy + (int)row;
+    if (cov.sent.y1 < cov.sent.y0) cov.sent.y0 = y;
+    cov.sent.y1 = y;
+    return ui_cover_row(ctx, row, px, w);
+}
+/* the next slice; its rows go to the panel some at a time. A picture that cannot be decoded: the empty box's icon */
+#define COVER_SEND_ROWS 8
+static void cover_step(void)
+{
+    struct jpeg_info in;
+    int e = JPEG_MORE;
+    if (!cov.run) {
+        pic_pos = 0;
+        e = jpeg_begin(&jd, pic_read, 0, (uint16_t)cov.s, (uint16_t)cov.s, jwork, sizeof jwork, &in);
+        if (e == JPEG_OK) {
+            ui_cover_start(&sh.u, &cov.c, cov.x, cov.y, cov.s, in.out_w, in.out_h);
+            cov.sent.y0 = 0; cov.sent.y1 = -1;
+            cov.run = 1;
+            return;
+        }
+    } else {
+        const struct ui_canvas full = cv;
+        cv.cx0 = cov.part.x0; cv.cy0 = cov.part.y0; cv.cx1 = cov.part.x1; cv.cy1 = cov.part.y1;
+        e = jpeg_slice(&jd, cover_row, &cov.c);
+        cv = full;
+        int y0 = cov.sent.y0 > cov.part.y0 ? cov.sent.y0 : cov.part.y0;
+        int y1 = cov.sent.y1 < cov.part.y1 ? cov.sent.y1 : cov.part.y1;
+        if (cov.sent.y1 >= cov.sent.y0 && (e != JPEG_MORE || cov.sent.y1 - cov.sent.y0 + 1 >= COVER_SEND_ROWS)) {
+            if (y0 <= y1) {
+                struct app_rect rc = { (int16_t)cov.part.x0, (int16_t)y0, (int16_t)cov.part.x1, (int16_t)y1 };
+                (void)app_gfx_flush(&rc, 1);
+            }
+            cov.sent.y0 = 0; cov.sent.y1 = -1;
+        }
+    }
+    if (e == JPEG_MORE) return;
+    cov.due = cov.run = 0;
+    if (e != JPEG_OK) { now.cover = 0; now.cover_ctx = 0; sh.dirty = UI_DIRTY_ALL; }
+}
+/* after a track change: is there a picture, and which one: by its length and a few of its bytes, so that the next track
+   of an album keeps the cover that is on the screen */
 static void pic_refresh(void)
 {
     sys_msg m;
     if (brs_call(BRS_PIC, 0, 0, 0, 0, &m) != APP_OK) m.w[1] = m.w[2] = m.w[3] = 0;
     pic_kind = m.w[1];
-    pic_len = m.w[2];
-    pic_token = m.w[3];
-    now.cover = pic_kind == BRS_PIC_JPEG ? cover_draw : 0;
+    cov.run = 0;                                 /* (the reads are the new picture's from here) */
+    now.cover = 0;
+    now.cover_ctx = 0;
+    if (pic_kind != BRS_PIC_JPEG) return;
+    uint32_t len = m.w[2], h = ui_hash_u32(UI_HASH_INIT, len), b[16];
+    for (uint32_t k = 1; k < 4u; k++) {
+        for (unsigned i = 0; i < 16; i++) b[i] = 0;
+        pic_pos = len / 4u * k;
+        if (pic_read(0, (uint8_t *)b, sizeof b) != sizeof b) h = ui_hash_u32(h, m.w[3]);   /* (short: this track's) */
+        for (unsigned i = 0; i < 16; i++) h = ui_hash_u32(h, b[i]);
+    }
+    now.cover = cover_paint;
+    now.cover_ctx = (void *)(uintptr_t)(h | 1u);
 }
 
 /* ---- theme files (UI backlog S-1, S-6): munix/svc_theme.h, munix/ui_themefile.h ------------------------------- */
@@ -750,13 +818,13 @@ static int t_item(void *c, int i, char *l, unsigned ls, uint16_t sw[2])
     return 1;
 }
 /* the file of this name as the theme: 1, or 0 when it is not there or not sound (the theme shown stays). It is read
-   into the JPEG decoder's work buffer, as a cover is (the glyph cache starts over), and taken only once it is sound */
+   into the JPEG decoder's work buffer (a cover under way starts over), and taken only once it is sound */
 _Static_assert(sizeof jwork >= sizeof th_buf, "a theme file's app part");
 static int theme_use(const char name[THM_NAME])
 {
     struct ui_thm f;
     uint32_t gen;
-    gc_flush(&gcache);
+    cov.run = 0;
     int32_t n = thm_read(name, 0, jwork, sizeof th_buf, &gen);
     int base = -1;
     if (n > 0 && !ui_thm_open(&f, jwork, (uint32_t)n, ui_tab->columns_rtl, crc32))
@@ -946,7 +1014,7 @@ static void player_news(uint32_t ms)
     pl = n;
     if (card) browser_reopen();
     now_from_page();
-    if (track) {
+    if (track || (card && pl.state != PL_ST_CARD_OUT)) {   /* (a card back: a cover its pull cut short) */
         pic_refresh();
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
     }
@@ -983,7 +1051,7 @@ static int large_ok(void)
 int app_main(const struct app_start *st)
 {
     if (lease_take()) return 1;
-    gc_on = gc_init(&gcache, 0, jwork, sizeof jwork) == 0;   /* none: boxes. The ring: the JPEG work buffer */
+    gc_on = gc_init(&gcache, 0, gring, sizeof gring) == 0;   /* none: boxes */
     if (gc_on) ui_font_set_ext(gc_ext(&gcache));
     plp = pl_status_page();
     ssp = sysi_status_page();
@@ -1030,6 +1098,14 @@ int app_main(const struct app_start *st)
             continue;
         }
         state_save();
+        /* the cover, a slice a pass: only on Now playing, and not while the volume shows over it */
+        if (sh.scr != UI_SCR_NOW) cov.due = cov.run = 0;
+        int cover = cov.due && !sh.vol_shown && (!ssp || ss.screen_on);
+        if (cover) {
+            (void)app_gfx_sync(&lease);
+            cover_step();
+            cover = cov.due || sh.dirty;
+        }
         /* sleep until news, or the next second of the play position */
         uint32_t wait = SYS_FOREVER;
         if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
@@ -1040,6 +1116,7 @@ int app_main(const struct app_start *st)
         if ((folders || about || themes) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
         uint32_t st = ui_shell_time(&sh, sys_time_ms());           /* the volume overlay's end (L-9) */
         if (st < wait) wait = st + 1u;
+        if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;
         (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
         uint32_t ms = sys_time_ms();
@@ -1052,7 +1129,7 @@ int app_main(const struct app_start *st)
         if (ms - gc_seen_ms >= 1000u) {          /* a new font set (a card swap): the cache starts over */
             gc_seen_ms = ms;
             if (!gc_on) {
-                gc_on = gc_init(&gcache, 0, jwork, sizeof jwork) == 0;
+                gc_on = gc_init(&gcache, 0, gring, sizeof gring) == 0;
                 if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); sh.dirty = UI_DIRTY_ALL; }
                 ui_shell_large_ok(&sh, large_ok());
             } else if (gc_check(&gcache)) {

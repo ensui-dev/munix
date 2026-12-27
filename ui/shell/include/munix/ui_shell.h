@@ -26,7 +26,7 @@ enum ui_ev {
     UI_EV_TRACK,                                 /* a new track or new tags (now updated) */
     UI_EV_STATE,                                 /* playing / paused changed */
     UI_EV_BATTERY,                               /* now->battery changed */
-    UI_EV_VOLUME,                                /* now->volume changed (UI backlog L-9) */
+    UI_EV_VOLUME,                                /* now->volume changed: the overlay shows (UI backlog L-9) */
 };
 
 enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS, UI_SCRS };
@@ -182,7 +182,7 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
    moves a row each repeat, then a page each repeat once held UI_HOLD_PAGE_MS, stopping at the ends; the wheel turned
    fast moves 2 or 3 rows a detent (UI backlog B-2) */
 #define UI_HOLD_PAGE_MS 1200u
-/* the volume overlay (L-9) shows while the wheel turns the volume and this long after its last detent (a working
+/* the volume overlay (L-9) shows while the volume changes and this long after its last change (a working
    value: no source gives one; to judge on the device) */
 #define UI_VOL_OVERLAY_MS 1500u
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);

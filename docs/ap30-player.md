@@ -217,7 +217,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 ac2d4372a6cd08da725d0f415e9c587663f2d8803e6d1243ae1e71c21e8d82fd.
+Image sha256 46738a5952f78980004cfe3ce230702d6996045d035a8807bf2a8df40967165a.
 
 ## Runs
 2026-12-26, the image of munix 858654c (sha256 ced58204...), used by its owner with a card of 134 and more tracks:

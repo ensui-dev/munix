@@ -52,6 +52,7 @@ struct browser {
     struct br_chunk *ch[BR_CHUNKS];              /* the chunks in use: own, and the product's (br_second_chunk) */
     int nch;
     int cur;                                     /* the chunk the last br_at used */
+    int lent;                                    /* br_lend(): the second chunk's memory holds the borrower's data */
     uint32_t tick;
     uint32_t chunk_reads;                        /* chunks read from the card (a pass each, or more): for the tests */
     int n, folders;                              /* entries listed; how many of them are folders (they come first) */
@@ -71,6 +72,11 @@ static inline int br_chunk(const struct browser *b, uint32_t *first)
 /* a second chunk in the product's memory (sizeof(struct br_chunk) bytes, word-aligned, NULL: none), given once after
    the struct is cleared and before the first listing; the browser only ever writes it */
 void br_second_chunk(struct browser *b, struct br_chunk *area);
+/* The second chunk's memory lent for other data, for code in the browser's own task: NULL without one, else *size bytes
+   (BR_PAGE slots, word-aligned). The chunk used last stays in RAM. The browser takes the memory back without asking when a list needs
+   a chunk: what was put there may be used only while br_lent() says 1. */
+void *br_lend(struct browser *b, uint32_t *size);
+static inline int br_lent(const struct browser *b) { return b->lent; }
 /* list the volume's root */
 int br_open_root(struct browser *b, struct fs_vol *vol);
 /* item i: a folder is entered and listed (1); a file: 0; a bad index or a folder too deep: -1 */

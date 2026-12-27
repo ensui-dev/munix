@@ -10,6 +10,7 @@
 #include <string.h>
 #include "munix/ui.h"
 #include "munix/ui_screens.h"
+#include "munix/ui_themefile.h"
 #include "munix/ui_theme_gen.h"
 
 #define W 296
@@ -23,6 +24,8 @@ static const struct ui_now now = {
     "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
     "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0,
 };
+#define TH(f) ((f)->ascent + (f)->descent)
+
 /* a synthetic cover: a gradient with a ring, through ui_cover_row as the JPEG decoder would feed it */
 static int fake_cover(void *ctx, struct ui *u, int x, int y, int s)
 {
@@ -189,6 +192,36 @@ int main(int argc, char **argv)
         CHECK(ui_scr_now_a_plan(&u, x, r, top - 2, bottom, "Morning Light", t1, t2, &al, &yr) == 2 && al && !yr &&
               strcmp(t1, "Morning") == 0 && strcmp(t2, "Light") == 0);
     }
+    {   /* the theme's number (S-3) keeps its place with a title of two lines: the year line under it is short and ends
+           beside the number, never on it; a line as wide as the column still takes the room */
+        static struct ui_thm_file tf;
+        struct ui_thm thm = { &tf, { 0 } };
+        struct ui_canvas ca;
+        struct ui u;
+        struct ui_box one, two;
+        char yt[32];
+        int l, r, top = ui_m.status_h + ui_m.l, foot = top + ui_m.cover_a;
+        tf.mark[UI_THM_QUIET].w = 36;            /* as large as the pack's */
+        tf.mark[UI_THM_QUIET].h = 34;
+        ui_canvas_rows(&ca, a, W, H, W);
+        for (int th = 0; th < UI_THEMES; th++) {
+            if (ui_themes[th].retro) continue;   /* (a theme file's base is a smooth one) */
+            ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+            u.thm = &thm;
+            ui_content(&u, top, top + ui_m.cover_a, &l, &r);
+            int x = l + ui_m.cover_a + ui_m.xl, xn = x + 10 + ui_m.l;
+            struct ui_now n = now_c;
+            n.year = 2021; n.track = 188; n.tracks = 256;     /* the longest year line */
+            ui_scr_now_yt(&n, yt);
+            int xs = x + ui_text_width(u.ty->caption, yt);
+            int wide = top - 2 + TH(u.ty->heading) + ui_m.m + 2 * (TH(u.ty->body) + ui_m.s);
+            CHECK(ui_quiet_box(&u, xn, r, wide, wide + TH(u.ty->caption), xs, foot, &one));
+            wide += TH(u.ty->heading);
+            CHECK(ui_quiet_box(&u, xn, r, wide, wide + TH(u.ty->caption), xs, foot, &two));
+            CHECK(!memcmp(&one, &two, sizeof one) && two.y0 >= wide + ui_m.s && two.x0 >= xs + ui_m.l);
+            CHECK(!ui_quiet_box(&u, xn, r, wide, wide + TH(u.ty->caption), r, foot, &two));
+        }
+    }
     for (int th = 0; th < UI_THEMES; th++)       /* cover on top: the progress line's cleared band (its handle is taller
                                                     than the line) starts below the artist's descenders (M-025), and
                                                     the info line ends on the panel, in every text set */
@@ -198,7 +231,6 @@ int main(int argc, char **argv)
             ui_canvas_rows(&ca, a, W, H, W);
             ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
             u.ty = k < 2 ? &ui_themes[th].type[k] : &ui_themes[th].type_large[k - 2];
-#define TH(f) ((f)->ascent + (f)->descent)
             int text = ui_m.status_h + ui_m.l - ui_m.s + ui_m.cover_b + ui_m.l + TH(u.ty->heading) + ui_m.s +
                        TH(u.ty->body);
             struct ui_pgeom g;

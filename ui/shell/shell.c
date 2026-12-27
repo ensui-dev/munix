@@ -567,6 +567,14 @@ static void go(struct ui_shell *sh, int scr)
     sh->dirty = UI_DIRTY_ALL;
 }
 
+/* the volume overlay (L-9): the level large while it turns */
+static void volume_show(struct ui_shell *sh, uint32_t now_ms)
+{
+    sh->vol_until = now_ms + UI_VOL_OVERLAY_MS;
+    sh->vol_shown = 1;
+    sh->dirty = UI_DIRTY_ALL;
+}
+
 /* from Now playing back to the screen it was opened from, at its row (in view: an open list of themes can be shorter
    now, a card pulled meanwhile) */
 static void now_leave(struct ui_shell *sh)
@@ -605,8 +613,11 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     case UI_EV_TICK:
     case UI_EV_TRACK:
     case UI_EV_BATTERY:
-    case UI_EV_VOLUME:
         sh->dirty = UI_DIRTY_ALL;
+        return;
+    case UI_EV_VOLUME:                           /* the overlay (L-9), whoever turned it: with the wheel on "Volume only" the
+                                                    system does, and no wheel event comes (M-040) */
+        volume_show(sh, now_ms);
         return;
     case UI_EV_WHEEL:
         if (vals(sh)->wheel && (s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS)) {
@@ -616,9 +627,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             list_move(sh, -arg * k, k > 1);      /* up = towards the top */
         } else if (o && o->volume) {
             o->volume(o->ctx, arg);
-            sh->vol_until = now_ms + UI_VOL_OVERLAY_MS;   /* the overlay (L-9): the level large while it turns */
-            sh->vol_shown = 1;
-            sh->dirty = UI_DIRTY_ALL;
+            volume_show(sh, now_ms);
         }
         return;
     default:

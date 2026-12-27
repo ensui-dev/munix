@@ -37,7 +37,7 @@ class AppsrvHost(unittest.TestCase):
             amb = f.add_dir(f.root, "Ambient")
             f.add_file(amb, "01 Morning.flac", fsimage.data(1, 3000), path="/Ambient")
             f.add_file(amb, "02 Dusk.flac", fsimage.data(2, 3000), path="/Ambient")
-            f.add_file(f.root, "A song.flac", fsimage.data(3, 2000))
+            f.add_file(f.root, "A song.flac", fsimage.data(3, 30000))
             f.add_file(f.root, "b.mp3", fsimage.data(4, 2000))
             f.add_file(f.root, "notes.txt", b"x")
             f.finish()

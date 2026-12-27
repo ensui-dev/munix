@@ -140,6 +140,11 @@ class BrowserHost(unittest.TestCase):
             # the chunks are full (64 entries) wherever they are anchored
             self.assertEqual((na, nb), (64, 64))
             print("chunks of %d and %d entries" % (na, nb))
+            r = subprocess.run([exe, img, "lend", *extra], capture_output=True, text=True, timeout=60)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            # without a second chunk nothing to lend; with one, no row shows the borrower's data, the chunk in use
+            # stays in RAM, and the memory is taken back when a list needs it
+            self.assertEqual(r.stdout.strip(), "LEND BAD 0 REREAD 0 TAKEN 1 SIZE 7936" if extra else "NONE 1 0")
 
     @unittest.skipUnless(shutil.which("mkfs.fat"), "needs mkfs.fat")
     def test_fat32_no_label(self):

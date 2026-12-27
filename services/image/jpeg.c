@@ -387,6 +387,7 @@ uint32_t jpeg_work_size(const struct jpeg_dec *d, const struct jpeg_info *in)
 int jpeg_info(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, struct jpeg_info *out)
 {
     int e = headers(d, rd, rctx);
+    d->rc = e ? (int8_t)e : JPEG_EFORMAT;       /* nothing for jpeg_slice() until jpeg_begin() */
     if (d->ncomp && d->w && d->h)
         fit(d, max_w, max_h, out);
     else
@@ -395,14 +396,13 @@ int jpeg_info(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, u
 }
 
 /* ---- entropy decoding -------------------------------------------------------------------------------------- */
-/* the bit buffer topped up to more than 24 bits; the common byte (in the buffer, not 0xFF) inline */
-static inline __attribute__((always_inline)) void fill(struct jpeg_dec *d)
+/* the bit buffer topped up to more than 24 bits, a byte at a time: stuffed bytes, markers and the buffer's and the
+   input's end are here; bits_need() below takes the common case */
+static __attribute__((noinline)) void fill(struct jpeg_dec *d)
 {
     while (d->nbits <= 24) {
         int b = 0;
-        if (!d->marker && d->in_pos < d->in_len && d->in[d->in_pos] != 0xFFu) {
-            b = d->in[d->in_pos++];
-        } else if (!d->marker) {
+        if (!d->marker) {
             b = byte_in(d);
             if (b < 0) {
                 d->marker = -1;                 /* the input ended: zeros from here */
@@ -425,64 +425,72 @@ static inline __attribute__((always_inline)) void fill(struct jpeg_dec *d)
     }
 }
 
-static inline __attribute__((always_inline)) int huff(struct jpeg_dec *d, const struct jpeg_huff *t)
+/* The bit reader while a block is decoded: in registers, not in struct jpeg_dec (which has it between blocks and in
+   fill()). bits: the next bit at bit 31; under the n valid ones there may be a part of the next byte, which is ORed
+   in again when that byte is taken. */
+struct bitr {
+    uint32_t bits;
+    int n;
+    const uint8_t *p, *end;       /* the next byte; a whole word may be read while p < end */
+};
+static inline __attribute__((always_inline)) struct bitr bits_load(const struct jpeg_dec *d)
 {
-    fill(d);
-    uint32_t f = t->fast[d->bits >> 24];
-    if (f) {
-        int l = (int)(f >> 8);
-        d->bits <<= l;
-        d->nbits -= l;
-        return (int)(f & 0xFF);
-    }
-    for (int l = 9; l <= 16; l++) {
-        int32_t code = (int32_t)(d->bits >> (32 - l));
-        if (code <= t->maxcode[l]) {
-            int32_t i = code + t->delta[l];
-            if (i < 0 || i > 255)
-                return -1;
-            d->bits <<= l;
-            d->nbits -= l;
-            return t->vals[i];
+    const uint8_t *p = d->in + d->in_pos;
+    return (struct bitr){ d->bits, d->nbits, p,
+                          !d->marker && d->in_len - d->in_pos >= 4u ? d->in + d->in_len - 3u : p };
+}
+static inline __attribute__((always_inline)) void bits_store(struct jpeg_dec *d, struct bitr b)
+{
+    d->bits = b.n ? b.bits & (0xFFFFFFFFu << (32 - b.n)) : 0;
+    d->nbits = b.n;
+    d->in_pos = (uint32_t)(b.p - d->in);
+}
+/* at least `need` (<= 25) valid bits: the bytes that fit from the next word when none of its four is 0xFF, else fill() */
+static inline __attribute__((always_inline)) struct bitr bits_need(struct jpeg_dec *d, struct bitr b, int need)
+{
+    if (b.n >= need)
+        return b;
+    if (b.p < b.end) {
+        uint32_t w;
+        __builtin_memcpy(&w, b.p, 4);
+        if (!((~w - 0x01010101u) & w & 0x80808080u)) {     /* no zero byte in ~w */
+            b.bits |= __builtin_bswap32(w) >> b.n;
+            b.p += (32 - b.n) >> 3;
+            b.n += (32 - b.n) & ~7;
+            return b;
         }
     }
-    return -1;                                  /* no such code */
+    bits_store(d, b);
+    fill(d);
+    return bits_load(d);
+}
+static inline __attribute__((always_inline)) struct bitr bits_skip(struct bitr b, int n)
+{
+    b.bits <<= n;
+    b.n -= n;
+    return b;
 }
 
-/* the same for a DC table (byte lookahead) */
-static inline __attribute__((always_inline)) int huff_dc(struct jpeg_dec *d, const struct jpeg_huff_dc *t)
+/* a code longer than the lookahead (or, in a DC table, one whose value it can't hold), at least 16 bits loaded: its
+   value | length << 8, -1: no such code */
+static inline __attribute__((always_inline)) int code_long(uint32_t bits, const int32_t *maxcode, const int32_t *delta,
+                                                            const uint8_t *vals, int nvals, int l)
 {
-    fill(d);
-    uint32_t f = t->fast[d->bits >> 24];
-    if (f) {
-        int l = (int)(f >> 4);
-        d->bits <<= l;
-        d->nbits -= l;
-        return (int)(f & 15u);
-    }
-    for (int l = 1; l <= 16; l++) {             /* (from 1: a short code whose value is past 15 is not in fast[]) */
-        int32_t code = (int32_t)(d->bits >> (32 - l));
-        if (code <= t->maxcode[l]) {
-            int32_t i = code + t->delta[l];
-            if (i < 0 || i >= JPEG_DC_VALS)
-                return -1;
-            d->bits <<= l;
-            d->nbits -= l;
-            return t->vals[i];
+    for (; l <= 16; l++) {
+        int32_t code = (int32_t)(bits >> (32 - l));
+        if (code <= maxcode[l]) {
+            int32_t i = code + delta[l];
+            return i < 0 || i >= nvals ? -1 : vals[i] | l << 8;
         }
     }
     return -1;
 }
 
-static inline __attribute__((always_inline)) int32_t receive_extend(struct jpeg_dec *d, int s)
+/* the s (1 .. 15) bits after a code as a signed value (T.81 F.2.2.1, EXTEND) */
+static inline __attribute__((always_inline)) int32_t extend(uint32_t bits, int s)
 {
-    if (!s)
-        return 0;
-    fill(d);
-    uint32_t v = d->bits >> (32 - s);
-    d->bits <<= s;
-    d->nbits -= s;
-    return v < (1u << (s - 1)) ? (int32_t)v - (int32_t)((1u << s) - 1u) : (int32_t)v;
+    uint32_t v = bits >> (32 - s);
+    return bits >> 31 ? (int32_t)v : (int32_t)v - (int32_t)((1u << s) - 1u);
 }
 
 static int32_t clamp16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : v; }
@@ -490,57 +498,80 @@ static int32_t clamp16(int32_t v) { return v > 32767 ? 32767 : v < -32768 ? -327
 /* one 8x8 block into blk[] (natural order, dequantised), which must hold zeros on entry (the caller clears the rows
    it used: no 64-word clear per block); *rows gets a bit per coefficient row (vertical frequency) holding a nonzero
    coefficient, so the inverse DCT skips the empty ones. Only the lowest n x n coefficients are kept (the ones an
-   N-point inverse DCT reads, N = n): the others are decoded past (their bits read), never dequantised or stored. */
+   N-point inverse DCT reads, N = n): the others' bits are skipped with their code, never made a value. */
 static inline __attribute__((always_inline)) int block_n(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows,
                                                           unsigned n)
 {
     const uint16_t *q = d->q[d->c[ci].tq];
     *rows = 0xFFu;                              /* on an error: the caller clears everything */
-    int t = huff_dc(d, &d->dc[d->c[ci].td]);
-    if (t < 0 || t > 11)
+    struct bitr b = bits_need(d, bits_load(d), 16);
+    const struct jpeg_huff_dc *dc = &d->dc[d->c[ci].td];
+    int t = dc->fast[b.bits >> 24];
+    if (t)
+        t = (t & 15) | (t >> 4) << 8;
+    else if ((t = code_long(b.bits, dc->maxcode, dc->delta, dc->vals, JPEG_DC_VALS, 1)) < 0)
+        return JPEG_EFORMAT;                    /* (from 1: a short code whose value is past 15 is not in fast[]) */
+    b = bits_skip(b, t >> 8);
+    t &= 0xFF;
+    if (t > 11)
         return JPEG_EFORMAT;
-    int32_t pred = d->c[ci].pred + receive_extend(d, t);
-    pred = clamp16(pred);
+    int32_t pred = d->c[ci].pred;
+    if (t) {
+        b = bits_need(d, b, t);
+        pred = clamp16(pred + extend(b.bits, t));
+        b = bits_skip(b, t);
+    }
     d->c[ci].pred = pred;
     blk[0] = clamp16(pred * q[0]);
     unsigned rm = blk[0] ? 1u : 0u;
     const struct jpeg_huff *ac = &d->ac[d->c[ci].ta];
     for (int k = 1; k < 64; k++) {
-        int rs = huff(d, ac);
-        if (rs < 0)
+        b = bits_need(d, b, 16);
+        int rs = ac->fast[b.bits >> 24];
+        if (!rs && (rs = code_long(b.bits, ac->maxcode, ac->delta, ac->vals, 256, 9)) < 0)
             return JPEG_EFORMAT;
-        int r = rs >> 4, s = rs & 15;
+        int l = rs >> 8, s = rs & 15;
+        k += rs >> 4 & 15;
         if (!s) {
-            if (r != 15)
+            b = bits_skip(b, l);
+            if ((rs & 0xF0) != 0xF0)
                 break;                          /* end of block */
-            k += 15;
             continue;
         }
-        k += r;
         if (k > 63)
             return JPEG_EFORMAT;
-        int32_t e = receive_extend(d, s);
-        unsigned z = zz[k];
-        if ((z & 7u) >= n || (z >> 3) >= n)
-            continue;                           /* outside what the inverse DCT reads */
-        int32_t v = clamp16(e * (int32_t)q[k]);
+        unsigned z = n == 1u ? 0 : zz[k];
+        if (n == 1u || (n < 8u && ((z & 7u) >= n || (z >> 3) >= n))) {   /* outside what the inverse DCT reads */
+            if (b.n < l + s) {
+                b = bits_need(d, bits_skip(b, l), s);
+                l = 0;
+            }
+            b = bits_skip(b, l + s);
+            continue;
+        }
+        b = bits_need(d, bits_skip(b, l), s);
+        int32_t v = clamp16(extend(b.bits, s) * (int32_t)q[k]);
+        b = bits_skip(b, s);
         blk[z] = v;
         if (v) rm |= 1u << (z >> 3);
     }
+    bits_store(d, b);
     *rows = rm;
     if (d->zero_fed > 4096u)
         return d->marker < 0 ? JPEG_EIO : JPEG_EFORMAT;   /* far past the data's end or a stray marker: stop */
     return JPEG_OK;
 }
-/* two copies: the full size (n = 8: the region test folds away) and the reduced ones */
+/* three copies: the full size (n = 8: the region test folds away), 1/8 (n = 1: every coefficient but the DC one is
+   skipped, the usual case of a large cover) and the other reduced ones */
 static HOT int block8(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows) { return block_n(d, ci, blk, rows, 8u); }
+static HOT int block1(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows) { return block_n(d, ci, blk, rows, 1u); }
 static HOT int block_small(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows, unsigned n)
 {
     return block_n(d, ci, blk, rows, n);
 }
 static inline int block(struct jpeg_dec *d, int ci, int32_t blk[64], unsigned *rows, unsigned n)
 {
-    return n == 8u ? block8(d, ci, blk, rows) : block_small(d, ci, blk, rows, n);
+    return n == 8u ? block8(d, ci, blk, rows) : n == 1u ? block1(d, ci, blk, rows) : block_small(d, ci, blk, rows, n);
 }
 
 /* N x N inverse DCT of the lowest N x N coefficients into out (stride), level shift and clamp. Rows of coefficients
@@ -576,6 +607,15 @@ static inline void idct8(const int32_t *in, unsigned s, int32_t o[8])
     }
 }
 
+/* a block with nothing but its DC term: every output = T[.][0]^2 * F(0,0), the 1-D tables' first column being the same
+   constant C(0)/2 at every size */
+static inline uint8_t dc_level(int32_t f)
+{
+    int32_t t0 = jpeg_t8[0][0];
+    int32_t p = ((((t0 * f + (1 << (JPEG_TQ - 1))) >> JPEG_TQ) * t0 + (1 << (JPEG_TQ - 1))) >> JPEG_TQ) + 128;
+    return (uint8_t)(p < 0 ? 0 : p > 255 ? 255 : p);
+}
+
 static HOT void idct(const int32_t blk[64], unsigned rows, unsigned n, uint8_t *out, uint32_t stride)
 {
     rows &= (1u << n) - 1u;
@@ -583,10 +623,7 @@ static HOT void idct(const int32_t blk[64], unsigned rows, unsigned n, uint8_t *
     for (unsigned u = 1; dc_only && u < n; u++)
         if (blk[u]) dc_only = 0;
     if (dc_only) {
-        /* every output = T[.][0]^2 * F(0,0): the 1-D tables' first column is the same constant C(0)/2 */
-        int32_t t0 = jpeg_t8[0][0];
-        int32_t p = ((((t0 * blk[0] + (1 << (JPEG_TQ - 1))) >> JPEG_TQ) * t0 + (1 << (JPEG_TQ - 1))) >> JPEG_TQ) + 128;
-        uint8_t v = (uint8_t)(p < 0 ? 0 : p > 255 ? 255 : p);
+        uint8_t v = dc_level(blk[0]);
         for (unsigned y = 0; y < n; y++)
             for (unsigned x = 0; x < n; x++) out[y * stride + x] = v;
         return;
@@ -705,106 +742,146 @@ static uint16_t rgb565(int y, int cb, int cr, int rgb)
     return (uint16_t)((r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3);
 }
 
-int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, void *work,
-                uint32_t work_size, jpeg_row_fn row, void *wctx, struct jpeg_info *out)
+int jpeg_begin(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, void *work,
+               uint32_t work_size, struct jpeg_info *out)
 {
-    struct jpeg_info info;
-    int e = jpeg_info(d, rd, rctx, max_w, max_h, &info);
+    int e = jpeg_info(d, rd, rctx, max_w, max_h, &d->info);
     if (out)
-        *out = info;
+        *out = d->info;
     if (e)
         return e;
-    uint32_t need = jpeg_work_size(d, &info);
-    if (need > work_size || ((uintptr_t)work & 3u))
-        return JPEG_ENOMEM;
-    const unsigned s = info.scale, n = 8u / s;
+    if (jpeg_work_size(d, &d->info) > work_size || ((uintptr_t)work & 3u))
+        return d->rc = JPEG_ENOMEM;
+    d->work = work;
+    d->mx = d->my = d->oy = 0;
+    d->todo = d->restart;
+    d->rc = JPEG_MORE;
+    return JPEG_OK;
+}
+
+static int slice(struct jpeg_dec *d, jpeg_row_fn row, void *wctx)
+{
+    const unsigned s = d->info.scale, n = 8u / s;
     const uint32_t mcux = (d->w + 8u * d->hmax - 1u) / (8u * d->hmax);
     const uint32_t mcuy = (d->h + 8u * d->vmax - 1u) / (8u * d->vmax);
-    const uint32_t ws = (d->w + s - 1u) / s, hs = (d->h + s - 1u) / s, fw = info.out_w, fh = info.out_h;
+    const uint32_t ws = (d->w + s - 1u) / s, hs = (d->h + s - 1u) / s, fw = d->info.out_w, fh = d->info.out_h;
     uint8_t *plane[3];
     uint32_t pw[3];
-    uint8_t *p = (uint8_t *)work;
+    uint8_t *p = d->work;
+    uint32_t per_mcu = 0;
     for (unsigned i = 0; i < d->ncomp; i++) {
         plane[i] = p;
         pw[i] = mcux * d->c[i].h * n;
         p += (pw[i] * d->c[i].v * n + 3u) & ~3u;
+        per_mcu += (uint32_t)d->c[i].h * d->c[i].v;
     }
     uint16_t *oline = (uint16_t *)(void *)p;
-    uint32_t oy = 0;
-    uint32_t todo = d->restart;
+    int e;
     int32_t blk[64];
     for (unsigned i = 0; i < 64; i++) blk[i] = 0;
-    for (uint32_t my = 0; my < mcuy; my++) {
-        for (uint32_t mx = 0; mx < mcux; mx++) {
-            if (d->restart) {
-                if (!todo) {
-                    if ((e = restart_marker(d)) != 0)
-                        return e;
-                    todo = d->restart;
-                }
-                todo--;
+    uint32_t mx = d->mx, todo = d->todo;
+    for (uint32_t blocks = 0; mx < mcux && blocks < JPEG_SLICE_BLOCKS; mx++, blocks += per_mcu) {
+        if (d->restart) {
+            if (!todo) {
+                if ((e = restart_marker(d)) != 0)
+                    return e;
+                todo = d->restart;
             }
-            for (unsigned i = 0; i < d->ncomp; i++)
-                for (unsigned by = 0; by < d->c[i].v; by++)
-                    for (unsigned bx = 0; bx < d->c[i].h; bx++) {
-                        unsigned rows;
-                        if ((e = block(d, (int)i, blk, &rows, n)) != 0)
-                            return e;
-                        idct(blk, rows, n, plane[i] + by * n * pw[i] + (mx * d->c[i].h + bx) * n, pw[i]);
-                        for (unsigned v = 0; v < n; v++)
-                            if (rows >> v & 1u) {       /* back to zeros for the next block (its n x n only) */
-                                int32_t *r = blk + v * 8u;
-                                if (n == 8u) { r[0] = 0; r[1] = 0; r[2] = 0; r[3] = 0; r[4] = 0; r[5] = 0; r[6] = 0; r[7] = 0; }
-                                else for (unsigned u = 0; u < n; u++) r[u] = 0;
-                            }
-                    }
+            todo--;
         }
-        /* this MCU row's lines: the ones the output needs, converted and handed out */
-        uint32_t lines = d->vmax * n;
-        for (uint32_t ly = 0; ly < lines && oy < fh; ly++) {
-            uint32_t y = my * lines + ly;
-            if (y >= hs)
-                break;
-            if (((2u * oy + 1u) * hs) / (2u * fh) != y)
-                continue;
-            const uint8_t *py = plane[0] + (ly * d->c[0].v / d->vmax) * pw[0];
-            /* only the pixels the output picks are converted: column sx = ((2x + 1) ws) / (2 fw), stepped without a
-               division (ws < 2 fw: at most two steps a pixel); each plane's column is sx * h / hmax, a shift when
-               hmax / h is a power of two (the usual 1 and 2) */
-            uint32_t sx = ws / (2u * fw), rem = ws % (2u * fw);
-            const uint32_t step = 2u * ws, den = 2u * fw;
-            if (d->ncomp == 3) {
-                const uint8_t *pb = plane[1] + (ly * d->c[1].v / d->vmax) * pw[1];
-                const uint8_t *pr = plane[2] + (ly * d->c[2].v / d->vmax) * pw[2];
-                int sh[3] = { -1, -1, -1 };
-                for (unsigned i = 0; i < 3; i++)
-                    for (int k = 0; k < 4; k++)
-                        if ((uint32_t)d->c[i].h << k == d->hmax) { sh[i] = k; break; }
-                if (sh[0] >= 0 && sh[1] >= 0 && sh[2] >= 0) {
-                    for (uint32_t x = 0; x < fw; x++) {
-                        oline[x] = rgb565(py[sx >> sh[0]], pb[sx >> sh[1]], pr[sx >> sh[2]], d->adobe_rgb);
-                        rem += step;
-                        while (rem >= den) { rem -= den; sx++; }
+        for (unsigned i = 0; i < d->ncomp; i++)
+            for (unsigned by = 0; by < d->c[i].v; by++)
+                for (unsigned bx = 0; bx < d->c[i].h; bx++) {
+                    unsigned rows;
+                    if ((e = block(d, (int)i, blk, &rows, n)) != 0)
+                        return e;
+                    if (n == 1u) {              /* one sample a block */
+                        plane[i][by * pw[i] + mx * d->c[i].h + bx] = dc_level(blk[0]);
+                        blk[0] = 0;
+                        continue;
                     }
-                } else {
-                    for (uint32_t x = 0; x < fw; x++) {
-                        oline[x] = rgb565(py[sx * d->c[0].h / d->hmax], pb[sx * d->c[1].h / d->hmax],
-                                          pr[sx * d->c[2].h / d->hmax], d->adobe_rgb);
-                        rem += step;
-                        while (rem >= den) { rem -= den; sx++; }
-                    }
+                    idct(blk, rows, n, plane[i] + by * n * pw[i] + (mx * d->c[i].h + bx) * n, pw[i]);
+                    for (unsigned v = 0; v < n; v++)
+                        if (rows >> v & 1u) {       /* back to zeros for the next block (its n x n only) */
+                            int32_t *r = blk + v * 8u;
+                            if (n == 8u) { r[0] = 0; r[1] = 0; r[2] = 0; r[3] = 0; r[4] = 0; r[5] = 0; r[6] = 0; r[7] = 0; }
+                            else for (unsigned u = 0; u < n; u++) r[u] = 0;
+                        }
+                }
+    }
+    d->todo = (uint16_t)todo;
+    if (mx < mcux) {
+        d->mx = (uint16_t)mx;
+        return JPEG_MORE;
+    }
+    d->mx = 0;
+    /* this MCU row's lines: the ones the output needs, converted and handed out */
+    const uint32_t lines = d->vmax * n, my = d->my;
+    uint32_t oy = d->oy;
+    for (uint32_t ly = 0; ly < lines && oy < fh; ly++) {
+        uint32_t y = my * lines + ly;
+        if (y >= hs)
+            break;
+        if (((2u * oy + 1u) * hs) / (2u * fh) != y)
+            continue;
+        const uint8_t *py = plane[0] + (ly * d->c[0].v / d->vmax) * pw[0];
+        /* only the pixels the output picks are converted: column sx = ((2x + 1) ws) / (2 fw), stepped without a
+           division (ws < 2 fw: at most two steps a pixel); each plane's column is sx * h / hmax, a shift when
+           hmax / h is a power of two (the usual 1 and 2) */
+        uint32_t sx = ws / (2u * fw), rem = ws % (2u * fw);
+        const uint32_t step = 2u * ws, den = 2u * fw;
+        if (d->ncomp == 3) {
+            const uint8_t *pb = plane[1] + (ly * d->c[1].v / d->vmax) * pw[1];
+            const uint8_t *pr = plane[2] + (ly * d->c[2].v / d->vmax) * pw[2];
+            int sh[3] = { -1, -1, -1 };
+            for (unsigned i = 0; i < 3; i++)
+                for (int k = 0; k < 4; k++)
+                    if ((uint32_t)d->c[i].h << k == d->hmax) { sh[i] = k; break; }
+            if (sh[0] >= 0 && sh[1] >= 0 && sh[2] >= 0) {
+                for (uint32_t x = 0; x < fw; x++) {
+                    oline[x] = rgb565(py[sx >> sh[0]], pb[sx >> sh[1]], pr[sx >> sh[2]], d->adobe_rgb);
+                    rem += step;
+                    while (rem >= den) { rem -= den; sx++; }
                 }
             } else {
                 for (uint32_t x = 0; x < fw; x++) {
-                    oline[x] = rgb565(py[sx], 128, 128, 0);
+                    oline[x] = rgb565(py[sx * d->c[0].h / d->hmax], pb[sx * d->c[1].h / d->hmax],
+                                      pr[sx * d->c[2].h / d->hmax], d->adobe_rgb);
                     rem += step;
                     while (rem >= den) { rem -= den; sx++; }
                 }
             }
-            if (row(wctx, oy, oline, fw))
-                return JPEG_ESTOP;
-            oy++;                               /* fh <= hs: a line feeds at most one output row */
+        } else {
+            for (uint32_t x = 0; x < fw; x++) {
+                oline[x] = rgb565(py[sx], 128, 128, 0);
+                rem += step;
+                while (rem >= den) { rem -= den; sx++; }
+            }
         }
+        if (row(wctx, oy, oline, fw))
+            return JPEG_ESTOP;
+        oy++;                               /* fh <= hs: a line feeds at most one output row */
     }
+    d->oy = (uint16_t)oy;
+    d->my = (uint16_t)(my + 1u);
+    if (d->my < mcuy)
+        return JPEG_MORE;
     return oy == fh ? JPEG_OK : JPEG_EFORMAT;
+}
+
+int jpeg_slice(struct jpeg_dec *d, jpeg_row_fn row, void *wctx)
+{
+    if (d->rc == JPEG_MORE)
+        d->rc = (int8_t)slice(d, row, wctx);
+    return d->rc;
+}
+
+int jpeg_decode(struct jpeg_dec *d, jpeg_read_fn rd, void *rctx, uint16_t max_w, uint16_t max_h, void *work,
+                uint32_t work_size, jpeg_row_fn row, void *wctx, struct jpeg_info *out)
+{
+    int e = jpeg_begin(d, rd, rctx, max_w, max_h, work, work_size, out);
+    if (e)
+        return e;
+    while ((e = jpeg_slice(d, row, wctx)) == JPEG_MORE) {}
+    return e;
 }

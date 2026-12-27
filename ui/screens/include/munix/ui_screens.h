@@ -18,10 +18,12 @@ struct ui_now {                                  /* what the bars and Now playin
     unsigned battery;                            /* percent */
     const char *format, *levels;                 /* the info line's two sides, e.g. "FLAC · 44.1 kHz · 16 bit" */
     uint8_t eq[4];                               /* the equalizer sprite's bar heights */
-    /* draws the cover into the box (ui_cover_start + ui_cover_row, e.g. from the JPEG decoder); 0 = drawn, else the
-       placeholder is shown; NULL = no cover */
+    /* draws the cover into the box (ui_cover_start + ui_cover_row, e.g. from the JPEG decoder); 0 = drawn, or its
+       owner draws it into the canvas's clip box later (the empty box shows until then); else the placeholder is shown;
+       NULL = no cover */
     int (*cover)(void *ctx, struct ui *u, int x, int y, int s);
-    void *cover_ctx;
+    void *cover_ctx;                             /* not NULL: it stands for the picture, and tracks with the same one
+                                                    keep it on the screen; NULL: each track has its own */
     unsigned volume;                             /* the status bar's volume (ui.h UI_VOL_*), 0 = none */
     /* the player failed (UI backlog L-12): what to say instead of the track, the cause and the fix (NULL: none) */
     const char *problem, *fix;
