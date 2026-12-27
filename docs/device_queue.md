@@ -20,7 +20,7 @@ what to prepare, the order, and the one routine that every run shares. Status: 2
   own time.
 
 ## The routine for every image (FW1 only)
-The player's FW1 holds the firmware you use day to day (Aerogel at the time of writing); every test image overwrites
+The player's FW1 holds the firmware you use day to day (since 2026-12-26 the AP30 player of MUNIX); every test image overwrites
 the first 1 MiB of FW1, so save it first and put it back at the end. FW2 is never written.
 1. **Earphones on the 3.5 mm plug, not in or on the ears.** Nothing on the 4.4 mm jack.
 2. Loader mode: USB cable in, hold **D-pad Right + Power** until dmesg shows `2207:262d`. `rk tur` → status 0.

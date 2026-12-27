@@ -74,6 +74,7 @@
 #include "munix/appsrv_settings.h"
 #include "munix/appsrv_system.h"
 #include "munix/pm.h"
+#include "munix/deadspot.h"
 #include "munix/eq.h"
 #include "munix/rk_usbd.h"
 #include "munix/usbmsc.h"
@@ -137,7 +138,9 @@ static void beat_entry(void *arg)
 static struct sd_card card, card_pio;           /* the same card: DMA into SYSRAM, PIO elsewhere */
 /* DMAC1 is known to reach SYSRAM (and HIGHRAM1's rings); HIGHRAM0 and PMU-SRAM are not established: PIO there */
 static int dma_dst(const void *dst) { uintptr_t a = (uintptr_t)dst; return a >= 0x03000000u && a < 0x03090000u; }
-static struct fs_vol bvol;                       /* the browser's (its own FAT cache); the base borrows it at boot */
+static struct fs_vol bvol;                       /* the microSD's volume, shared (D-037): its FAT window belongs to the card's
+                                                    block server */
+static struct deadspot card_dead;                /* where the card went silent twice (M-064): not read again */
 static uint32_t sect[128] __attribute__((aligned(8)));
 static struct blk_srv blk;
 static uint32_t s_blk[256] __attribute__((aligned(8)));
@@ -199,6 +202,7 @@ static int card_reinit(void)                     /* the block server's task only
     card_pio.dma = 0;
     if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&card_map, (const uint8_t *)sect, card.sectors)) return -1;
     card_ok = 1;
+    dead_back(&card_dead);
     card_silent = 0;                             /* identified again: the silent card is over for everyone */
     return 0;
 }
@@ -208,9 +212,11 @@ static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     (void)ctx;
     if (lba == CARD_REINIT && !n) return card_reinit();
     if (!card_ok || !slot_has_card()) return -1;
+    if (dead_check(&card_dead, lba, n)) return BLK_ENODATA;
     int e = sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
     if (e == MSHC_ETIMEOUT && slot_has_card()) { /* S5: gone silent, still in the slot */
         card_ok = 0;
+        dead_silent(&card_dead, lba, n);
         uint32_t c = port_crit_enter();
         silent_from[SEEN_PLAYER] = silent_from[SEEN_BASE] = 0;
         card_silent = SEEN_PLAYER | SEEN_BASE;
@@ -227,6 +233,8 @@ static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     if (blk_read(&blk, lba, n, dst)) { read_errs++; return -1; }
     return 0;
 }
+static int vol_step(void *b, int (*step)(void *), void *arg) { return blk_run((struct blk_srv *)b, step, arg); }
+static const struct fs_share card_share = { vol_step, &blk, card_read, 0 };
 static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
 static void pphase(uint32_t p) { phase(0x40u + p); }
@@ -248,7 +256,8 @@ _Static_assert(CFG_BUF_AP30_PLAYER_RUNS_SIZE >= 256u * sizeof(struct fs_extent),
 _Static_assert(STAGE_SECT * 512u >= 128u * sizeof(struct pg_slot), "a page of slots in the stage buffer");
 _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
-    .read = player_read, .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
+    .read = player_read, .vol = { &bvol, 0 }, .dead = &card_dead,
+    .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
     .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 1, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
     .phase = pphase, .start_idle = 1,
     .page_keys = (struct pg_key *)CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE,
@@ -263,12 +272,15 @@ static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
 
 static void resume_lookup(int card);
-static int card_attach(uint32_t *start, uint32_t *sectors);
+static int card_attach(void);
 /* 0 out, 1 in, 2 in again without having left the slot, 3 the same but not ready to be attached at once: the base still
    has its old view of the card, or an identification has failed since */
 static int card_present(void)
 {
-    if (!slot_has_card()) card_restart = card_stayed = 0;   /* it did leave: an insertion, with its settling time */
+    if (!slot_has_card()) {                      /* it did leave: an insertion, with its settling time */
+        card_restart = card_stayed = 0;
+        dead_forget(&card_dead);
+    }
     if (!card_in_slot_for(SEEN_PLAYER)) return 0;
     return card_restart == RESTART_READY ? 2 : card_stayed ? 3 : 1;
 }
@@ -278,9 +290,7 @@ static int card_up(void)
 {
     if (!slot_has_card()) { log_msg("NO MICROSD CARD"); return -1; }
     if (blk_read(&blk, CARD_REINIT, 0, sect)) { log_msg("SD: NO VOLUME"); return -1; }
-    if (fs_mount(&bvol, dev_read, 0, card_map.start, card_map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
-    pcfg.part_start = card_map.start;
-    pcfg.part_sectors = card_map.sectors;
+    if (fs_mount_shared(&bvol, &card_share, dev_read, 0, card_map.start, card_map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
     return 0;
 }
 /* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot, never written here */
@@ -533,7 +543,7 @@ static int browser_remount(void)
 {
     brapp_volume(&bra, 0, 0);
     while (brapp_busy(&bra)) k_sleep(5u * MS);
-    if (!card_ok || fs_mount(&bvol, dev_read, 0, card_map.start, card_map.sectors)) return -1;
+    if (!card_ok || fs_mount_shared(&bvol, &card_share, dev_read, 0, card_map.start, card_map.sectors)) return -1;
     return 0;
 }
 /* the playing folder's path walked again on the volume (bvol, not yet the browser's again): the player's folder */
@@ -560,8 +570,8 @@ static void folder_again(void)
     pcfg.folder_dir = &resume_dir;
 }
 /* the player's card_attach (its task, once the card has settled): identify, remount the browser's view, find the
-   folder again, tell USB; then the player mounts its own view and rescans */
-static int card_attach(uint32_t *start, uint32_t *sectors)
+   folder again, tell USB; then the player rescans on the shared volume */
+static int card_attach(void)
 {
     int e = blk_read(&blk, CARD_REINIT, 0, sect) || browser_remount();
     if (!e) folder_again();
@@ -569,10 +579,7 @@ static int card_attach(uint32_t *start, uint32_t *sectors)
                                                     directory buffer is free again) */
     card_changed = 1;
     log_msg(e ? "MICROSD IN: NO VOLUME" : "MICROSD IN");
-    if (e) return -1;
-    *start = pcfg.part_start = card_map.start;
-    *sectors = pcfg.part_sectors = card_map.sectors;
-    return 0;
+    return e ? -1 : 0;
 }
 /* the base task, every pass: a card pulled is gone for everyone at once; a card put in with the player running is
    the player's to attach (card_attach), without one the base attaches it and starts the player */
@@ -587,6 +594,8 @@ static void card_watch(uint32_t t)
             card_ok = 0;
             brapp_volume(&bra, 0, 0);
             font_card_out();
+            fs_unmount_shared(&bvol);            /* (what is open on it: FS_ESTALE) */
+            if (!slot_has_card()) dead_forget(&card_dead);
             card_changed = 1;
             if (card_restart == RESTART_SEEN) card_restart = RESTART_READY;
             log_msg("MICROSD OUT");
@@ -885,21 +894,22 @@ static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     return 0;
 }
 static int iread2(uint32_t lba, uint32_t n, void *dst) { return ifl_read(0, lba, n, dst); }
+static const struct fs_share int_share = { vol_step, &iblk, ifl_dev, 0 };
 static void ivol_up(void)
 {
     if (!ipm.valid || ipm.user_end <= ipm.user) return;
     /* the user area holds an MBR with the FAT32 volume at +0x40 (storage.md), or a volume boot record itself */
     struct part_sd0 um;
     uint32_t n = ipm.user_end - ipm.user;
+    __builtin_memset(&ivol, 0, sizeof ivol);     /* PMU-SRAM is not zeroed at boot */
     if (ifl_read(0, ipm.user, 1, sect) || !part_map_sd0(&um, (const uint8_t *)sect, n) ||
-        fs_mount(&ivol, ifl_read, 0, ipm.user + um.start, um.sectors)) {
+        fs_mount_shared(&ivol, &int_share, ifl_read, 0, ipm.user + um.start, um.sectors)) {
         log_msg("INTERNAL: NO VOLUME");
         return;
     }
     ivol_ok = 1;
     pcfg.read2 = iread2;
-    pcfg.part2_start = ipm.user + um.start;
-    pcfg.part2_sectors = um.sectors;
+    pcfg.vol[1] = &ivol;
     log_msg("INTERNAL VOLUME");
 }
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n)

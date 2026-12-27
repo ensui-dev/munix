@@ -17,6 +17,7 @@
 #define FS_EFORMAT  (-2)                         /* not FAT32 / exFAT, or an inconsistent structure */
 #define FS_ERANGE   (-3)                         /* a cluster or sector outside the volume */
 #define FS_ENOSPC   (-4)                         /* more extents than the caller's array */
+#define FS_ESTALE   (-5)                         /* a shared volume was mounted anew meanwhile: open again */
 
 #define FS_FAT32 1
 #define FS_EXFAT 2
@@ -25,6 +26,17 @@
 #define FS_NAME_MAX  255                         /* bytes of UTF-8 (whole characters; an 8.3 name: ASCII, others as ?), NUL */
 
 typedef int (*fs_read_fn)(void *ctx, uint32_t lba, uint32_t n, void *buf);
+
+/* A volume that several tasks use (D-037): what they share, the window into the FAT, is touched only in the task that
+ * owns the device, one short step at a time, in turn with the device's reads (munix/blk.h blk_run). Everything else a
+ * caller needs is its own (struct fs_dir) or fixed from one mount to the next. */
+struct fs_share {
+    int (*run)(void *ctx, int (*step)(void *arg), void *arg);   /* step(arg) in the device's task; its result, or
+                                                    FS_EIO when it could not run */
+    void *ctx;
+    fs_read_fn raw;                              /* the device itself, for steps: called only in its task */
+    void *raw_ctx;
+};
 
 /* FAT sectors read and kept at a time (the image option storage.fat_window, default 8 = 4 KiB per volume): a card
  * answers a single-sector read in about the time of an 8-sector one (~0.65 ms of access against 0.55 us a sector,
@@ -65,6 +77,10 @@ struct fs_vol {
     char label[12];                              /* the volume's name, ASCII, no trailing spaces ("": none); from
                                                     the boot sector at mount, then from the root's label entry
                                                     when the root is read (FAT32: renames update only that one) */
+    const struct fs_share *share;                /* NULL: one user, everything runs in its task */
+    volatile uint32_t gen;                       /* shared: moves with each mount; odd: one is under way */
+    volatile uint32_t changes;                   /* shared: moves when files or folders are created, removed or moved
+                                                    or the FAT changes, not when a file is written in place */
     uint32_t fat_cached;                         /* first FAT sector in fat_buf, 0xFFFFFFFF = none */
     uint32_t fat_buf[128u * FS_FAT_WINDOW];      /* FS_FAT_WINDOW sectors (fewer at the FAT's end) */
 };
@@ -89,6 +105,7 @@ struct fs_entry {
 
 struct fs_dir {
     struct fs_vol *v;
+    uint32_t gen;                                /* the volume's when the folder was opened */
     uint32_t cluster;                            /* current cluster */
     uint32_t sec;                                /* sector within the cluster */
     uint32_t off;                                /* byte within the sector */
@@ -99,23 +116,35 @@ struct fs_dir {
     uint32_t buf_lba, buf_n;                     /* the sectors in buf: buf_lba .. buf_lba + buf_n - 1 */
     const char *const *exts;                     /* fs_dir_filter's extensions; NULL: every file */
     uint32_t nexts;
+    int (*turn)(void);                           /* fs_dir_turn's */
     uint32_t buf[128u * FS_DIR_WINDOW];
 };
 
 struct fs_extent { uint32_t lba, sectors; };
 
 int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors);
+/* the same for a volume with several users. v is zeroed before the first time and then stays: users keep the pointer
+   over a swap, and what they had open answers FS_ESTALE. read, ctx: for the callers' own reads (folders, files) */
+int fs_mount_shared(struct fs_vol *v, const struct fs_share *s, fs_read_fn read, void *ctx, uint32_t start,
+                    uint32_t sectors);
+void fs_unmount_shared(struct fs_vol *v);        /* the device is gone: opening fails until the next mount */
+enum { FS_NOVOL = 0, FS_READY = 1, FS_BUSY = 2 };                     /* no usable volume; mounted; being mounted */
+static inline int fs_state(const struct fs_vol *v) { return v->gen & 1u ? FS_BUSY : v->clusters ? FS_READY : FS_NOVOL; }
 /* cluster 0 = the root directory; contiguous / size for an exFAT NoFatChain directory (from its entry) */
 int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir);
-/* 1 = an entry, 0 = end, < 0 = error. Skips deleted entries, '.' / '..' and volume labels (the root's sets
+/* 1 = an entry, 0 = end, < 0 = error (FS_ESTALE: open the folder again). Skips deleted entries, '.' / '..' and volume labels (the root's sets
    v->label). */
 int fs_readdir(struct fs_dir *d, struct fs_entry *e);
 /* what fs_readdir returns from here on: folders always; files only if their name ends in "." + one of the n
    extensions exts (ASCII, case-insensitive; exts = NULL: every file). Applied to the raw records before the name is
    built, so a file left out costs no UTF-8 conversion. fs_opendir clears it; exts must outlive the pass. */
 void fs_dir_filter(struct fs_dir *d, const char *const *exts, unsigned n);
+/* after fs_opendir: turn is called before each read of the folder's sectors, for a caller with something to keep going
+   through a long pass; not 0 ends the pass (FS_EIO) */
+static inline void fs_dir_turn(struct fs_dir *d, int (*turn)(void)) { d->turn = turn; }
 /* the file's cluster runs as device sectors (coalesced); *n = runs written; FS_ENOSPC if max was too small
-   (then *n = max and *total = the runs needed) */
+   (then *n = max and *total = the runs needed). Of a shared volume: the runs hold while v->gen and v->changes stay as
+   they were before e was read */
 int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, uint32_t max, uint32_t *n,
                uint32_t *total);
 /* next cluster in the FAT, 0xFFFFFFFF at the end of the chain */

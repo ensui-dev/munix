@@ -30,6 +30,7 @@
 #include "munix/cs43198.h"
 #include "munix/fs.h"
 #include "munix/blk.h"
+#include "munix/deadspot.h"
 #include "munix/pager.h"
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
@@ -365,7 +366,7 @@ static int load_modules(void)
 }
 
 /* ---- the folder ------------------------------------------------------------------------------------------ */
-static struct fs_vol vol;
+static struct fs_vol *vol;                       /* the volume playing: cfg->vol[cur_vol] */
 static struct fs_dir dir;
 static struct fs_entry ent;
 static volatile int ntrk;
@@ -453,51 +454,21 @@ static struct detail *det_find(int t)
 
 static unsigned cur_vol;                         /* the mounted volume: 0 the card's, 1 cfg->read2's */
 
-/* A place where the card goes silent, not just without data (M-064): each try there ends in a new identification, and
-   the track would start again just before it, for ever. The second time in a row it is remembered, and reads of it fail
-   at once like any place without data. Forgotten when the card leaves its slot and when a folder is opened. */
-struct span { uint32_t lba, n; };
-static struct span gone, dead;                  /* the last read the card went silent at; the place not read again */
-static int gone_seen;                           /* since the card was last there: the reads after the first say nothing */
-#define DEAD_NEAR 1024u                          /* sectors: a second such place this close joins the first */
-static int meets(const struct span *a, uint32_t lba, uint32_t n) { return a->n && lba < a->lba + a->n && a->lba < lba + n; }
-static void card_silent_at(uint32_t lba, uint32_t n)
-{
-    if (gone_seen) return;
-    gone_seen = 1;
-    uint32_t a = lba, b = lba + n;
-    if (dead.n && a < dead.lba + dead.n + DEAD_NEAR && dead.lba < b + DEAD_NEAR) {   /* (at once: it is that place again) */
-        if (dead.lba < a) a = dead.lba;
-        if (dead.lba + dead.n > b) b = dead.lba + dead.n;
-    } else if (meets(&gone, lba, n)) {           /* what both reads asked for */
-        if (gone.lba > a) a = gone.lba;
-        if (gone.lba + gone.n < b) b = gone.lba + gone.n;
-    } else {
-        gone = (struct span){ lba, n };
-        return;
-    }
-    dead = (struct span){ a, b - a };
-}
-static void dead_forget(void) { gone.n = dead.n = 0; }
+/* sectors of the volume playing (places where the card goes silent answer BLK_ENODATA from the second time on: cfg->dead) */
+static int vol_rd(uint32_t lba, uint32_t n, void *dst) { return cur_vol ? cfg->read2(lba, n, dst) : cfg->read(lba, n, dst); }
 
-static int vol_rd(uint32_t lba, uint32_t n, void *dst)
-{
-    if (cur_vol) return cfg->read2(lba, n, dst);
-    if (meets(&dead, lba, n)) return BLK_ENODATA;
-    int e = cfg->read(lba, n, dst);
-    if (e && cfg->card_present && !cfg->card_present()) card_silent_at(lba, n);
-    return e;
-}
 static int early_service(void);
-static int vol_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+/* between the reads of a folder's sectors: the playback goes on while a chunk is loaded early. 1: a command came, it
+   goes first */
+static int vol_turn(void) { return early_on && early_service(); }
+/* a file's runs, with the time it took */
+static int vol_extents(const struct fs_entry *e, struct fs_extent *x, uint32_t max, uint32_t *n, uint32_t *total)
 {
-    (void)ctx;
-    if (early_on && early_service()) return -1;  /* (a command came: it goes first) */
     k_time_t t0 = port_now();
-    int e = vol_rd(lba, n, dst);
+    int r = fs_extents(vol, e, x, max, n, total);
     uint32_t us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US);
     if (us > player_st.fs_read_us_max) player_st.fs_read_us_max = us;
-    return e;
+    return r;
 }
 
 static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
@@ -595,7 +566,7 @@ static int tag_file(int t)
     tgroup = io_sect < TAG_GROUP ? (io_sect ? io_sect : 1u) : TAG_GROUP;
     tcache_grp = 0xFFFFFFFFu;
     tx = truns;
-    if (fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns) return 0;
+    if (vol_extents(&e, truns, 64, &ntruns, &total) && !ntruns) return 0;
     ntx = ntruns;
     return 1;
 }
@@ -758,7 +729,8 @@ static void scan_dir(const struct fs_entry *d, const char *label, uint32_t h)
     struct pg_key *sm = own ? cfg->page_keys : psamp_def;
     uint16_t *cn = own ? cfg->page_counts : pcount_def;
     unsigned ns = own ? cfg->npage_keys : 2u;
-    if (pg_open(&ppg, &vol, d, keep_track, pl_page, PLAYER_MAX_TRACKS, sm, cn, ns, pheap, &dir, &ent))
+    ppg.turn = vol_turn;
+    if (pg_open(&ppg, vol, d, keep_track, pl_page, PLAYER_MAX_TRACKS, sm, cn, ns, pheap, &dir, &ent))
         goto unread;
     page_cnt = ppg.total > pl_page ? 2u : ppg.total ? 1u : 0u;
     player_st.left_out = ppg.left_out;
@@ -778,7 +750,7 @@ static void scan(uint32_t h)                    /* (h: as scan_dir) */
     struct fs_entry root = { .cluster = 0 }, sub;
     int have_sub = 0;
     const char *want = cfg->folder ? cfg->folder : "";
-    if (want[0] && fs_opendir(&vol, &dir, &root) == 0)
+    if (want[0] && fs_opendir(vol, &dir, &root) == 0)
         while (fs_readdir(&dir, &ent) > 0)
             if ((ent.attr & FS_ATTR_DIR) && name_cmp(ent.name, want) == 0) { sub = ent; have_sub = 1; break; }
     scan_dir(have_sub ? &sub : &root, have_sub ? want : " (ROOT)", h);
@@ -928,7 +900,7 @@ static int open_feed(int t)
     if (ensure_module(tk_fmt(t))) { mark_bad(t, "NO DECODER"); return -1; }
     struct fs_entry e = { .cluster = tk[t].cluster, .size = tk[t].size, .contiguous = tk[t].flags & TK_CONTIG };
     uint32_t total = 0;
-    int r = fs_extents(&vol, &e, runs, runs_max, &nruns, &total);
+    int r = vol_extents(&e, runs, runs_max, &nruns, &total);
     if (r) {                                    /* (runs[] no longer fits fd's stream: read_at must not use them) */
         nruns = 0;
         mark_bad(t, r == FS_ENOSPC ? "TOO FRAGMENTED" : "CLUSTER CHAIN");
@@ -1010,7 +982,7 @@ static int read_at_answer(int refuse)
                                   .contiguous = tk[t].flags & TK_CONTIG };
             uint32_t total = 0;
             tx = truns;
-            have = !(fs_extents(&vol, &e, truns, 64, &ntruns, &total) && !ntruns);
+            have = !(vol_extents(&e, truns, 64, &ntruns, &total) && !ntruns);
             ntx = ntruns;
         }
         if (have) {
@@ -1087,12 +1059,8 @@ static int feed_step(void)
     uint32_t ns = (o + want + 511u) / 512u;
     if (ns > io_sect) ns = io_sect;
     if (ns > left) ns = left;
-    int known = !cur_vol && meets(&dead, lba, ns);   /* a place not read again: the pieces end where it begins and ends */
-    if (known) {
-        uint32_t end = dead.lba + dead.n;
-        if (lba < dead.lba) { ns = dead.lba - lba; known = 0; }
-        else if (lba + ns > end) ns = end - lba;
-    }
+    uint32_t place = 0;                          /* in a place not read again: the pieces end where it begins and ends */
+    if (!cur_vol && cfg->dead) ns = dead_piece(cfg->dead, lba, ns, &place);
     k_time_t t0 = port_now();
     int e = vol_rd(lba, ns, io);
     for (unsigned k = 1; e && e != BLK_ENODATA && k < READ_TRIES; k++) {
@@ -1115,7 +1083,7 @@ static int feed_step(void)
             return 1;
         }
         /* (a known place no longer than one read counts once, however many pieces it takes) */
-        if (!known || !lost_run || dead.n > 40u) lost_run++;
+        if (!place || !lost_run || place > 40u) lost_run++;
         if (lost_run >= 2u) {
             mark_bad(fd.t, "READ ERROR");
             fd.active = 0;
@@ -1848,10 +1816,11 @@ static void stop_streams(void)
     read_fail_t = -1;
 }
 
-static int mount_cur(void)
+static int vol_take(void)                        /* the volume cur_vol says, mounted by its owner; 0 = it can be used */
 {
-    return cur_vol ? fs_mount(&vol, vol_read, 0, cfg->part2_start, cfg->part2_sectors)
-                   : fs_mount(&vol, vol_read, 0, cfg->part_start, cfg->part_sectors);
+    vol = cfg->vol[cur_vol];
+    for (int i = 0; vol && fs_state(vol) == FS_BUSY && i < 100; i++) k_sleep(5u * MS);
+    return !vol || fs_state(vol) != FS_READY;
 }
 
 /* player_open, _on, _at: another folder, from the track with that name hash (else its first) */
@@ -1865,17 +1834,17 @@ static void open_folder(void)
     uint32_t f = open_frame;
     cmd_open = 0;
     port_crit_exit(k);
-    dead_forget();                               /* (asked for by the user: every place gets its chance again) */
+    if (cfg->dead) dead_forget(cfg->dead);       /* (asked for by the user: every place gets its chance again) */
     stop_streams();
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
-    if (v != cur_vol) {                          /* the other volume: mount it (back to the old one if it fails) */
+    if (v != cur_vol) {                          /* the other volume (back to the old one if it fails) */
         unsigned was = cur_vol;
         cur_vol = v;
-        if (mount_cur()) {
+        if (vol_take()) {
             log_msg("OPEN: NO VOLUME");
             cur_vol = was;
-            (void)mount_cur();
+            (void)vol_take();
             s->open_fail = PLAYER_OPEN_VOLUME;
             return;
         }
@@ -2113,14 +2082,12 @@ static void card_out(void)
 static void card_in(void)
 {
     struct player_stats *s = &player_st;
-    uint32_t start = 0, sectors = 0;
-    if (!cfg->card_attach || cfg->card_attach(&start, &sectors) || fs_mount(&vol, vol_read, 0, start, sectors)) {
+    if (!cfg->card_attach || cfg->card_attach() || vol_take()) {
         log_msg("CARD IN: NO VOLUME");
         card_since = now_ms();                   /* try again in CARD_IN_MS */
         return;
     }
     k_time_t ts0 = k_now();
-    gone_seen = 0;
     numbers_change();                            /* the status page keeps the track's name until it is found again */
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
@@ -2160,7 +2127,6 @@ static void card_poll(void)
         if (card_lost || (!p && now - card_since >= CARD_OUT_MS))
             card_out();
     } else if (p && (c == 2 || now - card_since >= CARD_IN_MS)) {
-        if (c == 1) dead_forget();               /* (2 and 3: it never left the slot) */
         card_in();
     }
 }
@@ -2290,7 +2256,7 @@ void player_task(void *arg)
     phase(0x11);
     cur_vol = cfg->start_vol && cfg->read2 ? 1u : 0u;
     player_st.vol = (int)cur_vol;
-    if (mount_cur()) {
+    if (vol_take()) {
         log_msg("PLAYER: NO VOLUME");
         player_st.state = -2;
         idle_forever();

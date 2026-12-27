@@ -358,6 +358,9 @@ static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     }
     return 0;
 }
+/* the volume is shared: the player and this image read it from two tasks */
+static int vol_step(void *b, int (*step)(void *), void *arg) { return blk_run((struct blk_srv *)b, step, arg); }
+static const struct fs_share card_share = { vol_step, &blk, card_read, &card };
 
 static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 static int name_cmp(const char *a, const char *b)
@@ -730,12 +733,11 @@ static int card_up(void)
         log_msg("SD: NO VOLUME");
         return -1;
     }
-    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&vol, dev_read, 0, m.start, m.sectors)) {
+    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount_shared(&vol, &card_share, dev_read, 0, m.start, m.sectors)) {
         log_msg("SD: NO VOLUME");
         return -1;
     }
-    pcfg.part_start = m.start;
-    pcfg.part_sectors = m.sectors;
+    pcfg.vol[0] = &vol;
     k_task_create(&t_player, &player_def);      /* music from boot (services/player) */
     return 0;
 }

@@ -31,11 +31,11 @@ hero    = { smooth = 24, pixel = 32, bold = true }     # the main menu's word ma
 
 # the sizes (b: bold) whose glyph lines are not linked into the image but read from its font file through the UI
 # app's glyph cache, as the Large sizes without a table are (it saves the base's code space), and the characters of each
-# that stay linked: the start and charging screens' (the base draws them, ui_card()) and the volume's digits. All
-# metrics stay
+# that stay linked: the start and charging screens' (the base draws them, ui_card()) and the volume's, in
+# every unit (ui_vol_text(): "40", "62%", "-12.5 dB", "Off"). All metrics stay
 [type.stored]
-smooth = { 17b = "", 24b = "MUNIX 0123456789%" }
-pixel = { 16b = "", 32b = "MUNIX 0123456789%" }
+smooth = { 17b = "", 24b = "MUNIX 0123456789%-.dBOf" }
+pixel = { 16b = "", 32b = "MUNIX 0123456789%-.dBOf" }
 
 [bars]
 status_h = 20                  # status bar

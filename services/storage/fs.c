@@ -69,12 +69,17 @@ static void set_label(struct fs_vol *v, const uint8_t *s, int w)
     if (w == 1 && k == 8) v->label[0] = 0;
 }
 
-int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors)
+/* v's fields from the boot sector, read into the FAT window's memory */
+static int mount_core(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors)
 {
-    uint32_t bs[128];
-    const uint8_t *b = (const uint8_t *)bs;
-    *v = (struct fs_vol){ .read = read, .ctx = ctx, .start = start, .sectors = sectors, .fat_cached = 0xFFFFFFFFu };
-    if (read(ctx, start, 1, bs))
+    const uint8_t *b = (const uint8_t *)v->fat_buf;
+    v->start = start;
+    v->sectors = sectors;
+    v->fat_cached = 0xFFFFFFFFu;
+    v->clusters = 0;
+    v->type = 0;
+    v->label[0] = 0;
+    if (read(ctx, start, 1, v->fat_buf))
         return FS_EIO;
     if (b[510] != 0x55u || b[511] != 0xAAu)
         return FS_EFORMAT;
@@ -116,37 +121,105 @@ int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint3
     return FS_OK;
 }
 
-int fs_next_cluster(struct fs_vol *v, uint32_t c, uint32_t *next)
+int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint32_t sectors)
 {
-    if (!clus_ok(v, c))
+    v->read = read;
+    v->ctx = ctx;
+    v->share = 0;
+    v->gen = v->changes = 0;
+    return mount_core(v, read, ctx, start, sectors);
+}
+
+/* ---- a shared volume: steps in the device's task ---- */
+struct mount_step { struct fs_vol *v; const struct fs_share *s; fs_read_fn read; void *ctx; uint32_t start, sectors; };
+static int mount_step(void *arg)
+{
+    struct mount_step *m = arg;
+    struct fs_vol *v = m->v;
+    v->gen |= 1u;
+    __asm volatile("" ::: "memory");
+    v->share = m->s;
+    v->read = m->read;
+    v->ctx = m->ctx;
+    int e = m->read ? mount_core(v, m->s->raw, m->s->raw_ctx, m->start, m->sectors) : FS_EIO;
+    if (e) { v->clusters = 0; v->type = 0; }     /* (no cluster is in it: opening fails) */
+    __asm volatile("" ::: "memory");
+    v->gen++;
+    return e;
+}
+int fs_mount_shared(struct fs_vol *v, const struct fs_share *s, fs_read_fn read, void *ctx, uint32_t start,
+                    uint32_t sectors)
+{
+    struct mount_step m = { v, s, read, ctx, start, sectors };
+    return s->run(s->ctx, mount_step, &m);
+}
+void fs_unmount_shared(struct fs_vol *v)
+{
+    struct mount_step m = { v, v->share, 0, 0, 0, 0 };
+    if (v->share) (void)v->share->run(v->share->ctx, mount_step, &m);
+}
+
+/* the chain from cluster c: *len clusters that follow each other (at most limit, at most to the end of the window), then
+   *next, which may be c + *len again where the window or the limit ended */
+struct chain_step { struct fs_vol *v; uint32_t gen, c, limit, len, next; };
+static int chain_step(void *arg)
+{
+    struct chain_step *k = arg;
+    struct fs_vol *v = k->v;
+    if (v->gen != k->gen)
+        return FS_ESTALE;
+    if (!clus_ok(v, k->c))
         return FS_ERANGE;
-    uint32_t sec = c / 128u;                     /* 4-byte entries on both formats */
+    uint32_t sec = k->c / 128u;                  /* 4-byte entries on both formats */
     if (sec >= v->fat_sectors)
         return FS_ERANGE;
-    if (v->fat_cached == 0xFFFFFFFFu || sec < v->fat_cached || sec - v->fat_cached >= FS_FAT_WINDOW) {
-        uint32_t base = sec - sec % FS_FAT_WINDOW, cnt = v->fat_sectors - base;
-        if (cnt > FS_FAT_WINDOW)
-            cnt = FS_FAT_WINDOW;
+    uint32_t base = sec - sec % FS_FAT_WINDOW, cnt = v->fat_sectors - base;
+    if (cnt > FS_FAT_WINDOW)
+        cnt = FS_FAT_WINDOW;
+    if (v->fat_cached != base) {
         v->fat_cached = 0xFFFFFFFFu;             /* a failed read leaves nothing cached */
-        if (v->read(v->ctx, v->fat_lba + base, cnt, v->fat_buf))
+        int e = v->share ? v->share->raw(v->share->raw_ctx, v->fat_lba + base, cnt, v->fat_buf)
+                         : v->read(v->ctx, v->fat_lba + base, cnt, v->fat_buf);
+        if (e)
             return FS_EIO;
         v->fat_cached = base;
     }
-    uint32_t n = v->fat_buf[c - v->fat_cached * 128u];
-    if (v->type == FS_FAT32) {
-        n &= 0x0FFFFFFFu;
-        *next = n >= 0x0FFFFFF8u ? END_OF_CHAIN : n;
-    } else {
-        *next = n >= 0xFFFFFFF8u ? END_OF_CHAIN : n;
-    }
-    if (*next != END_OF_CHAIN && !clus_ok(v, *next))
+    uint32_t c = k->c, end = (base + cnt) * 128u, mask = v->type == FS_FAT32 ? 0x0FFFFFFFu : 0xFFFFFFFFu, n;
+    const uint32_t *f = v->fat_buf + (c - base * 128u);
+    if (k->limit < end - c)
+        end = c + k->limit;
+    do {
+        n = *f++ & mask;
+        c++;
+    } while (n == c && c < end);
+    k->len = c - k->c;
+    k->next = n >= (0xFFFFFFF8u & mask) ? END_OF_CHAIN : n;
+    if (!clus_ok(v, c - 1u) || (k->next != END_OF_CHAIN && !clus_ok(v, n)))
         return FS_ERANGE;                        /* free (0), bad (0x...7) or out of range inside a chain */
     return FS_OK;
+}
+static int chain(struct fs_vol *v, struct chain_step *k)
+{
+    if (!v->share)
+        return chain_step(k);
+    return v->share->run(v->share->ctx, chain_step, k);
+}
+
+int fs_next_cluster(struct fs_vol *v, uint32_t c, uint32_t *next)
+{
+    struct chain_step k = { .v = v, .gen = v->gen, .c = c, .limit = 1 };
+    int e = chain(v, &k);
+    if (!e)
+        *next = k.next;
+    return e;
 }
 
 int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir)
 {
-    *d = (struct fs_dir){ .v = v, .buf_lba = 0xFFFFFFFFu };
+    *d = (struct fs_dir){ .v = v, .gen = v->gen, .buf_lba = 0xFFFFFFFFu };
+    if (d->gen & 1u)
+        return FS_ESTALE;
+    __asm volatile("" ::: "memory");
     if (!dir || !dir->cluster) {
         d->cluster = v->root;                    /* the root uses the FAT on both formats */
         d->root = 1;
@@ -163,13 +236,17 @@ int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir)
             d->left = nc ? (uint32_t)(nc - 1u) : 0u;
         }
     }
-    return clus_ok(v, d->cluster) ? FS_OK : FS_ERANGE;
+    int ok = clus_ok(v, d->cluster);
+    __asm volatile("" ::: "memory");
+    return v->gen != d->gen ? FS_ESTALE : ok ? FS_OK : FS_ERANGE;
 }
 
 /* the next 32-byte directory record, a pointer into the window (good until the next call); 1 = got, 0 = end of the
    directory */
 static int next_rec(struct fs_dir *d, const uint8_t **out)
 {
+    if (d->gen != d->v->gen)                     /* (also for what is in the window: never a half of each) */
+        return FS_ESTALE;
     if (d->end)
         return 0;
     if (d->off >= 512u) {
@@ -181,12 +258,12 @@ static int next_rec(struct fs_dir *d, const uint8_t **out)
                 d->left--;
                 d->cluster++;
             } else {
-                uint32_t n;
-                int e = fs_next_cluster(d->v, d->cluster, &n);
+                struct chain_step k = { .v = d->v, .gen = d->gen, .c = d->cluster, .limit = 1 };
+                int e = chain(d->v, &k);
                 if (e)
                     return e;
-                if (n == END_OF_CHAIN) { d->end = 1; return 0; }
-                d->cluster = n;
+                if (k.next == END_OF_CHAIN) { d->end = 1; return 0; }
+                d->cluster = k.next;
             }
         }
     }
@@ -198,7 +275,10 @@ static int next_rec(struct fs_dir *d, const uint8_t **out)
         if (n > FS_DIR_WINDOW)
             n = FS_DIR_WINDOW;
         d->buf_lba = 0xFFFFFFFFu;
-        if (d->v->read(d->v->ctx, lba, n, d->buf))
+        int e = d->turn && d->turn() ? -1 : d->v->read(d->v->ctx, lba, n, d->buf);
+        if (d->gen != d->v->gen)                 /* (lba may be of another volume by now) */
+            return FS_ESTALE;
+        if (e)
             return FS_EIO;
         d->buf_lba = lba;
         d->buf_n = n;
@@ -390,6 +470,9 @@ int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, 
         *total = 0;
     if (!e->cluster || !e->size)
         return FS_OK;
+    uint32_t gen = v->gen;
+    if (gen & 1u)
+        return FS_ESTALE;
     uint64_t cb = (uint64_t)v->spc * 512u;
     uint64_t need = (e->size + cb - 1u) / cb;    /* clusters holding the data */
     if (!clus_ok(v, e->cluster))
@@ -406,36 +489,36 @@ int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, 
         *n = 1;
         return FS_OK;
     }
-    uint32_t c = e->cluster, runs = 0;
-    uint32_t run_start = c, run_len = 1;
-    uint64_t done = 1;
+    uint32_t runs = 0, run_start = e->cluster, run_len = 1;
+    uint64_t left = need - 1u;                   /* clusters after the run's last one */
     int full = 0;
+    struct chain_step k = { .v = v, .gen = gen, .c = e->cluster };
     for (;;) {
-        uint32_t nx = END_OF_CHAIN;
-        if (done < need) {
-            int r = fs_next_cluster(v, c, &nx);
+        k.next = END_OF_CHAIN;
+        if (left) {
+            k.limit = left < 0xFFFFFFFFu ? (uint32_t)left : 0xFFFFFFFFu;
+            int r = chain(v, &k);
             if (r)
                 return r;
-            if (nx == END_OF_CHAIN)
+            if (k.next == END_OF_CHAIN)
                 return FS_EFORMAT;               /* the chain is shorter than the size */
+            run_len += k.len - 1u;
+            left -= k.len;                       /* (len <= left: its last step is to next) */
+            uint32_t last = k.c + k.len - 1u;
+            k.c = k.next;
+            if (k.next == last + 1u) { run_len++; continue; }
         }
-        if (nx != END_OF_CHAIN && nx == c + 1u) {
-            run_len++;
+        if (runs < max) {
+            x[runs].lba = clus_lba(v, run_start);
+            x[runs].sectors = run_len * v->spc;
         } else {
-            if (runs < max) {
-                x[runs].lba = clus_lba(v, run_start);
-                x[runs].sectors = run_len * v->spc;
-            } else {
-                full = 1;
-            }
-            runs++;
-            if (nx == END_OF_CHAIN)
-                break;
-            run_start = nx;
-            run_len = 1;
+            full = 1;
         }
-        c = nx;
-        done++;
+        runs++;
+        if (k.next == END_OF_CHAIN)
+            break;
+        run_start = k.next;
+        run_len = 1;
     }
     *n = runs < max ? runs : max;
     if (total)

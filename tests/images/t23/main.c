@@ -130,6 +130,9 @@ static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     if (blk_read(&blk, lba, n, dst)) { read_errs++; return -1; }
     return 0;
 }
+/* the volume is shared: the player and this image read it from two tasks */
+static int vol_step(void *b, int (*step)(void *), void *arg) { return blk_run((struct blk_srv *)b, step, arg); }
+static const struct fs_share card_share = { vol_step, &blk, card_read, &card };
 static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
 static void pphase(uint32_t p) { phase(0x40u + p); }
@@ -165,12 +168,11 @@ static int card_up(void)
         log_msg("SD: NO VOLUME");
         return -1;
     }
-    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount(&bvol, dev_read, 0, m.start, m.sectors)) {
+    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card) || fs_mount_shared(&bvol, &card_share, dev_read, 0, m.start, m.sectors)) {
         log_msg("SD: NO VOLUME");
         return -1;
     }
-    pcfg.part_start = m.start;
-    pcfg.part_sectors = m.sectors;
+    pcfg.vol[0] = &bvol;
     k_task_create(&t_player, &player_def);
     return 0;
 }

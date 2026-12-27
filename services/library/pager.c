@@ -80,6 +80,7 @@ static int walk_start(struct walk *w, struct pager *p, struct fs_dir *d, struct 
     w->p = p; w->d = d; w->e = e; w->listed = 0; w->ord = 0; w->kind = 0;
     p->err = fs_opendir(p->vol, d, &p->folder);
     if (!p->err && p->exts) fs_dir_filter(d, p->exts, p->nexts);   /* (fs_opendir cleared it) */
+    fs_dir_turn(d, p->turn);
     return p->err;
 }
 static int walk_next(struct walk *w, struct view *v)
@@ -264,6 +265,7 @@ static int open_counts(struct pager *p, struct fs_vol *v, const struct fs_entry 
     if (p->err)
         return p->err;
     if (p->exts) fs_dir_filter(d, p->exts, p->nexts);
+    fs_dir_turn(d, p->turn);
     char first[2][FS_NAME_MAX + 1];
     int have[2] = { 0, 0 }, r;
     while ((r = fs_readdir(d, e)) > 0) {

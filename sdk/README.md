@@ -7,9 +7,10 @@ that apps of any licence can use it; files here never include GPL-2.0-only kerne
 
 | Part | What |
 |---|---|
-| `include/munix/sysno.h` | syscall numbers, app ABI 1.1 (append-only) |
+| `include/munix/sysno.h` | syscall numbers, app ABI 1.3 (append-only) |
 | `include/munix/sys.h` | libsys: inline `SVC #0` wrappers (exit, yield, sleep, time, wait, IPC call, log) |
 | `include/munix/app.h` | the start block `app_main()` gets, capability slots, display and input protocols |
+| `include/munix/svc_*.h` | the services an app may be given (ABI 1.3): player, browser, settings and others |
 | `include/munix/mapp.h` | the `.mapp` container (header, relocation words) |
 | `src/crt0.c` | `_start`: calls `app_main()`, exits with its return value |
 | `src/libc.c` | memset, memcpy, memmove, memcmp (what the compiler may call by itself) |

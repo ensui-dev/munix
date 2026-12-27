@@ -42,6 +42,15 @@ class StorageHost(unittest.TestCase):
 
     def run_tool(self, *args):
         r = subprocess.run([self.exe] + list(args), capture_output=True, text=True)
+        if args[0] != "part":                                       # the same as a shared volume, on every image
+            for exe in (self.exe, self.exe1, self.exe5):
+                s = subprocess.run([exe] + list(args), capture_output=True, text=True, env=dict(os.environ, FS_SHARED="1"))
+                self.assertEqual((s.returncode, s.stderr), (r.returncode, r.stderr), s.stdout)
+                self.assertEqual([l for l in s.stdout.splitlines() if not l.startswith("R ")],
+                                 [l for l in r.stdout.splitlines() if not l.startswith("R ")])
+            if not r.returncode:
+                w = subprocess.run([self.exe, "swap", *args[:2]], capture_output=True, text=True)
+                self.assertEqual((w.returncode, w.stdout, w.stderr), (0, "SWAP OK\n", ""))
         return r.returncode, r.stdout
 
     def listing(self, out):

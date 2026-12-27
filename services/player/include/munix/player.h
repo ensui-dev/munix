@@ -74,16 +74,20 @@ int player_dsp_set(uint32_t id, const void *p, uint32_t len);
 
 struct pg_key;                                   /* munix/pager.h */
 struct fs_extent;                                /* munix/fs.h */
+struct fs_vol;
+struct deadspot;
 #define PLAYER_TRACK_BYTES 16u                   /* one track's entry in player_cfg.tracks */
 #define PLAYER_CHUNK 128u                        /* the most tracks of a folder held at a time (a chunk) */
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst); 0 = ok, blk.h's BLK_ENODATA:
                                                            the card is there but has no data for this place */
-    uint32_t part_start, part_sectors;          /* the volume on the card (volume 0) */
+    /* the volumes, mounted by the image (fs_mount, or fs_mount_shared when others use them too): 0 the card's, 1 a second
+       one or NULL. They must stay where they are */
+    struct fs_vol *vol[2];
+    struct deadspot *dead;                      /* the card's places that `read` refuses (munix/deadspot.h); NULL: none */
     /* a second volume (volume 1, e.g. the internal user volume; read2 NULL: none): player_open_on plays folders on
        it, the card's swaps then leave playback alone. start_vol: the volume the start-up folder is on. */
     int (*read2)(uint32_t lba, uint32_t n, void *dst);
-    uint32_t part2_start, part2_sectors;
     unsigned start_vol;
     uint8_t *stage;                             /* sector staging buffer, stage_sect * 512 bytes */
     uint32_t stage_sect;
@@ -110,13 +114,13 @@ struct player_cfg {
                                                    instead of the first file; 0 = from the start (M11 "reboot to
                                                    music") */
     /* card swaps (may be NULL: the card is never removed): whether a card is in (the player debounces it), and,
-       after an insertion, identify it and find the volume (0 = ready, *start / *sectors set). Removed: playback
-       stops where it is (no track is marked bad for the failed reads); back: remount, rescan, and the same file
+       after an insertion, identify it and find the volume and mount it in vol[0] (0 = ready). Removed: playback
+       stops where it is (no track is marked bad for the failed reads); back: rescan, and the same file
        resumes at the same frame (playing or paused as before), else the folder starts from its first file.
        card_present may return 2 for a card that never left the slot and answers again: attached at once, without the
        0.5 s an insertion gets to settle; 3 for one that never left either, but has to get that time. */
     int (*card_present)(void);
-    int (*card_attach)(uint32_t *part_start, uint32_t *part_sectors);
+    int (*card_attach)(void);
     /* 1: at start-up, scan the folder but play nothing (unless a resume point is set), and wait for player_open or
        Play (the UI shell's case); 0: play the folder from its first file (the test images) */
     int start_idle;

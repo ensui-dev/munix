@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* Block server: munix/blk.h. Request: w0 = lba, w1 = sectors, w2 = destination (or source), w3 = 1 for a write;
-   reply: w0 = the result. */
+/* Block server: munix/blk.h. Request: w0 = lba, w1 = sectors, w2 = destination (or source), w3 = 1 for a write; w3 = 2:
+   w0 = a function, w1 = its argument. Reply: w0 = the result. */
 #include "munix/blk.h"
 
 static void blk_entry(void *arg)
@@ -12,6 +12,11 @@ static void blk_entry(void *arg)
         uint32_t tok;
         if (k_recv(&b->ep, &m, &tok) != K_OK)
             continue;
+        if (m.w[3] == 2u) {
+            m.w[0] = (uint32_t)((int (*)(void *))(uintptr_t)m.w[0])((void *)(uintptr_t)m.w[1]);
+            (void)k_reply(tok, &m);
+            continue;
+        }
         int r = m.w[3] ? (b->write ? b->write(b->ctx, m.w[0], m.w[1], (const void *)(uintptr_t)m.w[2]) : -1)
                        : b->read(b->ctx, m.w[0], m.w[1], (void *)(uintptr_t)m.w[2]);
         b->calls++;
@@ -51,6 +56,14 @@ void blk_srv_writer(struct blk_srv *b, int (*write)(void *ctx, uint32_t lba, uin
 int blk_write(struct blk_srv *b, uint32_t lba, uint32_t n, const void *src)
 {
     k_msg_t req = { { lba, n, (uint32_t)(uintptr_t)src, 1u, 0, 0 } }, rep;
+    if (k_call(&b->ep, &req, &rep) != K_OK)
+        return -1;
+    return (int)rep.w[0];
+}
+
+int blk_run(struct blk_srv *b, int (*fn)(void *arg), void *arg)
+{
+    k_msg_t req = { { (uint32_t)(uintptr_t)fn, (uint32_t)(uintptr_t)arg, 0, 2u, 0, 0 } }, rep;
     if (k_call(&b->ep, &req, &rep) != K_OK)
         return -1;
     return (int)rep.w[0];

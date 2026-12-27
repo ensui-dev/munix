@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Core-B module ABI 1.4 (MUNIX specs architecture.md § 3.4, § 5.1; services.md § 10): codec modules
+ * Core-B module ABI 1.5 (MUNIX specs architecture.md § 3.4, § 5.1; services.md § 10): codec modules
  * (MMOD_TYPE_DECODER, struct coreb_module) and DSP stages (MMOD_TYPE_DSP, struct coreb_dsp).
  *
  * A module is built from an ELF linked with its code at 0 and its data at

@@ -140,7 +140,9 @@ static void cb_snap(struct cb_snap *c)
 
 /* card swaps (services/player): the detect pin (low = a card is in), and identify + partition after an insertion */
 static int card_present(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
-static int card_attach(uint32_t *start, uint32_t *sectors)
+static struct fs_vol vol;                        /* the player's */
+static int vol_rd(void *ctx, uint32_t lba, uint32_t n, void *dst) { (void)ctx; return sd_read(&card, lba, n, dst); }
+static int card_attach(void)
 {
     static uint32_t s0[128];
     static struct part_sd0 m;
@@ -155,9 +157,7 @@ static int card_attach(uint32_t *start, uint32_t *sectors)
         return 1;
     if (sd_read(&card, 0, 1, s0) || !part_map_sd0(&m, (const uint8_t *)s0, card.sectors))
         return 2;
-    *start = m.start;
-    *sectors = m.sectors;
-    return 0;
+    return fs_mount(&vol, vol_rd, 0, m.start, m.sectors) ? 3 : 0;
 }
 
 /* the player is the card's only reader here: no lock needed */
@@ -175,7 +175,7 @@ static struct player_cfg pcfg = {
     .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "M8B", .mods = mods, .nmods = 4,
     .dsp = dsp, .ndsp = 1,
     .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = phase,
-    .card_present = card_present, .card_attach = card_attach,
+    .card_present = card_present, .card_attach = card_attach, .vol = { &vol, 0 },
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 12 };
@@ -203,7 +203,7 @@ static void main_entry(void *arg)
     mshc_sleep_while_waiting(1);               /* design_review S2: sleep, do not spin, during DMA reads */
     phase(0x08);
     if (!card_present()) { log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
-    int e = card_attach(&pcfg.part_start, &pcfg.part_sectors);
+    int e = card_attach();
     if (e) { log_msg(e == 1 ? "SD IDENTIFY FAILED" : "SD: NO VOLUME"); for (;;) k_sleep(1000u * MS); }
     pcfg.stage = stage;
     k_task_create(&t_player, &player_def);      /* the engine (services/player) */

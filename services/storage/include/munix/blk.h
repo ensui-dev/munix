@@ -32,5 +32,10 @@ int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst);
 void blk_srv_writer(struct blk_srv *b, int (*write)(void *ctx, uint32_t lba, uint32_t n, const void *src));
 /* write n sectors from src at lba through the server, in turn with its reads; 0 = ok, -1 without a writer */
 int blk_write(struct blk_srv *b, uint32_t lba, uint32_t n, const void *src);
+/* fn(arg) in the server's task, in turn with the reads: for state that belongs to the device (a volume's FAT window:
+   munix/fs.h struct fs_share). fn may call the device's read function itself, once and shortly, as every other reader
+   waits for it; never blk_read (it would wait for itself). It runs on the server's stack: at most 128 bytes of its own
+   beside the read function's. fn's result, or -1 when it could not run */
+int blk_run(struct blk_srv *b, int (*fn)(void *arg), void *arg);
 
 #endif

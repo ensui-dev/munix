@@ -2,6 +2,7 @@
 # Copyright (c) the MUNIX contributors
 """Unit tests for tools/mkmod.py: container layout and relocation rules, on synthetic ARM ELF files."""
 import os
+import re
 import struct
 import sys
 import unittest
@@ -73,6 +74,17 @@ def module_text(words):
 
 class Container(unittest.TestCase):
     # struct coreb_module starts the code: magic at 0, ABI at 4; the test words follow from offset 8
+    def test_abi_as_in_the_headers(self):
+        """The numbers people read in the tool and the SDK's page are the ones the headers define."""
+        root = os.path.join(os.path.dirname(__file__), "..", "..")
+        def define(path, name):
+            with open(os.path.join(root, path), encoding="utf-8") as f:
+                return int(re.search(rf"#define\s+{name}\s+(0x[0-9A-Fa-f]+)", f.read()).group(1), 16)
+        self.assertEqual(mkmod.COREB_MOD_ABI, define("coreb/include/munix/coreb_module.h", "COREB_MOD_ABI"))
+        abi = define("sdk/include/munix/sysno.h", "SYS_ABI_VERSION")
+        with open(os.path.join(root, "sdk", "README.md"), encoding="utf-8") as f:
+            self.assertIn(f"app ABI {abi >> 16}.{abi & 0xFFFF} ", f.read())
+
     def test_layout_and_relocations(self):
         # word at 8: pointer to data+4; at 12: pointer to a Thumb function at code+0x11
         text = module_text([0x40000004, 0x11, 0x12345678])

@@ -176,11 +176,12 @@ int main(int argc, char **argv)
             }
             two = n[0] && n[1] && (n[0] != n[1] || memcmp(ln[0], ln[1], 16));
         }
-        /* linked beside stored lines: the digits and the word of the largest sizes ask the service for nothing */
+        /* linked beside stored lines: the word and all the volume says in the largest sizes ask the service for
+           nothing */
         int r0 = requests;
         memset(b, 0, sizeof b);
-        (void)ui_text(&cb, 2, 4, "MUNIX 0123456789 %", fonts[5], 0xFFFF);
-        (void)ui_text(&cb, 2, 4, "MUNIX 0123456789 %", fonts[7], 0xFFFF);
+        (void)ui_text(&cb, 2, 4, "MUNIX 0123456789% -.dB Off", fonts[5], 0xFFFF);
+        (void)ui_text(&cb, 2, 4, "MUNIX 0123456789% -.dB Off", fonts[7], 0xFFFF);
         printf("weights %d linked requests %d\n", two, requests - r0);
         if (!two || requests != r0) bad++;
     }

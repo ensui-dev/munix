@@ -144,6 +144,7 @@ static void cb_snap(struct cb_snap *c)
 
 /* the player is the card's only reader here: no lock needed */
 static int card_read(uint32_t lba, uint32_t n, void *dst) { return sd_read(&card, lba, n, dst); }
+static int vol_rd(void *ctx, uint32_t lba, uint32_t n, void *dst) { (void)ctx; return sd_read(&card, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
 
 extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
@@ -197,8 +198,9 @@ static void main_entry(void *arg)
         log_msg("SD: NO VOLUME");
         for (;;) k_sleep(1000u * MS);
     }
-    pcfg.part_start = m.start;
-    pcfg.part_sectors = m.sectors;
+    static struct fs_vol vol;                    /* the player's */
+    if (fs_mount(&vol, vol_rd, 0, m.start, m.sectors)) { log_msg("SD: NO FILE SYSTEM"); for (;;) k_sleep(1000u * MS); }
+    pcfg.vol[0] = &vol;
     pcfg.stage = stage;
     k_task_create(&t_player, &player_def);      /* the engine (services/player) */
     for (;;) k_sleep(1000u * MS);

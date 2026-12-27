@@ -57,6 +57,7 @@ struct pager {
        function still decides); NULL: every file */
     const char *const *exts;
     uint32_t nexts;
+    int (*turn)(void);                           /* fs_dir_turn's, for every pass; NULL: none. Set like exts */
     struct fs_vol *vol;
     struct fs_entry folder;
     pg_keep_fn keep;
