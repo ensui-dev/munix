@@ -33,7 +33,23 @@ enum {
     /* folder ids: equal to struct pl_status folder_id when it is the folder playing; two folders of one name differ.
        An id holds only while BRS_VOLS's counter stands: another card may give it to another folder */
     BRS_ID = 9,         /* -> w1 = the id of the folder listed (never 0) */
+    /* favourites. SYS_EINVAL to both: this image has none */
+    BRS_FAV = 10,       /* w1 = 0 the playing song, 1 a row of the open folder; w2 = the row; w3 = BRS_FAV_ASK / _ADD /
+                           _REMOVE (changes also need MAPP_P_PLAYER); w4 = what the caller saw: pl_status c_track, or
+                           the row's hash -> w1 = 1 it is a favourite now, w2 = BRS_FAV_*. SYS_ESTATE, nothing changed:
+                           w4 is out of date, no song plays, or (a row) no session. SYS_ENOSYS: a change without that permission */
+    BRS_FAVS = 11,      /* w1 = the first row, w2 = how many (<= BRS_FAVS_MAX) -> w1 = a bit a row (folders: 0),
+                           w2 = the rows answered, w3 = BRS_FAV_OK or BRS_FAV_UNREAD */
 };
+enum { BRS_FAV_ASK = 0, BRS_FAV_ADD = 1, BRS_FAV_REMOVE = 2 };
+enum {
+    BRS_FAV_OK = 0,
+    BRS_FAV_FULL = 1,                             /* the list takes no more; nothing changed */
+    BRS_FAV_BUSY = 2,                             /* some changes still wait to be written: try again soon */
+    BRS_FAV_UNREAD = 3,                           /* the list can't be read now; w1 says nothing */
+    BRS_FAV_UNKEPT = 4,                           /* done, but it won't survive switching off */
+};
+#define BRS_FAVS_MAX 12u
 #define BRS_MORE 32u                              /* requests from here up: other files of the volumes (svc_theme.h) */
 enum { BRS_PIC_NONE = 0, BRS_PIC_JPEG = 1, BRS_PIC_PNG = 2, BRS_PIC_OTHER = 3 };
 #define BRS_PIC_CHUNK 512u

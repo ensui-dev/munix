@@ -58,6 +58,9 @@ static inline uint32_t pl_vol_hdb(uint32_t level)
     return level <= 41u ? 2u * (81u - level) : level <= 81u ? 121u - level : 2u * (101u - level);
 }
 #define PL_STATUS_VERSION 1u
+/* fav: the song at c_track is a favourite; a change to the list isn't written yet; changes won't survive switching off;
+   not known yet (svc_browser.h BRS_FAV looks it up); an image without favourites: always PL_FAV_UNKNOWN */
+enum { PL_FAV_YES = 1, PL_FAV_WAITS = 2, PL_FAV_UNKEPT = 4, PL_FAV_UNKNOWN = 8 };
 struct pl_status {
     volatile uint32_t seq;              /* odd while the player writes the page */
     uint16_t size, version;
@@ -81,6 +84,9 @@ struct pl_status {
     /* c_vol moves with each of these (since 2026-12-27: size tells a reader) */
     uint8_t vol_level, vol_hdb, vol_limit;  /* the level, pl_vol_hdb of it, the highest level allowed */
     uint8_t vol_refused;                /* a counter: +1 for each step up that the limit refused */
+    /* favourites (since 2026-12-27: size tells a reader); c_fav moves with fav and with each change to the list */
+    uint8_t fav, c_fav, pad3[2];        /* fav: PL_FAV_* */
+    uint32_t file_hash;                 /* of the file's whole name, as struct brs_item hash gives it (0: no song) */
 };
 
 #if !defined(__wasm__)

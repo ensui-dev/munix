@@ -70,6 +70,8 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         return APP_OK;
     }
     if (m->w[0] >= BRS_MORE) return b->more ? b->more(b->more_ctx, c, m) : SYS_EINVAL;   /* (no session needed) */
+    if (m->w[0] == BRS_FAV || m->w[0] == BRS_FAVS)
+        return b->favs ? b->favs(b->favs_ctx, c, m) : SYS_EINVAL;   /* (it asks for a session where it needs one) */
     if (c->task != b->owner) return SYS_ESTATE;   /* no session: BRS_ROOT first */
     switch (m->w[0]) {
     case BRS_ENTER: {

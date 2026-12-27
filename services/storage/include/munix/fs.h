@@ -61,6 +61,7 @@ struct fs_vol {
     uint32_t data_lba;                           /* cluster 2 */
     uint32_t clusters;                           /* data clusters */
     uint32_t root;                               /* root directory cluster */
+    uint32_t serial;                             /* the volume's serial number, given when it was formatted */
     char label[12];                              /* the volume's name, ASCII, no trailing spaces ("": none); from
                                                     the boot sector at mount, then from the root's label entry
                                                     when the root is read (FAT32: renames update only that one) */

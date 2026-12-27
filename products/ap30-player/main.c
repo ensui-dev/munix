@@ -68,6 +68,9 @@
 #include "munix/appsrv_player.h"
 #include "munix/appsrv_browser.h"
 #include "munix/appsrv_theme.h"
+#include "munix/appsrv_favs.h"
+#include "munix/area.h"
+#include "munix/libid.h"
 #include "munix/appsrv_settings.h"
 #include "munix/appsrv_system.h"
 #include "munix/pm.h"
@@ -385,6 +388,7 @@ static char resume_folder[FS_NAME_MAX + 1];
 static struct fs_entry resume_dir;
 static uint32_t play_path[SET_RES_DEPTH];        /* the playing folder's path, from the browser at PL_OPEN */
 static unsigned play_depth;                      /* 0: the root, when play_known */
+static uint32_t play_folder;                     /* its player_st.folder_id: the path holds only while that folder plays */
 static int play_known;                           /* 0: no folder was chosen, the player looks for the default one */
 static const char default_folder[] = "MUSIC";
 static void resume_lookup(int card)
@@ -416,6 +420,7 @@ static void resume_lookup(int card)
     }
     play_depth = depth;
     play_known = 1;
+    play_folder = pg_folder_id(pcfg.start_vol, at.cluster);
     if (!depth) pcfg.folder = "";                /* the root, also with a default folder on the volume */
     else {
         unsigned i = 0;
@@ -710,6 +715,7 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
     for (unsigned i = 0; i < d; i++) play_path[i] = b->br.stack[i + 1].hash;
     play_depth = d;
     play_known = 1;
+    play_folder = pg_folder_id((unsigned)(r - 1), dir->cluster);
     port_crit_exit(k);
     return r;
 }
@@ -740,6 +746,77 @@ static int playing_pic(void *ctx, struct brapp_pic *p)
     p->vol = player_st.vol ? 1u : 0u;            /* BRS_ROOT's numbering: 1 the internal user volume */
     p->token = x.hash;
     return 0;
+}
+
+/* ---- favourites (F-001) ---------------------------------------------------------------------------------------- */
+#define fava (*(struct favapp *)CFG_BUF_AP30_PLAYER_FAVS_BASE)
+_Static_assert(sizeof(struct favapp) <= CFG_BUF_AP30_PLAYER_FAVS_SIZE, "the favourites' store");
+static uint8_t fav_up;
+/* the playing song, once the page shows it (what a UI saw), and while its folder's path is the one kept here */
+static int playing_song(void *ctx, struct favapp_song *s)
+{
+    (void)ctx;
+    static struct player_track x;                /* off the browser task's stack */
+    uint32_t path[SET_RES_DEPTH], f = 0;
+    unsigned vol = 0;
+    int t = -1;
+    if (player_now(&t, &f, &x) <= 0) return 0;
+    int d = where_playing(0, path, &vol);
+    struct fs_vol *v = vol ? (ivol_ok ? &ivol : 0) : bra.vol[0];
+    uint32_t k = port_crit_enter();
+    int ok = v && pla.page.file_hash == x.hash && pla.page.folder_id == player_st.folder_id &&
+             (!play_known || play_folder == player_st.folder_id);
+    s->c_track = pla.page.c_track;
+    port_crit_exit(k);
+    if (!ok) return 0;
+    uint64_t id = LIB_ROOT_ID;
+    for (int i = 0; i < d; i++) id = lib_folder_id(id, path[i]);
+    s->rec = (struct fav_rec){ .id = lib_song_id(id, x.hash), .name = x.hash, .size = x.size, .vol = v->serial };
+    return 1;
+}
+static uint32_t app_perms;                       /* the running app's */
+static int fav_may(void *ctx, const struct k_task *t) { (void)ctx; return t != &t_app || (app_perms & MAPP_P_PLAYER); }
+static void fav_nap(void *ctx) { (void)ctx; k_sleep(1u * MS); }
+static const struct favapp_ops fav_ops = { playing_song, fav_may, fav_nap, 0 };
+_Static_assert(FAVAPP_YES == PL_FAV_YES && FAVAPP_WAITS == PL_FAV_WAITS && FAVAPP_NEVER == PL_FAV_UNKEPT &&
+               FAVAPP_UNKNOWN == PL_FAV_UNKNOWN, "the page's bits are the store's");
+static uint8_t fav_page(void *ctx, uint16_t c_track, uint8_t *changes) { return favapp_state(ctx, c_track, changes); }
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+/* only the base task writes; moving the whole list before switching off is about 150 slow writes in one go */
+static int fav_wr(void *c, uint32_t lba, uint32_t n, const void *b) { k_wd_checkin(); return fwr(c, lba, n, b); }
+#endif
+/* base task, before the browser serves */
+static void favs_up(void)
+{
+    static struct area ar;
+    static struct area_flash fl = { .first = AREA_FAV_SECTOR, .count = AREA_FAV_COUNT };
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+    fl.io_read = frd;
+    fl.io_write = fav_wr;
+    fl.map = settings_flash ? &ipm : 0;          /* (no area: favourites last until switching off) */
+#endif
+    area_open(&ar, &fl);
+    favapp_init(&fava, &bra, &ar, &fav_ops);
+    plapp_fav(&pla, fav_page, &fava);
+    fav_up = 1;
+    struct line l; l_init(&l); l_str(&l, "FAVOURITES: "); l_dec(&l, fava.st.total);
+    if (fava.st.rdonly) l_str(&l, " NOT KEPT");
+    log_line(&l);
+}
+/* every 100 ms: one step of writing in a pause of the keys, as the settings; a step of moving the whole list not while
+   the internal volume plays more than 48 kHz: its buffers don't last through a slow write (M-061). Except for a change
+   that finds the log full: it is only safe once the list has moved, and that goes before the sound (M-068). Without
+   any move the log fills up, and switching off then takes the whole list's time */
+static void favs_track(uint32_t t, int keys)
+{
+    static uint32_t hold;                        /* after a refusal: not before */
+    static uint8_t tidy = 1;                     /* a move may wait */
+    if (!fav_up || keys || (hold && (int32_t)(t - hold) < 0)) return;
+    hold = 0;
+    if (!fav_unkept(&fava.st) && (!tidy || (player_st.vol && !player_st.paused && pla.page.rate > 48000u))) return;
+    int r = favapp_work(&fava);
+    if (r == FAV_RETRY) hold = (t + 1000u) | 1u;
+    tidy = r != FAV_IDLE && r != FAV_NEVER;
 }
 
 /* the stored EQ (settings key 0x0110) to the EQ service: at boot and after every change of the key */
@@ -942,6 +1019,7 @@ static int start_app(void)
     img.start->win_w = PANEL_W;
     img.start->win_h = PANEL_H;
     img.start->perms = img.h.perms;
+    app_perms = img.h.perms;
     struct k_task_def td = { .name = "app", .entry = (void (*)(void *))img.entry, .arg = img.start,
                              .stack = img.stack, .stack_words = img.stack_words, .prio = 5 };
     struct k_user_def u = { .region_base = img.region_base, .region_size = img.region_size, .owner = &t_base,
@@ -1154,6 +1232,10 @@ static void keep_all(void)
         set.resume_dirty = 1;
     }
     if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
+    if (fav_up) {
+        for (int i = 0; fava.taken && i < 200; i++) k_sleep(1u * MS);   /* (a lookup under way) */
+        if (!favapp_flush(&fava)) log_msg("FAVOURITES: NOT SAVED");
+    }
 }
 
 /* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
@@ -1422,6 +1504,7 @@ static void base_entry(void *arg)
         thmapp_keep_in(&thma, &theme_copy);
     }
 #endif
+    favs_up();
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     phase(0x11);
     while (now_ms() - card_t < PANEL_SHOWN_MS) k_sleep(1u * MS);
@@ -1488,6 +1571,7 @@ static void base_entry(void *arg)
         if (t - last_page >= 100u) {                /* the player's status page, at most every 100 ms */
             plapp_update(&pla);
             volume_track(t);
+            favs_track(t, keys_in_use(t));
             last_page = t;
         }
         if (policy_dirty) {

@@ -89,6 +89,7 @@ int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint3
         v->data_lba = start + le32(b + 88);
         v->clusters = le32(b + 92);
         v->root = le32(b + 96);
+        v->serial = le32(b + 100);
     } else {
         uint32_t bps = le16(b + 11), spc = b[13], rsvd = le16(b + 14), nfats = b[16];
         uint32_t fatsz = le16(b + 22) ? le16(b + 22) : le32(b + 36);
@@ -106,6 +107,7 @@ int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint3
         if (v->clusters < 65525u)                /* FAT12 / FAT16 by the spec's rule: not supported */
             return FS_EFORMAT;
         v->root = le32(b + 44);
+        v->serial = le32(b + 67);
         set_label(v, b + 71, 1);
     }
     if (v->data_lba >= start + sectors || !clus_ok(v, v->root) ||

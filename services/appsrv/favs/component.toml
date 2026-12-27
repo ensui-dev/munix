@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Favourites for apps (BRS_FAV, BRS_FAVS of APP_CAP_MUSIC; specs library.md): the store on the browser's task.
+[component]
+name = "appsrv-favs"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-favs"]
+requires = ["appsrv-browser", "favs", "sdk-headers"]
+sources = ["favs_app.c"]
+include = ["include"]

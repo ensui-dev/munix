@@ -23,12 +23,14 @@ struct brapp {
     uint32_t vol_gen;                            /* BRS_VOLS's counter: brapp_volume adds one */
     int (*playing_pic)(void *ctx, struct brapp_pic *p);   /* BRS_PIC (NULL: no pictures); 0 = filled */
     void *pic_ctx;
+    appsrv_fn favs;                              /* BRS_FAV, BRS_FAVS (munix/appsrv_favs.h; NULL: no favourites) */
+    void *favs_ctx;
     appsrv_fn more;                              /* requests from BRS_MORE up (NULL: none) */
     void *more_ctx;
     struct brapp_pic pic;                        /* the one BRS_PIC_READ serves, and its file's first extents */
     struct fs_extent pic_run[8];
     uint32_t pic_nrun, pic_sect_lba;
-    uint8_t pic_sect[512] __attribute__((aligned(4)));
+    uint8_t pic_sect[512] __attribute__((aligned(8)));
     uint8_t *pic_ahead;                          /* sectors read ahead, in the browser's second chunk (br_lend) */
     uint32_t pic_ahead_lba, pic_ahead_n;
 };

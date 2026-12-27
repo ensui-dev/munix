@@ -74,6 +74,12 @@ void plapp_where(struct plapp *p, int (*where)(void *ctx, uint32_t *path, unsign
     p->where_ctx = ctx;
 }
 
+void plapp_fav(struct plapp *p, uint8_t (*state)(void *ctx, uint16_t c_track, uint8_t *changes), void *ctx)
+{
+    p->fav = state;
+    p->fav_ctx = ctx;
+}
+
 void plapp_init(struct plapp *p, struct appsrv *srv,
                 int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir), void *folder_ctx)
 {
@@ -84,6 +90,7 @@ void plapp_init(struct plapp *p, struct appsrv *srv,
     p->folder_ctx = folder_ctx;
     p->page.size = (uint16_t)sizeof p->page;
     p->page.version = PL_STATUS_VERSION;
+    p->page.fav = PL_FAV_UNKNOWN;
     appsrv_add(srv, APP_CAP_PLAYER, serve, p);
 }
 
@@ -146,6 +153,11 @@ void plapp_update(struct plapp *p)
     int news = ht != p->h_track || hg != p->h_tags || hs != p->h_state || he != p->h_err || vol != p->last_vol ||
                dsp != p->last_dsp;
 
+    uint8_t changes = p->last_changes, fav = PL_FAV_UNKNOWN;
+    if (p->fav) fav = p->fav(p->fav_ctx, (uint16_t)(g->c_track + (ht != p->h_track)), &changes);
+    int fav_news = fav != g->fav || changes != p->last_changes;
+    news |= fav_news;
+
     g->seq++;                                    /* odd: being written */
     __asm volatile("" ::: "memory");
     if (ht != p->h_track) g->c_track++;
@@ -181,6 +193,10 @@ void plapp_update(struct plapp *p)
     scopy(g->file, cur ? cur->name : 0, sizeof g->file);
     scopy(g->folder, player_st.folder_name, sizeof g->folder);
     g->folder_id = dir;
+    g->file_hash = cur ? cur->hash : 0u;
+    g->fav = fav;
+    g->c_fav = (uint8_t)(g->c_fav + fav_news);
+    p->last_changes = changes;
     g->underruns = player_st.underruns;
     g->skipped = skipped;
     __asm volatile("" ::: "memory");
