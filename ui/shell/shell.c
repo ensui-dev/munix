@@ -51,6 +51,7 @@ static void setup(struct ui_shell *sh)
         sh->u.ty = &sh->plain;
     }
     sh->u.batt_pct = v->batt_pct;
+    sh->u.library = sh->ops && sh->ops->lib;
     sh->u.thm = sh->ext ? sh->thm : 0;
 }
 
@@ -549,24 +550,35 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 }
 
 /* ---- list screens: folders and settings ---- */
-static int is_list(int s) { return s == UI_SCR_FOLDERS || s == UI_SCR_SETTINGS || s == UI_SCR_TRACK; }
+static int is_list(int s) { return s == UI_SCR_FOLDERS || s == UI_SCR_LIB || s == UI_SCR_SETTINGS || s == UI_SCR_TRACK; }
 static int track_op(const struct ui_shell *sh, int row, int go)
 {
     return sh->ops && sh->ops->track ? sh->ops->track(sh->ops->ctx, row, go) : 0;
 }
+static int has_fav(const struct ui_shell *sh) { return sh->ops && sh->ops->track && track_op(sh, UI_TRK_FAV, 0) >= 0; }
+/* the menu's row k: the first is Favourite, where there are favourites */
+static int track_id(const struct ui_shell *sh, int k) { return k + !has_fav(sh); }
 static void track_row(struct ui_shell *sh, int k, struct ui_item *it, char *val)
 {
-    static const char *const labs[UI_TRK_ROWS] = { "Repeat track", "EQ", "Show in Folders" };
+    static const char *const labs[UI_TRK_ROWS] = { "Favourite", "Repeat track", "EQ", "Show in Folders" };
+    static const char *const why[5] = { 0, "List full", "Busy", "Can't read", "Yes, unsaved" };
+    k = track_id(sh, k);
     int on = track_op(sh, k, 0), i = 0;
     val[0] = 0;
     if (k == UI_TRK_EQ) ui_shell_setting_value(sh, UI_SET_EQ, val, UI_VAL_MAX);
     if (k == UI_TRK_REPEAT) for (const char *s = on ? "On" : "Off"; (val[i] = s[i]) != 0; i++) { }
-    int can = k == UI_TRK_EQ || (sh->ops && sh->ops->track && (k == UI_TRK_REPEAT || on));
+    if (k == UI_TRK_FAV && !(on & UI_FAV_NONE)) {
+        int w = on >> 2;
+        const char *s = w > 0 && w < 5 && (w < 4 || (on & UI_FAV_YES)) ? why[w] : on & UI_FAV_YES ? "Yes" : "No";
+        for (; (val[i] = s[i]) != 0; i++) { }
+    }
+    int can = k == UI_TRK_FAV ? !(on & UI_FAV_NONE) : k == UI_TRK_EQ || (sh->ops && sh->ops->track && (k == UI_TRK_REPEAT || on));
     *it = (struct ui_item){ UI_ICON_NONE, (uint8_t)can, labs[k], val[0] ? val : 0, { 0, 0 } };
 }
 static int list_total(struct ui_shell *sh)
 {
-    if (sh->scr == UI_SCR_TRACK) return UI_TRK_ROWS;
+    if (sh->scr == UI_SCR_TRACK) return UI_TRK_ROWS - !has_fav(sh);
+    if (sh->scr == UI_SCR_LIB) return sh->ops && sh->ops->lib ? sh->ops->lib->count(sh->ops->lib->ctx) : 0;
     if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT) {   /* the owner's rows, as many as it has */
         int n = 0;
         while (n < ABOUT_MAX && sh->ops && sh->ops->about && sh->ops->about(sh->ops->ctx, n, 0, 0, 0, 0)) n++;
@@ -610,7 +622,10 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             lab[i][0] = 0;
             val[i][0] = 0;
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], 0, { 0, 0 } };
-            sh->ops->folder_item(sh->ops->ctx, k, &it[i], lab[i], sizeof lab[i], val[i], sizeof val[i]);
+            if (sh->scr == UI_SCR_LIB)
+                sh->ops->lib->item(sh->ops->lib->ctx, k, &it[i], lab[i], sizeof lab[i], val[i], sizeof val[i]);
+            else
+                sh->ops->folder_item(sh->ops->ctx, k, &it[i], lab[i], sizeof lab[i], val[i], sizeof val[i]);
             it[i].label = lab[i];
             it[i].value = val[i][0] ? val[i] : 0;
         }
@@ -621,8 +636,10 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
    nothing selects or opens it */
 static int empty_row(const struct ui_shell *sh, struct ui_item *it)
 {
-    if (sh->scr != UI_SCR_FOLDERS) return 0;
-    it[0] = (struct ui_item){ UI_ICON_NONE, 0, sh->folder_empty ? sh->folder_empty : "No music here", 0, { 0, 0 } };
+    int lib = sh->scr == UI_SCR_LIB && sh->ops && sh->ops->lib;
+    if (sh->scr != UI_SCR_FOLDERS && !lib) return 0;
+    it[0] = (struct ui_item){ UI_ICON_NONE, 0, lib ? sh->ops->lib->empty(sh->ops->lib->ctx) :
+                             sh->folder_empty ? sh->folder_empty : "No music here", 0, { 0, 0 } };
     return 1;
 }
 
@@ -643,21 +660,41 @@ static void list_move(struct ui_shell *sh, int d, int clamp)
     sh->dirty = UI_DIRTY_ALL;
 }
 
-/* Up / Down in a list: a row, or a page once the key has been held UI_HOLD_PAGE_MS (UI backlog B-2) */
+static void sel_mid(struct ui_shell *sh, int r);
+/* a held key in a list sorted by name (L-7): 1 when it goes by letters */
+static int letter_move(struct ui_shell *sh, int d, uint32_t now_ms)
+{
+    const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
+    unsigned ch = 0;
+    if (!l) return 0;
+    if (sh->letter && now_ms - sh->letter_t < UI_LETTER_MS) return 1;
+    int r = l->letter(l->ctx, sh->sel[sh->scr], d, &ch);
+    if (r < 0) return 0;
+    sh->letter = ch;
+    sh->letter_t = now_ms;
+    sh->letter_until = now_ms + UI_LETTER_SHOW_MS;
+    sel_mid(sh, 1 + r);
+    return 1;
+}
+
+/* Up / Down in a list: a row, or once the key has been held UI_HOLD_PAGE_MS a page (UI backlog B-2) or a letter (L-7) */
 static void key_move(struct ui_shell *sh, enum ui_ev ev, int repeat, uint32_t now_ms)
 {
     int d = ev == UI_EV_UP ? -1 : 1;
     if (!repeat) sh->hold_t0 = now_ms;
-    if (repeat && now_ms - sh->hold_t0 >= UI_HOLD_PAGE_MS)
-        list_move(sh, d * ui_scr_list_rows_visible(&sh->u, row_size(sh)), 1);
-    else
+    if (repeat && now_ms - sh->hold_t0 >= UI_HOLD_PAGE_MS) {
+        if (!letter_move(sh, d, now_ms)) list_move(sh, d * ui_scr_list_rows_visible(&sh->u, row_size(sh)), 1);
+    } else {
+        sh->letter = 0;
         list_move(sh, d, 0);
+    }
 }
 
 static void go(struct ui_shell *sh, int scr)
 {
     if (scr != sh->scr) sh->prev = sh->scr;
     sh->scr = scr;
+    sh->letter = 0;
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -708,6 +745,18 @@ static void sel_mid(struct ui_shell *sh, int r)
     if (f > total - rows) f = total - rows;
     sh->sel[s] = sel;
     sh->first[s] = f > 0 ? f : 0;
+    sh->dirty = UI_DIRTY_ALL;
+}
+
+void ui_shell_lib_row(struct ui_shell *sh, int row)
+{
+    int s = sh->scr;
+    sh->scr = UI_SCR_LIB;                        /* (its place is kept while another screen shows) */
+    int old = sh->sel[UI_SCR_LIB];
+    sh->letter = 0;
+    if (row == old) list_move(sh, 0, 1);         /* the same place: nothing jumps */
+    else sel_mid(sh, 1 + row);
+    sh->scr = s;
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -780,8 +829,8 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->sel[s] = (sh->sel[s] + (ev == UI_EV_UP ? 3 : 1)) % 4;
             sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_OK || (!tiles && ev == UI_EV_RIGHT)) {
-            static const int to[4] = { UI_SCR_NOW, UI_SCR_FOLDERS, -1, UI_SCR_SETTINGS };
-            if (to[sh->sel[s]] >= 0) go(sh, to[sh->sel[s]]);
+            static const int to[4] = { UI_SCR_NOW, UI_SCR_FOLDERS, UI_SCR_LIB, UI_SCR_SETTINGS };
+            if (to[sh->sel[s]] != UI_SCR_LIB || (o && o->lib)) go(sh, to[sh->sel[s]]);
         }
     } else if (s == UI_SCR_NOW) {
         if (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) {
@@ -792,7 +841,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             now_leave(sh);
         }
     } else if (s == UI_SCR_TRACK) {              /* the track menu */
-        int k = sh->sel[s];
+        int k = track_id(sh, sh->sel[s]);
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
         } else if (ev == UI_EV_BACK) {
@@ -800,7 +849,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (k == UI_TRK_EQ) {
             (void)setting_step(sh, UI_SET_EQ, ev == UI_EV_LEFT ? -1 : 1, now_ms);
             sh->dirty = UI_DIRTY_ALL;
-        } else if (k == UI_TRK_REPEAT) {
+        } else if (k == UI_TRK_REPEAT || k == UI_TRK_FAV) {
             (void)track_op(sh, k, 1);
             sh->dirty = UI_DIRTY_ALL;            /* (an owner that learns it later sends UI_EV_STATE then) */
         } else if (ev != UI_EV_LEFT && track_op(sh, k, 0)) {
@@ -875,6 +924,27 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_BACK) {
             go(sh, UI_SCR_MENU);
         }
+    } else if (s == UI_SCR_LIB) {                /* the library's lists (L-7) */
+        const struct ui_lib_ops *l = o ? o->lib : 0;
+        const char *t[3];
+        int none = !l || l->msg(l->ctx, t);      /* (a message is shown: only the way out) */
+        if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
+            int r = l ? l->up(l->ctx) : 0;
+            sh->letter = 0;
+            if (r > 0) sel_mid(sh, r);
+            else go(sh, UI_SCR_MENU);
+        } else if (none) {
+            /* nothing to move in */
+        } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+            key_move(sh, ev, arg, now_ms);
+        } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && list_total(sh) > 0) {
+            int r = l->open(l->ctx, sh->sel[s]);
+            sh->letter = 0;
+            if (r == 1) sh->sel[s] = sh->first[s] = 0;
+            if (r == 3) list_move(sh, 0, 1);
+            if (r == 2) go(sh, UI_SCR_NOW);
+            sh->dirty = UI_DIRTY_ALL;
+        }
     } else if (s == UI_SCR_FOLDERS) {
         if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
@@ -941,6 +1011,7 @@ static const char *title_of(struct ui_shell *sh)
     case UI_SCR_SETTINGS: return sh->sub == UI_SUB_EQB ? "EQ bands" : sh->sub == UI_SUB_KEYS ? "Keys" :
                                  sh->sub == UI_SUB_LONG ? "Long press" :
                                  sh->sub == UI_SUB_ABOUT ? "About" : sh->sub == UI_SUB_THEME ? "Theme" : "Settings";
+    case UI_SCR_LIB: return sh->ops && sh->ops->lib ? sh->ops->lib->title(sh->ops->lib->ctx) : "Library";
     case UI_SCR_NOW: return "Now playing";
     case UI_SCR_TRACK: return "Track menu";       /* (the now-playing bar names the track) */
     default: return "MUNIX";
@@ -953,6 +1024,19 @@ static void drawn(struct ui_shell *sh, struct ui_box b)
         sh->drawn[sh->ndrawn++] = b;
     else                                         /* no room: the whole screen */
         sh->drawn[5] = (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 };
+}
+
+/* the library has no lists (L-7): what it says instead, drawn as Now playing's message */
+static int lib_msg(const struct ui_shell *sh, struct ui_now *m)
+{
+    const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
+    const char *t[3];
+    if (!l || !l->msg(l->ctx, t)) return 0;
+    *m = *sh->now;
+    m->msg_head = t[0];
+    m->problem = t[1];
+    m->fix = t[2];
+    return 1;
 }
 
 int ui_shell_draw(struct ui_shell *sh)
@@ -970,16 +1054,21 @@ int ui_shell_draw(struct ui_shell *sh)
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
     int none = n <= 0 && !total && empty_row(sh, it);
+    struct ui_now m;
+    int msg = lib_msg(sh, &m);
     switch (s) {
     case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
     case UI_SCR_NOW: ui_scr_now(u, sh->now, vals(sh)->np_layout); break;
     default:
+        if (msg) { ui_scr_now(u, &m, 0); break; }
         ui_scr_list(u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
                     row_size(sh), sh->now);
         break;
     }
     if (overlay(sh))
         ui_volume_overlay(u, overlay(sh));
+    else if (sh->letter)
+        ui_letter_overlay(u, sh->letter);
     sh->full++;
     drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
     return 2;
@@ -987,14 +1076,18 @@ int ui_shell_draw(struct ui_shell *sh)
 
 uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms)
 {
-    if (!sh->vol_shown)
-        return UI_WAKE_NEVER;
-    int32_t left = (int32_t)(sh->vol_until - now_ms);
-    if (left > 0)
-        return (uint32_t)left;
-    sh->vol_shown = 0;                           /* its time is up: the screen without it */
-    sh->dirty = UI_DIRTY_ALL;
-    return UI_WAKE_NEVER;
+    uint32_t next = UI_WAKE_NEVER;
+    if (sh->vol_shown) {
+        int32_t left = (int32_t)(sh->vol_until - now_ms);
+        if (left > 0) next = (uint32_t)left;
+        else { sh->vol_shown = 0; sh->dirty = UI_DIRTY_ALL; }   /* its time is up: the screen without it */
+    }
+    if (sh->letter) {                            /* the letter's the same (L-7) */
+        int32_t left = (int32_t)(sh->letter_until - now_ms);
+        if (left <= 0) { sh->letter = 0; sh->dirty = UI_DIRTY_ALL; }
+        else if ((uint32_t)left < next) next = (uint32_t)left;
+    }
+    return next;
 }
 
 /* the same screens as ui_shell_draw, through a scene (ui/scene): the whole screen is rebuilt from the state on any
@@ -1015,6 +1108,8 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
     int none = n <= 0 && !total && empty_row(sh, it);
+    struct ui_now m;
+    int msg = lib_msg(sh, &m);
     /* what changes the whole look: the theme, the font, the text size as drawn (F-5: every role's size and the
        rows), the row size (lists), the layout (Now playing), the screen, and the font set (the same text can draw
        other glyphs at the same places: the scene's text diff compares code points) */
@@ -1022,18 +1117,22 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
                      (uint32_t)(v->text_size && sh->large_ok) << 5 | (uint32_t)s << 8 |
                      (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12) |
                      (uint32_t)ui_font_gen() << 16;
+    if (msg) epoch = ui_hash_u32(epoch, 1u);     /* (another layout on the same screen) */
     if (sh->ext) epoch = ui_hash_u32(epoch, 0x100u + sh->ext_gen);   /* (a theme file: each one loaded its own) */
     ui_scene_begin(sc, epoch);
     switch (s) {
     case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;
     case UI_SCR_NOW: ui_sc_now(sc, u, sh->now, layout); break;
     default:
+        if (msg) { ui_sc_now(sc, u, &m, 0); break; }
         ui_sc_list(sc, u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
                    row_size(sh), sh->now);
         break;
     }
     if (overlay(sh))
         ui_sc_volume(sc, u, overlay(sh));    /* last: over the screen (L-9) */
+    else if (sh->letter)
+        ui_sc_letter(sc, u, sh->letter);
     int nr = ui_scene_commit(sc, u);
     for (int r = 0; r < nr; r++)
         drawn(sh, sc->rect[r]);

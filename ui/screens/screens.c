@@ -26,9 +26,9 @@ static void bars(struct ui *u, const char *title, const struct ui_now *now, int 
 
 void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
 {
-    static const struct ui_item items[4] = {
+    const struct ui_item items[4] = {
         { UI_ICON_PLAY, 1, "Now playing", 0, { 0, 0 } }, { UI_ICON_FOLDER, 1, "Folders", 0, { 0, 0 } },
-        { UI_ICON_LIBRARY, 0, "Library", "soon", { 0, 0 } }, { UI_ICON_SETTINGS, 1, "Settings", 0, { 0, 0 } },
+        { UI_ICON_LIBRARY, u->library != 0, "Library", u->library ? 0 : "soon", { 0, 0 } }, { UI_ICON_SETTINGS, 1, "Settings", 0, { 0, 0 } },
     };
     int top, bot, big = ui_m.row_h[2];
     ui_content_area(u, &top, &bot);

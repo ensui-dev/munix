@@ -512,19 +512,61 @@ struct ui_box ui_volume_overlay_box(struct ui *u)
     int x0 = (u->c->w - w) / 2, y0 = top + (bot - top - h) / 2;
     return (struct ui_box){ x0, y0, x0 + w - 1, y0 + h - 1 };
 }
+/* an overlay's panel in b: a retro window, else a rounded panel (with a rim of the ground around it where the panels'
+   shade is also the empty cover's and the quiet number's, M-025); returns the inner box, bg = the shade to draw on */
+static struct ui_box overlay_panel(struct ui *u, struct ui_box b, uint16_t *bg)
+{
+    const struct ui_theme *t = u->t;
+    *bg = t->retro ? t->window : t->panel;
+    if (t->retro)
+        return ui_window(u, b);
+    ui_round_rect(u->c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->sel_on ? t->bg : t->panel);
+    if (t->sel_on)
+        ui_round_rect(u->c, b.x0 + ui_m.xs, b.y0 + ui_m.xs, b.x1 - ui_m.xs, b.y1 - ui_m.xs, ui_m.r_row - ui_m.xs,
+                      t->panel);
+    return b;
+}
+
+struct ui_box ui_letter_overlay_box(struct ui *u)
+{
+    int w = TEXT_H(u->ty->hero) + 2 * ui_m.l + (u->t->retro ? 8 : 0), l, r;
+    int top = ui_m.status_h, bot = u->c->h - ui_m.now_h, y0 = top + (bot - top - w) / 2;
+    ui_content(u, y0, y0 + w - 1, &l, &r);
+    r -= ui_m.scrollbar_w + ui_m.l;              /* the scrollbar stays in view: it shows how far the letter is */
+    return (struct ui_box){ r - w + 1, y0, r, y0 + w - 1 };
+}
+void ui_letter_overlay(struct ui *u, unsigned ch)
+{
+    struct ui_box b = ui_letter_overlay_box(u);
+    const struct ui_font *f = u->ty->hero;
+    if (u->ty->heading == u->ty->title && ui_is_stored(f, &f->glyph['A' - 0x20]))
+        f = u->ty->heading;                      /* the image's font file can't be read: a size that is linked */
+    uint16_t bg;
+    char s[4];
+    unsigned n = 0;
+    if (ch < 0x80u) {
+        s[n++] = (char)ch;
+    } else if (ch < 0x800u) {
+        s[n++] = (char)(0xC0u | ch >> 6);
+        s[n++] = (char)(0x80u | (ch & 0x3Fu));
+    } else {
+        s[n++] = (char)(0xE0u | (ch >> 12 & 0xFu));
+        s[n++] = (char)(0x80u | (ch >> 6 & 0x3Fu));
+        s[n++] = (char)(0x80u | (ch & 0x3Fu));
+    }
+    s[n] = 0;
+    int w = ui_text_width(f, s);
+    overlay_panel(u, b, &bg);
+    ui_text_bg(u->c, (b.x0 + b.x1 + 1 - w) / 2, (b.y0 + b.y1 + 1 - TEXT_H(f)) / 2, s, f, u->t->text, bg);
+}
+
 void ui_volume_overlay(struct ui *u, unsigned vol)
 {
     const struct ui_theme *t = u->t;
     struct ui_canvas *c = u->c;
     struct ui_box b = ui_volume_overlay_box(u);
-    uint16_t bg = t->retro ? t->window : t->panel;
-    if (t->retro)
-        b = ui_window(u, b);
-    else
-        ui_round_rect(c, b.x0, b.y0, b.x1, b.y1, ui_m.r_row, t->sel_on ? t->bg : t->panel);
-    if (t->sel_on)                               /* the panels' shade is also the empty cover's and the quiet number's */
-        ui_round_rect(c, b.x0 + ui_m.xs, b.y0 + ui_m.xs, b.x1 - ui_m.xs, b.y1 - ui_m.xs, ui_m.r_row - ui_m.xs,
-                      t->panel);                 /* under it: a rim of the ground keeps them apart (M-025) */
+    uint16_t bg;
+    b = overlay_panel(u, b, &bg);
     if (vol & UI_VOL_RESUME(0)) {                /* the pause at a plug-in: what comes and when, then how to skip it;
                                                     the two lines centred in the panel as one group */
         char m[] = "Resuming playback in 0 s", buf[32];
@@ -666,7 +708,13 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
     const struct ui_font *lf = on && !t->retro ? u->ty->label : u->ty->body;
     const char *l = cased(u, item->label, lb, sizeof lb), *v = cased_value(u, item->value, vb, sizeof vb);
     int room = ra - ui_m.pad - ui_m.value_gap - tx, vw = 0;
-    if (v) {                                     /* the value beside the label, never over it: a value too long for what
+    if (v && (item->enabled & UI_ITEM_YIELD)) {  /* measured in the selected row's bold: the value stays or goes for both */
+        int left = room - ui_text_width(u->ty->label, l);
+        if (left < ui_text_width(u->ty->caption, "MMMMMMM") && left < ui_text_width(u->ty->caption, v))
+            v = 0;                               /* only a scrap of it would fit */
+        else
+            vw = ui_text_fit(u->ty->caption, v, left, vf, sizeof vf), v = vf;
+    } else if (v) {                                     /* the value beside the label, never over it: a value too long for what
                                                     the label leaves (a long label: half the row) is cut (M-048) */
         int lw = ui_text_width(lf, l);
         vw = ui_text_fit(u->ty->caption, v, room - (lw < room / 2 ? lw : room / 2), vf, sizeof vf);

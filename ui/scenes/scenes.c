@@ -17,6 +17,7 @@ enum {
     K_NB_MEMO, K_NOW_MEMO,                       /* (memo groups: their own keys) */
     K_TILE0, K_TILE3 = K_TILE0 + 3,              /* the main menu's tiles (modern) */
     K_VOLUME, K_VOLUME_CORE,                     /* the volume overlay (L-9) */
+    K_LETTER, K_LETTER_CORE,                     /* the letter overlay (L-7) */
     K_QUIET,                                     /* the theme's quiet number (S-3) */
     K_MSG0, K_MSG5 = K_MSG0 + 5,                 /* the failed player's message (L-12): UI_MSG_LINES keys */
     K_ROW0 = 64,
@@ -83,6 +84,22 @@ void ui_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol)
     struct a_vol *v = ui_scene_add(s, K_VOLUME_CORE, core, UI_NODE_OPAQUE, p_vol, 0, sizeof *v, 0, 0);
     if (v)
         v->vol = vol;
+}
+
+/* the letter overlay (L-7), in two nodes like the volume's */
+static void p_letter(struct ui *u, const void *a) { ui_letter_overlay(u, ((const struct a_vol *)a)->vol); }
+void ui_sc_letter(struct ui_scene *s, struct ui *u, unsigned ch)
+{
+    struct ui_box b = ui_letter_overlay_box(u), core = b;
+    int r = u->t->retro ? 0 : ui_m.r_row;
+    core.y0 += r;
+    core.y1 -= r;
+    struct a_vol *f = ui_scene_add(s, K_LETTER, b, UI_NODE_OVER, p_letter, 0, sizeof *f, 0, 0);
+    if (f)
+        f->vol = ' ';
+    struct a_vol *v = ui_scene_add(s, K_LETTER_CORE, core, UI_NODE_OPAQUE, p_letter, 0, sizeof *v, 0, 0);
+    if (v)
+        v->vol = ch;
 }
 
 struct a_icon { int x, y; uint16_t col, bg; uint8_t id; };
@@ -250,9 +267,9 @@ static void n_bg(struct ui_scene *s, struct ui *u, int to_bottom)
 
 void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *now)
 {
-    static const struct ui_item items[4] = {
+    const struct ui_item items[4] = {
         { UI_ICON_PLAY, 1, "Now playing", 0, { 0, 0 } }, { UI_ICON_FOLDER, 1, "Folders", 0, { 0, 0 } },
-        { UI_ICON_LIBRARY, 0, "Library", "soon", { 0, 0 } }, { UI_ICON_SETTINGS, 1, "Settings", 0, { 0, 0 } },
+        { UI_ICON_LIBRARY, u->library != 0, "Library", u->library ? 0 : "soon", { 0, 0 } }, { UI_ICON_SETTINGS, 1, "Settings", 0, { 0, 0 } },
     };
     int top, bot, big = ui_m.row_h[2];
     ui_content_area(u, &top, &bot);

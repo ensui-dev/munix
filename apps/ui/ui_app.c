@@ -26,6 +26,8 @@
 #include "munix/ui_shell.h"
 #include "munix/jpeg.h"
 #include "ui_nowmsg.h"
+#include "ui_library.h"
+#include "munix/svc_library.h"
 
 static struct app_lease lease;
 static struct ui_canvas cv;
@@ -109,7 +111,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -328,18 +330,14 @@ static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
    folder's row: the folder that track is in, by its id (A-9) */
 static struct pl_status pl;
 static int vol_past;                             /* the last volume news was a detent past the limit (L-14) */
-static int same(const char *a, const char *b, unsigned max)      /* up to a's end; the whole of b unless a is cut */
-{
-    unsigned k = 0;
-    while (a[k] && a[k] == b[k]) k++;
-    return !a[k] && (!b[k] || k + 4u > max);     /* (cut at a character: up to 3 bytes earlier) */
-}
-static int is_playing(const struct brs_item *b, int i)
+/* by the hash of its whole name: the name on the page may be cut, and its place is one in another list when the library
+   plays (L-7) */
+static int is_file(const struct brs_item *b) { return b->kind == BRS_FILE && pl.file_hash && b->hash == pl.file_hash; }
+static int is_playing(const struct brs_item *b)
 {
     if (!b || !pl.tracks || (pl.state != PL_ST_PLAYING && pl.state != PL_ST_PAUSED)) return 0;   /* (no track yet: none) */
     if (b->kind == BRS_FOLDER) return pl.folder_id && pl.folder_id == b->size;
-    return pl.folder_id && pl.folder_id == list_id && i == f_count(0) - (int)pl.tracks + (int)pl.track &&
-           same(pl.file, b->name, sizeof pl.file - 1u);
+    return pl.folder_id && pl.folder_id == list_id && is_file(b);
 }
 static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {
@@ -365,7 +363,7 @@ static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
     } else {
         b = item_at(i);
     }
-    it->icon = is_playing(b, i) ? UI_ICON_PLAY : b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : UI_ICON_NOTE;
+    it->icon = is_playing(b) ? UI_ICON_PLAY : b && b->kind == BRS_FOLDER ? UI_ICON_FOLDER : UI_ICON_NOTE;
     scpy(l, ls, b ? b->name : "?");
     if (vs) v[0] = 0;
 }
@@ -598,10 +596,28 @@ static void p_act(void *c, unsigned a)           /* a key's action (B-7); the pl
     else (void)pl_cmd(PL_C_SEEK, a == UI_ACT_FWD ? 1 : -1);
 }
 _Static_assert(PL_PATH_MAX <= PATH_MAX_DEPTH, "PL_WHERE's path fits");
+/* the playing track as a favourite: asked once a track while the menu is open (fav_known), and at a change */
+static int fav_st = -1, fav_known;
+static uint32_t fav_track;
+static uint8_t fav_c;                            /* pl_status c_fav: the list changed */
+static int p_fav(int go)
+{
+    sys_msg m;
+    if (fav_track != pl.c_track || fav_c != pl.c_fav) fav_known = 0;
+    if (fav_known && (!go || fav_st < 0 || (fav_st & UI_FAV_NONE))) return fav_st;
+    int32_t r = brs_call(BRS_FAV, 0, 0, !go ? 0u : fav_st > 0 && (fav_st & UI_FAV_YES) ? 2u : 1u, pl.c_track, &m);
+    /* SYS_ESTATE: no track, or another one by now (its news is on the way) */
+    fav_st = r == SYS_ESTATE ? UI_FAV_NONE : r != APP_OK ? -1 : (m.w[1] ? UI_FAV_YES : 0) | UI_FAV_WHY((int)(m.w[2] & 7u));
+    fav_known = 1;
+    fav_track = pl.c_track;
+    fav_c = pl.c_fav;
+    return fav_st;
+}
 /* the track menu (B-8) */
 static int p_track(void *c, int row, int go)
 {
     (void)c;
+    if (row == UI_TRK_FAV) return p_fav(go);
     if (row == UI_TRK_REPEAT) {
         if (go) (void)pl_cmd(PL_C_REPEAT, 0);
         return pl.repeat != 0;
@@ -622,7 +638,11 @@ static int p_track(void *c, int row, int go)
         if (!path_enter((int)n) || list_id != pl.folder_id) return 0;    /* (as far as it was found) */
     }
     int i = entries - (int)pl.tracks + (int)pl.track;   /* the files are the list's last rows, in the player's order */
-    return i >= 0 && i < entries ? 1 + i : 0;
+    const struct brs_item *b = i >= 0 ? item_at(i) : 0;
+    if (b && is_file(b)) return 1 + i;
+    for (i = 0; i < entries; i++)                /* (it plays from another list, L-7) */
+        if ((b = item_at(i)) && is_file(b)) return 1 + i;
+    return 0;
 }
 static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
 static void p_off(void *c)                       /* Settings > Power off: the system saves and switches off; it comes back
@@ -744,8 +764,17 @@ static void now_from_page(void)
    A decode takes 0.2 s to seconds, so it never runs inside a frame (M-039): the scene's paint leaves the empty box
    and notes what of it is due, and the main loop then decodes a slice (one MCU row) a pass, with keys, the time and
    track changes served in between. */
-static struct jpeg_dec jd;
-static uint8_t jwork[6144] __attribute__((aligned(4)));      /* the decoder's between jpeg_begin and the last slice */
+/* memory used by one of these at a time: the decoder's, between jpeg_begin and the last slice; the library's rows on show;
+   the theme files' list with a file being read. Each can start over: mem_take() tells the one that had it */
+enum { MEM_NONE, MEM_COVER, MEM_LIB, MEM_THEMES };
+static union {
+    struct { struct jpeg_dec jd; uint8_t work[6144] __attribute__((aligned(4))); } cover;
+    struct ul_mem lib;
+    struct { struct { char name[THM_NAME]; uint16_t sw[2]; } item[THM_MAX]; uint32_t file[UI_THM_APP_MAX / 4u]; } themes;
+} mem;
+static uint8_t mem_who;
+static void mem_take(unsigned who);
+struct ul_mem *ul_mem(void) { mem_take(MEM_LIB); return &mem.lib; }
 /* characters beyond the built-in font (F-006): the font service's glyphs through a cache; no service: boxes. Its own
    memory: text is drawn between the slices of a cover */
 static struct gc gcache;
@@ -809,7 +838,9 @@ static void cover_step(void)
     int e = JPEG_MORE;
     if (!cov.run) {
         pic_pos = 0;
-        e = jpeg_begin(&jd, pic_read, 0, (uint16_t)cov.s, (uint16_t)cov.s, jwork, sizeof jwork, &in);
+        mem_take(MEM_COVER);
+        e = jpeg_begin(&mem.cover.jd, pic_read, 0, (uint16_t)cov.s, (uint16_t)cov.s, mem.cover.work,
+                       sizeof mem.cover.work, &in);
         if (e == JPEG_OK) {
             ui_cover_start(&sh.u, &cov.c, cov.x, cov.y, cov.s, in.out_w, in.out_h);
             cov.sent.y0 = 0; cov.sent.y1 = -1;
@@ -819,7 +850,7 @@ static void cover_step(void)
     } else {
         const struct ui_canvas full = cv;
         cv.cx0 = cov.part.x0; cv.cy0 = cov.part.y0; cv.cx1 = cov.part.x1; cv.cy1 = cov.part.y1;
-        e = jpeg_slice(&jd, cover_row, &cov.c);
+        e = jpeg_slice(&mem.cover.jd, cover_row, &cov.c);
         cv = full;
         int y0 = cov.sent.y0 > cov.part.y0 ? cov.sent.y0 : cov.part.y0;
         int y1 = cov.sent.y1 < cov.part.y1 ? cov.sent.y1 : cov.part.y1;
@@ -858,11 +889,20 @@ static void pic_refresh(void)
 }
 
 /* ---- theme files (UI backlog S-1, S-6): munix/svc_theme.h, munix/ui_themefile.h ------------------------------- */
-static struct { char name[THM_NAME]; uint16_t sw[2]; } th_item[THM_MAX];
-static int th_n = -1;                            /* files listed; -1: not read since the volumes last changed */
+static int th_n = -1;                            /* files listed (mem.themes); -1: not read since the volumes last changed,
+                                                    or its memory went to another */
 static uint32_t th_buf[UI_THM_APP_MAX / 4u];     /* the app part of the file in use */
 static struct ui_thm th_file;
 static struct ui_theme th_theme;
+
+static void mem_take(unsigned who)
+{
+    if (mem_who == who) return;
+    if (mem_who == MEM_COVER) cov.run = 0;       /* (a cover still due starts over) */
+    if (mem_who == MEM_LIB) ul_drop();
+    if (mem_who == MEM_THEMES) th_n = -1;
+    mem_who = (uint8_t)who;
+}
 
 static uint32_t crc32(uint32_t crc, const void *p, uint32_t n)   /* (a nibble at a time: 2 KB, once a theme) */
 {
@@ -882,14 +922,15 @@ static void themes_read(void)
 {
     struct thm_item it;
     uint32_t gen;
+    mem_take(MEM_THEMES);
     th_n = 0;
     for (uint32_t i = 0; i < THM_MAX && thm_list(i, &it, &gen) == 1; i++) {
         struct ui_thm_file h;                    /* its header, for the two colours */
         if (thm_read(it.name, 0, &h, sizeof h, &gen) != (int32_t)sizeof h) continue;
-        for (unsigned k = 0; k < THM_NAME; k++) th_item[th_n].name[k] = it.name[k];
-        th_item[th_n].name[THM_NAME - 1u] = 0;
-        th_item[th_n].sw[0] = h.col[UI_THC_BG];
-        th_item[th_n].sw[1] = h.col[UI_THC_BOOT_FIELD];
+        for (unsigned k = 0; k < THM_NAME; k++) mem.themes.item[th_n].name[k] = it.name[k];
+        mem.themes.item[th_n].name[THM_NAME - 1u] = 0;
+        mem.themes.item[th_n].sw[0] = h.col[UI_THC_BG];
+        mem.themes.item[th_n].sw[1] = h.col[UI_THC_BOOT_FIELD];
         th_n++;
     }
 }
@@ -899,28 +940,29 @@ static int t_item(void *c, int i, char *l, unsigned ls, uint16_t sw[2])
     if (th_n < 0) themes_read();
     if (i < 0 || i >= th_n) return 0;
     if (!ls) return 1;
-    scpy(l, ls, th_item[i].name);
-    sw[0] = th_item[i].sw[0];
-    sw[1] = th_item[i].sw[1];
+    scpy(l, ls, mem.themes.item[i].name);
+    sw[0] = mem.themes.item[i].sw[0];
+    sw[1] = mem.themes.item[i].sw[1];
     return 1;
 }
 /* the file of this name as the theme: 1, or 0 when it is not there or not sound (the theme shown stays). It is read
-   into the JPEG decoder's work buffer (a cover under way starts over), and taken only once it is sound */
-_Static_assert(sizeof jwork >= sizeof th_buf, "a theme file's app part");
+   into the shared memory (a cover under way starts over), and taken only once it is sound */
+_Static_assert(sizeof mem.themes.file >= sizeof th_buf, "a theme file's app part");
 static int theme_use(const char name[THM_NAME])
 {
     struct ui_thm f;
     uint32_t gen;
-    cov.run = 0;
-    int32_t n = thm_read(name, 0, jwork, sizeof th_buf, &gen);
+    void *file = mem.themes.file;
+    mem_take(MEM_THEMES);
+    int32_t n = thm_read(name, 0, file, sizeof th_buf, &gen);
     int base = -1;
-    if (n > 0 && !ui_thm_open(&f, jwork, (uint32_t)n, ui_tab->columns_rtl, crc32))
+    if (n > 0 && !ui_thm_open(&f, file, (uint32_t)n, ui_tab->columns_rtl, crc32))
         base = ui_thm_base(&f, ui_themes, ui_tab->nthemes);
     if (base < 0) {
         logs("UI: THEME FILE NOT USED");
         return 0;
     }
-    __builtin_memcpy(th_buf, jwork, f.f->app_len);
+    __builtin_memcpy(th_buf, file, f.f->app_len);
     (void)ui_thm_open(&th_file, th_buf, f.f->app_len, ui_tab->columns_rtl, crc32);
     (void)ui_thm_theme(&th_file, ui_themes, ui_tab->nthemes, &th_theme);
     ui_shell_theme_file(&sh, &th_theme, &th_file);
@@ -929,7 +971,7 @@ static int theme_use(const char name[THM_NAME])
 static int t_load(void *c, int i)
 {
     (void)c;
-    return i >= 0 && i < th_n && theme_use(th_item[i].name);
+    return i >= 0 && i < th_n && theme_use(mem.themes.item[i].name);
 }
 /* the volumes changed: the list is read again when it is next shown; a chosen theme whose file was away is used once
    it is back (one in use stays: it is in RAM) */
@@ -1020,10 +1062,11 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb, p_act, p_track }; /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb, p_act, p_track, 0 };
+static struct ui_lib_ops lib_ops; /* (power_off: set where the system can) */
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
-#define STATE_MAGIC 0x33534955u                  /* "UIS3": with the folder path and the track menu's place */
+#define STATE_MAGIC 0x34534955u                  /* "UIS4": with the folder path, the track menu's and the library's place */
 struct kept_state {
     uint32_t magic;
     uint8_t scr, depth, pad[2];                  /* depth: path entries kept, 0xFF = deeper than kept */
@@ -1056,9 +1099,10 @@ static void state_load(void)
         for (int i = 0; i < k.depth; i++) path[i] = k.path[i];
         whole = path_enter(k.depth);
     }
-    if (k.scr < UI_SCR_TRACK) sh.scr = k.scr;
+    if (k.scr < UI_SCR_TRACK && (k.scr != UI_SCR_LIB || ops.lib)) sh.scr = k.scr;
     for (int i = 0; i < UI_SCRS; i++)
         if (i != UI_SCR_FOLDERS || whole) { sh.sel[i] = k.sel[i]; sh.first[i] = k.first[i]; }
+    sh.sel[UI_SCR_LIB] = sh.first[UI_SCR_LIB] = 0;   /* (the opened lists aren't kept: its first screen) */
     if (sh.sel[UI_SCR_FOLDERS] >= entries || sh.first[UI_SCR_FOLDERS] > sh.sel[UI_SCR_FOLDERS])   /* the folder changed */
         sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
     sh.dirty = UI_DIRTY_ALL;
@@ -1103,6 +1147,7 @@ static void player_news(uint32_t ms)
     if (track || (card && pl.state != PL_ST_CARD_OUT)) {   /* (a card back: a cover its pull cut short) */
         pic_refresh();
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
+        ul_track();                              /* (the library's rows: which one plays) */
     }
     if (state || (dsp && !track)) ui_shell_event(&sh, UI_EV_STATE, 0, ms);   /* (the info line's EQ, the EQ row) */
     if (vol && !track) ui_shell_event(&sh, limit ? UI_EV_STATE : UI_EV_VOLUME, 0, ms);
@@ -1171,6 +1216,7 @@ int app_main(const struct app_start *st)
     now.battery = ss.battery_pct;
     pic_refresh();
     if (ssp && SYSI_STATUS_HAS(ss.size, can) && (ss.can & SYSI_CAN_POWER_OFF)) ops.power_off = p_off;
+    if (ul_init(&lib_ops)) ops.lib = &lib_ops;   /* (an image without the library: its tile says "soon") */
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     sh.folder_empty = bad_folder ? "Can't read this folder" : 0;   /* (the folder was read before the shell began) */
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
@@ -1199,6 +1245,8 @@ int app_main(const struct app_start *st)
             continue;
         }
         state_save();
+        if (sh.scr != UI_SCR_TRACK) fav_known = 0;   /* (asked again when the track menu opens) */
+        if (ops.lib) ul_seen(sh.sel[UI_SCR_LIB]);   /* (drawn above: found again when the lists change) */
         /* the cover, a slice a pass: only on Now playing, and not while the volume shows over it */
         if (sh.scr != UI_SCR_NOW) cov.due = cov.run = 0;
         int cover = cov.due && !sh.vol_shown && !sh.resume_s && (!ssp || ss.screen_on);
@@ -1217,6 +1265,8 @@ int app_main(const struct app_start *st)
         int themes = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_THEME && (!ssp || ss.screen_on);
         int about = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_ABOUT && (!ssp || ss.screen_on);
         if ((folders || about || themes) && wait > 1000u) wait = 1000u;   /* (About: its uptime each second) */
+        int reading = ops.lib && sh.scr == UI_SCR_LIB && (!ssp || ss.screen_on) && ul_reading();
+        if (reading && wait > 500u) wait = 500u;     /* (its progress comes without an event) */
         uint32_t st = ui_shell_time(&sh, sys_time_ms());           /* the volume overlay's end (L-9) */
         if (st < wait) wait = st + 1u;
         if (idle == 1 && pl.state != PL_ST_FAILED) {     /* (L-16's message, when its time comes) */
@@ -1231,7 +1281,7 @@ int app_main(const struct app_start *st)
         }
         if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;
-        (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE, wait, &got);
+        (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE | APP_EV_LIBRARY, wait, &got);
         uint32_t ms = sys_time_ms();
         if (got & APP_EV_LEASE) {               /* the system took the screen back: lease again, draw everything */
             if (lease_take()) return 2;
@@ -1257,6 +1307,11 @@ int app_main(const struct app_start *st)
             sh.dirty = UI_DIRTY_ALL;
         }
         if (got & APP_EV_SYSTEM) system_news(ms);
+        if (ops.lib && (sh.scr == UI_SCR_LIB || (got & APP_EV_LIBRARY))) {
+            int row = 0, r = ul_news(&row);
+            if (r == 2) ui_shell_lib_row(&sh, row);
+            else if (r && sh.scr == UI_SCR_LIB) sh.dirty = UI_DIRTY_ALL;
+        }
         if (themes && vols_changed()) { browser_reopen(); sh.dirty = UI_DIRTY_ALL; }   /* (a card came or went) */
         if (folders && sh.scr == UI_SCR_FOLDERS) {
             if (vols_changed()) {

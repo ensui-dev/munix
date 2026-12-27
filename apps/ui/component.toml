@@ -10,7 +10,7 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_app.c", "glyph_cache.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/core/themefile.c",
+sources = ["ui_app.c", "ui_library.c", "glyph_cache.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/core/themefile.c",
            "../../ui/screens/screens.c",
            "../../ui/scene/scene.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
            "../../services/image/jpeg.c",

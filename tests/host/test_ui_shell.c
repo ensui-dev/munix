@@ -59,15 +59,20 @@ static int offs;
 static void off(void *c) { (void)c; offs++; }
 static uint32_t hdb(uint32_t l) { return 2u * (100u - l) + 1u; }   /* (any table: the shell only shows it) */
 static int rep, shown, can_show = 1;             /* the track menu's owner (B-8): the track is row 12 of folder 2 */
+static int fav = -1, fav_why;                    /* no favourites at first: the row is not there */
 static int track(void *c, int row, int go)
 {
     (void)c;
+    if (row == UI_TRK_FAV) {
+        if (go && fav >= 0 && (!fav_why || fav_why == 4)) fav = !fav;
+        return fav < 0 ? -1 : fav == 2 ? UI_FAV_NONE : fav | UI_FAV_WHY(fav_why);
+    }
     if (row == UI_TRK_REPEAT) { if (go) rep = !rep; return rep; }
     if (row != UI_TRK_SHOW || !can_show) return 0;
     if (go) { shown++; depth = 1; folder = 2; return 13; }
     return 1;
 }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0 };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -780,6 +785,47 @@ int main(void)
         CHECK(step() == 2 && sh.scr == UI_SCR_NOW);   /* Function pressed: Now playing, and Back goes to the folder */
         ev(UI_EV_BACK, 0); step();
         CHECK(sh.scr == UI_SCR_FOLDERS);
+        /* with favourites their row is the first: OK adds and takes away, a refusal says why, with no track it is
+           dimmed; the rows below are the same as without it */
+        fav = 0;
+        FN_HELD(); step();
+        static uint16_t no_[W * H];
+        memcpy(no_, fa, sizeof no_);
+        ev(UI_EV_OK, 0); step();
+        CHECK(fav == 1 && sh.scr == UI_SCR_TRACK && memcmp(no_, fa, sizeof no_));
+        ev(UI_EV_OK, 0); step();
+        CHECK(fav == 0 && !memcmp(no_, fa, sizeof no_));
+        fav_why = 1;
+        ev(UI_EV_RIGHT, 0); step();
+        CHECK(fav == 0 && memcmp(no_, fa, sizeof no_));
+        {                                        /* list full, busy, can't read, not saved: each its own words; what
+                                                    can't be saved is only said of a favourite */
+            static uint16_t say[5][W * H];
+            for (fav_why = 4; fav_why >= 0; fav_why--) {
+                sh.dirty = UI_DIRTY_ALL; step();
+                memcpy(say[fav_why], fa, sizeof say[0]);
+            }
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < i; j++) CHECK(memcmp(say[i], say[j], sizeof say[0]));
+            CHECK(!memcmp(say[4], no_, sizeof no_) && !memcmp(say[0], no_, sizeof no_));
+            fav = 1;
+            fav_why = 0; sh.dirty = UI_DIRTY_ALL; step();
+            memcpy(say[0], fa, sizeof say[0]);
+            fav_why = 4; sh.dirty = UI_DIRTY_ALL; step();
+            CHECK(memcmp(say[0], fa, sizeof say[0]));
+            ev(UI_EV_OK, 0); step();             /* it can still be taken out */
+            CHECK(fav == 0 && !memcmp(no_, fa, sizeof no_));
+        }
+        fav_why = 0;
+        ev(UI_EV_DOWN, 0); step();
+        ev(UI_EV_OK, 0); step();
+        CHECK(rep == 1 && fav == 0);
+        ev(UI_EV_OK, 0); step();
+        ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); step();
+        CHECK(sh.sel[UI_SCR_TRACK] == UI_TRK_ROWS - 1);
+        ev(UI_EV_OK, 0); step();
+        CHECK(shown == 2 && sh.scr == UI_SCR_FOLDERS);
+        fav = -1;
         now.playing = -1;                        /* nothing loaded: it opens too */
         FN_HELD(); step();
         CHECK(sh.scr == UI_SCR_TRACK);

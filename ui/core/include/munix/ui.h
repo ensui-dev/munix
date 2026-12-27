@@ -108,14 +108,18 @@ struct ui {
     int inset_rows;
     int under;                                   /* the scene: the background under this paint is painted already */
     int batt_pct;                                /* the battery percentage beside its icon (UI backlog L-10) */
+    int library;                                 /* the main menu's Library can be opened (L-7), else it says "soon" */
     const struct ui_thm *thm;                    /* the theme file's marks (S-2, S-3; munix/ui_themefile.h), or NULL */
 };
 
 /* struct ui_box: munix/ui_font.h */
 
+#define UI_ITEM_ON 1u
+#define UI_ITEM_YIELD 2u                             /* a list row's label gets the room first; what is left is the value's,
+                                                        and none is drawn when that is only a scrap (L-7) */
 struct ui_item {
     uint8_t icon;                                /* enum ui_icon or UI_ICON_NONE */
-    uint8_t enabled;
+    uint8_t enabled;                             /* 0 dimmed, UI_ITEM_ON; | UI_ITEM_YIELD: the value gives way */
     const char *label, *value;                   /* value may be NULL */
     uint16_t swatch[2];                          /* UI_ICON_SWATCH: a theme's ground and its colour (S-6) */
 };
@@ -158,6 +162,10 @@ void ui_status_bar(struct ui *u, const char *title, int playing, unsigned batter
    centred in the content band; its box */
 void ui_volume_overlay(struct ui *u, unsigned vol);
 struct ui_box ui_volume_overlay_box(struct ui *u);
+/* the letter a held Up / Down has reached (L-7), at the hero size in a panel at the list's right, where it hides the
+   least of the names; ch = its code point; its box */
+void ui_letter_overlay(struct ui *u, unsigned ch);
+struct ui_box ui_letter_overlay_box(struct ui *u);
 void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length);
 /* a retro window: frame, returns the inner box (a modern theme: the box unchanged, nothing drawn) */
 struct ui_box ui_window(struct ui *u, struct ui_box b);

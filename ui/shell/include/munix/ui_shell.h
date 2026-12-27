@@ -30,6 +30,7 @@ enum ui_ev {
 };
 
 enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS,
+              UI_SCR_LIB,                        /* the library's lists (L-7) */
               UI_SCR_TRACK,                      /* the track menu, over the screen it was opened from (B-8) */
               UI_SCRS };
 
@@ -86,7 +87,8 @@ enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B
 enum { UI_ACT_NEXT = 17, UI_ACT_PREV, UI_ACT_FWD, UI_ACT_BACK, UI_ACT_MUTE,
        UI_ACT_TRACK };                           /* the track menu; in it: back to the screen it was opened from (B-8) */
 /* the track menu's rows */
-enum ui_track_row { UI_TRK_REPEAT, UI_TRK_EQ, UI_TRK_SHOW, UI_TRK_ROWS };
+enum ui_track_row { UI_TRK_FAV,                  /* (left out where the owner has no favourites) */
+                    UI_TRK_REPEAT, UI_TRK_EQ, UI_TRK_SHOW, UI_TRK_ROWS };
 /* in the stored pairs a key's long press is the key's code + this. Up and Down have none: held, they scroll */
 #define UI_KEY_LONG 16u
 #define UI_KEYMAP_BYTES 32u                      /* the longest stored value (SETK_KEYMAP: 16 pairs) */
@@ -138,6 +140,27 @@ void ui_eq_from_block(const uint8_t *blk, unsigned len, struct ui_prefs *p);
 /* the defaults of a fresh store (D-025, D-026): dark, smooth, normal rows, cover left, volume only, 60 %, 30 s */
 void ui_prefs_defaults(struct ui_prefs *p);
 
+/* the library's lists (L-7), one opened from another; the owner keeps which (as the folder browser's) */
+struct ui_lib_ops {
+    void *ctx;
+    const char *(*title)(void *ctx);
+    int (*count)(void *ctx);
+    void (*item)(void *ctx, int i, struct ui_item *it, char *label, unsigned lsz, char *value, unsigned vsz);
+    int (*open)(void *ctx, int i);               /* 0 nothing, 1 entered a list, 2 started playing, 3 the same list with
+                                                    other rows (the other storage) */
+    int (*up)(void *ctx);                        /* 0 = at the first screen, else 1 + the row to select */
+    /* a list sorted by name: the row to go to from row i, a letter on (dir 1) or back (-1), and the letter there; < 0:
+       not sorted by name (a held key then moves by pages) */
+    int (*letter)(void *ctx, int i, int dir, unsigned *ch);
+    const char *(*empty)(void *ctx);             /* what an empty list says */
+    int (*msg)(void *ctx, const char *t[3]);     /* 1: there are no lists, and why: a heading and two lines */
+};
+/* what UI_TRK_FAV answers: -1 no favourites in this image, else UI_FAV_YES when the track is one, UI_FAV_NONE with no
+   track to ask about, and why the last change was not made (or not kept) in UI_FAV_WHY: 1 the list is full, 2 busy,
+   3 it can't be read, 4 made, but only until the player is switched off */
+#define UI_FAV_YES  1
+#define UI_FAV_NONE 2
+#define UI_FAV_WHY(n) ((n) << 2)
 struct ui_shell_ops {
     void *ctx;
     /* the folder browser: the current folder's title, its rows, a row's content */
@@ -168,10 +191,11 @@ struct ui_shell_ops {
     uint32_t (*vol_hdb)(uint32_t level);
     /* a key's action on the player (B-7): UI_ACT_FWD, UI_ACT_BACK or UI_ACT_MUTE; may be NULL */
     void (*player)(void *ctx, unsigned act);
-    /* the track menu (B-8), may be NULL (its rows are dimmed). go 0: UI_TRK_REPEAT: the track repeats; UI_TRK_SHOW: its
+    /* the track menu (B-8), may be NULL (its rows are dimmed). UI_TRK_FAV: UI_FAV_*, go 1: the other way round. go 0: UI_TRK_REPEAT: the track repeats; UI_TRK_SHOW: its
        folder can be shown. go 1: UI_TRK_REPEAT: the other way round; UI_TRK_SHOW: list its folder; returns 1 + its row,
        0: it could not (the listed folder may have changed) */
     int (*track)(void *ctx, int row, int go);
+    const struct ui_lib_ops *lib;                /* the library (L-7); NULL: its tile says "soon" */
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
@@ -197,6 +221,8 @@ struct ui_shell {
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
+    unsigned letter;                             /* the letter overlay (L-7) shows this one until letter_until, 0: none */
+    uint32_t letter_t, letter_until;             /* letter_t: the last jump */
     const struct ui_theme *ext;                  /* the theme from a file (S-1) and its marks, the owner's; NULL: the
                                                     built-in one of p.theme */
     const struct ui_thm *thm;
@@ -229,7 +255,13 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
 /* the volume overlay (L-9) shows while the volume changes and this long after its last change (a working
    value: no source gives one; to judge on the device) */
 #define UI_VOL_OVERLAY_MS 1500u
+/* in a list sorted by name a held key goes by letters in place of pages (L-7), one each UI_LETTER_MS, so that a letter
+   can be read and stopped at; the overlay goes away UI_LETTER_SHOW_MS after the last (working values) */
+#define UI_LETTER_MS 180u
+#define UI_LETTER_SHOW_MS 600u
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
+/* the library's lists are others now (L-7): select row */
+void ui_shell_lib_row(struct ui_shell *sh, int row);
 /* a key (UI_KEY_*, by its place on the device) with the preferences' actions (B-7): type 1 pressed, 2 long, 3 repeat,
    4 released (munix/app.h APP_IN_*). A key acts when pressed; one with a long action does its short one when released
    before the long press, so only it waits. A key that moves in lists (Up, Down) keeps repeating and has no long action,

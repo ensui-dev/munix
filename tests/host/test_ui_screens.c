@@ -281,6 +281,85 @@ int main(int argc, char **argv)
                 CHECK((memcmp(a, b, sizeof a[0] * W * (unsigned)ui_m.status_h) != 0) == icon);
             }
         }
+    for (int th = 0; th < UI_THEMES; th++)       /* L-7: the letter overlay is on the panel's visible part, clear of the
+                                                    scrollbar, changes nothing outside its box, and every letter fits;
+                                                    a yielding value never costs the label a pixel and stays or goes the
+                                                    same whether its row is selected or not */
+        for (int k = 0; k < 4; k++) {
+            struct ui_canvas ca, cb;
+            struct ui u, v;
+            ui_canvas_rows(&ca, a, W, H, W);
+            ui_canvas_rows(&cb, b, W, H, W);
+            ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+            ui_init(&v, &cb, &ui_themes[th], 0, inset, 62);
+            u.ty = v.ty = k < 2 ? &ui_themes[th].type[k] : &ui_themes[th].type_large[k - 2];
+            struct ui_box p = ui_letter_overlay_box(&u);
+            int l, r;
+            ui_span(&u, p.y0, p.y1, &l, &r);
+            CHECK(p.x0 >= l && p.x1 < r - ui_m.scrollbar_w && p.y0 >= ui_m.status_h && p.y1 < H - ui_m.now_h);
+            for (unsigned ch = 'A' - 1u; ch <= 'Z'; ch++) {
+                char t[2] = { (char)(ch < 'A' ? '#' : ch), 0 };
+                CHECK(ui_text_width(u.ty->hero, t) <= p.x1 - p.x0 + 1 - 2 * ui_m.s);
+                memset(a, 0x5A, sizeof a);
+                ui_letter_overlay(&u, (unsigned char)t[0]);
+                int out = 0, ink = 0;
+                for (int y = 0; y < H; y++)
+                    for (int x = 0; x < W; x++) {
+                        int in = x >= p.x0 && x <= p.x1 && y >= p.y0 && y <= p.y1;
+                        out += !in && a[y * W + x] != 0x5A5Au;
+                        ink += in && a[y * W + x] == u.t->text;
+                    }
+                CHECK(!out && ink > 8);
+            }
+            {                                    /* its lines only in a font file that can't be read (F-7): the heading's
+                                                    linked size, not a replacement box */
+                static struct ui_glyph gl[224];
+                struct ui_font hero = *u.ty->hero;
+                struct ui_type ty = *u.ty;
+                memcpy(gl, hero.glyph, ('Z' - 0x20 + 1u) * sizeof gl[0]);
+                for (unsigned ch = 'A'; ch <= 'Z'; ch++) gl[ch - 0x20u].off = UI_GLYPH_STORED;
+                hero.glyph = gl;
+                ty.hero = &hero;
+                ty.heading = ty.title;
+                u.ty = &ty;
+                int all = 0;
+                for (unsigned ch = 'A'; ch <= 'Z'; ch++) {
+                    char t[2] = { (char)ch, 0 };
+                    int got = 0, want = 0;
+                    memset(a, 0x5A, sizeof a);
+                    memset(b, 0x5A, sizeof b);
+                    ui_letter_overlay(&u, ch);
+                    (void)ui_text(&cb, 100, 100, t, ty.title, u.t->text);
+                    for (int y = 0; y < H; y++)      /* (the panel's frame may have the text's colour) */
+                        for (int x = 0; x < W; x++) {
+                            got += x > p.x0 + 5 && x < p.x1 - 5 && y > p.y0 + 5 && y < p.y1 - 5 && a[y * W + x] == u.t->text;
+                            want += b[y * W + x] == u.t->text;
+                        }
+                    CHECK(got == want);
+                    all += want;
+                }
+                CHECK(all > 100);                /* (a smooth L has no pixel of the full colour) */
+                u.ty = v.ty;
+            }
+            static const char *const labels[] = { "Dusk", "Morning Light", "Morning Light on the Far Side of the Bay" };
+            for (int i = 0; i < 3; i++)
+                for (int sel = -1; sel <= 0; sel++) {
+                    struct ui_item with = { UI_ICON_NOTE, UI_ITEM_ON | UI_ITEM_YIELD, labels[i], "Kestrel & Vane", { 0, 0 } };
+                    struct ui_item none = with;
+                    none.value = 0;
+                    ui_scr_list(&u, "Songs", &with, 1, sel, 0, 1, 1, &now_c);
+                    ui_scr_list(&v, "Songs", &none, 1, sel, 0, 1, 1, &now_c);
+                    int first = W;               /* the leftmost column the value changes */
+                    for (int y = 0; y < H; y++)
+                        for (int x = 0; x < W; x++)
+                            if (a[y * W + x] != b[y * W + x] && x < first) first = x;
+                    static int shown[2];
+                    shown[sel + 1] = first < W;
+                    if (sel == 0) CHECK(shown[0] == shown[1]);
+                    CHECK(i != 0 || first < W);
+                    CHECK(i != 2 || first == W); /* the label alone fills the row: no scrap beside it */
+                }
+        }
     for (int th = 0; th < UI_THEMES; th++)       /* the plug-in countdown fits its panel in every text set */
         for (int k = 0; k < 4; k++) {
             struct ui_canvas ca;
