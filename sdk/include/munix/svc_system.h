@@ -35,6 +35,9 @@ struct sys_status {
     char kernel[16], product[16];       /* the versions (SemVer, D-024), NUL-terminated */
     uint32_t read_errs;                 /* storage read errors since boot (both devices) */
     uint32_t can;                       /* SYSI_CAN_*: what this image can do; fixed from the start (appended 2026-12-26) */
+    uint8_t resume_in_s, pad3[3];       /* USB power arrived while music played: the output is silent for some seconds, so
+                                           the system paused it and goes on by itself in this many seconds (0: no such
+                                           pause; Play goes on at once). c_usb moves with it (appended 2026-12-27) */
 };
 #define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 

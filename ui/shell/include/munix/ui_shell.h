@@ -67,8 +67,8 @@ enum ui_set_row {
     UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT,
     UI_SET_POWER, UI_SET_ROWS
 };
-/* a list row's value, bytes with its NUL: the longest is the EQ row with its note (L-13), "Loudness \u00b7 fewer bands
-   for this file" (38), with room for a longer format name */
+/* a list row's value, bytes with its NUL: the EQ row with its note (L-13), "Loudness \u00b7 off (DSD)", with room for a
+   longer format name */
 #define UI_VAL_MAX 40
 /* the keys a UI can remap (the app key codes, munix/app.h APP_KEY_*): the D-pad, A, B, Function, Play; never Power
    (the power and kill-chord key) nor the wheel (its own setting) */
@@ -177,6 +177,9 @@ struct ui_shell {
     int large_ok;                                /* the image's Large strikes can be drawn (F-5): the owner says so */
     const char *eq_note;                         /* (may be NULL) why the file playing runs fewer EQ bands than chosen,
                                                     or none: shown after the EQ row's preset (L-13); the owner's */
+    uint8_t resume_s;                            /* the system paused the music for a plug-in and goes on in so many seconds
+                                                    (0: no): a popup counts them down on every screen; the owner's, with
+                                                    UI_EV_STATE at each change */
     uint32_t full, partial;                      /* draws, for the report */
     struct ui_box drawn[6];                      /* what the last ui_shell_draw drew (for the display's dirty areas) */
     int ndrawn;
@@ -219,6 +222,7 @@ struct ui_scene;
 int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc);
 /* the settings screen's rows (exposed for tests) */
 int ui_shell_settings_rows(void);
+extern const char *const ui_set_labels[UI_SET_ROWS];   /* the settings rows' names */
 /* Settings row i's value as the list shows it (enum ui_set_row) */
 void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned n);
 

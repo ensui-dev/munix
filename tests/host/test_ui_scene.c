@@ -248,6 +248,8 @@ static void script(void)
     now.volume = UI_VOL_ON | 100u; ev(UI_EV_VOLUME, 0); step(STATE);      /* wider, */
     now.volume |= UI_VOL_MUTED; ev(UI_EV_VOLUME, 0); step(STATE);         /* muted, */
     now.volume = UI_VOL_ON | 81u | UI_VOL_LIMIT(81) | UI_VOL_DB(40); ev(UI_EV_VOLUME, 0); step(STATE);   /* in dB, */
+    sh.resume_s = 5; ev(UI_EV_VOLUME, 0); step(STATE);                    /* (a countdown waits under the volume) */
+    sh.resume_s = 0;
     now.volume |= UI_VOL_REFUSED; ev(UI_EV_VOLUME, 0); step(STATE);       /* and at the limit (L-14) */
     ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);
     ev(UI_EV_PLAY, 0); ev(UI_EV_STATE, 0); step(STATE);

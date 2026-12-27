@@ -149,6 +149,7 @@ char *ui_fmt_time(char *b, unsigned secs);
 #define UI_VOL_LIMIT(m) ((unsigned)(m) << 24)        /* the highest level allowed (1..100), marked on the overlay's meter;
                                                         0: not marked */
 #define UI_VOL_REFUSED 0x800u                        /* the wheel was turned past the limit: the overlay says so */
+#define UI_VOL_RESUME(n) (0x2000u | (unsigned)(n))   /* (for the overlay only) no volume: playback goes on in n seconds */
 #define UI_VOL_PCT 0x1000u                           /* the level with a percent sign */
 /* the volume's text: the level ("64", "64%"), or with UI_VOL_DB the dB ("-38.5", "Off"); returns its length */
 unsigned ui_vol_text(char b[8], unsigned vol);

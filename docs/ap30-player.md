@@ -28,6 +28,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     wheel), the panel sleeps and core A drops to 50 MHz;
   * the UI app draws nothing while the system page says the screen is off, and the display server holds its
     flushes (`dispapp_hold`), so nothing is sent to a sleeping panel; on wake the app draws what changed.
+* **USB power arriving (F-012, `services/power/plug.c`):** it silences the AP30's headphone output for about 4.5 s,
+  from a charger as from a computer (M-044, T24). So when music plays, the base pauses it for 5 s and goes on by
+  itself; the system page counts the seconds (`resume_in_s`) and the UI shows them. Play goes on at once; a card
+  taken out in that time leaves it paused. A short press of Power that begins within 1 s of the power's arrival is
+  ignored, because the line can rise by itself then (M-045).
 * **The battery:** the level on the system page, the low-battery warning in the log, power-off when the cell is
   empty, no start below the boot threshold without USB.
 * **Resume (backlog A-3):** while something plays, the base updates the settings' resume point every half second
@@ -221,9 +226,20 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 9d4c9ef0fbf826d3b0c31d4b0288c190eaf8a467cb59597f552551c20e1dee2f.
+Image sha256 4b71612805d9a35893b0c3ade9be8c352b544026938bc501b10513168ba8fdb3.
 
 ## Runs
+2026-12-27, the image of munix 1f34869 (sha256 46738a59...), the same owner and card:
+* **As expected, by its user's word:** Now playing opens at once and the cover fills in line by line; the volume
+  overlay shows with the wheel on volume only; several quick presses of Next; the card pulled while a cover was
+  loading: the song resumes once it is back and the cover loads again from its start.
+* **Found:** the underruns count rises by one at Next, Previous and a card's return without anything to hear (M-041);
+  USB power silences the output for 4 to 5 s (M-044); the screen went off once by itself, which may have been the
+  timeout (M-045).
+
+2026-12-27, the image of munix 858654c (sha256 ced58204...), further use: the card pulled during playback pauses, and
+the song goes on at the same time once it is back.
+
 2026-12-26, the image of munix 858654c (sha256 ced58204...), used by its owner with a card of 134 and more tracks:
 * **As expected:** the battery level after a start on USB power (M-033); the wheel before the first track (M-034); the
   time after a pause (M-035); Function to Now playing and back; About's values while scrolled (M-036, by the user's

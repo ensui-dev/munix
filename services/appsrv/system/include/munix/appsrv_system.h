@@ -13,7 +13,7 @@
 #include "munix/svc_system.h"
 
 struct sysapp_now { uint16_t battery_mv; uint8_t battery_pct, charging, low, usb, screen_on; uint32_t uptime_s;
-                    uint32_t read_errs; };
+                    uint32_t read_errs; uint8_t resume_in_s; };
 
 struct sysapp {
     struct appsrv *srv;

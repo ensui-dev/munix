@@ -551,7 +551,7 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 /* ---- the player ----------------------------------------------------------------------------------------------- */
 static char n_title[40], n_artist[33], n_album[33], n_format[40], n_levels[16];
 static char eq_note[32];                         /* why the file playing runs fewer EQ bands, or none (L-13) */
-_Static_assert(sizeof eq_note >= sizeof "fewer bands for this file" + 6, "the EQ note and a longer format name");
+_Static_assert(sizeof eq_note >= sizeof "off (DSD)" + 12, "the EQ note and a longer format name");
 
 static void p_pp(void *c) { (void)c; (void)pl_cmd(PL_C_PAUSE, 0); }
 static void p_skip(void *c, int d) { (void)c; (void)pl_cmd(d > 0 ? PL_C_NEXT : PL_C_PREV, 0); }
@@ -617,8 +617,8 @@ static void now_from_page(void)
        count is the player's to know (its limits change as decoders get faster) */
     struct buf e = { { 0 }, 0 };
     if (pl.dsp_off == PL_DSPOFF_FORMAT || pl.dsp_off == PL_DSPOFF_BUDGET) {
-        b_str(&e, pl.dsp_off == PL_DSPOFF_FORMAT ? "off for " : "fewer bands for ");
-        b_str(&e, fn[0] ? fn : "this file");
+        b_str(&e, pl.dsp_off == PL_DSPOFF_FORMAT ? "off" : "reduced");   /* (short: it fits beside "EQ" after every */
+        if (pl.dsp_off == PL_DSPOFF_FORMAT && fn[0]) { b_str(&e, " ("); b_str(&e, fn); b_str(&e, ")"); }   /* preset) */
     }
     scpy(eq_note, sizeof eq_note, e.s);
     now.title = n_title;
@@ -1041,6 +1041,10 @@ static void system_news(uint32_t ms)
     if (!ssp || !app_page_read(ssp, &n, sizeof n)) return;
     int bat = n.c_battery != ss.c_battery;
     ss = n;
+    if (sh.resume_s != n.resume_in_s) {          /* (the page's fields past an older system's stay 0) */
+        sh.resume_s = n.resume_in_s;
+        ui_shell_event(&sh, UI_EV_STATE, 0, ms);
+    }
     now.battery = ss.battery_pct;
     if (bat) ui_shell_event(&sh, UI_EV_BATTERY, 0, ms);
 }
@@ -1112,7 +1116,7 @@ int app_main(const struct app_start *st)
         state_save();
         /* the cover, a slice a pass: only on Now playing, and not while the volume shows over it */
         if (sh.scr != UI_SCR_NOW) cov.due = cov.run = 0;
-        int cover = cov.due && !sh.vol_shown && (!ssp || ss.screen_on);
+        int cover = cov.due && !sh.vol_shown && !sh.resume_s && (!ssp || ss.screen_on);
         if (cover) {
             (void)app_gfx_sync(&lease);
             cover_step();

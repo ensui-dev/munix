@@ -1396,15 +1396,19 @@ static void handle_event(const struct coreb_rec *r)
         }
         int seeks = pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0;
         /* a stream to seek in: its segment starts at the target from the first, so player_head never says frame 0 while
-           the seek is under way, nor until the segment after it arrives */
-        push_seg(r->w[1], r->w[0], seeks ? pending_seek_frame : r->w[2]);
+           the seek is under way, nor until the segment after it plays. Nothing of this one is ever heard, so it lies
+           out of the output's reach: counted from r->w[1], the time ran ahead by as long as the open took (M-047) */
+        push_seg(seeks ? r->w[1] + 0x40000000u : r->w[1], r->w[0], seeks ? pending_seek_frame : r->w[2]);
         if (seeks) {
             uint32_t target = pending_seek_frame, w[6] = { target, 0, 0, 0, 0, 0 };
             struct coreb_rec x;
             pending_seek_frame = 0;
             if (player_st.out_on) play_poll();
             int ok = call(COREB_R_SEEK, w, &x) == 0 && !x.w[3];
-            if (!ok && nseg > 0 && seg[nseg - 1].id == r->w[0]) seg[nseg - 1].frame0 = 0;   /* it plays from its start */
+            if (!ok && nseg > 0 && seg[nseg - 1].id == r->w[0]) {   /* it plays from its start */
+                seg[nseg - 1].frame0 = 0;
+                seg[nseg - 1].at = r->w[1];
+            }
             if (ok) {
                 /* a segment queued before the reply is from before the seek: core B posts the start again when the open
                    took longer than its lead (a slow card, a large cover). Taken after the seek's own segment it set

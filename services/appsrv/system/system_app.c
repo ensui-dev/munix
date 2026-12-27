@@ -87,7 +87,7 @@ void sysapp_update(struct sysapp *a, const struct sysapp_now *n)
     g->seq++;
     __asm volatile("" ::: "memory");
     if (n->battery_pct != o->battery_pct || n->charging != o->charging) { g->c_battery++; news = 1; }
-    if (n->usb != o->usb) { g->c_usb++; news = 1; }
+    if (n->usb != o->usb || n->resume_in_s != o->resume_in_s) { g->c_usb++; news = 1; }
     if (n->screen_on != o->screen_on) { g->c_screen++; news = 1; }
     if (n->low != o->low) { g->c_low++; news = 1; }
     g->battery_mv = n->battery_mv;
@@ -98,6 +98,7 @@ void sysapp_update(struct sysapp *a, const struct sysapp_now *n)
     g->screen_on = n->screen_on;
     g->uptime_s = n->uptime_s;
     g->read_errs = n->read_errs;
+    g->resume_in_s = n->resume_in_s;
     __asm volatile("" ::: "memory");
     g->seq++;
     a->last = *n;

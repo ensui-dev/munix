@@ -252,6 +252,7 @@ static void pcm_flush(void)
 }
 
 static void post_segment(void);
+static uint8_t fresh;                           /* nothing written yet since a start behind silence, or a seek */
 
 /* frames that fit before the writer would reach the DMA; resyncs after an underrun */
 static uint32_t pcm_space(void)
@@ -578,6 +579,20 @@ static void decode_step(void)
                     stages[i].d->run(SCRATCH, (uint32_t)n, info.channels);
             CTRL->dsp_us_sum += time_us() - t1;
         }
+        if (fresh) {
+            /* the first audio after a start or seek: the lead's silence went by while it was read and decoded, and a
+               seek may leave only the end of a block, shorter than the next one takes (a FLAC at 192 kHz: 11 ms and
+               12 ms): the lead again from here (M-046) */
+            fresh = 0;
+            uint32_t have = CTRL->pcm_wr - CTRL->pcm_rd, want = pcm_lead(out_rate);
+            if (have < want) {
+                pcm_zero(CTRL->pcm_wr, want - have);
+                cpu_dsb();
+                CTRL->pcm_wr += want - have;
+                cpu_dsb();
+                post_segment();
+            }
+        }
         pcm_put(SCRATCH, (uint32_t)n, info.channels);
         CTRL->dec_frames += (uint32_t)n;
         seg_frame += (uint32_t)n;
@@ -651,6 +666,7 @@ static void do_seek(uint32_t seq, uint32_t frame)
     seg_frame = actual;
     if (out_rate)
         pcm_flush_lead(COREB_PCM_LEAD_MAX);
+    fresh = 1;
     dsp_reset();
     w[0] = bp;
     w[1] = actual;
@@ -892,6 +908,7 @@ static void handle(const struct coreb_rec *r)
             CTRL->pcm_wr = base + pcm_lead(info.rate);   /* core A zeroed the ring before it started the DMA */
             out_rate = info.rate;
             est = E_RUN;
+            fresh = 1;
             post_segment();
             return;
         }

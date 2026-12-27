@@ -587,13 +587,24 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[3] == SYSI_STATUS_VERSION);
     const struct sys_status *ss = (const struct sys_status *)(uintptr_t)m.w[1];
     signalled = 0;
-    struct sysapp_now sn = { 3900, 76, 0, 0, SYSI_USB_NONE, 1, 10, 3 };
+    struct sysapp_now sn = { 3900, 76, 0, 0, SYSI_USB_NONE, 1, 10, 3, 0 };
     sysapp_update(&sya, &sn);
     CHECK(signalled == APP_EV_SYSTEM && ss->battery_pct == 76 && ss->c_battery == 1 && (ss->seq & 1u) == 0);
     signalled = 0;
     sn.uptime_s = 11;
     sysapp_update(&sya, &sn);
     CHECK(signalled == 0 && ss->uptime_s == 11);
+    uint16_t cu = ss->c_usb;
+    sn.resume_in_s = 5;                          /* the pause when USB power arrives: each second is news */
+    sysapp_update(&sya, &sn);
+    CHECK(signalled == APP_EV_SYSTEM && SYSI_STATUS_HAS(ss->size, resume_in_s) && ss->resume_in_s == 5 &&
+          ss->c_usb == (uint16_t)(cu + 1u));
+    signalled = 0;
+    sysapp_update(&sya, &sn);
+    CHECK(signalled == 0 && ss->c_usb == (uint16_t)(cu + 1u));
+    sn.resume_in_s = 0;
+    sysapp_update(&sya, &sn);
+    CHECK(signalled == APP_EV_SYSTEM && ss->resume_in_s == 0);
     sysapp_versions(&sya, "0.1.0-dev", "0.2.3-alpha.1");
     CHECK(SYSI_STATUS_HAS(ss->size, read_errs) && ss->read_errs == 3 && strcmp(ss->kernel, "0.1.0-dev") == 0 &&
           strcmp(ss->product, "0.2.3-alpha.1") == 0);

@@ -208,7 +208,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     case UI_SET_FONT: s = theme_of(sh)->retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
     case UI_SET_TEXT: s = v->text_size && sh->large_ok ? "Large" : "Normal"; break;
     case UI_SET_DENSITY: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
-    case UI_SET_NOW: s = v->np_layout ? "Cover top" : "Cover left"; break;
+    case UI_SET_NOW: s = v->np_layout ? "On top" : "On the left"; break;
     case UI_SET_BATT: s = v->batt_pct ? "On" : "Off"; break;
     case UI_SET_WHEEL: s = v->wheel ? "Volume + lists" : "Volume only"; break;
     case UI_SET_SCREEN_OFF:
@@ -242,7 +242,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     case UI_SET_POWER: s = sh->asked == UI_SET_POWER ? "Press again" : ""; break;
     case UI_SET_VSHOW: s = v->vol_show == 1 ? "dB" : v->vol_show ? "%" : "Level"; break;
     case UI_SET_VLIMIT:
-        if (sh->asked == UI_SET_VLIMIT) { s = "Hearing risk. OK?"; break; }
+        if (sh->asked == UI_SET_VLIMIT) { s = "OK?"; break; }
         (void)ui_vol_text(num, v->vol_limit | (v->vol_show == 1 && sh->ops && sh->ops->vol_hdb
                                                ? UI_VOL_DB(sh->ops->vol_hdb(v->vol_limit)) : 0u) |
                           (v->vol_show == 2 ? UI_VOL_PCT : 0u));
@@ -253,7 +253,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     unsigned k = 0;
     while (s[k] && k + 1 < n) { b[k] = s[k]; k++; }
     /* the EQ row: why the file playing runs fewer bands than chosen, or none (UI backlog L-13), after the preset:
-       "Bass \u00b7 off for DSD" */
+       "Bass \u00b7 off (DSD)" */
     if (i == UI_SET_EQ && v->eq && sh->eq_note && sh->eq_note[0]) {
         static const char sep[] = " \xc2\xb7 ";
         for (const char *t = sep; *t && k + 1 < n; t++) b[k++] = *t;
@@ -262,9 +262,9 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     b[k] = 0;
 }
 
-static const char *const set_labels[NSET] = {
-    [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_TEXT] = "Text size", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Now playing",
-    [UI_SET_BATT] = "Battery %", [UI_SET_VSHOW] = "Volume shown as",
+const char *const ui_set_labels[UI_SET_ROWS] = {
+    [UI_SET_THEME] = "Theme", [UI_SET_FONT] = "Font", [UI_SET_TEXT] = "Text size", [UI_SET_DENSITY] = "Row size", [UI_SET_NOW] = "Cover",
+    [UI_SET_BATT] = "Battery %", [UI_SET_VSHOW] = "Volume unit",
     [UI_SET_VLIMIT] = "Max volume", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
     [UI_SET_BACKLIGHT] = "Backlight", [UI_SET_EQ] = "EQ", [UI_SET_EQB] = "EQ bands", [UI_SET_KEYS] = "Keys",
     [UI_SET_ABOUT] = "About", [UI_SET_POWER] = "Power off",
@@ -540,7 +540,7 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
         } else if (sh->scr == UI_SCR_SETTINGS) {
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro),
-                                      k == UI_SET_VLIMIT && sh->asked == k ? "Louder?" : set_labels[k],   /* (room for the risk) */
+                                      k == UI_SET_VLIMIT && sh->asked == k ? "Hearing risk" : ui_set_labels[k],
                                       val[i][0] ? val[i] : 0, { 0, 0 } };
         } else {
             lab[i][0] = 0;
@@ -586,6 +586,13 @@ static void go(struct ui_shell *sh, int scr)
     if (scr != sh->scr) sh->prev = sh->scr;
     sh->scr = scr;
     sh->dirty = UI_DIRTY_ALL;
+}
+
+/* the overlay to draw: the volume while it changes, else the countdown of a pause at a plug-in; 0 none */
+static unsigned overlay(const struct ui_shell *sh)
+{
+    if (sh->vol_shown && (sh->now->volume & UI_VOL_ON)) return sh->now->volume;
+    return sh->resume_s ? UI_VOL_RESUME(sh->resume_s) : 0u;
 }
 
 /* the volume overlay (L-9): the level large while it turns */
@@ -813,8 +820,8 @@ int ui_shell_draw(struct ui_shell *sh)
                     row_size(sh), sh->now);
         break;
     }
-    if (sh->vol_shown && (sh->now->volume & UI_VOL_ON))
-        ui_volume_overlay(u, sh->now->volume);
+    if (overlay(sh))
+        ui_volume_overlay(u, overlay(sh));
     sh->full++;
     drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
     return 2;
@@ -866,8 +873,8 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
                    row_size(sh), sh->now);
         break;
     }
-    if (sh->vol_shown && (sh->now->volume & UI_VOL_ON))
-        ui_sc_volume(sc, u, sh->now->volume);    /* last: over the screen (L-9) */
+    if (overlay(sh))
+        ui_sc_volume(sc, u, overlay(sh));    /* last: over the screen (L-9) */
     int nr = ui_scene_commit(sc, u);
     for (int r = 0; r < nr; r++)
         drawn(sh, sc->rect[r]);

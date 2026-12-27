@@ -187,6 +187,13 @@ int main(void)
         CHECK(step() == 0);                      /* nothing changed: nothing drawn */
         CHECK(sh.vol_shown);                     /* (the overlay is up since the first change: its time passes) */
         CHECK(ui_shell_time(&sh, clock_ms + UI_VOL_OVERLAY_MS) == UI_WAKE_NEVER && step() == 1);
+        for (int n = 5; n >= 0; n--) {           /* the countdown of a pause at a plug-in: each second drawn, then gone */
+            sh.resume_s = (uint8_t)n;
+            ev(UI_EV_STATE, 0);
+            CHECK(step() >= 1);
+            ev(UI_EV_STATE, 0);
+            CHECK(step() == 0);
+        }
         ev(UI_EV_PLAY, 0);                       /* Play anywhere: the owner toggles, then STATE */
         ev(UI_EV_STATE, 0);
         CHECK(plays == 1 && step() == 1);
@@ -584,7 +591,7 @@ int main(void)
             for (int i = 0; i < 30; i++) ev(UI_EV_RIGHT, i > 0);   /* held: up to today's loudest, never past it */
             CHECK(sh.p.vol_limit == UI_VOL_LIMIT_ASK && sh.asked == UI_SET_VLIMIT);
             ui_shell_setting_value(&sh, UI_SET_VLIMIT, b, sizeof b);
-            CHECK(!strcmp(b, "Hearing risk. OK?") && step() >= 1);
+            CHECK(!strcmp(b, "OK?") && step() >= 1);
             ui_shell_setting_value(&sh, UI_SET_POWER, b, sizeof b);
             CHECK(!b[0]);
             ev(UI_EV_LEFT, 0);                   /* any other key is a no (and does its own work) */
@@ -665,8 +672,7 @@ int main(void)
            preset (and Bands, Custom) with each reason and format name, "this file" when the format has none */
         char b[UI_VAL_MAX], want[64];
         uint8_t eq0 = sh.p.eq;
-        static const char *const notes[] = { "off for DSD", "fewer bands for OPUS", "fewer bands for FLAC",
-                                             "fewer bands for this file" };
+        static const char *const notes[] = { "off (DSD)", "off", "reduced" };
         for (unsigned e = 1; e <= UI_EQ_CUSTOM; e++)
             for (unsigned k = 0; k < sizeof notes / sizeof notes[0]; k++) {
                 if (e >= UI_EQ_PRESETS && e != UI_EQ_BANDS && e != UI_EQ_CUSTOM) continue;
@@ -676,6 +682,47 @@ int main(void)
                 snprintf(want, sizeof want, "%s \xc2\xb7 %s",
                          e < UI_EQ_PRESETS ? ui_eq_presets[e].name : e == UI_EQ_BANDS ? "Bands" : "Custom", notes[k]);
                 CHECK(strcmp(b, want) == 0);
+                for (int th = 0; th < UI_THEMES; th++)    /* and it fits beside its label in every text set (M-048) */
+                    for (int k2 = 0; k2 < 4; k2++) {
+                        struct ui u2 = sh.u;
+                        struct ui_box in = { ui_m.l + 4, 0, 295 - ui_m.l - 4, 239 }, *bx = ui_themes[th].retro ? &in : 0;
+                        struct ui_lgeom g;
+                        u2.t = &ui_themes[th];
+                        u2.ty = k2 < 2 ? &u2.t->type[k2] : &u2.t->type_large[k2 - 2];
+                        ui_list_geom(&u2, 7, 24, ui_m.row_h[1], bx, 16, &g);
+                        int tx = g.la + (bx ? 2 * ui_m.s + u2.t->icons->line_h : ui_m.pad);
+                        for (char *q = b; bx && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+                        CHECK(ui_text_width(u2.ty->label, "EQ") + ui_m.value_gap + ui_text_width(u2.ty->caption, b) <=
+                              g.ra - ui_m.pad - tx);
+                        if (fails == 1) fprintf(stderr, "th %d set %d: %s, %d..%d\n", th, k2, b, tx, g.ra);
+                    }
+            }
+        sh.eq_note = 0;
+        for (int i = 0; i < UI_SET_ROWS; i++)    /* every settings row: its label whole beside each value it can have */
+            for (int step_ = 0; step_ < 12; step_++) {
+                for (int th = 0; th < UI_THEMES; th++)
+                    for (int k2 = 0; k2 < 4; k2++) {
+                        struct ui u2 = sh.u;
+                        struct ui_box in = { ui_m.l + 4, 0, 295 - ui_m.l - 4, 239 }, *bx = ui_themes[th].retro ? &in : 0;
+                        struct ui_lgeom g;
+                        char l[32];
+                        u2.t = &ui_themes[th];
+                        u2.ty = k2 < 2 ? &u2.t->type[k2] : &u2.t->type_large[k2 - 2];
+                        ui_list_geom(&u2, 7, 24, ui_m.row_h[1], bx, UI_SET_ROWS, &g);
+                        int tx = g.la + (bx ? 2 * ui_m.s + u2.t->icons->line_h : ui_m.pad);
+                        ui_shell_setting_value(&sh, i, b, sizeof b);
+                        snprintf(l, sizeof l, "%s", sh.asked == i ? "Hearing risk" : ui_set_labels[i]);
+                        for (char *q = b; bx && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+                        for (char *q = l; bx && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+                        int need = ui_text_width(u2.ty->label, l) + ui_m.value_gap + ui_text_width(u2.ty->caption, b);
+                        CHECK(need <= g.ra - ui_m.pad - tx);
+                        if (need > g.ra - ui_m.pad - tx)
+                            fprintf(stderr, "CUT th %d set %d: %s | %s by %d\n", th, k2, l, b, need - (g.ra - ui_m.pad - tx));
+                    }
+                if (i == UI_SET_ABOUT || i == UI_SET_POWER || i == UI_SET_KEYS || i == UI_SET_EQB) break;
+                sh.sel[UI_SCR_SETTINGS] = i;
+                ev(UI_EV_RIGHT, 0);
+                step();
             }
         sh.p.eq = 0;
         sh.eq_note = notes[0];

@@ -60,6 +60,7 @@
 #include "munix/ui_card.h"
 #include "munix/ui_theme_gen.h"
 #include "munix/battery.h"
+#include "munix/plug.h"
 #include "munix/ui.h"
 #include "munix/appsrv.h"
 #include "munix/appsrv_disp.h"
@@ -1321,6 +1322,8 @@ static void base_entry(void *arg)
     (void)start_app();
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
     struct pm_hold hold = { 0 };
+    struct plug plug = { 0 };
+    unsigned resume_in = 0;
     for (;;) {
         uint32_t got = 0;
         (void)k_wait(BIT_INPUT | BIT_APP_END, 50u * MS, &got);
@@ -1331,10 +1334,16 @@ static void base_entry(void *arg)
             power_off();
         }
         card_watch(t);
+        /* USB power arrives: the output is silent for some seconds (M-044), so the music waits for it */
+        int pd = plug_tick(&plug, usb_present(), player_st.out_on, player_st.paused, !player_st.card_out, t);
+        if (pd == PLUG_PAUSE && !player_st.paused) { log_msg("USB POWER: PAUSED"); player_cmd(PLAYER_PAUSE, 0); }
+        if (pd == PLUG_RESUME && player_st.paused) { log_msg("USB POWER: ON AGAIN"); player_cmd(PLAYER_PAUSE, 0); }
         if (got & BIT_APP_END) { app_ended(); chord_t0 = 0; continue; }
         struct input_event e;
         while (input_get(&e)) {
             unsigned pk = e.key == INPUT_KEY_POWER ? PM_KEY_POWER : e.key;
+            if (pk == PM_KEY_POWER && (e.type == INPUT_PRESS || e.type == INPUT_SHORT_RELEASE) &&
+                plug_ghost(&plug, e.type == INPUT_PRESS, e.t_ms)) continue;   /* no one's press (M-045) */
             int was_off = pm_is_off(&pm);
             if (pm_key(&pm, pk, e.type, t) != PM_PASS) continue;   /* Power, a waking press, or held back */
             if (was_off) { key_while_off(e.key, e.type); continue; }
@@ -1373,14 +1382,15 @@ static void base_entry(void *arg)
             if (bl_lit) bl_set(1);               /* a new Backlight setting shows at once */
         }
         pm_tick(&pm, t);
-        if (t - last_sys >= 500u) {
+        if (t - last_sys >= 500u || plug_resume_in_s(&plug, t) != resume_in) {
+            resume_in = plug_resume_in_s(&plug, t);
             unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);
             if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
             if (be & BAT_EV_OFF) battery_off("BATTERY EMPTY: POWER OFF");
             if (usb_pc) pm_activity(&pm, t);     /* a computer reading the disks keeps the screen on */
             struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned,
                                     (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
-                                    (uint8_t)!pm_is_off(&pm), t / 1000u, read_errs + ifl_errs };
+                                    (uint8_t)!pm_is_off(&pm), t / 1000u, read_errs + ifl_errs, (uint8_t)resume_in };
             sysapp_update(&sysa, &n);
             resume_track(t);
             (void)settings_poll(&set, t, 0);        /* RAM only here; takes the settings lock while it writes */

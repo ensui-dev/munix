@@ -291,7 +291,7 @@ static const char *cased_value(const struct ui *u, const char *s, char *buf, uns
         if (c >= '0' && c <= '9') in_num = 1;
         else if (c == ' ') { after_num = in_num; in_num = 0; }
         else if (in_num && c != '.') { in_num = 0; after_num = 0; }   /* "12AB": not a number word */
-        int db = c == 'd' && s[i + 1] == 'B';    /* (dB keeps its case without a number too: Volume shown as) */
+        int db = c == 'd' && s[i + 1] == 'B';    /* (dB keeps its case without a number too: Volume unit) */
         buf[i] = !after_num && !db && c >= 'a' && c <= 'z' ? (char)(c - 32) : c;
     }
     buf[i] = 0;
@@ -518,6 +518,18 @@ void ui_volume_overlay(struct ui *u, unsigned vol)
     if (t->sel_on)                               /* the panels' shade is also the empty cover's and the quiet number's */
         ui_round_rect(c, b.x0 + ui_m.xs, b.y0 + ui_m.xs, b.x1 - ui_m.xs, b.y1 - ui_m.xs, ui_m.r_row - ui_m.xs,
                       t->panel);                 /* under it: a rim of the ground keeps them apart (M-025) */
+    if (vol & UI_VOL_RESUME(0)) {                /* the pause at a plug-in: what comes and when, then how to skip it;
+                                                    the two lines centred in the panel as one group */
+        char m[] = "Resuming playback in 0 s", buf[32];
+        m[sizeof m - 4] = (char)('0' + (vol & 0xFFu) % 10u);
+        const struct ui_font *f = u->ty->title, *g = u->ty->caption;
+        int y = (b.y0 + b.y1 + 1 - TEXT_H(f) - ui_m.m - TEXT_H(g)) / 2;
+        const char *s = cased_value(u, m, buf, sizeof buf);
+        ui_text_bg(c, (c->w - ui_text_width(f, s)) / 2, y, s, f, t->text, bg);
+        s = cased(u, "Press Play to resume now", buf, sizeof buf);
+        ui_text_bg(c, (c->w - ui_text_width(g, s)) / 2, y + TEXT_H(f) + ui_m.m, s, g, t->text, bg);
+        return;
+    }
     unsigned lv = vol & 0xFFu, mx = vol >> 24;
     int muted = (vol & UI_VOL_MUTED) != 0;
     char s[12];
@@ -643,12 +655,17 @@ static void list_row(struct ui *u, const struct ui_item *item, int i, int n, int
         }
         tx += ui_m.icon + ui_m.icon_gap;
     }
-    char vb[32], lb[96];
-    const char *v = cased_value(u, item->value, vb, sizeof vb);
-    int vw = v ? ui_text_width(u->ty->caption, v) : 0;
+    char vb[48], vf[48], lb[96];
     const struct ui_font *lf = on && !t->retro ? u->ty->label : u->ty->body;
-    fit_text(u, tx, y, rh, cased(u, item->label, lb, sizeof lb), lf, ra - ui_m.pad - vw - ui_m.value_gap - tx, col,
-             rowbg);
+    const char *l = cased(u, item->label, lb, sizeof lb), *v = cased_value(u, item->value, vb, sizeof vb);
+    int room = ra - ui_m.pad - ui_m.value_gap - tx, vw = 0;
+    if (v) {                                     /* the value beside the label, never over it: a value too long for what
+                                                    the label leaves (a long label: half the row) is cut (M-048) */
+        int lw = ui_text_width(lf, l);
+        vw = ui_text_fit(u->ty->caption, v, room - (lw < room / 2 ? lw : room / 2), vf, sizeof vf);
+        v = vf;
+    }
+    fit_text(u, tx, y, rh, l, lf, room - vw, col, rowbg);
     if (v)
         vtext(u, ra - ui_m.pad - vw, y, rh, v, u->ty->caption, on && t->sel_on ? t->on_select : on || t->retro ? t->text : t->text_dim, rowbg);
     if (!t->retro && i < n - 1 && !on && i + 1 != sel)

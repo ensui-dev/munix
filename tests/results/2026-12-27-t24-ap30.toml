@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T24 on an AP30: does GPIO0_14 or GPIO1_0 at stock's level change the silence when USB power arrives?
+[run]
+date = "2026-12-27"
+image = "t24"
+procedure = "docs/t24.md"
+result = "pass"
+
+[build]
+image_file = "T24.IMG"
+image_sha256 = "69a4ed9a62f87145d8866f503eb49dd445a44baa5f9883d4f10e3e55ed7feb45"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t24/image.toml"
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+
+[method]
+readout = "a charger; the tone by ear, B pressed when it was back (reaction time included); photos of both pages"
+
+[[check]]
+criterion = "the time until the tone is back, settings 1 to 4"
+result = "4592, 4567, 4528, 4574 ms: no difference (two more presses in setting 3 were discarded by the listener)"
+
+[[check]]
+criterion = "the output path meanwhile"
+result = "0 underruns, 0 ring stops, 0 DAC errors, 0 NAK; DAC interrupt status 1 = 0x10, 2 = 0x00"
+
+[[check]]
+criterion = "GPIO inputs after the power arrives (three logged insertions)"
+result = "only GPIO2_5 (PLAYON), without a press: +4 to +201 ms, +178 to +375 ms, and not at all in one insertion"
+
+[[check]]
+criterion = "GPIO0_14 as the loader leaves it"
+result = "GPIO function, input, reads 1"

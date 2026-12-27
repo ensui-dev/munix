@@ -250,6 +250,19 @@ int main(int argc, char **argv)
             }
         printf("number: %d cases, %d without it, %d lines cut beside it\n", cases, none, cut);
     }
+    for (int th = 0; th < UI_THEMES; th++)       /* the plug-in countdown fits its panel in every text set */
+        for (int k = 0; k < 4; k++) {
+            struct ui_canvas ca;
+            struct ui u;
+            ui_canvas_rows(&ca, a, W, H, W);
+            ui_init(&u, &ca, &ui_themes[th], 0, inset, 62);
+            u.ty = k < 2 ? &ui_themes[th].type[k] : &ui_themes[th].type_large[k - 2];
+            struct ui_box p = ui_volume_overlay_box(&u);
+            int in = p.x1 - p.x0 + 1 - 2 * ui_m.l, retro = ui_themes[th].retro;
+            CHECK(ui_text_width(u.ty->title, retro ? "RESUMING PLAYBACK IN 5 s" : "Resuming playback in 5 s") <= in);
+            CHECK(ui_text_width(u.ty->caption, retro ? "PRESS PLAY TO RESUME NOW" : "Press Play to resume now") <= in);
+            CHECK(TH(u.ty->title) + ui_m.m + TH(u.ty->caption) + 2 * ui_m.m <= p.y1 - p.y0 + 1);
+        }
     for (int th = 0; th < UI_THEMES; th++)       /* cover on top: the progress line's cleared band (its handle is taller
                                                     than the line) starts below the artist's descenders (M-025), and
                                                     the info line ends on the panel, in every text set */
