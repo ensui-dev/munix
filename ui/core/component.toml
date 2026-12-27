@@ -17,7 +17,7 @@ include = ["include"]
 
 [[generated]]
 files = ["fonts_gen.c", "include/munix/ui_fonts_gen.h"]
-command = "tools/strokefont.py cgen --tokens {tokens} --board {board} --out-c {out}/fonts_gen.c --out-h {out}/include/munix/ui_fonts_gen.h"
+command = "tools/strokefont.py cgen {stored} --tokens {tokens} --board {board} --out-c {out}/fonts_gen.c --out-h {out}/include/munix/ui_fonts_gen.h"
 deps = ["tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix"]
 compile = ["fonts_gen.c"]
 include = ["include"]

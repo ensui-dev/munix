@@ -96,6 +96,7 @@ class Buffer:
     base: int | None = None
     load: bool = False
     align: int = 4
+    across: bool = False                       # may run on into the memory that follows its region
 
 
 @dataclass
@@ -697,6 +698,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                     errors.append(
                         f"image: loaded {what} range {a0:#x}-{a1:#x} overlaps "
                         f"loader-owned {lo['name']} {lo['base']:#x}-{lo['end']:#x}")
+        if image["code_base"] > soc["image"]["code_base"] and not product.get("product", {}).get("first_stage"):
+            errors.append("image: code_base above the SoC's needs a first_stage: the boot loader is given the SoC's")
         if image["vectors"] != image["data_base"]:
             errors.append("image: the vector table must start section 0 data")
         if image["vectors"] & 0xFF:
@@ -882,7 +885,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                                   region=entry["region"], size=int(entry["size"]),
                                   base=entry.get("base"),
                                   load=bool(entry.get("load", False)),
-                                  align=int(entry.get("align", 4))))
+                                  align=int(entry.get("align", 4)),
+                                  across=bool(entry.get("across", False))))
         for oname, spec in c.get("options", {}).items():
             key = f"{cname}.{oname}"
             val = overrides.pop(key, spec.get("default"))
@@ -908,6 +912,10 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"{tag}: unknown region {b.region!r}")
             continue
         r0, r1 = m["base"], m["base"] + m["size"]
+        if b.across:                               # NOLOAD only: checked against the image's ranges below as well
+            if b.load:
+                errors.append(f"{tag}: a loaded buffer stays in one memory")
+            r1 = max([r1] + [n["base"] + n["size"] for n in memories.values() if n["base"] == r1])
         if b.load and m.get("loadable", True) is False:
             errors.append(f"{tag}: region {b.region} cannot hold loaded data")
         if b.size <= 0:
@@ -940,7 +948,9 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         if overlaps(a.base, a.base + a.size, b.base, b.base + b.size):
             errors.append(f"buffers {a.owner}:{a.name} and {b.owner}:{b.name} overlap")
     for rname, m in memories.items():
-        used = sum(b.size for b in buffers if b.region == rname)
+        end = m["base"] + m["size"]
+        used = sum(min(b.size, max(0, end - b.base)) if b.across and b.base is not None else b.size
+                   for b in buffers if b.region == rname)
         if used > m["size"]:
             errors.append(f"region {rname}: buffers use {used:#x} of {m['size']:#x}")
 
@@ -1203,7 +1213,10 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                 break
             gdir = os.path.relpath(os.path.join(gen_out, meta["name"]), root)
             prod = cfg.product["product"]
-            subst = {"out": gdir, "board": prod["board"], "tokens": prod.get("ui_tokens", "ui/theme/tokens.toml")}
+            subst = {"out": gdir, "board": prod["board"], "tokens": prod.get("ui_tokens", "ui/theme/tokens.toml"),
+                     # an image with its own font file keeps some sizes only there: both commands know it
+                     "stored": "--stored" if any(r.get("generated") == "res:large.mfnt"
+                                                 for r in cfg.product.get("resource", [])) else ""}
             outs = [os.path.join(gdir, f) for f in g["files"]]
             deps = [os.path.relpath(os.path.join(root, x), root) for x in g.get("deps", [])] + \
                    [subst["board"], subst["tokens"]]

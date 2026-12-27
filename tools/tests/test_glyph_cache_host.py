@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
@@ -39,13 +40,15 @@ class GlyphCacheHost(unittest.TestCase):
         rnd = random.Random(3)
         lines = ["".join(rnd.choice(chars) for _ in range(14)) for _ in range(120)]
         lines += ["Mixed ASCII " + "".join(rnd.choice(chars) for _ in range(6)) + " \xe9 end" for _ in range(10)]
-        for order in ("rows", "columns-rtl"):
+        # with stored: the sizes the tokens keep only in the image's file, then an image that links them
+        def one(case):
+            order, stored = case
             with tempfile.TemporaryDirectory() as tmp:
                 board = os.path.join(tmp, "board.toml")
                 with open(board, "w") as f:
                     f.write(f'[board]\ndisplay = {{ w = 296, h = 40, fb = "{order}" }}\n')
                 gen = os.path.join(tmp, "gen")
-                r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "strokefont.py"), "cgen",
+                r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "strokefont.py"), "cgen", *stored,
                                     "--tokens", os.path.join(ROOT, "ui", "theme", "tokens.toml"), "--board", board,
                                     "--out-c", os.path.join(gen, "fonts_gen.c"),
                                     "--out-h", os.path.join(gen, "include", "munix", "ui_fonts_gen.h")],
@@ -75,7 +78,7 @@ class GlyphCacheHost(unittest.TestCase):
                 large = os.path.join(tmp, "large.mfnt")
                 r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build",
                                     "--board", board, "--out", large, "--stroke",
-                                    os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"), "--tokens",
+                                    os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"), *stored, "--tokens",
                                     os.path.join(ROOT, "ui", "theme", "tokens.toml")], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 for image in (None, large):            # the card's file alone, then with the image's in front
@@ -92,6 +95,10 @@ class GlyphCacheHost(unittest.TestCase):
                     self.assertEqual(out[-1], "changed 1 refetched 1 unchanged 1")
                     if image:
                         self.assertIn("metrics bad 0", out, r.stdout[-2000:])
+                        self.assertEqual("weights 1 linked requests 0" in out, bool(stored), r.stdout[-2000:])
+
+        with ThreadPoolExecutor(3) as ex:             # (a build and two runs each: side by side)
+            list(ex.map(one, (("rows", ["--stored"]), ("columns-rtl", ["--stored"]), ("columns-rtl", []))))
 
 
 if __name__ == "__main__":

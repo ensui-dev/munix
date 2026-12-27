@@ -749,7 +749,7 @@ static uint8_t jwork[6144] __attribute__((aligned(4)));      /* the decoder's be
 /* characters beyond the built-in font (F-006): the font service's glyphs through a cache; no service: boxes. Its own
    memory: text is drawn between the slices of a cover */
 static struct gc gcache;
-static uint8_t gring[6144] __attribute__((aligned(4)));
+static uint8_t gring[10240] __attribute__((aligned(4)));
 static int gc_on;
 static uint32_t gc_seen_ms;
 static uint32_t pic_pos;
@@ -1133,9 +1133,17 @@ static int large_ok(void)
             const struct ui_type *ty = &ui_themes[t].type_large[st];
             const struct ui_font *r[6] = { ty->caption, ty->body, ty->label, ty->title, ty->heading, ty->hero };
             for (unsigned k = 0; k < 6; k++)
-                if (!r[k]->bits.b && !gc_complete(&gcache, r[k])) return 0;
+                if (ui_is_stored(r[k], &r[k]->glyph['a' - 0x20]) && !gc_complete(&gcache, r[k])) return 0;
         }
     return 1;
+}
+
+static void fonts_news(void)                     /* (at start, and when the font set changed) */
+{
+    static uint8_t said;
+    int ok = large_ok();
+    if (!ok && !said) { said = 1; logs("UI: NO IMAGE FONT, TITLES IN A BUILT-IN SIZE"); }
+    ui_shell_large_ok(&sh, ok);
 }
 
 int app_main(const struct app_start *st)
@@ -1166,7 +1174,7 @@ int app_main(const struct app_start *st)
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     sh.folder_empty = bad_folder ? "Can't read this folder" : 0;   /* (the folder was read before the shell began) */
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
-    ui_shell_large_ok(&sh, large_ok());          /* (Large only while the image's strikes are there: F-5) */
+    fonts_news();          /* (Large only while the image's strikes are there: F-5) */
     if (p.theme_file[0]) (void)theme_use(sh.p.theme_file);   /* (not there: the built-in theme until it is) */
     state_load();
     ui_scene_init(&scene, &cost);
@@ -1236,11 +1244,11 @@ int app_main(const struct app_start *st)
             if (!gc_on) {
                 gc_on = gc_init(&gcache, 0, gring, sizeof gring) == 0;
                 if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); sh.dirty = UI_DIRTY_ALL; }
-                ui_shell_large_ok(&sh, large_ok());
+                fonts_news();
             } else if (gc_check(&gcache)) {
                 ui_font_changed();               /* (the scene starts over: the same names, other glyphs) */
                 sh.dirty = UI_DIRTY_ALL;
-                ui_shell_large_ok(&sh, large_ok());
+                fonts_news();
             }
         }
         player_news(ms);

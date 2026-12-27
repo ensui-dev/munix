@@ -153,9 +153,9 @@ static int read_strikes(struct gc *c)
         if (c->io->info(s, w) || !w[0]) break;
         if (s == 0) c->gen = w[3];
         c->strike[s] = (struct gc_strike){ (uint8_t)w[1], (uint8_t)(w[1] >> 8), (uint8_t)(w[1] >> 16),
-                                           (uint8_t)w[2], (uint8_t)(w[2] >> 24) };
+                                           (uint8_t)(w[1] >> 24), (uint8_t)w[2], (uint8_t)(w[2] >> 24) };
         c->font[s] = (struct ui_font){ (uint8_t)w[1], (uint8_t)(w[1] >> 8), (uint8_t)w[2], (uint8_t)(w[2] >> 8),
-                                       (uint8_t)(w[2] >> 16), 0, 0, 0, { .b = c->ring } };
+                                       (uint8_t)(w[2] >> 16), 0, 0, (uint8_t)(w[1] >> 24), 0, { .b = c->ring } };
         c->nstrikes = s + 1;
     }
     return c->nstrikes ? 0 : -1;
@@ -168,9 +168,10 @@ static int read_strikes(struct gc *c)
 static int pick(const struct gc *c, const struct ui_font *f, uint32_t cp)
 {
     unsigned style = f->bpp == 1 ? FNT_PIXEL : FNT_SMOOTH;
-    if (!f->bits.b && ui_builtin_index(cp) >= 0) {
+    if (ui_builtin_index(cp) >= 0) {             /* (asked only for one whose lines are stored) */
         for (unsigned s = 0; s < c->nstrikes; s++)
-            if ((c->strike[s].flags & FNT_COMPLETE) && c->strike[s].style == style && c->strike[s].size == f->size)
+            if ((c->strike[s].flags & FNT_COMPLETE) && c->strike[s].style == style && c->strike[s].size == f->size &&
+                c->strike[s].weight == f->weight)
                 return (int)s;
         return -1;
     }
@@ -244,7 +245,9 @@ static void prefetch_from(struct gc *c, const struct ui_font *f, const char *str
     uint32_t want[FNT_MAX], cp;
     uint32_t n = 0;
     while (ui_next_cp(&str, &cp)) {
-        if (cp == UI_CP_BAD || (ui_builtin_index(cp) >= 0) != builtin || (!builtin && cp < 0x80u) ||
+        int b = ui_builtin_index(cp);
+        if (cp == UI_CP_BAD || (b >= 0) != builtin || (builtin && (!f->glyph[b].w || !ui_is_stored(f, &f->glyph[b]))) ||
+            (!builtin && cp < 0x80u) ||
             find(c, cp, (unsigned)s) >= 0)
             continue;
         int dup = 0;
@@ -258,7 +261,7 @@ static void prefetch_from(struct gc *c, const struct ui_font *f, const char *str
 static void prefetch(void *ctx, const struct ui_font *f, const char *str)
 {
     struct gc *c = ctx;
-    if (!f->bits.b) prefetch_from(c, f, str, 1);
+    prefetch_from(c, f, str, 1);
     prefetch_from(c, f, str, 0);
 }
 

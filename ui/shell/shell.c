@@ -45,6 +45,11 @@ static void setup(struct ui_shell *sh)
     ui_init(&sh->u, sh->c, t, v->font ? 1 : 0, sh->inset, sh->inset_rows);
     if (v->text_size && sh->large_ok)            /* Large text (F-5): the roles one step up the type scale */
         sh->u.ty = &t->type_large[sh->u.ty == &t->type[1]];
+    else if (!sh->large_ok && ui_is_stored(sh->u.ty->heading, &sh->u.ty->heading->glyph['a' - 0x20])) {
+        sh->plain = *sh->u.ty;
+        sh->plain.heading = sh->plain.title;
+        sh->u.ty = &sh->plain;
+    }
     sh->u.batt_pct = v->batt_pct;
     sh->u.thm = sh->ext ? sh->thm : 0;
 }

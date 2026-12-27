@@ -37,7 +37,7 @@ static int32_t io_info(uint32_t s, uint32_t w[5])
     if (s >= f->nstrikes) { w[0] = 0; return 0; }
     const struct ff_strike *st = &f->strike[s];
     w[0] = 1;
-    w[1] = st->size | (uint32_t)st->bpp << 8 | (uint32_t)st->style << 16;
+    w[1] = st->size | (uint32_t)st->bpp << 8 | (uint32_t)st->style << 16 | (uint32_t)st->weight << 24;
     w[2] = st->ascent | (uint32_t)st->descent << 8 | (uint32_t)st->line_h << 16 | (uint32_t)st->flags << 24;
     return 0;
 }
@@ -75,9 +75,10 @@ static int ref_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const stru
        smooth font when the file has no Noto) */
     struct fontfile *src = &ff;
     int s = -1;
-    if (!f->bits.b && ui_builtin_index(cp) >= 0) {
+    if (ui_builtin_index(cp) >= 0) {
         for (unsigned k = 0; k < ffi.nstrikes && s < 0; k++)
             if ((ffi.strike[k].flags & FF_COMPLETE) && ffi.strike[k].size == f->size &&
+                ffi.strike[k].weight == f->weight &&
                 ffi.strike[k].style == (f->bpp == 1 ? FF_PIXEL : FF_SMOOTH))
                 s = (int)k;
         src = &ffi;
@@ -90,7 +91,7 @@ static int ref_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const stru
     const struct ff_glyph_hdr *h = (const struct ff_glyph_hdr *)(const void *)ref_buf;
     if (r <= 0 || (h->flags & FF_MISSING)) return 0;
     ref_font = (struct ui_font){ src->strike[s].size, src->strike[s].bpp, src->strike[s].ascent, src->strike[s].descent,
-                                 src->strike[s].line_h, f->columns, (uint8_t)h->mask_bits, 0, { .b = ref_buf } };
+                                 src->strike[s].line_h, f->columns, (uint8_t)h->mask_bits, src->strike[s].weight, 0, { .b = ref_buf } };
     unsigned off = 16;
     ref_g = (struct ui_glyph){ h->adv, h->dx, h->top, h->w, h->h,
                                (uint16_t)(h->bpp == 1 ? off / (h->mask_bits == 32 ? 4u : 2u) : off) };
@@ -122,14 +123,17 @@ int main(int argc, char **argv)
     if (gc_init(&gcache, &io, ring, sizeof ring)) { printf("gc_init failed\n"); return 1; }
     /* with the image's file: the Large sizes too (metrics-only fonts, F-5); first their metrics, which must be the
        strike's records glyph for glyph (both drawn by strokefont from one source) */
-    const struct ui_font *fonts[4] = { &ui_font_pixel_14, &ui_font_smooth_13, &ui_font_pixel_16, &ui_font_smooth_17 };
-    int nfonts = ffi.nstrikes ? 4 : 2, metrics_bad = 0;
+    const struct ui_font *fonts[8] = { &ui_font_pixel_14, &ui_font_smooth_13, &ui_font_pixel_16, &ui_font_smooth_17,
+                                         &ui_font_smooth_17b, &ui_font_smooth_24b, &ui_font_pixel_16b, &ui_font_pixel_32b };
+    int stored = ui_is_stored(&ui_font_smooth_17b, &ui_font_smooth_17b.glyph['a' - 0x20]);   /* (cgen --stored) */
+    int nfonts = ffi.nstrikes ? stored ? 8 : 4 : 2, metrics_bad = 0;
     for (int k = 2; k < nfonts; k++) {
         static const uint32_t extra[4] = { 0x00B7u, 0x2026u, 0x2212u, 0x2013u };
         int s = -1;
         for (unsigned j = 0; j < ffi.nstrikes && s < 0; j++)
-            if ((ffi.strike[j].flags & FF_COMPLETE) && ffi.strike[j].size == fonts[k]->size) s = (int)j;
-        if (s < 0 || fonts[k]->bits.b) { metrics_bad++; continue; }
+            if ((ffi.strike[j].flags & FF_COMPLETE) && ffi.strike[j].size == fonts[k]->size &&
+                ffi.strike[j].bpp == fonts[k]->bpp && ffi.strike[j].weight == fonts[k]->weight) s = (int)j;
+        if (s < 0 || !ui_is_stored(fonts[k], &fonts[k]->glyph['a' - 0x20])) { metrics_bad++; continue; }
         for (unsigned i = 0; i < UI_FONT_CHARS; i++) {
             uint32_t cp = i < 95u ? 0x20u + i : extra[i - 95u];
             uint8_t rb[1024] __attribute__((aligned(4)));
@@ -158,6 +162,27 @@ int main(int argc, char **argv)
             if (wa != wb || memcmp(a, b, sizeof a)) { bad++; if (bad < 4) printf("differs: line %d font %d\n", lines, k); }
         }
         lines++;
+    }
+    if (nfonts == 8) {
+        /* one size in two weights: each its own lines (they differ in nothing else a strike is found by) */
+        int two = 1;
+        for (int k = 2; k < 8 && two; k += k == 2 ? 1 : 3) {   /* pixel 16 / 16b, smooth 17 / 17b */
+            const struct ui_font *as; const struct ui_glyph *g;
+            static uint8_t ln[2][256]; unsigned n[2];
+            const struct ui_font *pr[2] = { fonts[k], fonts[k == 2 ? 6 : 4] };
+            for (int j = 0; j < 2; j++) {
+                n[j] = gc_ext(&gcache)->glyph(&gcache, pr[j], 'n', &as, &g) ? g->w : 0u;
+                if (n[j]) memcpy(ln[j], as->bits.b + g->off * (as->mask_bits / 8u ? as->mask_bits / 8u : 1u), 16);
+            }
+            two = n[0] && n[1] && (n[0] != n[1] || memcmp(ln[0], ln[1], 16));
+        }
+        /* linked beside stored lines: the digits and the word of the largest sizes ask the service for nothing */
+        int r0 = requests;
+        memset(b, 0, sizeof b);
+        (void)ui_text(&cb, 2, 4, "MUNIX 0123456789 %", fonts[5], 0xFFFF);
+        (void)ui_text(&cb, 2, 4, "MUNIX 0123456789 %", fonts[7], 0xFFFF);
+        printf("weights %d linked requests %d\n", two, requests - r0);
+        if (!two || requests != r0) bad++;
     }
     if (ffi.nstrikes) {                          /* the card pulled: what is cached stays drawn, as on a set with no file */
         static const char kana[] = "\xe3\x81\x82\xe3\x81\x84";   /* あい */

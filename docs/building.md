@@ -53,6 +53,9 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
   not supported for core B yet.
 * **product `image.toml`**: board, component list, output image name, mkimage flags,
   option overrides (`"t0.loader_reboot" = true`), optional shrinking of `[image]` limits.
+  A product with a `first_stage` may also start its code higher (`code_base`, 256-byte aligned): `mkimage.py`
+  writes the address into reserved word 7 of the main image's vector table, where the first stage reads it.
+  The room below goes to a NOLOAD buffer marked `across = true`, which may run on into the next memory.
 
 ## Checks done by `gen.py` (build fails on any)
 * a pin claimed twice (by two components, or a component and a board role), a pin that is
@@ -132,7 +135,8 @@ own `linker stubs` are allowed.
   file range inside stage3;
 * every loaded byte (code, data, zeroed bss of records 0-2) inside one RAM block and
   **outside the loader-owned RAM**; no two loaded ranges overlap;
-* section 0 code at 0x03050000, section 0 data at 0x03004000 = vector table; initial SP
+* section 0 code at 0x03050000 (a main image behind a first stage: where its vector word 7
+  says), section 0 data at 0x03004000 = vector table; initial SP
   8-byte aligned inside RAM; reset vector odd (Thumb) and inside section 0 code;
 * with `--forbid-storage`: no SD/eMMC controller base address (0x60020000-0x6003FFFF) as a
   literal-pool or rodata word in section 0 code. Exact when `--elf` is given (the ELF's `$d`

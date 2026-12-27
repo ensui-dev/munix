@@ -6,9 +6,11 @@ built-in set, as strikes in the formats the UI's draw loop takes, for one board'
 
   fontfile.py build --board BOARD.toml --out FILE.mfnt [--unifont unifont.hex(.gz)] [--noto NOTO.otf --sizes 11,13,17]
                     [--chars FILE]   (only the characters in FILE, UTF-8: a smaller file, or a test's)
-                    [--stroke ui/fonts/munix-sans.strokes --tokens ui/theme/tokens.toml]
+                    [--stroke ui/fonts/munix-sans.strokes --tokens ui/theme/tokens.toml [--stored]]
                     (complete strikes of the image's own font for every Large text size the image has no table
-                    for, D-039, F-5: the tokens' `large` sizes less the built-in ones)
+                    for, D-039, F-5: the tokens' `large` sizes less the built-in ones; with --stored also those of the
+                    tokens' type.stored: six in all today, the most a file holds, so one more size needs
+                    another format version)
 
 GNU Unifont (16 px bitmaps) gives the pixel strike, 1 bpp; Noto Sans CJK JP (outlines) gives the smooth strikes,
 4-bit coverage, rendered here at each size. The output's glyph lines are made by tools/strokefont.py's glyph_lines,
@@ -125,7 +127,7 @@ def strike(entries, bpp, columns, base):
     minor = 0
     boxes = {}
     for cp, (adv, g) in entries.items():
-        bb = g.getbbox()
+        bb = strokefont.ink_box(g, bpp, columns)
         boxes[cp] = bb
         if bb:
             minor = max(minor, (bb[3] - bb[1]) if columns else (bb[2] - bb[0]))
@@ -212,8 +214,7 @@ def build(args):
         f = strokefont.Font(args.stroke)
         if not args.tokens:
             raise SystemExit("--stroke needs --tokens (the sizes come from the type tokens)")
-        need = sorted(set(strokefont.large_fonts_from_tokens(args.tokens)) -
-                      set(strokefont.fonts_from_tokens(args.tokens)))
+        need = strokefont.stored_fonts(args.tokens, args.stored)
         for style, size, bold in need:
             s, base, hgt = f.metrics(size)
             glyphs, gbase = {}, base
@@ -252,6 +253,7 @@ def main(argv=None):
     b.add_argument("--sizes", default="11,13,17")
     b.add_argument("--chars")
     b.add_argument("--stroke")
+    b.add_argument("--stored", action="store_true", help="with --stroke: the sizes of the tokens' type.stored too")
     b.add_argument("--tokens")
     a = ap.parse_args(argv)
     if a.cmd == "build":

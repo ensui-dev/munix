@@ -4,7 +4,7 @@
 smooth (anti-aliased, 8x8 supersampled, 4-bit coverage) or pixel (1-bit, strokes snapped to the pixel grid).
   strokefont.py preview SRC OUT.png       a review sheet: every glyph and sample UI text at the UI's sizes
   strokefont.py pixsheet SRC OUT.png      every glyph at the small pixel sizes, magnified, for hand fixes
-  strokefont.py cgen --tokens T --board B --out-c C --out-h H
+  strokefont.py cgen --tokens T --board B [--stored] --out-c C --out-h H
                                           ui/core's C font tables for the sizes a product's themes use, in its
                                           board's frame-buffer order (the build runs it: ui/core component.toml)
 Hand fixes: SRC with .pixfix instead of .strokes holds hand-drawn pixel glyphs for single sizes.
@@ -341,6 +341,10 @@ CHARS = [chr(c) for c in range(0x20, 0x7F)] + [chr(c) for c in EXTRAS]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def roles(t):
+    return [(k, v) for k, v in t["type"].items() if k != "stored"]
+
+
 def fonts_from_tokens(tokens):
     """every (style, size, bold) the themes' text roles use"""
     import tomllib
@@ -350,7 +354,7 @@ def fonts_from_tokens(tokens):
         # a modern theme follows the user's font-style setting (D-027): both styles; a retro theme keeps its own
         styles = {"smooth", "pixel"} if th["style"] == "modern" else {th["font"]}
         for st in styles:
-            for role, spec in t["type"].items():
+            for role, spec in roles(t):
                 out.add((st, int(spec[st]), bool(spec["bold"]) or th.get("weight") == "bold"))
     return sorted(out)
 
@@ -363,10 +367,26 @@ def large_fonts_from_tokens(tokens):
     for th in t["theme"].values():
         styles = {"smooth", "pixel"} if th["style"] == "modern" else {th["font"]}
         for st in styles:
-            for role, spec in t["type"].items():
+            for role, spec in roles(t):
                 size = spec.get("large", spec)[st]
                 out.add((st, int(size), bool(spec["bold"]) or th.get("weight") == "bold"))
     return sorted(out)
+
+
+def stored_named(tokens):
+    """{(style, size, bold): the characters that stay in the code}, as the tokens' type.stored has them"""
+    import tomllib
+    named = tomllib.load(open(tokens, "rb"))["type"].get("stored", {})
+    return {(st, int(s.rstrip("b")), s.endswith("b")): keep for st, l in named.items() for s, keep in l.items()}
+
+
+def stored_fonts(tokens, stored=False):
+    """every (style, size, bold) the image keeps in its font file, with metrics only in its code: the Large sizes no
+    normal role has (D-039) and, with stored (an image that carries the file), those the tokens name"""
+    named = set(stored_named(tokens)) if stored else set()
+    built = set(fonts_from_tokens(tokens))
+    return sorted((set(large_fonts_from_tokens(tokens)) - built) | (named & (built | set(
+        large_fonts_from_tokens(tokens)))))
 
 
 def font_name(style, size, bold):
@@ -405,7 +425,27 @@ def glyph_lines(g, bb, bpp, columns, mask_bytes):
     return bytes(data)
 
 
-def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None, metrics_only=False):
+def lab_cp(lab):
+    """the character of a glyph's label (cgen: U+XXXX or its repr)"""
+    import ast
+    return chr(int(lab[2:], 16)) if lab.startswith("U+") else ast.literal_eval(lab.replace("* /", "*/"))
+
+
+def ink_box(g, bpp, columns):
+    """the ink box; a 1-bpp line longer than a 32-bit mask is cut at its far end (the descender of ( ) | in the
+    32 px font of the word mark, the volume and the letter, which show none of them)"""
+    bb = g.getbbox()
+    if bb and bpp == 1:
+        x0, y0, x1, y1 = bb
+        if columns and y1 - y0 > 32:
+            bb = (x0, y0, x1, y0 + 32)
+        elif not columns and x1 - x0 > 32:
+            bb = (x0, y0, x0 + 32, y1)
+    return bb
+
+
+def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None, metrics_only=False,
+           bold=False, keep=""):
     """one ui_font in C from rendered glyphs: entries = [(label, adv, Gray)], images with the pen at column 1 and the
     baseline at row `base`. Returns (header line, C text). The formats are chosen for the draw loop on a Cortex-M3
     (D-030), per glyph, along the board's major axis (columns when the frame buffer keeps screen columns contiguous):
@@ -415,25 +455,17 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
     metrics_only: the glyph records without their lines (bits NULL): a Large size the image draws from its font file
     (D-039), measured here without a fetch."""
     glyphs, data = [], bytearray()
+    kept = metrics_only and bool(keep)           # some lines stay: the others' offset says they are stored
     minor_max = 0
 
     def box(g):
-        """the ink box; a 1-bpp line longer than a 32-bit mask is cut at its far end (the descender of ( ) | in the
-        32 px word-mark font, which shows only capitals)"""
-        bb = g.getbbox()
-        if bb and bpp == 1:
-            x0, y0, x1, y1 = bb
-            if columns and y1 - y0 > 32:
-                bb = (x0, y0, x1, y0 + 32)
-            elif not columns and x1 - x0 > 32:
-                bb = (x0, y0, x0 + 32, y1)
-        return bb
+        return ink_box(g, bpp, columns)
     for _, adv, g in entries:
         bb = box(g)
         if bb:
             minor_max = max(minor_max, (bb[3] - bb[1]) if columns else (bb[2] - bb[0]))
     mask_bytes = 2 if minor_max <= 16 else 4
-    for _, adv, g in entries:
+    for lab, adv, g in entries:
         bb = box(g)
         if bb is None:
             glyphs.append((adv, 0, 0, 0, 0, 0))
@@ -445,14 +477,21 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
             off = len(data) // mask_bytes
         else:
             off = len(data)
-        data += glyph_lines(g, bb, bpp, columns, mask_bytes)
+        if kept and lab_cp(lab) not in keep:
+            off = 0xFFFF
+        else:
+            data += glyph_lines(g, bb, bpp, columns, mask_bytes)
         # dx: ink column relative to the pen; top: rows above the baseline row of the first ink row
         glyphs.append((adv, x0 - 1, base - y0, x1 - x0, y1 - y0, off))
     if max((gl[5] for gl in glyphs), default=0) > 0xFFFF:
         raise SystemExit(f"{name}: offsets do not fit 16 bits")
     c = [f"\n/* {name}: {label}; {'one mask per line' if bpp == 1 else 'per line: first, length, 4-bit coverage'} */\n"]
     if metrics_only:
-        c[0] = f"\n/* {name}: {label}; metrics only: its lines come from the image's font file (D-039) */\n"
+        c[0] = (f"\n/* {name}: {label}; the lines of {keep!r}; the others come from the image's font file */\n"
+                if kept else
+                f"\n/* {name}: {label}; metrics only: its lines come from the image's font file (D-039) */\n")
+    if metrics_only and not kept:
+        pass
     elif bpp == 1:
         words = [int.from_bytes(data[k:k + mask_bytes], "little") for k in range(0, len(data), mask_bytes)]
         c.append(f"static const {'uint16_t' if mask_bytes == 2 else 'uint32_t'} {name}_bits[{max(1, len(words))}] = {{\n")
@@ -462,7 +501,7 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
         c.append(f"static const uint8_t {name}_bits[{max(1, len(data))}] = {{\n")
         for k in range(0, len(data), 16):
             c.append("    " + ", ".join(f"0x{v:02x}" for v in data[k:k + 16]) + ",\n")
-    if not metrics_only:
+    if not metrics_only or kept:
         c.append("};\n")
     c.append(f"static const struct ui_glyph {name}_glyphs[{len(entries)}] = {{\n")
     for (lab, *_), (adv, dx, top, w, hh, off) in zip(entries, glyphs):
@@ -471,15 +510,15 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
     mb = mask_bytes * 8 if bpp == 1 else 0
     # the ascent the layout uses: the font's own, raised to the tallest glyph's top so no ink lies above the text box
     asc = max([ascent if ascent is not None else base] + [gl[2] for gl in glyphs if gl[4]])
-    bits = "0" if metrics_only else f"{name}_bits"
-    c.append(f"const struct ui_font {name} = {{ {size}, {bpp}, {asc}, {desc}, {hgt}, {columns}, {mb}, "
+    bits = "0" if metrics_only and not kept else f"{name}_bits"
+    c.append(f"const struct ui_font {name} = {{ {size}, {bpp}, {asc}, {desc}, {hgt}, {columns}, {mb}, {int(bold)}, "
              f"{name}_glyphs, {{ .{'m' + str(mb) if bpp == 1 else 'b'} = {bits} }} }};\n")
-    nbytes = 0 if metrics_only else len(data)
-    what = "metrics only" if metrics_only else f"{nbytes} bytes of glyphs"
+    nbytes = 0 if metrics_only and not kept else len(data)
+    what = "metrics only" if metrics_only and not kept else f"{nbytes} bytes of glyphs"
     return f"extern const struct ui_font {name};    /* {label}, {what} */\n", "".join(c)
 
 
-def cgen(src, tokens, columns=0):
+def cgen(src, tokens, columns=0, stored=False):
     """the text fonts' C tables for the sizes a product's themes use; columns = 1 stores glyph lines as columns"""
     f = Font(src)
     hdr = ("/* SPDX-License-Identifier: MIT */\n/* Copyright (c) the MUNIX contributors */\n"
@@ -488,8 +527,8 @@ def cgen(src, tokens, columns=0):
            "order). Do not edit. */\n")
     h = [hdr, "#ifndef MUNIX_UI_FONTS_GEN_H\n#define MUNIX_UI_FONTS_GEN_H\n\n#include \"munix/ui_font.h\"\n\n"]
     c = [hdr, "#include <stdint.h>\n#include \"munix/ui_fonts_gen.h\"\n"]
-    built = fonts_from_tokens(tokens)
-    large_only = sorted(set(large_fonts_from_tokens(tokens)) - set(built))
+    large_only, named = stored_fonts(tokens, stored), stored_named(tokens) if stored else {}
+    built = [f for f in fonts_from_tokens(tokens) if f not in large_only]
     for style, size, bold in built + large_only:
         name = font_name(style, size, bold)
         s, base, hgt = f.metrics(size)
@@ -500,8 +539,9 @@ def cgen(src, tokens, columns=0):
             lab = f"U+{ord(ch):04X}" if ord(ch) > 0x7E else repr(ch).replace("*/", "* /")
             entries.append((lab, adv, g))
         hl, cl = font_c(name, entries, 4 if style == "smooth" else 1, columns, size, gbase, round(f.descent * s), hgt,
-                        f"{style} {size} px{' bold' if bold else ''}", ascent=base,
-                        metrics_only=(style, size, bold) in large_only)
+                        f"{style} {size} px{' bold' if bold else ''}", ascent=base, bold=bold,
+                        metrics_only=(style, size, bold) in large_only,
+                        keep=named.get((style, size, bold), ""))
         h.append(hl)
         c.append(cl)
     h.append("\n#endif\n")
@@ -515,10 +555,12 @@ def cgen_main(argv):
     ap.add_argument("--src", default=os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"))
     ap.add_argument("--tokens", required=True)
     ap.add_argument("--board", required=True)
+    ap.add_argument("--stored", action="store_true", help="the image carries its font file (tools/fontfile.py "
+                    "--stored): the sizes of the tokens' type.stored without their lines")
     ap.add_argument("--out-c", required=True)
     ap.add_argument("--out-h", required=True)
     a = ap.parse_args(argv)
-    h, c = cgen(a.src, a.tokens, board_fb_columns(a.board))
+    h, c = cgen(a.src, a.tokens, board_fb_columns(a.board), a.stored)
     for path, text in ((a.out_h, h), (a.out_c, c)):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         if not os.path.exists(path) or open(path).read() != text:

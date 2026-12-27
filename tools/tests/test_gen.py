@@ -238,6 +238,26 @@ class GenChecks(unittest.TestCase):
         self.assertGenError([comp("a", buffer=[{"name": "x", "region": "PMUSRAM", "base": 0x030A0000, "size": 4}])],
                             "outside region")
 
+    # ---- a main image that starts higher (its first stage reads where), and a buffer that runs on below it
+    HIGHER = {"product": {"name": "p", "board": "x", "first_stage": "f/image.toml"}, "image": {"code_base": 0x03051000}}
+
+    def test_code_base_above_the_socs_needs_a_first_stage(self):
+        self.assertEqual(self.resolve([], product=self.HIGHER).image["code_base"], 0x03051000)
+        p = copy.deepcopy(self.HIGHER)
+        del p["product"]["first_stage"]
+        self.assertGenError([], "needs a first_stage", product=p)
+
+    def test_buffer_across_two_memories(self):
+        def buf(**kw):
+            return [comp("a", buffer=[dict({"name": "x", "region": "SYSRAM0", "base": 0x0304B000, "size": 0x6000,
+                                            "across": True}, **kw)])]
+        self.assertEqual(self.resolve(buf(), product=self.HIGHER).buffers[0].size, 0x6000)
+        self.assertGenError(buf(), "overlaps the image code")                       # the code hasn't moved
+        self.assertGenError(buf(size=0x6004), "overlaps the image code", product=self.HIGHER)
+        self.assertGenError(buf(across=False), "outside region", product=self.HIGHER)
+        self.assertGenError(buf(load=True), "stays in one memory", product=self.HIGHER)
+        self.assertGenError(buf(region="PMUSRAM", base=0x0309F000, size=0x2000), "outside region", product=self.HIGHER)
+
     def test_loaded_buffer_in_non_loadable_region(self):
         self.assertGenError([comp("a", buffer=[{"name": "x", "region": "HIGHRAM0", "size": 4, "load": True}])],
                             "cannot hold loaded data")

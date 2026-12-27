@@ -60,6 +60,7 @@ name = "large.mfnt"
 generated = "res:large.mfnt"
 
 [image]
+code_base = 0x03051000                          # 4 KiB up, for the app arena: the first stage reads it (vector word 7)
 code_limit = 0x03084000                         # the player's sector buffer lies above it (ap30_player_sectors)
 data_limit = 0x03012000                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
 

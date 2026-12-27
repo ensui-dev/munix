@@ -32,9 +32,10 @@
 #include "munix/rk_kport.h"
 #include "munix/sdcard.h"
 
-#define MAIN_CODE  0x03050000u
+#define MAIN_CODE  0x03050000u                   /* unless the main image's vector table says otherwise */
+#define CODE_WORD  7u                            /* ... in this word, which ARMv7-M reserves (tools/mkimage.py) */
+#define CODE_END   0x03088000u
 #define MAIN_DATA  0x03004000u
-#define CODE_MAX   (0x03088000u - MAIN_CODE)
 #define DATA_MAX   (0x03012000u - MAIN_DATA)     /* up to this program */
 #define TRIES      3u
 #define CHUNK      128u                          /* sectors a DMA read: within the driver's descriptor chain */
@@ -77,9 +78,11 @@ static int load(void)
         !part_map_int0(&ip, (const uint8_t *)idb, (const uint8_t *)idb + 512, card.sectors)) return -1;
     uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
     if (res_open(&s, rd, 0, mark == PMU_MARK_FW2 ? ip.fw2 : ip.fw1, sect)) return -1;
-    if (part(&s, "main.code", MAIN_CODE, CODE_MAX) || part(&s, "main.data", MAIN_DATA, DATA_MAX)) return -1;
+    if (part(&s, "main.data", MAIN_DATA, DATA_MAX)) return -1;
     const uint32_t *v = (const uint32_t *)MAIN_DATA;
-    return (v[0] & 7u) || (v[0] >> 24) != 3u || !(v[1] & 1u) || v[1] < MAIN_CODE || v[1] >= MAIN_CODE + CODE_MAX;
+    uint32_t at = v[CODE_WORD] ? v[CODE_WORD] : MAIN_CODE;
+    if (at < MAIN_CODE || at >= CODE_END || (at & 0xFFu) || part(&s, "main.code", at, CODE_END - at)) return -1;
+    return (v[0] & 7u) || (v[0] >> 24) != 3u || !(v[1] & 1u) || v[1] < at || v[1] >= CODE_END;
 }
 
 static void irqs_off(void)

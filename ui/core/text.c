@@ -84,12 +84,11 @@ unsigned ui_font_gen(void) { return font_gen; }
 void ui_text_prefetch(const struct ui_font *f, const char *s)
 {
     if (!font_ext || !font_ext->prefetch) return;
-    if (!f->bits.b) {                            /* a Large size (F-5): every character comes from the fallback */
-        if (*s) font_ext->prefetch(font_ext->ctx, f, s);
-        return;
-    }
     for (const unsigned char *p = (const unsigned char *)s; *p; p++)
-        if (*p >= 0x80u) { font_ext->prefetch(font_ext->ctx, f, s); return; }
+        if (*p >= 0x80u || (*p > 0x20u && *p < 0x7Fu && ui_is_stored(f, &f->glyph[*p - 0x20u]))) {
+            font_ext->prefetch(font_ext->ctx, f, s);
+            return;
+        }
 }
 
 struct ui_gl ui_glyph_lookup_any(const struct ui_font *f, uint32_t cp)
@@ -245,7 +244,7 @@ static int text(struct ui_canvas *c, int x, int y, const char *s, const struct u
     ui_text_prefetch(f, s);
     while (ui_next_cp(&s, &cp)) {
         struct ui_gl gl = ui_glyph_lookup(f, cp);
-        if (gl.f == f && !f->bits.b) {           /* metrics only (a Large size, F-5): the lines from the fallback's
+        if (gl.f == f && gl.g && ui_is_stored(f, gl.g)) {   /* metrics only (F-5, stored): the lines from the fallback's
                                                     strike of this size, the advance still from f */
             const struct ui_font *as;
             const struct ui_glyph *g;
@@ -311,7 +310,7 @@ void ui_glyph_bg(struct ui_canvas *c, int x, int y, const struct ui_font *f, uns
                  uint16_t bg)
 {
     const struct ui_glyph *gl = &f->glyph[index];
-    if (!gl->w || !f->bits.b)                    /* (icons are always built in; a metrics-only font draws nothing) */
+    if (!gl->w || ui_is_stored(f, gl))                 /* (icons are always built in; a metrics-only font draws nothing) */
         return;
     uint16_t lut[16];
     uint32_t fs = spread(color);

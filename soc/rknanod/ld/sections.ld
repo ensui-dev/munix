@@ -10,7 +10,7 @@ SECTIONS
 {
     .text : {
         __text_start = .;
-        KEEP(*(.text.vectors))      /* must be first: 0x03050000 */
+        KEEP(*(.text.vectors))      /* must be first: the code's base */
         *(.text.reset)
         *(.text .text.*)
         *(.rodata .rodata.*)

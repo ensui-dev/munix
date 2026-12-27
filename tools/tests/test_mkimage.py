@@ -212,6 +212,20 @@ class FirstStage(unittest.TestCase):
         self.assertTrue(any(e.startswith("main image:") and "loader-owned" in e
                             for e in mk.verify(self.image(code=big))[0]))
 
+    def test_main_image_elsewhere(self):
+        """reserved word 7 of its vector table says where its code goes (0: STAGE3_BASE)"""
+        def data(at, reset):
+            return struct.pack("<II20xI", 0x03004000, reset | 1, at) + bytes(0xC8)
+        at = mk.STAGE3_BASE + 0x1000
+        self.assertEqual(mk.verify(self.image(data=data(at, at)))[0], [])
+        errs = mk.verify(self.image(data=data(at, mk.STAGE3_BASE)))[0]
+        self.assertTrue(any(e.startswith("main image: reset vector") for e in errs))
+        for bad in (at + 4, mk.STAGE3_BASE - 0x1000, mk.CODE_END):
+            self.assertTrue(any("the first stage refuses it" in e
+                                for e in mk.verify(self.image(data=data(bad, bad & ~1)))[0]), hex(bad))
+        big = bytes(mk.CODE_END - at + 4)
+        self.assertTrue(any("loader-owned" in e for e in mk.verify(self.image(code=big, data=data(at, at)))[0]))
+
     def test_main_image_storage_check(self):
         code = struct.pack("<I", mk.STORAGE_MMIO[0]) + bytes(0x1FC)
         img = self.image(code=code)

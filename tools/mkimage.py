@@ -53,9 +53,11 @@ NRECORDS = 3
 STAGE3_BASE = 0x03050000
 VECTORS = 0x03004000
 FIRST_BASE = 0x03012000                   # a first stage's code (products/first-stage/image.toml)
+CODE_WORD = 7      # a reserved word of the main image's vector table: where its code goes, 0 = STAGE3_BASE (first stage)
 MAIN_BLOBS = ("main.code", "main.data")   # the image a first stage starts, in the resource store
 RAM = [("SYSRAM0", 0x03000000, 0x03050000), ("SYSRAM1", 0x03050000, 0x03090000),
        ("PMUSRAM", 0x03090000, 0x030A0000)]
+CODE_END = 0x03088000            # the loader's data lies above
 LOADER_OWNED = [("LOADER_CODE", 0x0304A000, 0x03050000), ("LOADER_DATA", 0x03088000, 0x03090000)]
 SLOT_SIZE = 0x1C00000
 # Records 1 and 2 are empty; their addresses point at a scratch spot in
@@ -377,7 +379,7 @@ def in_any(a0, a1, ranges):
     return any(r0 <= a0 and a1 <= r1 for _, r0, r1 in ranges)
 
 
-def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, functions=None, first=None):
+def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, functions=None, first=None, code_at=STAGE3_BASE):
     """Return (errors, info lines). data_ranges (absolute addresses, from the
     ELF's $d mapping symbols) makes the storage check exact; without it the
     check is a heuristic and reports hits as info, not errors.
@@ -448,9 +450,12 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
     staged = all(b in blobs for b in MAIN_BLOBS)
     if staged:
         m_code, m_data = (blobs[b] for b in MAIN_BLOBS)
-        m_img = build_image(make_stage3(STAGE3_BASE, m_code, VECTORS, m_data, VECTORS + len(m_data), 0),
+        m_at = (struct.unpack_from("<I", m_data, 4 * CODE_WORD)[0] if len(m_data) >= 64 else 0) or STAGE3_BASE
+        if not STAGE3_BASE <= m_at < CODE_END or m_at & 0xFF:
+            errs.append(f"main image: code at {m_at:#x}: the first stage refuses it")
+        m_img = build_image(make_stage3(m_at, m_code, VECTORS, m_data, VECTORS + len(m_data), 0),
                             date=datetime.date(2026, 1, 1))
-        m_errs, m_info = verify(m_img, forbid_storage, data_ranges, storage_in, functions)
+        m_errs, m_info = verify(m_img, forbid_storage, data_ranges, storage_in, functions, code_at=m_at)
         errs += [f"main image: {e}" for e in m_errs]
         info += [f"main image: {i.strip()}" for i in m_info if "record 0" in i or "vector table" in i or "SD/eMMC" in i]
         data_ranges, functions = first or (None, None)
@@ -496,7 +501,7 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
             errs.append(f"{a[0]} and {b[0]} overlap")
     if sec0:
         cva, cpa, csz, dva, dpa, dsz = sec0
-        want = FIRST_BASE if staged else STAGE3_BASE
+        want = FIRST_BASE if staged else code_at
         if cpa != want:
             errs.append(f"section 0 code at {cpa:#x}, expected {want:#x}")
         if dpa != VECTORS:
@@ -579,10 +584,15 @@ def cmd_build(a):
     cb, cd, db, dd, bb, bsz = split_sections(secs)
     first, main_res = read_first(a.first_stage), []
     if a.first_stage:
-        if cb != STAGE3_BASE or db != VECTORS:
-            print(f"mkimage: error: main image at {cb:#x} / {db:#x}: a first stage loads it to {STAGE3_BASE:#x} / "
-                  f"{VECTORS:#x}", file=sys.stderr)
+        if not STAGE3_BASE <= cb < CODE_END or cb & 0xFF or db != VECTORS:
+            print(f"mkimage: error: main image at {cb:#x} / {db:#x}: a first stage loads it to {STAGE3_BASE:#x} or above "
+                  f"(256-byte aligned) / {VECTORS:#x}", file=sys.stderr)
             return 1
+        if cb != STAGE3_BASE:                       # the first stage reads it there; the core never does
+            if any(dd[4 * CODE_WORD:4 * CODE_WORD + 4]):
+                print("mkimage: error: the vector table's reserved word 7 is in use", file=sys.stderr)
+                return 1
+            dd = dd[:4 * CODE_WORD] + struct.pack("<I", cb) + dd[4 * CODE_WORD + 4:]
         main_res = [(MAIN_BLOBS[0], cd), (MAIN_BLOBS[1], dd)]
         with open(a.first_stage, "rb") as f:
             _, secs = read_elf_sections(f.read())

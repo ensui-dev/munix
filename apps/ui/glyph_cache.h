@@ -16,7 +16,7 @@
 #include "munix/ui_font.h"
 
 #define GC_INDEX 128u                            /* index slots (a power of two) */
-#define GC_STRIKES 8u                            /* the image's file (FNT_ALL: its strikes first) and a card's (6) */
+#define GC_STRIKES 12u                           /* the image's file (FNT_ALL: its strikes first) and a card's (6) */
 
 /* the two font-service requests (for the host test: a font file behind them); NULL: the service's own */
 struct gc_io {
@@ -25,7 +25,7 @@ struct gc_io {
                       uint32_t *done);
 };
 
-struct gc_strike { uint8_t size, bpp, style, ascent, flags; };   /* flags: FNT_INFO's (FNT_COMPLETE) */
+struct gc_strike { uint8_t size, bpp, style, weight, ascent, flags; };   /* flags: FNT_INFO's (FNT_COMPLETE) */
 struct gc {
     const struct gc_io *io;
     uint32_t gen;                                /* the font set's counter the cache holds glyphs of */

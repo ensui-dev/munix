@@ -34,6 +34,7 @@ struct ui_font {
     uint8_t ascent, descent, line_h;             /* baseline = top of line + ascent */
     uint8_t columns;                             /* 1: a glyph's lines are its columns (top to bottom), 0: its rows */
     uint8_t mask_bits;                           /* pixel fonts: 16 or 32 (the mask type); smooth fonts: 0 */
+    uint8_t weight;                              /* 1: bold (two stored sizes may differ in nothing else) */
     const struct ui_glyph *glyph;
     /* Formats made for the draw loop (D-030), one entry per line of the glyph's major axis:
        pixel fonts: a mask per line, bit k = the k-th pixel along it (only the set bits are visited);
@@ -70,6 +71,12 @@ __attribute__((always_inline)) static inline int ui_next_cp(const char **s, uint
 }
 /* a code point's glyph index in the built-in set (ASCII, then the four of UI_FONT_CHARS), -1 if it has none */
 int ui_builtin_index(uint32_t cp);
+/* 1 when glyph g of font f has its metrics here and its lines in the image's font file (F-5; the tokens' type.stored) */
+#define UI_GLYPH_STORED 0xFFFFu
+static inline int ui_is_stored(const struct ui_font *f, const struct ui_glyph *g)
+{
+    return !f->bits.b || g->off == UI_GLYPH_STORED;
+}
 /* glyph index of the next character in the built-in set (advances *s), '?' for any other; 0 at the end */
 int ui_next_char(const char **s, unsigned *index);
 

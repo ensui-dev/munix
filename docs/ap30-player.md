@@ -139,6 +139,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   The emulator times PMU-SRAM as SYSRAM0; T10's page 6 measures it on the device. Per 192 kHz minute the player loads
   about 24 000 times from these tables, 455 000 times for a file in 203 pieces (ap30emu), so a slower PMU-SRAM costs
   little.
+  **113 KB later that day** (115 840 bytes): the main program starts at 0x03051000 instead of 0x03050000 and the arena
+  runs on over the end of SYSRAM0 into the 4 KB below it. The first stage reads the address from a reserved word of the
+  main image's vector table. The letters of the large sizes are no longer linked into the main program (23 KB less):
+  they are read from the image's font file as they are needed, with a cache of 10 KB in the UI app. "MUNIX", the digits
+  and % stay built in, and without the file the titles are drawn in a built-in size.
 * **The volume, 0 to 100 (F-011):** 0 is silent; 1 to 41 are -80 to -40 dB and 81 to 100 are -20 to -1 dB in 1 dB
   steps, 41 to 81 are -40 to -20 dB in 0.5 dB steps. The wheel stops at the highest level the user allows (Settings >
   Max volume, 81 at first; above it the setting asks). A lowered limit brings a louder volume down at once, and an app
@@ -265,7 +270,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 62111c1deeba743b7ba02fb1426d070264f3fd99fba0390e618d736b0ffdf4ca.
+Image sha256 48da060887971f950f1c30761ac578f82cced1c0c4191ba329f04c5486325686.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

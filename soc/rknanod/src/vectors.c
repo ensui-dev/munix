@@ -5,7 +5,7 @@
  * aligned as ARMv7-M requires for a 57-entry table):
  *  - .vectors       placed by the linker at 0x03004000, the start of stage3
  *                   section 0 data: the IDB loader boots through it.
- *  - .text.vectors  placed at 0x03050000, the start of section 0 code: a
+ *  - .text.vectors  placed at the start of section 0 code (0x03050000): a
  *                   table outside SYSRAM0, for tests that disturb SYSRAM0.
  *
  * Every entry is a weak symbol that defaults to the image's fault handler
