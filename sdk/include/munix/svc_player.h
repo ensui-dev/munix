@@ -63,7 +63,9 @@ struct pl_status {
     char file[40];                      /* the file's name */
     char folder[48];                    /* the folder's name, cut at a character; empty at a volume's top */
     uint32_t underruns, skipped;        /* since boot: for a diagnostics screen */
-    uint8_t dsp_off, pad2[3];           /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
+    uint8_t dsp_off, card_swaps, pad2[2];           /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
+                                        /* card_swaps: a counter, +1 each time the card went (c_state moves with it):
+                                           it may be back before the page shows PL_ST_CARD_OUT (M-057) */
     uint32_t folder_id;                 /* which folder it is, as svc_browser.h's BRS_ID and folder rows give it (0:
                                            none); c_track moves with it (since 2026-12-26: size tells a reader) */
     /* c_vol moves with each of these (since 2026-12-27: size tells a reader) */

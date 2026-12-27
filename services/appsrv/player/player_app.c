@@ -106,8 +106,9 @@ void plapp_update(struct plapp *p)
     ht = fnv(ht, &dir, sizeof dir);              /* the same place and name in another folder is another track */
     uint32_t hg = cur ? fnv(fnv(fnv(2166136261u, cur->title, 32), cur->artist, 32), cur->album, 32) : 0u;
     if (cur) { uint32_t pk[2] = { cur->tags, cur->pic_len }; hg = fnv(hg, pk, sizeof pk); }   /* tags read later */
-    uint8_t st4[4] = { state, (uint8_t)player_st.repeat, (uint8_t)player_st.muted, fail };
-    uint32_t hs = fnv(2166136261u, st4, 4);
+    uint8_t swaps = (uint8_t)player_st.card_swaps;
+    uint8_t st5[5] = { state, (uint8_t)player_st.repeat, (uint8_t)player_st.muted, fail, swaps };
+    uint32_t hs = fnv(2166136261u, st5, 5);
     uint32_t err[2] = { player_st.underruns, skipped };
     uint32_t he = fnv(2166136261u, err, sizeof err);
     uint8_t level = player_st.vol_level, limit = player_st.vol_limit, refused = player_st.vol_refused;
@@ -134,6 +135,7 @@ void plapp_update(struct plapp *p)
     g->fail = fail;
     g->dsp_on = dsp_on;
     g->dsp_off = dsp_off;
+    g->card_swaps = swaps;
     g->repeat = (uint8_t)player_st.repeat;
     g->muted = (uint8_t)player_st.muted;
     g->vol_db = (uint8_t)(level ? (hdb + 1u) / 2u : 80u);   /* silent: the quietest a reader of whole dB knows */

@@ -127,7 +127,7 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
         int ok = n >= 0 && n % 2 == 0 && (uint32_t)n / 2u <= SET_KEYMAP_MAX;
         for (int i = 0; ok && i < n / 2; i++)
             ok = b[2 * i] >= 1u && b[2 * i] <= 31u && b[2 * i + 1] >= 1u && b[2 * i + 1] <= 31u &&
-                 b[2 * i] != b[2 * i + 1];
+                 (b[2 * i] >= 17u || b[2 * i] != b[2 * i + 1]);   /* long presses (17 up): 19 to 19 is Left held = +10 s */
         if (!ok) return -1;
         v->nkeymap = (uint8_t)(n / 2);
         __builtin_memcpy(v->keymap, b, (size_t)n);
@@ -204,17 +204,21 @@ void settings_load(struct settings *s, struct cfg_store *store)
     }
     if (s->v.vol_level > s->v.vol_limit) s->v.vol_level = s->v.vol_limit;
     s->fixed = (uint32_t)bad;
+    s->stored_level = s->v.vol_level;
+    s->stored_limit = s->v.vol_limit;
 }
 
 /* every field into the store's image (cfg_set marks the store dirty only where bytes change) */
 static void lock(struct settings *s) { if (s->lock) s->lock(s->lock_ctx); }
 static void unlock(struct settings *s) { if (s->unlock) s->unlock(s->lock_ctx); }
 
-static int put_all(struct settings *s)
+static int put_all(struct settings *s, uint8_t *level, uint8_t *limit)
 {
     uint8_t b[EQ_MAX_BYTES];
     int r = 0;
     lock(s);                                     /* the store's image from one consistent v */
+    *level = s->v.vol_level;
+    *limit = s->v.vol_limit;
     for (unsigned k = 0; k < sizeof keys / sizeof keys[0]; k++) {
         int n = field_encode(&s->v, keys[k], b);
         if (n == 0)
@@ -257,7 +261,8 @@ int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned
 
 static int write_now(struct settings *s, uint32_t now)
 {
-    int rc = put_all(s);
+    uint8_t level, limit;
+    int rc = put_all(s, &level, &limit);
     if (rc == CFG_OK)
         rc = cfg_commit(s->store);
     s->last_rc = rc;
@@ -266,6 +271,8 @@ static int write_now(struct settings *s, uint32_t now)
     if (rc == CFG_OK) {
         s->user_dirty = s->resume_dirty = s->resume_due = 0;
         s->resume_saved_at = now;
+        s->stored_level = level;
+        s->stored_limit = limit;
         s->writes++;
     } else {
         s->write_errors++;                       /* tried again after min_gap_ms */
@@ -318,9 +325,14 @@ int settings_poll(struct settings *s, uint32_t now_ms, int busy)
 {
     if (busy || s->store->rdonly)
         return 0;
-    int due = (s->user_dirty && now_ms - s->changed_at >= s->quiet_ms) ||
+    uint32_t quiet = s->quiet_ms, gap = s->min_gap_ms;
+    if (s->v.vol_level < s->stored_level || s->v.vol_limit < s->stored_limit) {
+        if (quiet > SET_QUIET_LOWER_MS) quiet = SET_QUIET_LOWER_MS;
+        if (s->last_rc == CFG_OK && gap > quiet) gap = quiet;    /* a failed write waits the full gap */
+    }
+    int due = (s->user_dirty && now_ms - s->changed_at >= quiet) ||
               (s->resume_dirty && (s->resume_due || now_ms - s->resume_saved_at >= s->resume_every_ms));
-    if (!due || (s->have_commit && now_ms - s->committed_at < s->min_gap_ms))
+    if (!due || (s->have_commit && now_ms - s->committed_at < gap))
         return 0;
     return write_now(s, now_ms) == CFG_OK;
 }

@@ -95,6 +95,20 @@ int main(void)
     reopen();
     CHECK(s.fixed == 0 && cfg_get_u32(&st, 0x0003, 0) == 1234);
 
+    /* key actions: 16 pairs are kept through the store, 17 are refused; a long press may have its own number as action */
+    uint8_t kk[34];
+    for (int i = 0; i < 17; i++) { kk[2 * i] = (uint8_t)(i < 8 ? i + 1 : i + 11); kk[2 * i + 1] = 16; }
+    CHECK(cfg_set(&st, SET_K_KEYMAP, kk, 34) == CFG_OK && cfg_commit(&st) == CFG_OK);
+    reopen();
+    CHECK(s.fixed == 1 && s.v.nkeymap == 0);
+    kk[17] = 19; kk[19] = 20; kk[21] = 21;                           /* 19 to 19, 20 to 20, 21 to 21 */
+    CHECK(cfg_set(&st, SET_K_KEYMAP, kk, 32) == CFG_OK && cfg_commit(&st) == CFG_OK);
+    reopen();
+    CHECK(s.fixed == 0 && s.v.nkeymap == 16 && __builtin_memcmp(s.v.keymap, kk, 32) == 0);
+    s.v.nkeymap = 0;
+    settings_changed(&s, 0);
+    CHECK(settings_flush(&s, 0) == CFG_OK);
+
     /* quiet time: twenty wheel steps 200 ms apart are one write, 3 s after the last */
     uint32_t w0 = nwrites, t = 10000;
     for (int i = 0; i < 20; i++, t += 200) {
@@ -116,9 +130,24 @@ int main(void)
     s.v.theme = 1; settings_changed(&s, 30500);                     /* already quiet when the first one wrote */
     CHECK(settings_poll(&s, 34000, 0) == 0 && settings_poll(&s, 35000, 0) == 1);
 
+    /* a lower volume or limit is written 0.5 s after the last change, a higher one after the 3 s */
+    uint8_t lv = s.v.vol_level, lm = s.v.vol_limit;
+    s.v.vol_level = (uint8_t)(lv - 1u); settings_changed(&s, 36000);
+    s.v.vol_level = (uint8_t)(lv - 9u); settings_changed(&s, 36400);
+    CHECK(settings_poll(&s, 36899, 0) == 0 && settings_poll(&s, 36900, 0) == 1 && s.stored_level == lv - 9u);
+    s.v.vol_limit = (uint8_t)(lm - 1u); settings_changed(&s, 37000);        /* no 2 s gap for these */
+    CHECK(settings_poll(&s, 37499, 0) == 0 && settings_poll(&s, 37500, 0) == 1);
+    reopen();
+    CHECK(s.v.vol_level == lv - 9u && s.v.vol_limit == lm - 1u && s.stored_limit == lm - 1u);
+    s.v.vol_level = lv; s.v.vol_limit = lm; settings_changed(&s, 39200);
+    CHECK(settings_poll(&s, 42199, 0) == 0 && settings_poll(&s, 42200, 0) == 1);
+    s.v.vol_level = (uint8_t)(lv - 1u); settings_changed(&s, 42300);        /* down and back up: nothing is lower */
+    s.v.vol_level = lv; settings_changed(&s, 42400);
+    CHECK(settings_poll(&s, 45399, 0) == 0 && settings_poll(&s, 45400, 0) == 1);
+
     /* nothing during a transition; it waits and goes after */
-    s.v.wheel = 0; settings_changed(&s, 40000);
-    CHECK(settings_poll(&s, 44000, 1) == 0 && settings_poll(&s, 44100, 0) == 1);
+    s.v.wheel = 0; settings_changed(&s, 46000);
+    CHECK(settings_poll(&s, 50000, 1) == 0 && settings_poll(&s, 50100, 0) == 1);
 
     /* the play position: ticking alone writes once a minute; a pause writes at the next poll */
     w0 = nwrites;

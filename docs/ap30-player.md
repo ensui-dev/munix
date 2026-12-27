@@ -113,6 +113,10 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   steps, 41 to 81 are -40 to -20 dB in 0.5 dB steps. The wheel stops at the highest level the user allows (Settings >
   Max volume, 81 at first; above it the setting asks). A lowered limit brings a louder volume down at once, and an app
   can only ask for steps, never for a level. A volume stored before the levels is taken over at the same loudness.
+  A lowered volume or limit is stored about half a second after the last change, a raised one after 3 s, so a cut soon
+  after turning it down does not bring the louder one back.
+* **Key actions (F-010, UI backlog B-7):** Settings > Keys and Long press give each key an action of the UI or the player
+  (`SETK_KEYMAP`), short and long. With the screen off, Play, Left and Right keep play / pause, previous and next.
 * **Theme files (UI backlog S-1):** `.mthm` files in `MUNIX/THEMES` on the internal volume and the card, at most 32,
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
@@ -231,9 +235,16 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 1809dd8e898d43c3ccb63cf3698b16edd283933811e0965bfce1d976e2831f4e.
+Image sha256 4441ea05c5d34f58e9a860054685b153e89cfaef9b4090dab8fd263b8a9443e1.
 
 ## Runs
+2026-12-27, the image of this commit (sha256 4441ea05...), the same owner and card (queue row 34):
+* **The key actions work;** their owner has nothing to change for now. No detail yet on how long a hold should take.
+* Lowering Max volume, high sample rates while scrolling and the covers: no fault reported, nothing said about each.
+
+2026-12-27, the image of munix a865135 (sha256 1809dd8e...), the same owner and card: 1 h of use with 0 underruns, 0
+skipped files and 0 read errors (About).
+
 2026-12-27, the image of this commit (sha256 08ed5128...), the same owner and card (queue row 33, its first part):
 * **USB power arriving during playback (F-012, M-044):** the sound is back when the countdown ends, so the 5 s stay.
 * **Play during the countdown:** the track runs on without sound until the output returns; as intended, and accepted

@@ -47,7 +47,8 @@ struct ui_prefs {
     int8_t eq_g[5];                              /* the band editor's gains, dB (UI_EQ_GAIN_MAX): ui_eq_bands */
     uint8_t keymap[8];                           /* per key (UI_KEY_UP .. UI_KEY_PLAY, index key - 1): the key whose
                                                     action it takes (Function's: Now playing) or UI_ACT_NONE,
-                                                    0 = its own (the settings key's pairs) */
+                                                    0 = its own (the settings key's pairs). Also the player's
+                                                    actions, UI_ACT_NEXT.. */
     uint8_t batt_pct;                            /* the battery percentage beside its icon (L-10), 0 off, 1 on */
     uint8_t text_size;                           /* 0 normal, 1 large (F-5; Large only while the image's Large
                                                     strikes are there: ui_shell_large_ok) */
@@ -56,15 +57,17 @@ struct ui_prefs {
     uint8_t vol_show;                            /* the volume shown as (L-14): 0 the level, 1 dB, 2 the level with a
                                                     percent sign (the settings key's values) */
     uint8_t vol_limit;                           /* the highest level the volume takes, 1..100 (L-14) */
+    uint8_t keylong[8];                          /* per key, as keymap: the action of its long press (UI backlog B-7),
+                                                    0 = none */
 };
 /* the volume's limit at first, the loudest level before there was a limit: raising it past this needs a second OK */
 #define UI_VOL_LIMIT_ASK 81u
 /* Settings' rows, in their order: the look first (theme, font, text size, rows, Now playing, the battery percentage, the
    volume's form), then the volume's limit, the
-   controls, the sound, the keys, About, and Power off (only with ui_shell_ops.power_off) */
+   controls, the sound, the keys and their long presses, About, and Power off (only with ui_shell_ops.power_off) */
 enum ui_set_row {
     UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_VSHOW, UI_SET_VLIMIT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
-    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_ABOUT,
+    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_LONG, UI_SET_ABOUT,
     UI_SET_POWER, UI_SET_ROWS
 };
 /* a list row's value, bytes with its NUL: the EQ row with its note (L-13), "Loudness \u00b7 off (DSD)", with room for a
@@ -76,13 +79,18 @@ enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B
 /* an action that is no key's own: the key does nothing. A code past the key codes, within the 1-31 the settings
    service takes */
 #define UI_ACT_NONE 16u
+/* the player's actions, for a short or a long press (UI backlog B-7) */
+enum { UI_ACT_NEXT = 17, UI_ACT_PREV, UI_ACT_FWD, UI_ACT_BACK, UI_ACT_MUTE };
+/* in the stored pairs a key's long press is the key's code + this. Up and Down have none: held, they scroll */
+#define UI_KEY_LONG 16u
+#define UI_KEYMAP_BYTES 32u                      /* the longest stored value (SETK_KEYMAP: 16 pairs) */
 /* 1 when the map keeps Up, Down, OK (A) and Back (B) each on some key, so the UI stays usable */
 int ui_keymap_ok(const uint8_t map[UI_KEYS]);
-/* the map as the settings key's pairs (SETK_KEYMAP: n x {u8 from, u8 to}); returns the byte count */
-unsigned ui_keymap_pairs(const uint8_t map[UI_KEYS], uint8_t out[2 * UI_KEYS]);
-/* stored pairs into the map; a pair outside the remappable keys and actions is skipped, a map without the needed actions is
-   dropped (all keys their own) */
-void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS]);
+/* p's keymap and keylong as the settings key's pairs (SETK_KEYMAP: n x {u8 from, u8 to}); returns the byte count */
+unsigned ui_keymap_pairs(const struct ui_prefs *p, uint8_t out[UI_KEYMAP_BYTES]);
+/* stored pairs into p's keymap and keylong; a pair outside the known keys and actions is skipped, a short map without the
+   needed actions is dropped (all keys their own) */
+void ui_keymap_from_pairs(const uint8_t *b, unsigned n, struct ui_prefs *p);
 /* the action physical key k takes: a key code (that key's own action) or UI_ACT_NONE */
 static inline unsigned ui_key_action(const struct ui_prefs *p, unsigned k)
 {
@@ -146,12 +154,14 @@ struct ui_shell_ops {
     void (*power_off)(void *ctx);
     /* the attenuation of a volume level in half dB, for Max volume while the volume is shown in dB; NULL: the level */
     uint32_t (*vol_hdb)(uint32_t level);
+    /* a key's action on the player (B-7): UI_ACT_FWD, UI_ACT_BACK or UI_ACT_MUTE; may be NULL */
+    void (*player)(void *ctx, unsigned act);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
 #define UI_DIRTY_ALL      1u
 
-enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT, UI_SUB_THEME };   /* Settings' sub-lists (ui_shell.sub) */
+enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT, UI_SUB_THEME, UI_SUB_LONG };   /* Settings' sub-lists (ui_shell.sub) */
 struct ui_shell {
     struct ui u;
     struct ui_canvas *c;
@@ -166,6 +176,7 @@ struct ui_shell {
                                                     off; Max volume, to go past UI_VOL_LIMIT_ASK). 0: none */
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
+    uint8_t key_wait;                            /* a key with a long action is down and has done nothing yet, 0: none */
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
@@ -199,6 +210,11 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
    value: no source gives one; to judge on the device) */
 #define UI_VOL_OVERLAY_MS 1500u
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
+/* a key (UI_KEY_*, by its place on the device) with the preferences' actions (B-7): type 1 pressed, 2 long, 3 repeat,
+   4 released (munix/app.h APP_IN_*). A key acts when pressed; one with a long action does its short one when released
+   before the long press, so only it waits. A key that moves in lists (Up, Down) keeps repeating and has no long action,
+   nor have Left and Right on Max volume, where they repeat */
+void ui_shell_key(struct ui_shell *sh, unsigned key, unsigned type, uint32_t now_ms);
 /* the whole screen when the events changed it: 0 nothing, 2 drawn (the reference, and the way of an image without
    ui/scenes). The box drawn is left in sh->drawn[0..ndrawn-1], for the owner to mark dirty in its display
    (disp_touch_rect). */
@@ -223,6 +239,11 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc);
 /* the settings screen's rows (exposed for tests) */
 int ui_shell_settings_rows(void);
 extern const char *const ui_set_labels[UI_SET_ROWS];   /* the settings rows' names */
+/* Settings > Keys (lng 0: a row per key, then the reset) and Settings > Long press (lng 1: the same from Left on): row
+   k's label and its action's name */
+#define UI_KEY_ROWS(lng) (UI_KEYS + 1 - ((lng) ? 2 : 0))
+const char *ui_key_label(int lng, int k);
+void ui_shell_key_value(const struct ui_shell *sh, int lng, int k, char *b, unsigned n);
 /* Settings row i's value as the list shows it (enum ui_set_row) */
 void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned n);
 

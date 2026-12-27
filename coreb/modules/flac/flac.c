@@ -750,8 +750,55 @@ static HOT int flac_decode(int32_t *out, uint32_t max)
     }
 }
 
+/* a frame header at p (18 bytes readable): 1 and its first sample. The same checks as decode_frame() */
+static int header_at(const uint8_t *p, uint32_t *first)
+{
+    if (p[0] != 0xFFu || (p[1] & 0xFEu) != 0xF8u)
+        return 0;
+    unsigned bs = p[2] >> 4, sr = p[2] & 15u, ch = p[3] >> 4, ss = (p[3] >> 1) & 7u;
+    if ((p[3] & 1u) || !bs || sr == 15u || ch > 10u || ss == 3u || (ch < 8u ? ch + 1u : 2u) != si_ch ||
+        (ss && bps_code[ss] != si_bps))
+        return 0;
+    uint32_t v = p[4], n = 5;
+    if (v & 0x80u) {
+        unsigned more = 0;
+        while (more < 7u && (v & (0x80u >> more))) more++;
+        if (more < 2u || (v == 0xFFu)) return 0;
+        v &= 0x7Fu >> more;
+        while (--more) {
+            if ((p[n] & 0xC0u) != 0x80u) return 0;
+            v = v << 6 | (p[n++] & 0x3Fu);
+        }
+    }
+    n += bs == 6u ? 1u : bs == 7u ? 2u : 0u;
+    uint32_t rate = sr == 12u ? p[n] * 1000u : sr == 13u ? be(p + n, 2) : sr == 14u ? be(p + n, 2) * 10u :
+                    sr ? rate_code[sr] : si_rate;
+    n += sr == 12u ? 1u : sr > 12u ? 2u : 0u;
+    if (rate != si_rate || crc8(p, n) != p[n])
+        return 0;
+    *first = (p[1] & 1u) ? v : v * si_min_block;
+    return 1;
+}
+
+/* The first frame header in [off, end) of the frames, at most 64 KB on (a frame of 8192 samples is shorter): 1, its
+   offset and first sample; 0 = none, -1 = no answer from core A. The input buffer is free during a seek. */
+static int probe(uint32_t off, uint32_t end, uint32_t *at, uint32_t *first)
+{
+    for (unsigned k = 0; k < 17u && off < end; k++) {
+        uint32_t n = svc->read_at(first_frame + off, ib, INBUF);
+        if (n < 18u)
+            return n ? 0 : -1;
+        for (uint32_t i = 0; i + 18u <= n && off + i < end; i++)
+            if (header_at(ib + i, first)) { *at = off + i; return 1; }
+        off += n - 17u;
+    }
+    return 0;
+}
+
 /* Seek: bracket the target between two known points (SEEKTABLE entries, the first frame, the end of the stream),
-   interpolate the byte position, start two maximal frames early. decode_frame() then skips whole frames up to the
+   interpolate the byte position, start two maximal frames early. Where core A answers read_at, the frame found there
+   is looked at and the bracket narrowed until it lies shortly before the target: the file's size may count more than
+   frames (M-056). decode_frame() then skips whole frames up to the
    one that holds the target (header only, no decoding) and drops the samples before it in that frame. */
 static int flac_seek(uint32_t frame, uint32_t *byte_pos, uint32_t *actual)
 {
@@ -769,11 +816,31 @@ static int flac_seek(uint32_t frame, uint32_t *byte_pos, uint32_t *actual)
         if (seek_sample[i] > frame && seek_sample[i] <= hi_s) { hi_s = seek_sample[i]; hi_o = seek_off[i]; }
     }
     uint32_t off = lo_o;
-    if (frame > lo_s && hi_s > lo_s && hi_o > lo_o) {
+    for (unsigned tries = 0; frame > lo_s && hi_s > lo_s && hi_o > lo_o; tries++) {
         uint32_t est = lo_o + (uint32_t)((uint64_t)(frame - lo_s) * (hi_o - lo_o) / (hi_s - lo_s));
         /* two maximal blocks early, in bytes at this stretch's average rate, plus a little */
         uint32_t back = (uint32_t)((uint64_t)si_max_block * 2u * (hi_o - lo_o) / (hi_s - lo_s)) + 512u;
         off = est > lo_o + back ? est - back : lo_o;
+        uint32_t at, s;
+        if (off == lo_o || tries >= 20u || !svc->read_at)
+            break;
+        if (tries >= 6u)                        /* interpolation is slow where the rate changes much: halve */
+            off = lo_o + (hi_o - lo_o) / 2u;
+        int r = probe(off, hi_o, &at, &s);
+        if (r < 0)
+            break;
+        if (!r || s >= hi_s) {                  /* no frame from here on: the end of the frames lies before it */
+            hi_o = off;
+        } else if (s > frame) {
+            hi_s = s;
+            hi_o = off;
+        } else {
+            if (s < lo_s) break;                /* not in order: damaged, the estimate stands */
+            lo_s = s;
+            lo_o = off = at;
+            if (frame - s <= 8u * (uint32_t)si_max_block) break;
+        }
+        off = lo_o;
     }
     uint32_t pos = first_frame + off;
     ib_len = 0;

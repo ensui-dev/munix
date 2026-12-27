@@ -182,6 +182,18 @@ class TagsHost(unittest.TestCase):
                     self.assertEqual((k, ln), (1, len(jpg)))
                     self.assertEqual(blob[off:off + ln], jpg)
 
+    def test_plain_size_that_ends_on_a_zero(self):
+        """a frame of 302 zeros with a plain size: read as synchsafe it ends on one of them, which is not the padding"""
+        jpg = b"\xff\xd8" + os.urandom(30000) + b"\xff\xd9"
+        rest = [frame(3, "TIT2", text(0, "Title")), frame(3, "APIC", b"\0image/jpeg\0\3\0" + jpg)]
+        for pad in (0, 64):
+            blob = id3(4, [frame(3, "PRIV", b"x\0" + bytes(300))] + rest, pad=pad) + MP3_BODY
+            self.assertEqual(self.read(blob)[0][1], "Title")
+            self.assertEqual(self.pic(blob)[3], len(jpg))
+        # a right v2.4 tag of the same kind stays as it is, also with the frame last, before padding
+        ok = id3(4, [frame(4, "TIT2", text(0, "Right")), frame(4, "PRIV", b"x\0" + bytes(300))], pad=2000) + MP3_BODY
+        self.assertEqual(self.read(ok)[0][1], "Right")
+
     def test_invalid_utf8(self):
         """tag text in UTF-8 (ID3v2 encoding 3, Vorbis comments) comes out valid UTF-8: every byte of a malformed
         sequence (overlong, a surrogate, past U+10FFFF, a stray continuation, a cut end, F5-FF) is U+FFFD"""

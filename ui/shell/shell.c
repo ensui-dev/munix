@@ -235,8 +235,14 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
     case UI_SET_EQB: s = "Edit"; break;
     case UI_SET_KEYS: {
         int changed = 0;
-        for (int k = 0; k < UI_KEYS; k++) changed |= v->keymap[k] != 0;
+        for (int k = 0; k < UI_KEYS; k++) changed |= v->keymap[k];
         s = changed ? "Remapped" : "Default";
+        break;
+    }
+    case UI_SET_LONG: {
+        int set = 0;
+        for (int k = 0; k < UI_KEYS; k++) set |= v->keylong[k];
+        s = set ? "Set" : "None";
         break;
     }
     case UI_SET_POWER: s = sh->asked == UI_SET_POWER ? "Press again" : ""; break;
@@ -267,6 +273,7 @@ const char *const ui_set_labels[UI_SET_ROWS] = {
     [UI_SET_BATT] = "Battery %", [UI_SET_VSHOW] = "Volume unit",
     [UI_SET_VLIMIT] = "Max volume", [UI_SET_WHEEL] = "Wheel", [UI_SET_SCREEN_OFF] = "Screen off",
     [UI_SET_BACKLIGHT] = "Backlight", [UI_SET_EQ] = "EQ", [UI_SET_EQB] = "EQ bands", [UI_SET_KEYS] = "Keys",
+    [UI_SET_LONG] = "Long press",
     [UI_SET_ABOUT] = "About", [UI_SET_POWER] = "Power off",
 };
 
@@ -295,11 +302,26 @@ static void eqb_step(struct ui_shell *sh, int k, int dir)
         sh->ops->apply(sh->ops->ctx, v);
 }
 
-/* the keys sub-list: a row per remappable key, then "Reset"; a key's value is the action it takes */
+/* the keys' sub-lists, Keys and Long press (B-7): a row per key, then the reset; a row's value is its action. Up and
+   Down have no long press */
 static const char *const key_labels[UI_KEYS + 1] = { "Up", "Down", "Left", "Right", "A", "B", "Function", "Play",
                                                      "Reset to default" };
-static const char *const key_actions[UI_KEYS] = { "Up", "Down", "Left", "Right", "OK", "Back", "Now playing",
-                                                  "Play / pause" };
+const char *ui_key_label(int lng, int k) { return key_labels[k + (lng ? 2 : 0)]; }
+#define LONG_KEY0 ((unsigned)UI_KEY_LEFT)        /* the first key with a long press */
+/* the actions in the order a row steps through them; a long press takes those from OK on (a held key does not move) */
+static const struct { uint8_t act; const char *name; } key_acts[] = {
+    { UI_KEY_UP, "Up" }, { UI_KEY_DOWN, "Down" }, { UI_KEY_LEFT, "Left" }, { UI_KEY_RIGHT, "Right" },
+    { UI_KEY_A, "OK" }, { UI_KEY_B, "Back" }, { UI_KEY_FN, "Now playing" }, { UI_KEY_PLAY, "Play / pause" },
+    { UI_ACT_NEXT, "Next" }, { UI_ACT_PREV, "Previous" }, { UI_ACT_FWD, "Forward 10 s" },
+    { UI_ACT_BACK, "Back 10 s" }, { UI_ACT_MUTE, "Mute" }, { UI_ACT_NONE, "Nothing" }
+};
+#define KEY_ACTS ((int)(sizeof key_acts / sizeof key_acts[0]))
+#define LONG_ACT0 4                              /* key_acts: the first for a long press */
+static int act_index(unsigned a, int from)       /* -1: no such action */
+{
+    for (int i = from; i < KEY_ACTS; i++) if (key_acts[i].act == a) return i;
+    return -1;
+}
 /* the map keeps a way to every action a UI cannot do without: Up, Down, OK and Back each on some key */
 int ui_keymap_ok(const uint8_t m[UI_KEYS])
 {
@@ -311,51 +333,65 @@ int ui_keymap_ok(const uint8_t m[UI_KEYS])
     }
     return 1;
 }
-unsigned ui_keymap_pairs(const uint8_t map[UI_KEYS], uint8_t out[2 * UI_KEYS])
+unsigned ui_keymap_pairs(const struct ui_prefs *p, uint8_t out[UI_KEYMAP_BYTES])
 {
     unsigned n = 0;
     for (unsigned k = 1; k <= UI_KEYS; k++)
-        if (map[k - 1] && map[k - 1] != k) { out[n++] = (uint8_t)k; out[n++] = map[k - 1]; }
+        if (p->keymap[k - 1] && p->keymap[k - 1] != k) { out[n++] = (uint8_t)k; out[n++] = p->keymap[k - 1]; }
+    for (unsigned k = LONG_KEY0; k <= UI_KEYS; k++)
+        if (p->keylong[k - 1]) { out[n++] = (uint8_t)(k + UI_KEY_LONG); out[n++] = p->keylong[k - 1]; }
     return n;
 }
 
-void ui_keymap_from_pairs(const uint8_t *b, unsigned n, uint8_t map[UI_KEYS])
+void ui_keymap_from_pairs(const uint8_t *b, unsigned n, struct ui_prefs *p)
 {
-    for (unsigned k = 0; k < UI_KEYS; k++) map[k] = 0;
-    for (unsigned i = 0; i + 1 < n; i += 2)
-        if (b[i] >= 1u && b[i] <= UI_KEYS && b[i] != b[i + 1] &&
-            ((b[i + 1] >= 1u && b[i + 1] <= UI_KEYS) || b[i + 1] == UI_ACT_NONE))
-            map[b[i] - 1] = b[i + 1];
-    if (!ui_keymap_ok(map))
-        for (unsigned k = 0; k < UI_KEYS; k++) map[k] = 0;
+    for (unsigned k = 0; k < UI_KEYS; k++) p->keymap[k] = p->keylong[k] = 0;
+    for (unsigned i = 0; i + 1 < n; i += 2) {
+        unsigned from = b[i], to = b[i + 1];
+        if (from >= 1u && from <= UI_KEYS) {
+            if (from != to && act_index(to, 0) >= 0) p->keymap[from - 1] = (uint8_t)to;
+        } else if (from >= LONG_KEY0 + UI_KEY_LONG && from <= UI_KEYS + UI_KEY_LONG) {
+            if (to != UI_ACT_NONE && act_index(to, LONG_ACT0) >= 0) p->keylong[from - UI_KEY_LONG - 1] = (uint8_t)to;
+        }
+    }
+    if (!ui_keymap_ok(p->keymap))
+        for (unsigned k = 0; k < UI_KEYS; k++) p->keymap[k] = 0;
 }
 
-static void keys_value(const struct ui_shell *sh, int k, char *b, unsigned n)
+/* row k's key, 0: the reset */
+static unsigned key_of_row(int lng, int k)
 {
-    unsigned a = k < UI_KEYS ? ui_key_action(vals(sh), (unsigned)k + 1u) : 0u;
-    const char *s = a == UI_ACT_NONE ? "Nothing" : a ? key_actions[a - 1u] : "";
-    unsigned i = 0;
+    unsigned key = (unsigned)k + (lng ? LONG_KEY0 : 1u);
+    return key <= UI_KEYS ? key : 0u;
+}
+static unsigned row_action(const struct ui_prefs *v, unsigned key, int lng)
+{
+    return !lng ? ui_key_action(v, key) : v->keylong[key - 1u] ? v->keylong[key - 1u] : UI_ACT_NONE;
+}
+
+void ui_shell_key_value(const struct ui_shell *sh, int lng, int k, char *b, unsigned n)
+{
+    unsigned key = key_of_row(lng, k), i = 0;
+    int a = key ? act_index(row_action(vals(sh), key, lng), 0) : -1;
+    const char *s = a >= 0 ? key_acts[a].name : "";
     while (s[i] && i + 1 < n) { b[i] = s[i]; i++; }
     if (n) b[i] = 0;
 }
-/* the next action for key k that leaves the map usable (dir +1 / -1); the last row resets the map */
-static void keys_step(struct ui_shell *sh, int k, int dir)
+/* row k's next action that leaves the map usable (dir +1 / -1); the last row resets the list */
+static void keys_step(struct ui_shell *sh, int lng, int k, int dir)
 {
     struct ui_prefs *v = &sh->p;
-    if (k >= UI_KEYS) {
-        for (int i = 0; i < UI_KEYS; i++) v->keymap[i] = 0;
+    unsigned key = key_of_row(lng, k);
+    if (!key) {
+        for (int i = 0; i < UI_KEYS; i++) (lng ? v->keylong : v->keymap)[i] = 0;
     } else {
-        uint8_t m[UI_KEYS];
-        for (int i = 0; i < UI_KEYS; i++) m[i] = v->keymap[i];
-        unsigned a = ui_key_action(v, (unsigned)k + 1u);
-        if (a == UI_ACT_NONE) a = UI_KEYS + 1u;  /* (Nothing: last in the round) */
-        for (int tries = 0; tries <= UI_KEYS; tries++) {
-            a = (a + UI_KEYS + (unsigned)dir) % (UI_KEYS + 1u) + 1u;
-            m[k] = a == (unsigned)k + 1u ? 0u : a > UI_KEYS ? (uint8_t)UI_ACT_NONE : (uint8_t)a;
-            if (ui_keymap_ok(m)) break;
-        }
-        if (!ui_keymap_ok(m)) return;
-        for (int i = 0; i < UI_KEYS; i++) v->keymap[i] = m[i];
+        uint8_t *f = lng ? &v->keylong[key - 1u] : &v->keymap[key - 1u];
+        int from = lng ? LONG_ACT0 : 0, n = KEY_ACTS - from, a = act_index(row_action(v, key, lng), from) - from;
+        do {                                     /* (ends: the action it has leaves the map usable) */
+            a = (a + n + dir) % n;
+            unsigned act = key_acts[from + a].act;
+            *f = act == (lng ? UI_ACT_NONE : key) ? 0u : (uint8_t)act;
+        } while (!ui_keymap_ok(v->keymap));
     }
     if (sh->ops && sh->ops->apply)
         sh->ops->apply(sh->ops->ctx, v);
@@ -513,7 +549,7 @@ static int list_total(struct ui_shell *sh)
     }
     if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_THEME) return theme_rows(sh);
     if (sh->scr == UI_SCR_SETTINGS)
-        return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS ? UI_KEYS + 1
+        return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS || sh->sub == UI_SUB_LONG ? UI_KEY_ROWS(sh->sub == UI_SUB_LONG)
                : NSET - !(sh->ops && sh->ops->power_off);
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
@@ -534,9 +570,10 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             lab[i][0] = val[i][0] = 0;
             (void)sh->ops->about(sh->ops->ctx, k, lab[i], sizeof lab[i], val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, lab[i], val[i][0] ? val[i] : 0, { 0, 0 } };
-        } else if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_KEYS) {
-            keys_value(sh, k, val[i], sizeof val[i]);
-            it[i] = (struct ui_item){ UI_ICON_NONE, 1, key_labels[k], val[i][0] ? val[i] : 0, { 0, 0 } };
+        } else if (sh->scr == UI_SCR_SETTINGS && (sh->sub == UI_SUB_KEYS || sh->sub == UI_SUB_LONG)) {
+            int lng = sh->sub == UI_SUB_LONG;
+            ui_shell_key_value(sh, lng, k, val[i], sizeof val[i]);
+            it[i] = (struct ui_item){ UI_ICON_NONE, 1, ui_key_label(lng, k), val[i][0] ? val[i] : 0, { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS) {
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro),
@@ -703,7 +740,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
                 eqb_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
                 sh->dirty = UI_DIRTY_ALL;
             } else {
-                keys_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
+                keys_step(sh, sh->sub == UI_SUB_LONG, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1);
                 sh->dirty = UI_DIRTY_ALL;
             }
         } else if (ev == UI_EV_BACK) {
@@ -726,9 +763,10 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             else sh->asked = ev == UI_EV_OK ? UI_SET_POWER : 0;   /* (Up from the first row lands here: one press is not enough) */
             sh->dirty = UI_DIRTY_ALL;
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
-            (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS ||
+            (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS || sh->sel[s] == UI_SET_LONG ||
              (sh->sel[s] == ROW_ABOUT && sh->ops && sh->ops->about))) {
-            sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : sh->sel[s] == ROW_KEYS ? UI_SUB_KEYS : UI_SUB_ABOUT;
+            sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : sh->sel[s] == ROW_KEYS ? UI_SUB_KEYS :
+                      sh->sel[s] == UI_SET_LONG ? UI_SUB_LONG : UI_SUB_ABOUT;
             sh->sub_sel = sh->sel[s];
             sh->sub_first = sh->first[s];
             sh->sel[s] = sh->first[s] = 0;
@@ -779,11 +817,46 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     }
 }
 
+/* the action a of a key: its event, or the player's (B-7) */
+static void key_act(struct ui_shell *sh, unsigned a, int repeat, uint32_t now_ms)
+{
+    static const uint8_t evs[UI_KEYS] = { UI_EV_UP, UI_EV_DOWN, UI_EV_LEFT, UI_EV_RIGHT, UI_EV_OK, UI_EV_BACK, UI_EV_NOW,
+                                          UI_EV_PLAY };
+    const struct ui_shell_ops *o = sh->ops;
+    if (a >= 1u && a <= UI_KEYS) {
+        ui_shell_event(sh, (enum ui_ev)evs[a - 1u], repeat, now_ms);
+        return;
+    }
+    if (sh->asked) {                             /* any key answers the question: this one says no */
+        sh->asked = 0;
+        sh->dirty = UI_DIRTY_ALL;
+    }
+    if ((a == UI_ACT_NEXT || a == UI_ACT_PREV) && o && o->skip) o->skip(o->ctx, a == UI_ACT_NEXT ? 1 : -1);
+    else if (a >= UI_ACT_FWD && a <= UI_ACT_MUTE && o && o->player) o->player(o->ctx, a);
+}
+
+void ui_shell_key(struct ui_shell *sh, unsigned key, unsigned type, uint32_t now_ms)
+{
+    if (key < 1u || key > UI_KEYS) return;
+    const struct ui_prefs *v = vals(sh);
+    unsigned a = ui_key_action(v, key), l = v->keylong[key - 1u];
+    int side = a == UI_KEY_LEFT || a == UI_KEY_RIGHT, updown = a == UI_KEY_UP || a == UI_KEY_DOWN;
+    if (updown || (side && sh->scr == UI_SCR_SETTINGS && !sh->sub && sh->sel[UI_SCR_SETTINGS] == UI_SET_VLIMIT)) l = 0;
+    int waited = sh->key_wait == key;
+    if (type != 3u) sh->key_wait = 0;
+    if (type == 1u && l) sh->key_wait = (uint8_t)key;
+    else if (type == 1u) key_act(sh, a, 0, now_ms);
+    else if (type == 2u && waited) key_act(sh, l, 0, now_ms);
+    else if (type == 4u && waited) key_act(sh, a, 0, now_ms);
+    else if (type == 3u && !l && (updown || side)) key_act(sh, a, 1, now_ms);
+}
+
 static const char *title_of(struct ui_shell *sh)
 {
     switch (sh->scr) {
     case UI_SCR_FOLDERS: return sh->ops && sh->ops->folder_title ? sh->ops->folder_title(sh->ops->ctx) : "Folders";
     case UI_SCR_SETTINGS: return sh->sub == UI_SUB_EQB ? "EQ bands" : sh->sub == UI_SUB_KEYS ? "Keys" :
+                                 sh->sub == UI_SUB_LONG ? "Long press" :
                                  sh->sub == UI_SUB_ABOUT ? "About" : sh->sub == UI_SUB_THEME ? "Theme" : "Settings";
     case UI_SCR_NOW: return "Now playing";
     default: return "MUNIX";

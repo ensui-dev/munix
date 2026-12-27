@@ -43,6 +43,8 @@ static struct ui_now now;
 static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
+static unsigned acts, last_act;
+static void act(void *c, unsigned a) { (void)c; acts++; last_act = a; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
 static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 {
@@ -55,7 +57,7 @@ static int about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 static int offs;
 static void off(void *c) { (void)c; offs++; }
 static uint32_t hdb(uint32_t l) { return 2u * (100u - l) + 1u; }   /* (any table: the shell only shows it) */
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -440,23 +442,24 @@ int main(void)
     }
     /* key remaps (UI backlog B-1): the pairs, the guard, the store, the Keys screen */
     {
-        uint8_t m[UI_KEYS] = { 0 }, b[2 * UI_KEYS];
-        CHECK(ui_keymap_ok(m) && ui_keymap_pairs(m, b) == 0);
+        struct ui_prefs mp = { 0 };
+        uint8_t *m = mp.keymap, b[UI_KEYMAP_BYTES];
+        CHECK(ui_keymap_ok(m) && ui_keymap_pairs(&mp, b) == 0);
         m[UI_KEY_PLAY - 1] = UI_KEY_B;           /* Play does Back */
-        CHECK(ui_keymap_ok(m) && ui_keymap_pairs(m, b) == 2 && b[0] == UI_KEY_PLAY && b[1] == UI_KEY_B);
+        CHECK(ui_keymap_ok(m) && ui_keymap_pairs(&mp, b) == 2 && b[0] == UI_KEY_PLAY && b[1] == UI_KEY_B);
         m[UI_KEY_B - 1] = UI_ACT_NONE;           /* B does nothing: Back still on Play */
         CHECK(ui_keymap_ok(m));
         m[UI_KEY_PLAY - 1] = 0;                  /* no key left for Back */
         CHECK(!ui_keymap_ok(m));
         const uint8_t bad[4] = { UI_KEY_B, UI_ACT_NONE, 9, 1 };   /* B -> nothing (no Back), a key 9: dropped */
-        ui_keymap_from_pairs(bad, 4, m);
+        ui_keymap_from_pairs(bad, 4, &mp);
         CHECK(m[UI_KEY_B - 1] == 0 && m[8 - 1] == 0);
-        const uint8_t none[4] = { UI_KEY_FN, UI_ACT_NONE, UI_KEY_PLAY, 17 };   /* (17: no action known here) */
-        ui_keymap_from_pairs(none, 4, m);
+        const uint8_t none[4] = { UI_KEY_FN, UI_ACT_NONE, UI_KEY_PLAY, 22 };   /* (22: no action known here) */
+        ui_keymap_from_pairs(none, 4, &mp);
         CHECK(m[UI_KEY_FN - 1] == UI_ACT_NONE && m[UI_KEY_PLAY - 1] == 0);
-        CHECK(ui_keymap_pairs(m, b) == 2 && b[0] == UI_KEY_FN && b[1] == UI_ACT_NONE);
+        CHECK(ui_keymap_pairs(&mp, b) == 2 && b[0] == UI_KEY_FN && b[1] == UI_ACT_NONE);
         const uint8_t sw[4] = { UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_RIGHT, UI_KEY_LEFT };
-        ui_keymap_from_pairs(sw, 4, m);
+        ui_keymap_from_pairs(sw, 4, &mp);
         struct ui_prefs q = ui_prefs_from(&set.v);
         for (int k = 0; k < UI_KEYS; k++) q.keymap[k] = m[k];
         CHECK(ui_key_action(&q, UI_KEY_LEFT) == UI_KEY_RIGHT && ui_key_action(&q, UI_KEY_A) == UI_KEY_A);
@@ -465,7 +468,65 @@ int main(void)
         uint8_t kb[16];
         CHECK(settings_get_key(&set, SET_K_KEYMAP, kb, sizeof kb) == 4 && memcmp(kb, sw, 4) == 0);
         struct ui_prefs r = ui_prefs_from(&set.v);
-        CHECK(memcmp(r.keymap, m, sizeof m) == 0);
+        CHECK(memcmp(r.keymap, m, UI_KEYS) == 0);
+        /* long presses and the player's actions (B-7): the store, equal numbers of key and action among them */
+        const uint8_t lp[14] = { UI_KEY_PLAY, UI_ACT_NEXT, 19, UI_ACT_FWD, 20, UI_ACT_BACK, 23, UI_KEY_PLAY,
+                                 17, UI_ACT_MUTE, 24, UI_KEY_UP, 22, UI_ACT_NONE };   /* (the last three: not kept) */
+        ui_keymap_from_pairs(lp, 14, &q);
+        CHECK(q.keymap[UI_KEY_PLAY - 1] == UI_ACT_NEXT && q.keylong[UI_KEY_LEFT - 1] == UI_ACT_FWD &&
+              q.keylong[UI_KEY_RIGHT - 1] == UI_ACT_BACK && q.keylong[UI_KEY_FN - 1] == UI_KEY_PLAY &&
+              !q.keylong[UI_KEY_UP - 1] && !q.keylong[UI_KEY_PLAY - 1] && !q.keylong[UI_KEY_B - 1]);
+        CHECK(ui_keymap_pairs(&q, b) == 8 && memcmp(b, lp, 8) == 0);
+        ui_prefs_keep(&set, &q, 0);
+        r = ui_prefs_from(&set.v);
+        CHECK(memcmp(r.keymap, q.keymap, 8) == 0 && memcmp(r.keylong, q.keylong, 8) == 0);
+        for (int k = 0; k < UI_KEYS; k++) { q.keymap[k] = k < 6 ? (uint8_t)((k ^ 1) + 1) : (uint8_t)UI_ACT_MUTE; q.keylong[k] = k < 2 ? 0 : (uint8_t)UI_ACT_NEXT; }
+        CHECK(ui_keymap_pairs(&q, b) == 28);     /* all of them: 14 pairs */
+        ui_keymap_from_pairs(0, 0, &q);
+        ui_prefs_keep(&set, &q, 0);
+        /* the keys: 1 pressed, 2 long, 3 repeat, 4 released */
+        ui_prefs_defaults(&r);
+        r.keylong[UI_KEY_FN - 1] = UI_KEY_PLAY;
+        r.keylong[UI_KEY_RIGHT - 1] = UI_ACT_FWD;
+        r.keylong[UI_KEY_A - 1] = UI_ACT_MUTE;
+        r.keymap[UI_KEY_PLAY - 1] = UI_ACT_NEXT;
+        ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        ui_scene_init(&scene, &cost);
+        step();
+        int p0 = plays, s0 = skips;
+        unsigned a0 = acts;
+        ui_shell_key(&sh, UI_KEY_FN, 1, 5000);
+        CHECK(sh.scr == UI_SCR_MENU);            /* it waits: */
+        ui_shell_key(&sh, UI_KEY_FN, 4, 5100);
+        CHECK(sh.scr == UI_SCR_NOW);             /* released early, its short action */
+        ui_shell_key(&sh, UI_KEY_FN, 1, 6000); ui_shell_key(&sh, UI_KEY_FN, 2, 6400);
+        ui_shell_key(&sh, UI_KEY_FN, 3, 6520); ui_shell_key(&sh, UI_KEY_FN, 4, 6600);
+        CHECK(sh.scr == UI_SCR_NOW && plays == p0 + 1);   /* held: the long one, once, and no short one after it */
+        ui_shell_key(&sh, UI_KEY_RIGHT, 1, 7000);
+        CHECK(skips == s0);
+        ui_shell_key(&sh, UI_KEY_RIGHT, 2, 7400); ui_shell_key(&sh, UI_KEY_RIGHT, 3, 7500); ui_shell_key(&sh, UI_KEY_RIGHT, 4, 7600);
+        CHECK(skips == s0 && acts == a0 + 1 && last_act == UI_ACT_FWD);
+        ui_shell_key(&sh, UI_KEY_LEFT, 1, 8000);
+        CHECK(skips == s0 - 1);                  /* no long action: at the press */
+        ui_shell_key(&sh, UI_KEY_LEFT, 2, 8400); ui_shell_key(&sh, UI_KEY_LEFT, 4, 8500);
+        CHECK(skips == s0 - 1);
+        ui_shell_key(&sh, UI_KEY_PLAY, 1, 9000); ui_shell_key(&sh, UI_KEY_PLAY, 4, 9100);
+        CHECK(skips == s0 && plays == p0 + 1);   /* Play: Next track */
+        ui_shell_key(&sh, UI_KEY_A, 4, 9200); ui_shell_key(&sh, UI_KEY_A, 2, 9300); ui_shell_key(&sh, 9, 1, 9400); ui_shell_key(&sh, 0, 1, 9400);
+        CHECK(plays == p0 + 1 && acts == a0 + 1);   /* a press the system took (the screen was off): its rest does nothing */
+        sh.scr = UI_SCR_SETTINGS; sh.sub = 0; sh.sel[UI_SCR_SETTINGS] = UI_SET_VLIMIT;
+        sh.p.vol_limit = 50;
+        ui_shell_key(&sh, UI_KEY_RIGHT, 1, 9500); ui_shell_key(&sh, UI_KEY_RIGHT, 2, 9900); ui_shell_key(&sh, UI_KEY_RIGHT, 3, 9950);
+        CHECK(sh.p.vol_limit == 52 && acts == a0 + 1);   /* Max volume: held, it repeats */
+        ui_shell_key(&sh, UI_KEY_RIGHT, 4, 9960);
+        sh.asked = UI_SET_VLIMIT;
+        ui_shell_key(&sh, UI_KEY_A, 1, 9970); ui_shell_key(&sh, UI_KEY_A, 2, 10370); ui_shell_key(&sh, UI_KEY_A, 4, 10400);
+        CHECK(!sh.asked && last_act == UI_ACT_MUTE);   /* a question: no */
+        sh.sel[UI_SCR_SETTINGS] = 0;
+        ui_shell_key(&sh, UI_KEY_DOWN, 1, 11000); ui_shell_key(&sh, UI_KEY_DOWN, 2, 11400); ui_shell_key(&sh, UI_KEY_DOWN, 3, 11520);
+        CHECK(sh.sel[UI_SCR_SETTINGS] == 2);     /* a list scrolls while held */
+        sh.dirty = UI_DIRTY_ALL; step();
+        settings_load(&set, &st);
         /* the screen: Settings > Keys, B steps through the actions but never to one that drops Back */
         ui_prefs_defaults(&r);
         ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
@@ -482,17 +543,37 @@ int main(void)
             CHECK(ui_key_action(&sh.p, UI_KEY_B) == UI_KEY_B);   /* the only Back: it cannot move */
         }
         for (int i = 0; i < 2; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the Play row */
-        ev(UI_EV_RIGHT, 0); step();              /* Play: Play / pause -> Nothing -> Up, and back again */
+        ev(UI_EV_RIGHT, 0); step();              /* Play: Play / pause -> Next track ... Nothing -> Up, and back */
+        CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NEXT);
+        for (int i = 0; i < 5; i++) { ev(UI_EV_RIGHT, 0); step(); }
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NONE);
         CHECK(set.v.nkeymap == 1 && set.v.keymap[0][0] == UI_KEY_PLAY && set.v.keymap[0][1] == UI_ACT_NONE);
         ev(UI_EV_RIGHT, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_UP);
         ev(UI_EV_LEFT, 0); step();
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_ACT_NONE);
-        ev(UI_EV_LEFT, 0); step();
+        for (int i = 0; i < 6; i++) { ev(UI_EV_LEFT, 0); step(); }
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_PLAY);
         ev(UI_EV_LEFT, 0); step();               /* -> Now playing, Function's own action */
         CHECK(ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_FN);
+        {                                        /* Settings > Long press, the row below: Left's first step, and the reset */
+            ev(UI_EV_BACK, 0); step();
+            ev(UI_EV_DOWN, 0); step();
+            ev(UI_EV_OK, 0); step();
+            CHECK(sh.sub == UI_SUB_LONG);
+            ev(UI_EV_RIGHT, 0); step();
+            CHECK(sh.p.keylong[UI_KEY_LEFT - 1] == UI_KEY_A);   /* Nothing -> OK, never an arrow */
+            ev(UI_EV_LEFT, 0); ev(UI_EV_LEFT, 0); step();
+            CHECK(sh.p.keylong[UI_KEY_LEFT - 1] == UI_ACT_MUTE && set.v.nkeymap == 2);
+            char lv[UI_VAL_MAX];
+            ui_shell_setting_value(&sh, UI_SET_LONG, lv, sizeof lv);
+            CHECK(!strcmp(lv, "Set"));
+            ev(UI_EV_UP, 0); ev(UI_EV_OK, 0); step();   /* the last row: only this list is reset */
+            CHECK(!sh.p.keylong[UI_KEY_LEFT - 1] && ui_key_action(&sh.p, UI_KEY_PLAY) == UI_KEY_FN && set.v.nkeymap == 1);
+            ev(UI_EV_BACK, 0); ev(UI_EV_UP, 0); ev(UI_EV_OK, 0); step();
+            CHECK(sh.sub == UI_SUB_KEYS);
+            for (int i = 1; i < UI_KEY_PLAY; i++) { ev(UI_EV_DOWN, 0); step(); }   /* the Play row again */
+        }
         /* Now playing from a sub-list and back: the same list and row (F-010) */
         {
             int sel = sh.sel[UI_SCR_SETTINGS], first = sh.first[UI_SCR_SETTINGS];
@@ -719,10 +800,36 @@ int main(void)
                         if (need > g.ra - ui_m.pad - tx)
                             fprintf(stderr, "CUT th %d set %d: %s | %s by %d\n", th, k2, l, b, need - (g.ra - ui_m.pad - tx));
                     }
-                if (i == UI_SET_ABOUT || i == UI_SET_POWER || i == UI_SET_KEYS || i == UI_SET_EQB) break;
+                if (i == UI_SET_ABOUT || i == UI_SET_POWER || i == UI_SET_KEYS || i == UI_SET_LONG || i == UI_SET_EQB) break;
                 sh.sel[UI_SCR_SETTINGS] = i;
                 ev(UI_EV_RIGHT, 0);
                 step();
+            }
+        for (int i = 0; i < UI_KEY_ROWS(0) + UI_KEY_ROWS(1); i++)   /* and every row of Keys and Long press, beside each action */
+            for (unsigned a = 1; a <= UI_ACT_MUTE; a++) {
+                int lng = i >= UI_KEY_ROWS(0), k = lng ? i - UI_KEY_ROWS(0) : i;
+                struct ui_shell s2 = sh;
+                if (k < UI_KEY_ROWS(lng) - 1) (lng ? s2.p.keylong + 2 : s2.p.keymap)[k] = (uint8_t)a;
+                ui_shell_key_value(&s2, lng, k, b, sizeof b);
+                for (int th = 0; th < UI_THEMES; th++)
+                    for (int k2 = 0; k2 < 4; k2++) {
+                        struct ui u2 = sh.u;
+                        struct ui_box in = { ui_m.l + 4, 0, 295 - ui_m.l - 4, 239 }, *bx = ui_themes[th].retro ? &in : 0;
+                        struct ui_lgeom g;
+                        char l[32], v2[UI_VAL_MAX];
+                        u2.t = &ui_themes[th];
+                        u2.ty = k2 < 2 ? &u2.t->type[k2] : &u2.t->type_large[k2 - 2];
+                        ui_list_geom(&u2, 7, 24, ui_m.row_h[1], bx, UI_KEY_ROWS(lng), &g);
+                        int tx = g.la + (bx ? 2 * ui_m.s + u2.t->icons->line_h : ui_m.pad);
+                        snprintf(l, sizeof l, "%s", ui_key_label(lng, k));
+                        snprintf(v2, sizeof v2, "%s", b);
+                        for (char *q = v2; bx && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+                        for (char *q = l; bx && *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
+                        int need = ui_text_width(u2.ty->label, l) + ui_m.value_gap + ui_text_width(u2.ty->caption, v2);
+                        CHECK(need <= g.ra - ui_m.pad - tx);
+                        if (need > g.ra - ui_m.pad - tx)
+                            fprintf(stderr, "CUT th %d set %d: %s | %s by %d\n", th, k2, l, v2, need - (g.ra - ui_m.pad - tx));
+                    }
             }
         sh.p.eq = 0;
         sh.eq_note = notes[0];

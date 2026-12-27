@@ -430,11 +430,11 @@ static void resume_lookup(int card)
     pcfg.resume_frame = v->res_frame;
     pcfg.resume_paused = !(v->res_flags & SET_RESUME_PLAYING);
 }
-/* every half second: the volume (also set before the first track, or with no card); while something is (or was)
-   playing: the place and the state */
-static void resume_track(uint32_t t)
+/* every 100 ms: the volume (also set before the first track, or with no card); a lowered one is stored 0.5 s after its
+   last change (settings.h), which half-second looks would double */
+static void volume_track(uint32_t t)
 {
-    static int last_t = -1, last_paused = -1, last_vol = -1;
+    static int last_vol = -1;
     if (!player_st.state) return;                /* the player has not taken the stored volume yet */
     if (player_st.vol_level != last_vol) {
         last_vol = player_st.vol_level;
@@ -445,6 +445,12 @@ static void resume_track(uint32_t t)
             settings_changed(&set, t);
         }
     }
+    if (set.user_dirty) (void)settings_poll(&set, t, 0);
+}
+/* every half second, while something is (or was) playing: the place and the state */
+static void resume_track(uint32_t t)
+{
+    static int last_t = -1, last_paused = -1;
     int tr = -1;                                 /* its place in the folder */
     uint32_t f = 0;
     static struct player_track x;                /* off the stack */
@@ -1119,6 +1125,7 @@ static void power_off(void)
 {
     log_msg("POWER OFF");
     uint32_t t = now_ms();
+    volume_track(t);                             /* a turn of the wheel since the last look */
     resume_track(t);                             /* (before the pause: it comes back playing if it was) */
     if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
     player_cmd(PLAYER_MUTE, 1);
@@ -1387,6 +1394,7 @@ static void base_entry(void *arg)
         }
         if (t - last_page >= 100u) {                /* the player's status page, at most every 100 ms */
             plapp_update(&pla);
+            volume_track(t);
             last_page = t;
         }
         if (policy_dirty) {

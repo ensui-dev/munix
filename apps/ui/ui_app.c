@@ -108,7 +108,7 @@ static int b_open(void *c, int i) { (void)c; (void)i; if (!depth_b) { depth_b = 
 static int b_up(void *c) { (void)c; if (depth_b) { depth_b = 0; return 1; } return 0; }
 static void b_pp(void *c) { (void)c; now.playing ^= 1; }
 static void b_nop(void *c, int d) { (void)c; (void)d; }
-static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops bench_ops = { 0, b_title, b_count, b_item, b_open, b_up, b_pp, b_nop, b_nop, 0, 0, 0, 0, 0, 0, 0 };
 
 enum { NAV, TICK, STATE, SCREEN, KINDS };
 static const char *const kname[KINDS] = { "NAV", "SECOND", "STATE", "SCREEN" };
@@ -385,8 +385,8 @@ static int f_open(void *c, int i)
     sys_msg m;
     int32_t r = brs_call(BRS_ENTER, (uint32_t)i, 0, 0, 0, &m);
     if (r == SYS_ESTATE) {                       /* the session ended (a card swap): where the user was, again */
-        browser_reopen();
-        return 1;
+        browser_reopen();                        /* (it placed the selection) */
+        return 0;
     }
     if (r != APP_OK) return 0;
     if (m.w[1]) {
@@ -410,7 +410,7 @@ static int f_up(void *c)
     int32_t r = brs_call(BRS_UP, 0, 0, 0, 0, &m);
     if (r == SYS_ESTATE) {                       /* the session ended (a card swap): the volumes again */
         browser_reopen();
-        return 1;
+        return sh.sel[UI_SCR_FOLDERS] + 1;
     }
     if (r != APP_OK || !m.w[1]) {
         vols_probe();                            /* (a card may have come or gone meanwhile) */
@@ -460,7 +460,14 @@ static void themes_changed(void);
 static void browser_reopen(void)
 {
     themes_changed();
-    if (!lost && cur_v == want_v) keep_n = path_n;
+    static int k_rows, k_vlist, k_sel, k_first;  /* the kept folder's list and its selection */
+    if (!lost && cur_v == want_v) {
+        keep_n = path_n;
+        k_rows = vlist ? nvols : entries;
+        k_vlist = vlist;
+        k_sel = sh.sel[UI_SCR_FOLDERS];
+        k_first = sh.first[UI_SCR_FOLDERS];
+    }
     int n = keep_n > PATH_MAX_DEPTH ? 0 : keep_n, had = nvols, want = 0, other = -1;
     vols_probe();
     if (had < 2 && nvols > 1 && !n) vlist = 1;   /* a second volume came, the user at a top: the list of the two */
@@ -488,7 +495,11 @@ static void browser_reopen(void)
         vlist = 0;
         scpy(ftitle_s, sizeof ftitle_s, want ? vol_names[want_v] : "No microSD");
     }
-    sh.sel[UI_SCR_FOLDERS] = sh.first[UI_SCR_FOLDERS] = 0;
+    /* the kept folder again, with as many rows: its selection too, so a card that stopped answering for a moment moves
+       nothing (M-057) */
+    int same = !lost && cur_v == want_v && path_n == keep_n && vlist == k_vlist && (vlist ? nvols : entries) == k_rows;
+    sh.sel[UI_SCR_FOLDERS] = same ? k_sel : 0;
+    sh.first[UI_SCR_FOLDERS] = same ? k_first : 0;
     if (sh.scr == UI_SCR_FOLDERS) sh.dirty = UI_DIRTY_ALL;
 }
 
@@ -557,6 +568,12 @@ _Static_assert(sizeof eq_note >= sizeof "off (DSD)" + 12, "the EQ note and a lon
 
 static void p_pp(void *c) { (void)c; (void)pl_cmd(PL_C_PAUSE, 0); }
 static void p_skip(void *c, int d) { (void)c; (void)pl_cmd(d > 0 ? PL_C_NEXT : PL_C_PREV, 0); }
+static void p_act(void *c, unsigned a)           /* a key's action (B-7); the player steps 10 s a seek */
+{
+    (void)c;
+    if (a == UI_ACT_MUTE) (void)pl_cmd(PL_C_MUTE, !pl.muted);
+    else (void)pl_cmd(PL_C_SEEK, a == UI_ACT_FWD ? 1 : -1);
+}
 static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
 static void p_off(void *c)                       /* Settings > Power off: the system saves and switches off; it comes back
                                                     only where it cannot */
@@ -886,9 +903,9 @@ static void prefs_load(struct ui_prefs *p)
     uint32_t vl = get_u(SETK_VOL_LIMIT, p->vol_limit, 1);
     if (vl >= 1u && vl <= 100u) p->vol_limit = (uint8_t)vl;
     uint8_t eq[96];                             /* the EQ key's block (up to 4 + 10 x 9 bytes): its preset, or Custom */
-    uint8_t km[2 * UI_KEYS];
+    uint8_t km[UI_KEYMAP_BYTES];
     int32_t kn = set_get(SETK_KEYMAP, km, sizeof km);
-    ui_keymap_from_pairs(km, kn > 0 ? (unsigned)kn : 0u, p->keymap);
+    ui_keymap_from_pairs(km, kn > 0 ? (unsigned)kn : 0u, p);
     int32_t n = set_get(SETK_EQ, eq, sizeof eq);
     if (n >= 0) ui_eq_from_block(eq, (unsigned)n, p);   /* a preset, the band editor's bands, or Custom */
 }
@@ -912,10 +929,10 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
     if (p->density != kept.density) put_u8(SETK_DENSITY, p->density);
     if (p->font != kept.font) put_u8(SETK_FONT, p->font);
     int keys = 0;
-    for (int k = 0; k < UI_KEYS; k++) keys |= p->keymap[k] != kept.keymap[k];
+    for (int k = 0; k < UI_KEYS; k++) keys |= p->keymap[k] != kept.keymap[k] || p->keylong[k] != kept.keylong[k];
     if (keys) {                                  /* the key remaps (an empty map is stored as absent) */
-        uint8_t km[2 * UI_KEYS];
-        (void)set_put(SETK_KEYMAP, km, ui_keymap_pairs(p->keymap, km));
+        uint8_t km[UI_KEYMAP_BYTES];
+        (void)set_put(SETK_KEYMAP, km, ui_keymap_pairs(p, km));
     }
     int gains = 0;
     for (int k = 0; k < UI_EQ_NB; k++) gains |= p->eq_g[k] != kept.eq_g[k];
@@ -936,7 +953,7 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb }; /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb, p_act }; /* (power_off: set where the system can) */
 
 /* ---- the state kept across a restart (SYSI_STATE_*): the screen and the selections ------------------------------ */
 #define STATE_MAGIC 0x32534955u                  /* "UIS2": with the folder path */
@@ -995,21 +1012,7 @@ static void input(uint32_t ms)
             continue;
         }
         if (e.type == APP_IN_REPEAT) { fast_ms = ms; fast_seen = 1; }
-        if (e.type != APP_IN_PRESS && e.type != APP_IN_REPEAT) continue;
-        enum ui_ev ev = 0;
-        switch (ui_key_action(&sh.p, e.key)) {   /* the action the key takes (Settings > Keys) */
-        case APP_KEY_UP: ev = UI_EV_UP; break;
-        case APP_KEY_DOWN: ev = UI_EV_DOWN; break;
-        case APP_KEY_LEFT: ev = UI_EV_LEFT; break;
-        case APP_KEY_RIGHT: ev = UI_EV_RIGHT; break;
-        case APP_KEY_A: ev = UI_EV_OK; break;
-        case APP_KEY_B: ev = UI_EV_BACK; break;
-        case APP_KEY_FN: ev = UI_EV_NOW; break;
-        case APP_KEY_PLAY: ev = UI_EV_PLAY; break;
-        default: break;
-        }
-        if (ev && !(e.type == APP_IN_REPEAT && ev != UI_EV_UP && ev != UI_EV_DOWN && ev != UI_EV_LEFT && ev != UI_EV_RIGHT))
-            ui_shell_event(&sh, ev, e.type == APP_IN_REPEAT, ms);   /* (a held Up / Down pages, B-2; Left / Right: L-14) */
+        ui_shell_key(&sh, e.key, e.type, ms);    /* (its actions: Settings > Keys) */
     }
 }
 
@@ -1021,7 +1024,8 @@ static void player_news(uint32_t ms)
     int vol = n.c_vol != pl.c_vol;                /* the status bar's volume only (L-9): no cover refresh */
     int state = n.c_state != pl.c_state;
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
-    int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT);   /* a card swap, as the player saw it */
+    /* a card swap, as the player saw it; one that was back before the page could show it, by the count (M-057) */
+    int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT) || n.card_swaps != pl.card_swaps;
     int dsp = n.c_dsp != pl.c_dsp;                /* the EQ runs or not, or fewer bands (M-022, L-13) */
     if (vol) vol_past = n.vol_refused != pl.vol_refused;   /* a detent past the limit (L-14) */
     int limit = n.vol_limit != pl.vol_limit;      /* Max volume was set, and may have lowered the volume: only the bar

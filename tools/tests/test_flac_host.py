@@ -216,8 +216,8 @@ class FlacHost(unittest.TestCase):
                 f.write(blob + tail)
             with self.subTest(i):
                 self.assertEqual(self.decode(p)[1], ref)
-                if len(tail) < 1000:            # (a seek estimates from the file's size: far off with much behind it)
-                    self.assertEqual(self.decode(p, 20000, 20000)[1], ref[40000:])
+                for t in (1, 4096, 20000, 29000, 29999):
+                    self.assertEqual(self.decode(p, t, 30000)[1], ref[2 * t:], f"seek to {t}")
         tag = b"ID3\x03\x00\x00" + bytes([0, 0, 40, 0]) + bytes(5120)
         p = os.path.join(self.tmp.name, "two.flac")
         with open(p, "wb") as f:
@@ -235,6 +235,23 @@ class FlacHost(unittest.TestCase):
     def test_seek_large_blocks(self):
         path, _ = self.encode("seek_b", 2, 24, 96000, 60000, ["-5", "-b", "8192", "--no-seektable"])
         self.check_seeks(path, 2, [0, 8191, 8192, 8193, 30000, 57343, 59999])
+
+    def test_seek_uneven_rate(self):
+        """silence, then noise: the position is no measure of the time; also with much foreign data behind it"""
+        n = 400000
+        raw, path = (os.path.join(self.tmp.name, "uneven" + e) for e in (".raw", ".flac"))
+        rnd = random.Random(6)
+        for name, quiet in (("quiet first", True), ("loud first", False)):
+            a, b = bytes(4 * (n - 60000)), rnd.randbytes(4 * 60000)
+            with open(raw, "wb") as f:
+                f.write(a + b if quiet else b + a)
+            subprocess.run([FLAC, "-s", "-f", "--no-seektable", "--force-raw-format", "--endian=little", "--sign=signed",
+                            "--channels=2", "--bps=16", "--sample-rate=44100", "-o", path, raw], check=True)
+            for tail in (b"", rnd.randbytes(1000000)):
+                with open(path, "ab") as f:
+                    f.write(tail)
+                with self.subTest(name, tail=len(tail)):
+                    self.check_seeks(path, 2, [1, 59000, 61000, 200000, 339000, 345000, 399999])
 
     # ---- damage -----------------------------------------------------------------------------------------
     def test_damaged_file_decodes_safely(self):

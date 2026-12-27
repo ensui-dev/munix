@@ -1602,6 +1602,8 @@ static void dsp_send(uint32_t fs)
 
 /* ---- commands ----------------------------------------------------------------------------------- */
 static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_limit;
+static uint32_t seek_ms;                         /* when cmd_seek's first press came */
+#define SEEK_KEEP_MS 2000u                       /* it waits this long for a track just opened (its rate) */
 static struct vol_turn cmd_vol;
 static volatile int cmd_open;
 static struct fs_entry open_dir;
@@ -1633,7 +1635,10 @@ void player_cmd(enum player_cmd c, int arg)
     switch (c) {
     case PLAYER_NEXT: cmd_next = 1; break;
     case PLAYER_PREV: cmd_prev = 1; break;
-    case PLAYER_SEEK: cmd_seek = arg > 0 ? 1 : -1; break;
+    case PLAYER_SEEK:                            /* presses add up: each one is 10 s */
+        if (!cmd_seek) seek_ms = now_ms();
+        if (arg > 0 ? cmd_seek < 60 : cmd_seek > -60) cmd_seek += arg > 0 ? 1 : -1;
+        break;
     case PLAYER_PAUSE: cmd_pause = 1; break;
     case PLAYER_REPEAT: cmd_repeat = 1; break;
     case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
@@ -1689,6 +1694,15 @@ static void do_pause(void)
 
 /* Next / Previous / Seek while paused move the paused position: resume starts there (with the screen off,
    pause then skip must not lose the skip) */
+static int take_seek(void)
+{
+    uint32_t k = port_crit_enter();
+    int d = cmd_seek;
+    cmd_seek = 0;
+    port_crit_exit(k);
+    return d;
+}
+
 static int paused_move(void)
 {
     if (!player_st.paused || pause_t < 0 || pause_t >= ntrk)
@@ -1696,12 +1710,12 @@ static int paused_move(void)
     if (cmd_next) { cmd_next = 0; pause_t = step_track(pause_t, 1); pause_f = 0; }
     if (cmd_prev) { cmd_prev = 0; if (pause_f <= rate_of(pause_t) * 3u) pause_t = step_track(pause_t, -1); pause_f = 0; }
     if (cmd_seek) {
-        int d = cmd_seek; cmd_seek = 0;
-        uint32_t step = rate_of(pause_t) * 10u, fr = frames_of(pause_t);
+        int d = take_seek();
+        uint32_t step = rate_of(pause_t) * 10u * (uint32_t)(d < 0 ? -d : d), fr = frames_of(pause_t);
         if (d > 0) {
             if (fr && pause_f + step >= fr) { pause_t = step_track(pause_t, 1); pause_f = 0; }
             else pause_f += step;
-        } else pause_f = pause_f > step ? pause_f - step : 0;
+        } else if (d < 0) pause_f = pause_f > step ? pause_f - step : 0;
     }
     struct line l; l_init(&l); l_str(&l, "PAUSED AT "); l_dec(&l, (uint32_t)pause_t + 1u); l_str(&l, " @");
     l_dec(&l, pause_f); log_line(&l);
@@ -1898,11 +1912,14 @@ static void commands(void)
     if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(step_track(t, 1), 0); }
     if (cmd_prev) { cmd_prev = 0; if (player_head(&t, &f)) jump(f > rate_of(t) * 3u ? t : step_track(t, -1), 0); }
     if (cmd_seek) {
-        int d = cmd_seek; cmd_seek = 0;
+        /* right after a skip the new track's rate is not known yet: the press waits for it instead of being lost */
         if (player_head(&t, &f) && rate_of(t)) {
-            uint32_t step = rate_of(t) * 10u, fr = frames_of(t);
+            int d = take_seek();
+            uint32_t step = rate_of(t) * 10u * (uint32_t)(d < 0 ? -d : d), fr = frames_of(t);
             if (d > 0) { if (fr && f + step >= fr) jump(step_track(t, 1), 0); else jump(t, f + step); }
-            else jump(t, f > step ? f - step : 0);
+            else if (d < 0) jump(t, f > step ? f - step : 0);
+        } else if (now_ms() - seek_ms >= SEEK_KEEP_MS) {
+            (void)take_seek();
         }
     }
     if (cmd_pause) { cmd_pause = 0; do_pause(); }
@@ -1968,7 +1985,7 @@ static void card_out(void)
     pause_t = t;
     pause_f = f;
     s->card_out = 1;
-    s->card_swaps++;
+    s->card_swaps++;                             /* after card_out: who sees the count knows the card was away */
     card_lost = 0;
     struct line l; l_init(&l); l_str(&l, "CARD OUT AT ");
     if (t >= 0) { l_up(&l, tk_name(t), 20); l_str(&l, " @"); l_dec(&l, f); } else l_str(&l, "-");

@@ -520,6 +520,19 @@ int main(int argc, char **argv)
     player_st.state = 1;
     plapp_update(&pla);
     CHECK(ps->state == PL_ST_PLAYING && ps->fail == PL_FAIL_NONE);
+    /* a card that was away and back between two looks: the state is the same, the count and c_state tell (M-057) */
+    {
+        uint16_t cc = ps->c_state;
+        uint8_t cw = ps->card_swaps;
+        signalled = 0;
+        player_st.card_swaps++;
+        plapp_update(&pla);
+        CHECK(signalled == APP_EV_PLAYER && ps->state == PL_ST_PLAYING && ps->card_swaps == (uint8_t)(cw + 1u) &&
+              ps->c_state == (uint16_t)(cc + 1u));
+        signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == 0 && ps->c_state == (uint16_t)(cc + 1u));
+    }
     /* the EQ: running (a block was set above), and why it runs fewer bands, news once per change */
     CHECK(ps->dsp_on == 1 && ps->dsp_off == PL_DSPOFF_NONE);
     uint16_t cd = ps->c_dsp;

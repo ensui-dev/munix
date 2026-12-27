@@ -207,16 +207,18 @@ static uint32_t unsync(uint8_t *d, uint32_t n)      /* drop the 0x00 inserted af
     return w;
 }
 
-/* where an ID3v2.4 frame would end: does the tag end there, or go on with padding or a frame? */
+/* where an ID3v2.4 frame would end: 2 = the tag ends there or a frame follows, 1 = padding, by its first byte (a zero
+   inside the frame looks the same), 0 = neither */
 static int frame_edge(struct src *s, uint32_t p, uint32_t end)
 {
     uint8_t h[4];
-    if (p >= end || end - p < 10u) return p <= end;
+    if (p >= end) return p == end ? 2 : 0;
+    if (end - p < 10u) return 1;
     if (get(s, p, h, 4)) return 0;
     if (!h[0]) return 1;
     for (unsigned i = 0; i < 4u; i++)
         if (!((h[i] >= 'A' && h[i] <= 'Z') || (h[i] >= '0' && h[i] <= '9'))) return 0;
-    return 1;
+    return 2;
 }
 
 /* an ID3v2 tag at off; returns the bytes it takes (header, body, footer) or 0 if none */
@@ -248,8 +250,8 @@ static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
         p += hn;
         /* v2.4 sizes are synchsafe, but old iTunes versions wrote plain ones, as in v2.3: the cover seemed too short */
         if (ver == 4 && be32(fh + 4) != fl && be32(fh + 4) <= end - p &&
-            (((fh[4] | fh[5] | fh[6] | fh[7]) & 0x80) || fl > end - p || !frame_edge(s, p + fl, end)) &&
-            frame_edge(s, p + be32(fh + 4), end))
+            frame_edge(s, p + be32(fh + 4), end) >
+                (((fh[4] | fh[5] | fh[6] | fh[7]) & 0x80) || fl > end - p ? 0 : frame_edge(s, p + fl, end)))
             fl = be32(fh + 4);
         if (fl > end - p) break;
         uint8_t fflags = ver == 2 ? 0 : fh[9];

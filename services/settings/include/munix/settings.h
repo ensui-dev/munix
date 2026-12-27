@@ -27,7 +27,7 @@
                                                     when SET_K_VOL_LEVEL is missing; gone with the next write */
 #define SET_K_THEME       0x0101u                /* u8: 0 dark, 1 light, 2 retro, 3 retro LCD (D-029) */
 #define SET_K_WHEEL       0x0102u                /* u8: 0 volume only, 1 volume on Now playing + lists scroll */
-#define SET_K_KEYMAP      0x0103u                /* n x {u8 from, u8 to}: key remaps, n <= SET_KEYMAP_MAX */
+#define SET_K_KEYMAP      0x0103u                /* n x {u8 from, u8 to}: key actions, n <= SET_KEYMAP_MAX (codes: svc_settings.h) */
 #define SET_K_NP_LAYOUT   0x0104u                /* u8: Now playing 0 cover left, 1 cover top (D-026) */
 #define SET_K_DENSITY     0x0105u                /* u8: list rows 0 compact (18 px), 1 normal (22 px), 2 large (26 px) */
 #define SET_K_ACCENT      0x0106u                /* u8: accent colour 0..SET_ACCENTS-1 (0 teal) */
@@ -49,7 +49,7 @@
 #define SET_VOL_DEF       41u                    /* -40 dB: a moderate start */
 #define SET_VOL_LIMIT_DEF 81u                    /* -20 dB; also what an invalid limit becomes, never the loudest */
 #define SET_THEME_NAMEC   16u                    /* with its end */
-#define SET_KEYMAP_MAX    8u
+#define SET_KEYMAP_MAX    16u                    /* a short and a long press per key */
 #define SET_EQ_BANDS      10u
 #define SET_BL_MIN        5u
 #define SET_ACCENTS       6u
@@ -86,6 +86,7 @@ struct settings {
     uint32_t quiet_ms, min_gap_ms, resume_every_ms;
     uint32_t changed_at, committed_at, resume_saved_at;
     uint8_t user_dirty, resume_dirty, resume_due, have_commit;
+    uint8_t stored_level, stored_limit;          /* as in the store: a power loss brings these back */
     uint32_t fixed;                              /* fields set to their default at load */
     uint32_t writes, write_errors;
     int last_rc;
@@ -99,6 +100,9 @@ struct settings {
 void settings_defaults(struct set_values *v);
 /* fields from the open store (defaults where missing or invalid); policy times to their defaults (3 s, 2 s, 60 s) */
 void settings_load(struct settings *s, struct cfg_store *store);
+/* the quiet time while the volume or its limit is below the stored one: a power loss before the write would bring the
+   louder one back */
+#define SET_QUIET_LOWER_MS 500u
 /* after changing s->v's user settings (not the resume point): starts the quiet time */
 void settings_changed(struct settings *s, uint32_t now_ms);
 /* the play position. event = 1 for pause, stop, track change (written at the next poll); 0 for the running
