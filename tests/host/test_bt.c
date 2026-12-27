@@ -157,10 +157,59 @@ static void anything(uint32_t n)
     }
 }
 
+static void known(void)
+{
+    struct bt_known k = { 0 }, m;
+    uint8_t *o = malloc(BT_KNOWN_BYTES);
+    struct bt_dev d = A, x = A;
+    CHECK(bt_known_save(&k, o) == 2 && bt_known_load(&m, o, 2) == 0 && m.n == 0);
+    CHECK(bt_known_put(&k, &A) == 1 && bt_known_put(&k, &A) == 0 && k.n == 1);
+    memset(x.name, 0, sizeof x.name);
+    CHECK(bt_known_put(&k, &x) == 0 && !strcmp(k.d[0].name, "Ear"));               /* without a name: the old one stays */
+    CHECK(bt_known_put(&k, &B) == 1 && bt_known_put(&k, &x) == 1 && k.n == 2 && !strcmp(k.d[0].name, "Ear"));
+    for (int i = 0; i < 6; i++) {                                                  /* full, with the longest names */
+        d.addr[0] = (uint8_t)(20 + i); memset(d.name, 'a' + i, BT_NAME - 1); d.name[BT_NAME - 1] = 0;
+        CHECK(bt_known_put(&k, &d) == 1);
+    }
+    CHECK(k.n == BT_KNOWN_MAX && k.d[0].addr[0] == 25 && k.d[5].addr[0] == 20);    /* A and B, the oldest, went */
+    uint32_t n = bt_known_save(&k, o);
+    CHECK(n == BT_KNOWN_BYTES && bt_known_load(&m, o, n) == 0 && !memcmp(&m, &k, sizeof k));
+    CHECK(bt_known_drop(&k, A.addr) == -1 && bt_known_drop(&k, k.d[2].addr) == 0 && k.n == 5 && k.d[2].addr[0] == 22);
+    CHECK(bt_known_drop(&k, k.d[4].addr) == 0 && k.n == 4 && k.d[3].addr[0] == 21);
+    /* damaged: cut anywhere, one byte too many, any byte changed: never a crash, never a half list */
+    n = bt_known_save(&k, o);
+    for (uint32_t c = 0; c < n; c++) {
+        uint8_t *p = malloc(c + !c); memcpy(p, o, c);
+        CHECK(bt_known_load(&m, p, c) == -1 && m.n == 0);
+        free(p);
+    }
+    {
+        uint8_t q[BT_KNOWN_BYTES + 1] = { 0 }; memcpy(q, o, n);
+        CHECK(bt_known_load(&m, q, n + 1u) == -1 && m.n == 0);                     /* a byte behind the last device */
+        for (unsigned len = BT_NAME - 1u; len < BT_NAME + 12u; len++) {            /* a name too long, all of it there */
+            uint8_t z[2 + 7 + 64]; memset(z, 'n', sizeof z);
+            z[0] = 1; z[1] = 1; z[8] = (uint8_t)len;
+            CHECK(bt_known_load(&m, z, 9u + len) == (len == BT_NAME - 1u ? 0 : -1));
+        }
+        memcpy(q, "\1\2\1\2\3\4\5\6\0\1\2\3\4\5\6\0", 16);                /* one device twice */
+        CHECK(bt_known_load(&m, q, 16) == -1 && m.n == 0);
+    }
+    for (int i = 0; i < 20000; i++) {
+        uint8_t *p = malloc(n); memcpy(p, o, n);
+        for (uint32_t j = rnd(3) + 1; j--;) p[rnd(n)] = (uint8_t)rnd(256);
+        int r = bt_known_load(&m, p, n);
+        CHECK(m.n <= BT_KNOWN_MAX && (r == 0 || m.n == 0));
+        if (!r) { uint8_t q[BT_KNOWN_BYTES]; (void)bt_known_save(&m, q); for (int j = 0; j < m.n; j++) CHECK(!m.d[j].name[BT_NAME - 1]); }
+        free(p);
+    }
+    free(o);
+}
+
 int main(int argc, char **argv)
 {
     talk(1000);
     talk(0xFFFFF000u);                                         /* over the clock's end */
+    known();
     anything(argc > 1 ? (uint32_t)atoi(argv[1]) : 200000u);
     printf("%s %d checks, %d failed\n", bad ? "FAIL" : "PASS", checks, bad);
     return bad != 0;

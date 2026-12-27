@@ -19,7 +19,7 @@ class BtHost(unittest.TestCase):
             exe = os.path.join(tmp, "test_bt")
             subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g",
                             "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Iservices/bt/include",
-                            "-Itests/host", "tests/host/test_bt.c", "services/bt/bt.c", "-o", exe], cwd=ROOT, check=True)
+                            "-Itests/host", "tests/host/test_bt.c", "services/bt/bt.c", "services/bt/known.c", "-o", exe], cwd=ROOT, check=True)
             r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue(r.stdout.startswith("PASS "), r.stdout)

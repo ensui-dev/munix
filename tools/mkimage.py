@@ -24,6 +24,10 @@ https://ap30.ensui.dev/formats/ and the boot loader notes there):
   RKCRC32 (u32 LE)     poly 0x04C10DB7, init 0, MSB first, no final XOR;
                        not checked by the loader, kept correct anyway
 
+With a valid first slot the loader looks for the second one from (size + 0x104000) >> 20 MiB on, 16 steps of 1 MiB,
+and it lies 30 MiB in: an image with size below 0xDFC000 hides it, and with it the update trial (specs architecture.md
+§ 8.3). `build --reach-fw2` states a size large enough; the space up to the header copy is zeros.
+
 The loader copies records 0..2 (code, data, zeroed bss) and boots through the
 vector table at the start of section 0 data (0x03004000).
 
@@ -100,10 +104,32 @@ def _crc_table():
 _CRC_TABLE = _crc_table()
 
 
+def _mul(a: int, b: int) -> int:
+    """a * b modulo the CRC's polynomial"""
+    r = 0
+    while b:
+        if b & 1:
+            r ^= a
+        a = ((a << 1) ^ 0x104C10DB7) if a & 0x80000000 else (a << 1)
+        b >>= 1
+    return r
+
+
+_ZERO_BLOCK = bytes(4096)
+_ZERO_STEP = 1                                   # x^(8 * 4096): what a block of zeros multiplies the CRC by
+for _ in range(8 * len(_ZERO_BLOCK)):
+    _ZERO_STEP = _mul(_ZERO_STEP, 2)
+
+
 def rkcrc32(data: bytes, crc: int = 0) -> int:
     t = _CRC_TABLE
-    for b in data:
-        crc = ((crc << 8) & 0xFFFFFFFF) ^ t[((crc >> 24) ^ b) & 0xFF]
+    for i in range(0, len(data), len(_ZERO_BLOCK)):
+        block = data[i:i + len(_ZERO_BLOCK)]
+        if block == _ZERO_BLOCK:                 # (an image with --reach-fw2 is mostly zeros)
+            crc = _mul(crc, _ZERO_STEP)
+            continue
+        for b in block:
+            crc = ((crc << 8) & 0xFFFFFFFF) ^ t[((crc >> 24) ^ b) & 0xFF]
     return crc
 
 
@@ -350,7 +376,16 @@ def crc32_ieee(data: bytes) -> int:
     return zlib.crc32(data) & 0xFFFFFFFF
 
 
-def build_image(stage3: bytes, date=None, resources=None, **hdr) -> bytes:
+FW2_MIB, SEARCH_STEPS = 30, 16
+
+
+def reaches_fw2(size: int) -> bool:
+    """Does the loader's search from this image in the first slot come to the second slot?"""
+    first = (size + 0x104000) >> 20
+    return first <= FW2_MIB < first + SEARCH_STEPS
+
+
+def build_image(stage3: bytes, date=None, resources=None, reach_fw2=False, **hdr) -> bytes:
     if date is None:
         sde = os.environ.get("SOURCE_DATE_EPOCH")
         date = (datetime.datetime.fromtimestamp(int(sde), datetime.timezone.utc).date()
@@ -361,6 +396,8 @@ def build_image(stage3: bytes, date=None, resources=None, **hdr) -> bytes:
     if store:
         end = res_off + len(store)
     size = (end + COPY_ALIGN - 1) & ~(COPY_ALIGN - 1)
+    if reach_fw2:
+        size = max(size, ((FW2_MIB - SEARCH_STEPS + 1) << 20) - 0x104000)
     total = (size + 0x104000) & ~0xFFFFF
     header = make_header(len(stage3), size, date, res=(res_off, len(store)) if store else None, **hdr)
     img = bytearray(total)
@@ -393,7 +430,8 @@ def verify(img: bytes, forbid_storage=False, data_ranges=None, storage_in=None, 
     if hdr[OFF_MAGIC:OFF_MAGIC + 8] != MAGIC:
         errs.append("header magic 'RKnanoFW' missing at +0x1F8")
     size = struct.unpack_from("<I", hdr, OFF_SIZE)[0]
-    info.append(f"header.size (copy offset) {size:#x}")
+    info.append(f"header.size (copy offset) {size:#x}; from here the loader {'finds' if reaches_fw2(size) else 'does not find'} "
+                "the second slot")
     if size % COPY_ALIGN:
         errs.append(f"header.size {size:#x} not 8 KiB aligned")
     if size + HEADER_SIZE > len(img) - 4:
@@ -606,7 +644,7 @@ def cmd_build(a):
         with open(path, "rb") as f:
             resources.append((name, f.read()))
     try:
-        img = build_image(stage3, date=date, resources=resources, version=version, vendor=a.vendor, model=a.model)
+        img = build_image(stage3, date=date, resources=resources, reach_fw2=a.reach_fw2, version=version, vendor=a.vendor, model=a.model)
     except ValueError as e:
         print(f"mkimage: error: {e}", file=sys.stderr)
         return 1
@@ -658,6 +696,8 @@ def main(argv=None):
     b.add_argument("--model", default="MUNIX image")
     b.add_argument("--res", action="append", metavar="NAME=FILE",
                    help="a blob for the resource store (repeatable; specs architecture.md § 8.1)")
+    b.add_argument("--reach-fw2", action="store_true",
+                   help="a stated size large enough that the loader finds the second slot behind this image")
     b.add_argument("--forbid-storage", action="store_true",
                    help="fail if section 0 code contains an SD/eMMC controller address")
     b.add_argument("--storage-in", metavar="PREFIX",

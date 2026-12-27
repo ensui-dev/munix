@@ -25,9 +25,45 @@ def sample(code=None, data=None, data_pa=mk.VECTORS, code_pa=mk.STAGE3_BASE, bss
     return mk.build_image(st, date=DATE, resources=resources)
 
 
+class SecondSlot(unittest.TestCase):
+    """The loader's search for the second slot behind a valid image in the first one."""
+    @staticmethod
+    def probes(size):                            # as the loader does it: 16 steps of 1 MiB
+        return [((size + 0x104000) >> 20) + i for i in range(16)]
+
+    def test_rule(self):
+        for size in (0x2000, 0xDFA000, 0xDFC000, 0xE00000, 0x1B90000, 0x1CFC000, 0x1DFC000):
+            self.assertEqual(mk.reaches_fw2(size), 30 in self.probes(size), hex(size))
+        self.assertFalse(mk.reaches_fw2(0xDFA000))
+        self.assertTrue(mk.reaches_fw2(0xDFC000))
+        self.assertEqual(self.probes(0x1B90000)[2], 30)          # the vendor's images: the third probe
+
+    def test_image(self):
+        st = mk.make_stage3(mk.STAGE3_BASE, bytes(0x200), mk.VECTORS,
+                            struct.pack("<II", 0x03004000, mk.STAGE3_BASE | 1) + bytes(0xE0), mk.VECTORS + 0xE8, 0x100)
+        small = mk.build_image(st, date=DATE)
+        img = mk.build_image(st, date=DATE, reach_fw2=True)
+        self.assertFalse(mk.verify(small)[0])
+        errs, info = mk.verify(img)
+        self.assertFalse(errs)
+        self.assertIn("finds the second slot", " ".join(" ".join(info).split()))
+        size = struct.unpack_from("<I", img, mk.OFF_SIZE)[0]
+        self.assertEqual(size, 0xDFC000)
+        self.assertEqual(img[size:size + 0x200], img[:0x200])
+        self.assertFalse(any(img[mk.HEADER_SIZE + len(st):size]))
+        # nothing the loader copies differs, only the stated size
+        self.assertEqual(img[mk.HEADER_SIZE:mk.HEADER_SIZE + len(st)], small[mk.HEADER_SIZE:mk.HEADER_SIZE + len(st)])
+
+
 class Crc(unittest.TestCase):
     def test_table_matches_bitwise(self):
         for data in (b"", b"\x00", b"123456789", bytes(range(256)) * 3):
+            self.assertEqual(mk.rkcrc32(data), mk.rkcrc32_bitwise(data))
+
+    def test_blocks_of_zeros(self):
+        n = len(mk._ZERO_BLOCK)
+        for data in (b"\x01" + bytes(3 * n), b"\xA5" * n + bytes(2 * n) + b"end", bytes(n) + b"\x80" * 5 + bytes(n - 1),
+                     bytes(2 * n - 1) + b"\x01" + bytes(2 * n)):
             self.assertEqual(mk.rkcrc32(data), mk.rkcrc32_bitwise(data))
 
     def test_residue_property(self):

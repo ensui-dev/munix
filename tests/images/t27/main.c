@@ -5,7 +5,7 @@
  * A switches the module on and starts a search; UP / DOWN choose a device, A connects to it, B leaves it (or stops the
  * search), FUNCTION switches the module off, PLAY says "the music runs / rests" to it. The page shows the state, the
  * devices found, the counts, and the last bursts as they came (hex and text, with their time): what the module really
- * says is what this test is for. The addresses are not shown in the raw lines' text, only as hex.
+ * says is what this test is for. The raw lines contain addresses and names: photos of the page are private.
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -161,7 +161,7 @@ static void ui_entry(void *arg)
         struct input_event e;
         while (input_get(&e))
             if (e.type == INPUT_PRESS) pressed(e.key);
-        uint32_t n = rk_uart1_burst(b, sizeof b, 2000u);
+        uint32_t n = rk_uart1_burst(b, sizeof b, 4000u);
         if (n) { rec(b, n, 0); bt_rx(&bt, b, n, now_ms()); }
         bt_tick(&bt, now_ms());
         if (bt.state == BT_OFF) asked = 0;

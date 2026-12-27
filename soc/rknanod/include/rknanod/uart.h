@@ -17,5 +17,6 @@
 #define UART_USR            0x7Cu
 #define UART_USR_TFNF       (1u << 1) /* transmit FIFO not full */
 #define UART_USR_TFE        (1u << 2) /* transmit FIFO empty */
+#define UART_USR_RFNE       (1u << 3) /* receive FIFO not empty */
 
 #endif

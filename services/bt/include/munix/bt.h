@@ -42,6 +42,18 @@ struct bt {
     uint32_t bad;                                /* bursts or parts of one that were not understood */
 };
 
+/* ---- the devices connected to before, the last one first; kept in the settings as bytes:
+   version, count, then for each its address, the name's length and the name */
+#define BT_KNOWN_MAX 6u
+#define BT_KNOWN_BYTES (2u + BT_KNOWN_MAX * (7u + BT_NAME - 1u))
+struct bt_known { uint8_t n; struct bt_dev d[BT_KNOWN_MAX]; };
+
+int bt_known_put(struct bt_known *k, const struct bt_dev *d);    /* to the front; a name it had stays if d has none; the
+                                                                    oldest goes when it is full. 1: something changed */
+int bt_known_drop(struct bt_known *k, const uint8_t addr[6]);    /* forget it: 0, or -1 (not there) */
+uint32_t bt_known_save(const struct bt_known *k, uint8_t out[BT_KNOWN_BYTES]);   /* its length */
+int bt_known_load(struct bt_known *k, const uint8_t *p, uint32_t n);             /* 0, or -1: damaged, the list is empty */
+
 void bt_init(struct bt *b, const struct bt_ops *ops);
 /* last: the device to connect to once the module is ready, or NULL */
 void bt_on(struct bt *b, const struct bt_dev *last, uint32_t now);

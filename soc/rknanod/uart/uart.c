@@ -89,7 +89,11 @@ int rk_uart1_pending(void) { return head != tail; }
 uint32_t rk_uart1_burst(uint8_t *b, uint32_t max, uint32_t gap_us)
 {
     uint32_t n = 0, have = head - tail;
-    if (!have || (have < max && (uint32_t)port_now() - last < gap_us * TICKS_PER_US)) return 0;
+    if (!have) return 0;
+    /* bytes in the FIFO have not been told yet: the interrupt comes with the 8th or 4 characters after the last, up to
+       0.95 ms late at 115200, so the line isn't quiet (found in ap30emu with a slow sender) */
+    /* (in this order: an interrupt between the two empties the FIFO, but then `last` is new) */
+    if (have < max && ((U(UART_USR) & UART_USR_RFNE) || (uint32_t)port_now() - last < gap_us * TICKS_PER_US)) return 0;
     while (n < have && n < max) { b[n] = ring[(tail + n) % RING]; n++; }
     tail += n;
     return n;
