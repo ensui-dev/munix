@@ -172,8 +172,10 @@ static struct player_cfg pcfg = {
     .runs = (struct fs_extent *)CFG_BUF_AP30_PLAYER_RUNS_BASE,
     .nruns_max = CFG_BUF_AP30_PLAYER_RUNS_SIZE / sizeof(struct fs_extent),
 };
-static uint32_t s_player[1536] __attribute__((aligned(8)));
-static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 16 };
+/* 4 KiB (6 until 2026-12-28): 2,624 bytes at most in ap30emu (two minutes of random keys over FAT32 cards with WAV, MP3
+   and FLAC, a computer connected), 2,700 worked out from the code (looking through an exFAT folder for the next song) */
+static uint32_t s_player[1024] __attribute__((aligned(8)));
+static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, sizeof s_player / 4u, 16 };
 
 static void resume_lookup(int card);
 static int card_attach(void);
@@ -1082,10 +1084,12 @@ static void base_entry(void *arg)
    FLAC playback; k_stack_unused); the 1 KiB freed is the data region's headroom (design review D2) */
 static uint32_t s_srv[384] __attribute__((aligned(8)));
 static uint32_t s_brs[768] __attribute__((aligned(8)));
-static uint32_t s_base[1024] __attribute__((aligned(8)));
+/* 2.5 KiB (4 until 2026-12-28): 1,384 bytes at most in the same runs, 1,600 worked out from the code (looking for theme
+   files on an exFAT card) */
+static uint32_t s_base[640] __attribute__((aligned(8)));
 static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, s_srv, sizeof s_srv / 4u, 14 };
 static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, 11 };
-static const struct k_task_def base_def = { "base", base_entry, 0, s_base, 1024, 10 };
+static const struct k_task_def base_def = { "base", base_entry, 0, s_base, sizeof s_base / 4u, 10 };
 
 void firmware_start(uint32_t core_hz)
 {
