@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""The UI app's glyph cache (apps/ui/glyph_cache.c, feature F-006) on the host under ASan + UBSan, in front of a
+"""The UI app's glyph cache (ui/glyphs/glyph_cache.c, feature F-006) on the host under ASan + UBSan, in front of a
 real MUNIX font file (tools/fontfile.py from a synthetic Unifont source and, when the downloaded fonts are present,
 Noto Sans CJK JP (MUNIX_NOTO = its .otf); services/res/fontfile.c reads it): Japanese lines with more distinct characters than the cache
 holds are drawn through the cache and through a fallback that reads every glyph anew, in a pixel and a smooth font,
@@ -70,8 +70,8 @@ class GlyphCacheHost(unittest.TestCase):
                 r = subprocess.run([CC, "-std=c11", "-D_DEFAULT_SOURCE", "-DGC_HOST", "-DGC_CHECK", "-Wall", "-Wextra", "-Werror",
                                     "-O1", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                                     "-Iui/core/include", "-I" + os.path.join(gen, "include"), "-Iservices/res/include",
-                                    "-Isdk/include", "-Iapps/ui", "tests/host/test_glyph_cache.c",
-                                    "apps/ui/glyph_cache.c", "ui/core/text.c", "services/res/fontfile.c",
+                                    "-Isdk/include", "-Iui/glyphs", "tests/host/test_glyph_cache.c",
+                                    "ui/glyphs/glyph_cache.c", "ui/core/text.c", "services/res/fontfile.c",
                                     os.path.join(gen, "fonts_gen.c"), "-o", exe], cwd=ROOT, capture_output=True,
                                    text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)

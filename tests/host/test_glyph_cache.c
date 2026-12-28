@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* apps/ui/glyph_cache.c on the host (built with GC_HOST): test_glyph_cache FONTFILE COLUMNS [IMAGEFILE] < lines of
+/* ui/glyphs/glyph_cache.c on the host (built with GC_HOST): test_glyph_cache FONTFILE COLUMNS [IMAGEFILE] < lines of
    UTF-8 text. With IMAGEFILE (the image's own font file, complete strikes: D-039), the service lists its strikes
    first, as font_app.c does; the reference still reads only FONTFILE, so a lookup sent to them fails the test.
    Each line is drawn twice in each of two built-in fonts (pixel 14, smooth 13): through a fallback that reads every

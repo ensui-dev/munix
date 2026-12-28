@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
 #
-# T18: the UI screens on the device (ui/core, ui/screens; D-025, D-026, D-028, D-029, D-030), drawn into the display
+# T18: the UI screens on the device (ui/core, the player's ui/screens; D-025, D-026, D-028, D-029, D-030), drawn into the display
 # service's frame buffer in its native order, with the time each screen takes.
 [component]
 name = "t18"

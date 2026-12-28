@@ -71,20 +71,22 @@ ui/console/         text console with an original 5x7 font (M4; font source tool
 ui/core/            UI core: MUNIX Sans text and the design system's components (bars, lists, windows, progress, icons) on a canvas
                     in the board's memory order, inside the panel's shape; fonts and themes generated per product and board
 ui/scene/           a screen as nodes: only what changed is drawn again (MIT)
-ui/scenes/          the screens built from the scene's nodes
 ui/pages/           the screens of a small firmware: a stack with Back, lists, settings rows, key hints, popups (MIT)
-ui/screens/         a music player's screens (main menu, lists, Now playing) and its own components (now-playing bar, volume, cover),
-                    on ui/core
-ui/shell/           the UI shell: navigation from input events, settings through the settings service, partial redraws
+ui/glyphs/          a cache for the letters an app reads from a font file (F-006)
 ui/theme/           UI design-system tokens (draft): spacing, type roles, bars, lists, colour roles per theme (specs ui.md)
 ui/fonts/           MUNIX Sans, our own UI font as strokes (D-027); tools/strokefont.py renders it smooth or pixel at any size
+products/ap30-player/ui/  the player's own interface: the UI app and, in it,
+  screens/          a music player's screens (main menu, lists, Now playing) and its own components (now-playing bar, volume, cover),
+                    on ui/core
+  scenes/           the same screens built from the scene's nodes
+  shell/            the UI shell: navigation from input events, settings through the settings service, partial redraws
 coreb/              core-B executive (runs on core B, own ELF) and the shared protocol (munix/coreb_proto.h:
                     control block, SPSC rings, audio engine); codec modules in coreb/modules/ (module ABI:
                     munix/coreb_module.h; wav/, dsd/ and our own flac/, mp3/ and opus/ decoders); coreb/dsp/peq/: the EQ stage
 sdk/                MIT app SDK (M10): munix/sysno.h + sys.h (libsys), app.h (start block, display / input),
                     mapp.h (container), src/crt0.c + libc.c, app.ld, tools/mkapp.py (ELF -> .mapp)
 apps/               sample apps on the SDK (MIT): hello, crash, snake (M10b), corrupt (M11a); wasmvm, the WebAssembly
-                    VM, our own interpreter (M11b); snake_vm and wasmtest: modules for the VM; ui: the player's UI as an app
+                    VM, our own interpreter (M11b); snake_vm and wasmtest: modules for the VM
 services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-place relocation and layout
 services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
                     EQ coefficients in fixed point (M12a)
@@ -184,8 +186,8 @@ See [docs/building.md](docs/building.md) and, before putting anything on a devic
   changes to MUNIX and code linked into the kernel image stay open; separately built apps and codec modules
   that use only the documented module interface may carry any licence. Summary: [COPYING](COPYING).
 * SDK (public app headers, libsys, app linker script, mkapp) and the sample apps in `apps/`: **MIT**
-  ([LICENSES/MIT.txt](LICENSES/MIT.txt)). So are the UI's parts an app builds on: `ui/core/`, `ui/scene/`, `ui/pages/`, `ui/scenes/`,
-  `ui/screens/`, `ui/theme/` and MUNIX Sans.
+  ([LICENSES/MIT.txt](LICENSES/MIT.txt)). So are the UI's parts an app builds on: `ui/core/`, `ui/scene/`, `ui/pages/`, `ui/theme/`
+  and MUNIX Sans, and of the player's interface `scenes/` and `screens/`.
 * The four CELT tables of RFC 6716 in the Opus module: BSD-3-Clause (`third_party/APPROVED.toml`, D-038).
 * `research/libxaac/`: Apache-2.0 (built with the Apache-2.0 libxaac sources; never part of an image).
 

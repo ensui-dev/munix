@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * ui/core components and ui/screens on the host (tools/tests/test_ui_screens_host.py): every screen in every theme,
+ * ui/core components and the player's ui/screens on the host (tools/tests/test_ui_screens_host.py): every screen in every theme,
  * drawn on a row-major and on a column-major (right to left) canvas with the AP30's panel shape (radius 60, margin 2);
  * both must give the same screen. With an output folder as argv[1], each screen is written as a PPM for review.
  */

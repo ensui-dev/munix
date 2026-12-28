@@ -77,7 +77,7 @@ struct ui_node {                                 /* 20 bytes on the M3 (36 befor
     uint8_t kind;               /* its paint and diff functions: ui_scene.kinds[kind] */
 };
 #ifndef UI_SCENE_KINDS
-#define UI_SCENE_KINDS 24       /* distinct (paint, diff) pairs a scene meets (ui/scenes has 16) */
+#define UI_SCENE_KINDS 24       /* distinct (paint, diff) pairs a scene meets (the AP30 player has 16) */
 #endif
 struct ui_scene_kind { ui_paint_fn paint; ui_diff_fn diff; };
 

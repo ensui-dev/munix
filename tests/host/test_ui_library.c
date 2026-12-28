@@ -126,7 +126,7 @@ uint64_t sys_call4(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
 #define lib_letters t_letters
 #define lib_play t_play
 #define lib_update t_update
-#include "../../apps/ui/ui_library.c"
+#include "../../products/ap30-player/ui/ui_library.c"
 
 #include "munix/ui_scene.h"
 #include "munix/ui_scenes.h"

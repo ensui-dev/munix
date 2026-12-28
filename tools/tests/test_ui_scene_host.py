@@ -50,9 +50,9 @@ class UiSceneHost(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
             exe = os.path.join(tmp, "t")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iui/core/include",
-                    "-Iui/screens/include", "-Iui/scene/include", "-Iui/scenes/include", "-Iui/shell/include", "-Iservices/settings/include",
+                    "-Iproducts/ap30-player/ui/screens/include", "-Iui/scene/include", "-Iproducts/ap30-player/ui/scenes/include", "-Iproducts/ap30-player/ui/shell/include", "-Iservices/settings/include",
                     "-Iservices/cfgstore/include", "-Isoc/rknanod/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_scene.c",
-                    "ui/core/text.c", "ui/core/widgets.c", "ui/screens/screens.c", "ui/screens/player.c", "ui/scene/scene.c", "ui/scene/nodes.c", "ui/scenes/scenes.c", "ui/shell/shell.c", "services/settings/settings.c",
+                    "ui/core/text.c", "ui/core/widgets.c", "products/ap30-player/ui/screens/screens.c", "products/ap30-player/ui/screens/player.c", "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "services/settings/settings.c",
                     "services/cfgstore/cfgstore.c", "soc/rknanod/src/crc32.c", os.path.join(gen, "fonts_gen.c"),
                     os.path.join(gen, "theme_gen.c"), "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],

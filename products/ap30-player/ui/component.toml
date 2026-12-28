@@ -10,14 +10,14 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_app.c", "ui_library.c", "glyph_cache.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/core/themefile.c",
-           "../../ui/screens/screens.c", "../../ui/screens/player.c",
-           "../../ui/scene/scene.c", "../../ui/scene/nodes.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
-           "../../services/image/jpeg.c",
-           "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
-include = ["../../ui/core/include", "../../ui/screens/include", "../../ui/scene/include", "../../ui/scenes/include",
-           "../../ui/shell/include", "../../services/image/include"]
-ldscript = "../../sdk/app.ld"
+sources = ["ui_app.c", "ui_library.c", "../../../ui/glyphs/glyph_cache.c", "../../../ui/core/text.c", "../../../ui/core/widgets.c", "../../../ui/core/themefile.c",
+           "screens/screens.c", "screens/player.c",
+           "../../../ui/scene/scene.c", "../../../ui/scene/nodes.c", "scenes/scenes.c", "shell/shell.c",
+           "../../../services/image/jpeg.c",
+           "../../../sdk/src/crt0.c", "../../../sdk/src/libc.c"]
+include = ["../../../ui/core/include", "../../../ui/glyphs", "screens/include", "../../../ui/scene/include", "scenes/include",
+           "shell/include", "../../../services/image/include"]
+ldscript = "../../../sdk/app.ld"
 
 [app]
 file = "ui"

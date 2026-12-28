@@ -4,7 +4,7 @@
  * ui/scene against full redraws (tools/tests/test_ui_scene_host.py). One shell, one script of
  * events (navigation, playback seconds, play / pause, battery, settings, every theme and both layouts); after every
  * step the same state is drawn three ways on three canvases:
- *   A  ui_shell_draw (the whole screen on every change: an image without ui/scenes; until UI backlog C-8 it was the
+ *   A  ui_shell_draw (the whole screen on every change: an image without the player's ui/scenes; until UI backlog C-8 it was the
  *      hand-written partial redraws)
  *   B  ui_shell_draw_scene (rebuild, diff, paint the damage)
  *   R  a full redraw

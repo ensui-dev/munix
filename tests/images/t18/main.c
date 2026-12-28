@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * T18: the UI screens on the device (ui/core, ui/screens; D-025, D-026, D-028, D-029, D-030). The main menu, a
- * folder list, Now playing (cover left, cover top) and the settings list, drawn by ui/screens through a ui/core canvas
+ * T18: the UI screens on the device (ui/core, the player's ui/screens; D-025, D-026, D-028, D-029, D-030). The main menu, a
+ * folder list, Now playing (cover left, cover top) and the settings list, drawn by the player's ui/screens through a ui/core canvas
  * straight into the display service's frame buffer (native order), inside the panel's visible spans (the board's
  * corner insets), then flushed. 200 MHz. Keys:
  *   LEFT / RIGHT  the screen (the sixth is the draw times of every screen in this theme, in microseconds)

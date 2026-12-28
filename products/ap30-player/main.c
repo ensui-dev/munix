@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * The AP30 player (specs architecture.md § 6.6, step 4; D-031 to D-033): the firmware's main program. It owns the
- * hardware and the services; the UI app (apps/ui) is read from the booted slot's resource store and runs as an
+ * hardware and the services; the UI app (products/ap30-player/ui) is read from the booted slot's resource store and runs as an
  * unprivileged task with six capabilities (services/appsrv).
  *   Optional parts (USB drive, theme and font files, equaliser, favourites, ...): products/ap30-player/<part>/. They
  *     start themselves (munix/hooks.h) and use ap30_player.h; nothing here names one.

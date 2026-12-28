@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * T19: the UI shell on the device (alpha gate A-3; D-025, D-026, D-030). ui/shell owns the screens over a fake
+ * T19: the UI shell on the device (alpha gate A-3; D-025, D-026, D-030). The player's ui/shell owns the screens over a fake
  * library (three folders of 30 tracks, in RAM) and a fake player whose position moves each second while it plays.
  * Settings live in a RAM-only store (nothing is written to the flash). Keys (D-025):
  *   D-pad = up / down / left / right, A = OK, B = back, Play = play / pause, the wheel = volume (or list scrolling
  *   when the Wheel setting says so).
- * The shell draws through the scene (ui/scene, ui/scenes; since UI backlog C-8, as the UI app does). The folder
+ * The shell draws through the scene (ui/scene, the player's ui/scenes; since UI backlog C-8, as the UI app does). The folder
  * screen's title shows the last redraw's time in us with P (partial) or F (whole), then the display's last flush time
  * in us (only the drawn rectangles go to the panel).
  */

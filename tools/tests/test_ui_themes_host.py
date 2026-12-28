@@ -41,10 +41,10 @@ class UiThemesHost(unittest.TestCase):
                 files += sorted(glob.glob(os.path.join(os.environ["UI_THEMES"], "*.mthm")))
             exe = os.path.join(tmp, "t")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iui/core/include",
-                    "-Iui/screens/include", "-Iui/scene/include", "-Iui/scenes/include", "-Iui/shell/include",
+                    "-Iproducts/ap30-player/ui/screens/include", "-Iui/scene/include", "-Iproducts/ap30-player/ui/scenes/include", "-Iproducts/ap30-player/ui/shell/include",
                     "-Isoc/rknanod/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_themes.c",
-                    "ui/core/text.c", "ui/core/widgets.c", "ui/core/themefile.c", "ui/screens/screens.c", "ui/screens/player.c",
-                    "ui/scene/scene.c", "ui/scene/nodes.c", "ui/scenes/scenes.c", "ui/shell/shell.c", "soc/rknanod/src/crc32.c",
+                    "ui/core/text.c", "ui/core/widgets.c", "ui/core/themefile.c", "products/ap30-player/ui/screens/screens.c", "products/ap30-player/ui/screens/player.c",
+                    "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "soc/rknanod/src/crc32.c",
                     os.path.join(gen, "fonts_gen.c"), os.path.join(gen, "theme_gen.c"), "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],
                                cwd=ROOT, capture_output=True, text=True)

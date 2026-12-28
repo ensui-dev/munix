@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * T23: the UI as an app (specs services.md § 9, § 12 step 5; D-031). The base owns the hardware and the services;
- * the UI app (apps/ui: ui/shell with the scene) is bundled in the image, placed into the app arena at boot and run as
+ * the UI app (products/ap30-player/ui: its shell with the scene) is bundled in the image, placed into the app arena at boot and run as
  * an unprivileged task with six capabilities, served by services/appsrv:
  *   display (the frame-buffer lease, the shared UI tables, flushes of up to 4 rectangles), input (the keys; the
  *   wheel too when the Wheel setting says lists), player (the M8b engine, folder from the browser), music (the folder

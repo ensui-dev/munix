@@ -2,7 +2,7 @@
 # Copyright (c) the MUNIX contributors
 #
 # T23: the UI as an app (services.md § 9, § 12 step 5): the base runs the app servers (services/appsrv) and the
-# bundled UI app (apps/ui) as a user task drawing through the frame-buffer lease; music from the microSD's folders.
+# bundled UI app (products/ap30-player/ui) as a user task drawing through the frame-buffer lease; music from the microSD's folders.
 [component]
 name = "t23"
 layer = "test"

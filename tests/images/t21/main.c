@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * T21: the UI scene (ui/scene, ui/scenes) against full redraws (ui_shell_draw: the whole screen on every change, the
- * way of an image without ui/scenes; until UI backlog C-8 it was the hand-written partial redraws), on the
+ * T21: the UI scene (ui/scene, the player's ui/scenes) against full redraws (ui_shell_draw: the whole screen on every change, the
+ * way of an image without the player's ui/scenes; until UI backlog C-8 it was the hand-written partial redraws), on the
  * Cortex-M3 at 200 MHz (specs ui.md § Declarative updates). The same scripted events (navigation, list scrolls,
  * playback seconds, play / pause, battery, a new track, screen changes) run once per path and theme (retro, dark);
  * every step is drawn into the frame buffer (columns-rtl, the AP30's order) and its rectangles flushed. Per path and

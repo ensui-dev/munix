@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
-/* What ui/core's own components are drawn with, for a firmware's own (ui/screens' player.c, for one): text in a band,
+/* What ui/core's own components are drawn with, for a firmware's own (the AP30 player's player.c, for one): text in a band,
  * the retro themes' capitals, a panel over a screen. The canvas, the text and the ready components: munix/ui.h. */
 #ifndef MUNIX_UI_DRAW_H
 #define MUNIX_UI_DRAW_H

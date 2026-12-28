@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * ui/shell on the host (tools/tests/test_ui_shell_host.py): navigation through scripted events over a fake folder
+ * The player's ui/shell on the host (tools/tests/test_ui_shell_host.py): navigation through scripted events over a fake folder
  * tree, the settings screen through the settings service, each step drawn through the scene (ui_shell_draw_scene,
  * the UI app's way) and the screen compared with a full redraw of the same state (a clone of the shell drawing with
  * ui_shell_draw on a second canvas): they must be identical.
@@ -10,7 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "munix/ui_shell.h"
-#include "../../apps/ui/ui_nowmsg.h"
+#include "../../products/ap30-player/ui/ui_nowmsg.h"
 #include "munix/ui_shell_settings.h"
 #include "munix/ui_scene.h"
 #include "munix/ui_theme_gen.h"

@@ -12,7 +12,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   all served to apps by `services/appsrv`. The base keeps Power, the volume wheel in volume mode and the kill chord
   (Power + B held 1 s), and restarts the UI app with its kept state when it ends (3 ends in 60 s: the recovery
   screen).
-* **The UI app** (`apps/ui`), read from the booted slot's resource store at boot (no benchmark run).
+* **The UI app** (`products/ap30-player/ui`), read from the booted slot's resource store at boot (no benchmark run).
 * **The codec modules from the store too:** `wav.mmod`, `flac.mmod`, `mp3.mmod`, `dsd.mmod`, `opus.mmod` are not
   linked into the base. The player reads each container's header at start-up and the whole container on demand, straight into the
   core-B code slot it goes to, where it is checked and placed in place (`player_cfg.mod_read`). The internal flash

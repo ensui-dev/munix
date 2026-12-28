@@ -2,8 +2,8 @@
 # Copyright (c) the MUNIX contributors
 #
 # A music player's screens (specs ui.md § Screen template) and its own components (player.c: now-playing bar, volume,
-# progress, cover): main menu, list screens, Now playing in both layouts, built on ui/core. Generic (D-028): a product chooses this component, or its own screens. MIT, part
-# of the app SDK (D-034).
+# progress, cover): main menu, list screens, Now playing in both layouts, built on ui/core. MIT.
+# The player's, not part of the app SDK.
 [component]
 name = "ui-screens"
 layer = "sdk"
