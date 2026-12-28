@@ -116,6 +116,8 @@ static int32_t t_play(const struct lib_list *l, uint32_t row, const struct lib_r
     played.row = row;
     return APP_OK;
 }
+static int updates;                              /* LIB_UPDATE asked for */
+static int32_t t_update(uint32_t v) { updates += v == 0 ? 1 : 100; return APP_OK; }
 static const volatile struct lib_status *t_page(void) { return have ? &srv : 0; }
 uint64_t sys_call4(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint32_t d) { (void)n; (void)a; (void)b; (void)c; (void)d; return 0; }
 #define lib_status_page t_page
@@ -123,6 +125,7 @@ uint64_t sys_call4(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
 #define lib_find t_find
 #define lib_letters t_letters
 #define lib_play t_play
+#define lib_update t_update
 #include "../../apps/ui/ui_library.c"
 
 #include "munix/ui_scene.h"
@@ -134,7 +137,7 @@ static int fails;
 static uint16_t pa[W * H], pb[W * H];
 static uint8_t inset[62];
 static struct ui_now now = { "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78, "FLAC", "",
-                             { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 41u, 0, 0, 0 };
+                             { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 41u, 0, 0, 0, 0 };
 static struct ui_lib_ops lops;
 static struct ui_shell_ops sops;
 static struct ui_shell sh, ref;
@@ -219,14 +222,29 @@ static void run(int theme)
     draw();
     sh.sel[UI_SCR_MENU] = 2;
     key(UI_KEY_A);
-    CHECK(sh.scr == UI_SCR_LIB && !strcmp(lops.title(0), "Library") && lops.count(0) == 6);
+    CHECK(sh.scr == UI_SCR_LIB && !strcmp(lops.title(0), "Library") && lops.count(0) == 7);
+    ul_no_favs(1);                               /* (an image without favourites: the lists move up by one) */
+    CHECK(lops.count(0) == 6);
+    {
+        struct ui_item it = { 0 };
+        char l[40], v[40];
+        lops.item(0, 0, &it, l, sizeof l, v, sizeof v);
+        CHECK(!strcmp(l, "Artists"));
+    }
+    ul_no_favs(0);
+    srv.c_favs = 0; srv.vol[0].playlists = 0; srv.c_state++;   /* (a service without favourites, a card without playlists) */
+    { int row = 0; (void)ul_news(&row); }
+    CHECK(lops.count(0) == 5);
+    srv.c_favs = 3; srv.vol[0].playlists = 2; srv.c_state++;
+    { int row = 0; (void)ul_news(&row); }
+    CHECK(lops.count(0) == 7);
     row(3, &it, l, v);
     CHECK(!strcmp(l, "Songs") && !strcmp(v, "900"));
     srv.vol[1] = srv.vol[0];                     /* both have music: Storage appears, and switches */
     srv.vol[1].songs = 5204;
     srv.c_state++;
     news();
-    CHECK(lops.count(0) == 7);
+    CHECK(lops.count(0) == 8);
     CHECK(lops.open(0, 6) == 3);
     row(3, &it, l, v);
     CHECK(!strcmp(v, "5,204"));
@@ -236,7 +254,7 @@ static void run(int theme)
     srv.vol[1].state = LIB_ST_NONE;
     srv.c_state++;
     news();
-    CHECK(lops.count(0) == 6);
+    CHECK(lops.count(0) == 7);
 
     /* artists: every row right wherever the list is, up and down, wrapped and by letters */
     key(UI_KEY_DOWN);
@@ -385,24 +403,50 @@ static void run(int theme)
     srv.vol[0].state = LIB_ST_FAILED; srv.vol[0].problem = LIB_P_ROOM; srv.vol[0].need_mb = 9; srv.c_state++;
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[1], "Internal storage is full") && !strcmp(t[2], "Needs 9 MB free"));
+    updates = 0;
+    key(UI_KEY_DOWN); key(UI_KEY_RIGHT);         /* only A tries again */
+    CHECK(updates == 0 && sh.scr == UI_SCR_LIB);
+    key(UI_KEY_A);
+    CHECK(updates == 1 && sh.scr == UI_SCR_LIB);
+    CHECK(lops.msg(0, t) == 1 && !strcmp(t[0], "Reading your music"));   /* (at once, before the service begins) */
+    key(UI_KEY_A);
+    CHECK(updates == 1);
+    srv.c_state++;                               /* it failed again */
+    news();
+    CHECK(lops.msg(0, t) == 2 && !strcmp(t[0], "Can't build the library"));
     for (unsigned q = 0; q <= LIB_P_HOME; q++) {
         srv.vol[0].problem = (uint8_t)q; srv.c_state++;
         news();
         const struct ui_font *f = sh.u.ty->body;
         CHECK(lops.msg(0, t) && ui_text_width(f, t[1]) <= W - 2 * 24 && ui_text_width(f, t[2]) <= W - 2 * 24);
+        CHECK(lops.msg(0, t) == (q == LIB_P_HOME ? 3 : 2));
         CHECK(q == LIB_P_LEFT_OUT || (t[2][0] && (q == LIB_P_NONE || t[1][0])));
     }
+    updates = 0;
+    key(UI_KEY_A);                               /* (the storage itself failed: no "Try again") */
+    CHECK(updates == 0);
     key(UI_KEY_B);
     CHECK(sh.scr == UI_SCR_MENU);
     srv.vol[0].state = LIB_ST_READY; srv.vol[0].problem = 0; srv.vol[0].c_lists++; srv.c_state++;
     news();
     key(UI_KEY_A);
-    CHECK(sh.scr == UI_SCR_LIB && lops.count(0) == 6 && !lops.msg(0, t));
+    CHECK(sh.scr == UI_SCR_LIB && lops.count(0) == 7 && !lops.msg(0, t));
+    row(6, &it, l, v);
+    CHECK(!strcmp(l, "Read music again") && !v[0] && it.enabled);
+    sh.sel[UI_SCR_LIB] = 6;
+    key(UI_KEY_A);                               /* asked for; the row stays selected and says how far it is */
+    CHECK(updates == 1 && SEL() == 6 && !strcmp(lops.title(0), "Library"));
+    row(6, &it, l, v);
+    CHECK(!strcmp(l, "Updating") && !v[0] && !it.enabled);   /* (at once, before the service begins) */
+    key(UI_KEY_A);
+    CHECK(updates == 1);
     srv.vol[0].busy = LIB_B_WORKING; srv.vol[0].read = 3; srv.vol[0].to_read = 10; srv.c_state++;
     news();
     CHECK(lops.count(0) == 7);
     row(6, &it, l, v);
-    CHECK(!strcmp(l, "Updating") && !strcmp(v, "3 of 10 songs") && !it.enabled);
+    CHECK(!strcmp(l, "Updating") && !strcmp(v, "3 of 10") && !it.enabled && SEL() == 6);
+    key(UI_KEY_A);                               /* (not twice) */
+    CHECK(updates == 1);
     srv.vol[0].read = 10;
     news();
     row(6, &it, l, v);
@@ -412,10 +456,23 @@ static void run(int theme)
     news();
     CHECK(lops.count(0) == 7);
     row(6, &it, l, v);
-    CHECK(!strcmp(l, "Updating") && !strcmp(v, "When music pauses") && !it.enabled && !lops.msg(0, t));
+    CHECK(!strcmp(l, "Updating") && !strcmp(v, "When paused") && !it.enabled && !lops.msg(0, t));
     srv.vol[0].busy = LIB_B_NO; srv.c_state++;
     news();
-    CHECK(lops.count(0) == 6);
+    CHECK(lops.count(0) == 7);
+    for (unsigned q = 0; q <= LIB_P_HOME; q++) {  /* it failed: the old lists stay, the row says so */
+        srv.vol[0].problem = (uint8_t)q; srv.c_state++;
+        news();
+        row(6, &it, l, v);
+        int ok = q == LIB_P_NONE || q == LIB_P_LEFT_OUT;
+        CHECK(!strcmp(l, ok ? "Read music again" : "Read again") && it.enabled && !lops.msg(0, t));
+        CHECK(!strcmp(v, ok ? "" : q <= LIB_P_PIECES ? "Storage full" : "Failed"));
+    }
+    srv.vol[0].problem = LIB_P_NONE; srv.c_state++;
+    news();
+    sh.sel[UI_SCR_LIB] = 0;
+    sh.dirty = UI_DIRTY_ALL;
+    draw();
     /* more songs than 16 bits count: the numbers, a list opened from far down, the way back to its row, and after a change */
     big = 470000;
     srv.vol[0].songs = big; srv.vol[0].left_out = 70001; srv.vol[0].c_lists++; srv.c_state++;
@@ -423,7 +480,7 @@ static void run(int theme)
     row(3, &it, l, v);
     CHECK(!strcmp(l, "Songs") && !strcmp(v, "470,000"));
     row(6, &it, l, v);
-    CHECK(!strcmp(l, "Only in Folders") && !strcmp(v, "70,001 songs"));
+    CHECK(!strcmp(l, "Only in Folders") && !strcmp(v, "70,001"));
     sh.sel[UI_SCR_LIB] = 2;
     key(UI_KEY_A);
     CHECK(!strcmp(lops.title(0), "Albums") && lops.count(0) == 470000);

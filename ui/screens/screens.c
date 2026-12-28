@@ -283,7 +283,7 @@ void ui_scr_now(struct ui *u, const struct ui_now *now, int layout)
         int n = ui_scr_now_msg(u, now, ln);
         for (int i = 0; i < n; i++)
             ui_text_bg(u->c, ln[i].x, ln[i].y, ln[i].s, ln[i].f, ln[i].dim ? t->text_dim : t->text, t->bg);
-        ui_status_bar(u, "", now->playing, now->battery, now->volume);
+        ui_status_bar(u, now->msg_title ? now->msg_title : "", now->playing, now->battery, now->volume);
         return;
     }
     const struct ui_theme *t = u->t;

@@ -24,6 +24,8 @@ void ul_drop(void);
 
 /* the service is there: 1, and *o filled; 0: this image has none (the Library tile stays "soon") */
 int ul_init(struct ui_lib_ops *o);
+/* 1: the image has no favourites, so their row isn't shown */
+void ul_no_favs(int none);
 /* the status page again. 0: nothing to draw; 1: something changed, the same lists; 2: the lists changed: the opened
    ones are found again (or left, down to the deepest still there) and *row = the row to select */
 int ul_news(int *row);

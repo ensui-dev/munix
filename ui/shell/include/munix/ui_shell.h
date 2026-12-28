@@ -135,14 +135,15 @@ struct ui_lib_ops {
     const char *(*title)(void *ctx);
     int (*count)(void *ctx);
     void (*item)(void *ctx, int i, struct ui_item *it, char *label, unsigned lsz, char *value, unsigned vsz);
-    int (*open)(void *ctx, int i);               /* 0 nothing, 1 entered a list, 2 started playing, 3 the same list with
+    int (*open)(void *ctx, int i);               /* i < 0: "Try again" (msg's 2). 0 nothing, 1 entered a list, 2 started playing, 3 the same list with
                                                     other rows (the other storage) */
     int (*up)(void *ctx);                        /* 0 = at the first screen, else 1 + the row to select */
     /* a list sorted by name: the row to go to from row i, a letter on (dir 1) or back (-1), and the letter there; < 0:
        not sorted by name (a held key then moves by pages) */
     int (*letter)(void *ctx, int i, int dir, unsigned *ch);
     const char *(*empty)(void *ctx);             /* what an empty list says */
-    int (*msg)(void *ctx, const char *t[3]);     /* 1: there are no lists, and why: a heading and two lines */
+    int (*msg)(void *ctx, const char *t[3]);     /* there are no lists, and why: a heading and two lines. 1: only
+                                                    that, 2: A tries again, 3: only the way back; both with key hints */
 };
 /* what UI_TRK_FAV answers: -1 no favourites in this image, else UI_FAV_YES when the track is one, UI_FAV_NONE with no
    track to ask about, and why the last change was not made (or not kept) in UI_FAV_WHY: 1 the list is full, 2 busy,

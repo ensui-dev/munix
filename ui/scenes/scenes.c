@@ -377,7 +377,7 @@ void ui_sc_now(struct ui_scene *s, struct ui *u, const struct ui_now *now, int l
         for (int i = 0; i < n; i++)
             ui_scene_text(s, (uint16_t)(K_MSG0 + i), ln[i].x, ln[i].y, ln[i].s, ln[i].f,
                           ln[i].dim ? t->text_dim : t->text, t->bg);
-        n_status(s, u, "", now);
+        n_status(s, u, now->msg_title ? now->msg_title : "", now);
         return;
     }
     int top = ui_m.status_h + ui_m.l, y, l, r;

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "munix/ui_shell.h"
 #include "munix/ui_scenes.h"
+#include "munix/ui_nodes.h"
 
 /* the settings' theme values (storage.md § Settings keys) and the theme each one names in the product's tables */
 static const char *const theme_names[4] = { "dark", "light", "retro", "retro lcd" };
@@ -989,14 +990,14 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
     } else if (s == UI_SCR_LIB) {                /* the library's lists (L-7) */
         const struct ui_lib_ops *l = o ? o->lib : 0;
         const char *t[3];
-        int none = !l || l->msg(l->ctx, t);      /* (a message is shown: only the way out) */
+        int none = l ? l->msg(l->ctx, t) : 1;    /* (a message is shown: the way out, or once more) */
         if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
             int r = l ? l->up(l->ctx) : 0;
             sh->letter = 0;
             if (r > 0) sel_mid(sh, r);
             else go(sh, UI_SCR_MENU);
         } else if (none) {
-            /* nothing to move in */
+            if (none == 2 && ev == UI_EV_OK) { (void)l->open(l->ctx, -1); sh->dirty = UI_DIRTY_ALL; }
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && list_total(sh) > 0) {
@@ -1088,18 +1089,22 @@ static void drawn(struct ui_shell *sh, struct ui_box b)
         sh->drawn[5] = (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 };
 }
 
-/* the library has no lists (L-7): what it says instead, drawn as Now playing's message */
+/* the library has no lists (L-7): what it says instead, drawn as Now playing's message; returns ui_lib_ops.msg's */
 static int lib_msg(const struct ui_shell *sh, struct ui_now *m)
 {
     const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
     const char *t[3];
-    if (!l || !l->msg(l->ctx, t)) return 0;
+    int k = l ? l->msg(l->ctx, t) : 0;
+    if (!k) return 0;
     *m = *sh->now;
+    m->msg_title = l->title(l->ctx);
     m->msg_head = t[0];
     m->problem = t[1];
     m->fix = t[2];
-    return 1;
+    return k;
 }
+static const struct ui_hint lib_hint[2] = { { "A", "Try again" }, { "B", "Back" } };   /* under messages 2 and 3 */
+#define K_LIB_HINT 0xFF00u                       /* (above every key of ui/scenes) */
 
 int ui_shell_draw(struct ui_shell *sh)
 {
@@ -1123,7 +1128,11 @@ int ui_shell_draw(struct ui_shell *sh)
     case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
     case UI_SCR_NOW: ui_scr_now(u, sh->now, vals(sh)->np_layout); break;
     default:
-        if (msg) { ui_scr_now(u, &m, 0); break; }
+        if (msg) {
+            ui_scr_now(u, &m, 0);
+            if (msg > 1) ui_hint_bar(u, &lib_hint[msg - 2], 1);
+            break;
+        }
         ui_scr_list(u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
                     row_size(sh), sh->now);
         break;
@@ -1188,7 +1197,11 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;
     case UI_SCR_NOW: ui_sc_now(sc, u, sh->now, layout); break;
     default:
-        if (msg) { ui_sc_now(sc, u, &m, 0); break; }
+        if (msg) {
+            ui_sc_now(sc, u, &m, 0);
+            if (msg > 1) ui_node_hints(sc, u, K_LIB_HINT, &lib_hint[msg - 2], 1);
+            break;
+        }
         ui_sc_list(sc, u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
                    row_size(sh), sh->now);
         break;

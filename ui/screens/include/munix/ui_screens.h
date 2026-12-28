@@ -29,6 +29,7 @@ struct ui_now {                                  /* what the bars and Now playin
        "Can't play"; or nothing is loaded (L-16), the way to a track, under msg_head */
     const char *problem, *fix;
     const char *msg_head;                        /* the message's heading; NULL: "Can't play" */
+    const char *msg_title;                       /* the status bar's title over a message; NULL: none */
 };
 
 /* main menu: Now playing, Folders, Library (disabled until the beta), Settings; sel = the selected row */

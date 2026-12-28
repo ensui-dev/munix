@@ -56,7 +56,7 @@ static uint32_t last_us;
 static int last_kind;
 static struct ui_now now = {
     "Nothing playing", "", "", 0, 0, 0, 0, 0, 0, 78, "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 },
-    0, 0, UI_VOL_ON | 40u, 0, 0, 0 };
+    0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0 };
 
 static void put(char *d, unsigned n, const char *a, const char *b)
 {
