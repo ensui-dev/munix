@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Playlist files as lists of the player's music library. Off the product's list such files aren't looked at.
+[component]
+name = "ap30-player-playlists"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player-library", "library-playlists", "hooks"]
+sources = ["playlists.c"]
+include = []
+
+[about]
+title = "Playlists"
+text = "Shows the playlists you made on a computer (.m3u and .m3u8) in the music library. Without it you can't open them."

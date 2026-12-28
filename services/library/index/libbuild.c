@@ -8,6 +8,7 @@
  *   names   artists, genres, albums, each put in order: the names' parts; the final number of each entry
  *   finals  the records once more, now with the names' final numbers
  *   orders  by title, album (which also tells whose album it is), artist and genre
+ *   lists   the playlists, if there is someone for them (lb.lists)
  * The state is saved while the songs are read, before the finals and after them. (Stopped in the finals: from the start.)
  * Buffers: the first `S` sectors sort; the last three, and between sorts all but the first, belong to the steps.
  */
@@ -139,6 +140,7 @@ static __attribute__((noinline)) int count(struct lb *b, uint32_t *queued)
             uint32_t name = pg_name_hash(t.name);
             h = sig_step(h, &t, name);
             r = 0;
+            if (t.list) { f.run |= LI_HAS_LISTS; continue; }
             if (!t.dir) { songs++; continue; }
             if (li_depth(&f) + 1u >= LI_DEPTH || q.n >= cap) { b->m.left_folders++; continue; }
             uint64_t c = lib_folder_id(id, name);
@@ -260,7 +262,7 @@ struct songs { struct ix_s rec, text; struct run file, ents, refs; uint32_t n; }
 
 /* ---- the state on the card: two places used in turn, each a header, lb from `w` on, struct songs, and the songs'
    five half full sectors */
-#define SAVE_MAGIC 0x3256534Du                   /* "MSV2": with every change of what is saved, another */
+#define SAVE_MAGIC 0x3356534Du                   /* "MSV3": with every change of what is saved, another */
 enum { AT_SONGS = 1, AT_ORDERS };                /* going on: with the songs (or behind the last); after the finals */
 struct save { uint32_t magic, serial, seq, no, phase, size, crc, folders, folder_crc, own; };
 #define LB_SIZE ((uint32_t)(sizeof(struct lb) - __builtin_offsetof(struct lb, w)))
@@ -509,7 +511,7 @@ static __attribute__((noinline)) int songs(struct lb *b, struct songs *o, int al
         struct lb_ent t;
         while (!r && (r = step(b, &t)) > 0) {
             r = 0;
-            if (t.dir) continue;
+            if (t.dir || t.list) continue;
             if (skip) { skip--; continue; }
             if (n == end) return LB_EMOVED;
             if (!fits(b, o, n)) { full = 1; break; }
@@ -951,9 +953,11 @@ static int build(struct lb *b, int all)
     if (e) return e;
     if (b->nbuf_late > few) b->nbuf = b->nbuf_late;
     if ((at == AT_ORDERS || (e = name_all(b, &io)) == LB_OK) && (e = by_album(b, &io)) == LB_OK && (e = by_name(b, &io, 0)) == LB_OK &&
-        (e = by_name(b, &io, 1)) == LB_OK && (e = by_file(b, &io)) == LB_OK) e = finish(b);
+        (e = by_name(b, &io, 1)) == LB_OK) e = by_file(b, &io);
     b->nbuf = few;
-    return e;
+    forget(b);
+    if (!e && b->lists) e = b->lists(b);
+    return e ? e : finish(b);
 }
 
 /* the index's sectors for the time of a build: nothing is read or written once somebody said stop */

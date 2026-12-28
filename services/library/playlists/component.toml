@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Playlist files (.m3u, .m3u8) as lists of the music library (munix/playlists.h). A firmware that names it hands
+# `playlists` to its library; without it such files aren't looked at.
+[component]
+name = "library-playlists"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["playlists"]
+requires = ["library-index", "fs", "pager", "sdk-headers"]
+sources = ["m3u.c", "playlists.c"]
+include = ["include"]
+
+[about]
+title = "Playlists"
+text = "Shows the playlists on the card, made on a computer, as lists of the music library. They are only read."

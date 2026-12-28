@@ -182,6 +182,13 @@ static void mount(int same_card)
     nested = n;
 }
 static int homeless;
+#ifdef WITH_LISTS
+extern const struct lq_lists playlists;
+static int no_lists;
+static void lists_good(void);
+#else
+static void lists_good(void) { CHECK(!la.st.vol[0].playlists); }
+#endif
 static void power_on(void)
 {
     ops = usb_at = out_at = 0;
@@ -197,6 +204,9 @@ static void power_on(void)
     nested = 0;
     la.taken = 1;                                /* (nobody asks before the start) */
     libapp_init(&la, &vol, homeless ? 0 : &home, d_write, &view, rbuf, &lops);
+#ifdef WITH_LISTS
+    la.q.lists = no_lists ? 0 : &playlists;
+#endif
 }
 static int run(int most)                         /* until there is nothing to do; how many calls */
 {
@@ -226,6 +236,7 @@ static void good(uint32_t songs)
     CHECK(sum == songs);
     l = (struct lib_list){ LIB_L_SONGS, 0, v->c_lists, 0, 0 };
     CHECK(ask(LIB_LETTERS, P(&l), P(letters), sizeof letters, 0) == APP_OK && m.w[1] == LIB_LETTERS_N);
+    lists_good();
 }
 
 /* lists that play (LIB_PLAY): taken by identities, each row the right file, and its folder the one that holds it */
@@ -644,6 +655,100 @@ static uint8_t *image(const char *name, size_t *n)
     fclose(f);
     return b;
 }
+#ifdef WITH_LISTS
+/* playlists (services/library/playlists) of the card, with everything above going on: MADE is what the driver put there */
+#include "munix/playlists.h"
+struct made { const char *name; uint32_t n; const char *song[8]; };
+static const struct made before[] = {
+    { "Back", 3, { "Song 05", "Song 01", "Slow" } }, { "Mix", 5, { "Late", "Song 03", "Top", "In", "other.M4a" } },
+    { "Twice", 4, { "Top", "Top", "Song 02", "Top" } } }, after[] = {
+    { "Back", 3, { "Song 05", "Song 01", "Slow" } }, { "Mix", 4, { "Song 07", "In", "Top", "Late" } },
+    { "Twice", 4, { "Top", "Top", "Song 02", "Top" } } };
+static const struct made *lists_now = before;
+static uint32_t list_num(uint32_t i)
+{
+    l = (struct lib_list){ LIB_L_PLAYLISTS, 0, la.st.vol[0].c_lists, 0, 0 };
+    CHECK(ask(LIB_LIST, P(&l), i, P(rows), sizeof rows[0]) == APP_OK && m.w[1] == 1 && m.w[2] == 3);
+    return rows[0].num;
+}
+static void lists_good(void)
+{
+    CHECK(la.st.vol[0].playlists == 3 && whole(LIB_L_PLAYLISTS, 0) == 3);
+    for (uint32_t i = 0; i < 3u; i++) {
+        const struct made *w = &lists_now[i];
+        uint32_t num = list_num(i);
+        CHECK(!strcmp(rows[0].text, w->name) && rows[0].songs == w->n);
+        l = (struct lib_list){ LIB_L_PLAYLIST_SONGS, 0, la.st.vol[0].c_lists, num, 0 };
+        CHECK(ask(LIB_LIST, P(&l), 0, P(rows), sizeof rows[0] * LIB_ROWS) == APP_OK && m.w[1] == w->n && m.w[2] == w->n);
+        for (uint32_t k = 0; k < w->n; k++) CHECK(!strcmp(rows[k].text, w->song[k]));
+    }
+}
+static void with_lists(const char *other)
+{
+    uint32_t at, total, num, mix = list_num(1), twice = list_num(2);
+    static struct libapp_src keep;
+    what = "playlists: playing";
+    cant = 0;
+    CHECK(plays(LIB_L_PLAYLIST_SONGS, list_num(0)) == 3 && plays(LIB_L_PLAYLIST_SONGS, mix) == 5);
+    for (uint32_t i = 0; i < 4u; i++) {          /* a song that is in it three times: the row that was asked for */
+        l = (struct lib_list){ LIB_L_PLAYLIST_SONGS, 0, la.st.vol[0].c_lists, twice, 0 };
+        CHECK(ask(LIB_LIST, P(&l), i, P(rows), sizeof rows[0]) == APP_OK && m.w[1] == 1);
+        CHECK(source(LIB_L_PLAYLIST_SONGS, twice, i, rows[0].id[0]) == APP_OK);
+        at = LIB_NOROW;
+        CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == i && total == 4);
+    }
+    l = (struct lib_list){ LIB_L_PLAYLIST_SONGS, 0, la.st.vol[0].c_lists, mix, 0 };
+    CHECK(ask(LIB_LIST, P(&l), 2, P(rows), sizeof rows[0]) == APP_OK);
+    CHECK(source(LIB_L_PLAYLIST_SONGS, mix, 2, rows[0].id[0]) == APP_OK);
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == 2 && total == 5 && libapp_src_at(&la, 2, &keep) == APP_OK);
+    CHECK(libapp_src_rows(&la, 2, 1, slots, turn) == 1);
+    uint32_t c = slots[0].cluster;
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) == 1 && libapp_src_rows(&la, 2, 1, slots, turn) == 1 && slots[0].cluster == c);
+    what = "playlists: after a restart";
+    power_on();
+    CHECK(run(50) == 1 && !writes);
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &keep, &at, &total) == APP_OK && at == 2 && total == 5);
+    CHECK(libapp_src_rows(&la, at, 1, slots, turn) == 1 && slots[0].cluster == c);
+
+    what = "playlists: one was changed on a computer";
+    uint8_t *old = img;
+    size_t n;
+    img = image(other, &n);
+    CHECK(n == img_n);
+    uint32_t seq = la.view->x.seq;
+    power_on();
+    CHECK(run(50) == 1 && writes);
+    CHECK(la.view->x.seq > seq);                 /* (the same index, not another card's) */
+    lists_now = after;
+    lists_good();
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &keep, &at, &total) == APP_OK && at == 2 && total == 4);
+    keep.song[0] ^= 0x5555u;                     /* and the song isn't in it any more: what is at its place */
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &keep, &at, &total) == APP_OK && at == 2);
+    keep.a[0] ^= 0x5555u;                        /* the list isn't there any more */
+    CHECK(libapp_src_open(&la, &keep, &at, &total) == SYS_ESTATE);
+    free(img);
+    img = old;
+    lists_now = before;
+    power_on();
+    CHECK(run(50) == 1 && writes);
+    lists_good();
+
+    what = "playlists: a firmware without them, over the same index";
+    no_lists = 1;
+    power_on();
+    CHECK(run(50) == 1 && !la.st.vol[0].playlists && la.st.vol[0].state == LIB_ST_READY);
+    num = whole(LIB_L_SONGS, 0);
+    CHECK(num == la.st.vol[0].songs);
+    no_lists = 0;
+    power_on();
+    CHECK(run(50) == 1);
+    lists_good();
+}
+#endif
 #ifdef LIBAPP_SIZE
 /* the program made with files too small for the songs: a larger one, once; or the largest there is room for */
 static void grown(uint32_t songs, int tight)
@@ -664,7 +769,7 @@ static void grown(uint32_t songs, int tight)
 
 static int test(int argc, char **argv)
 {
-    CHECK(argc == 5);
+    CHECK(argc == 5 || argc == 6);
     img = image(argv[2], &img_n);
     hd = image(argv[4], &hd_n);
     clean = malloc(hd_n);
@@ -739,6 +844,10 @@ static int test(int argc, char **argv)
 
     what = "lists that play";
     sources(songs);
+#ifdef WITH_LISTS
+    CHECK(argc == 6);
+    with_lists(argv[5]);
+#endif
 
     what = "music";                              /* nothing written until it pauses; then to the end */
     memcpy(hd, clean, hd_n);

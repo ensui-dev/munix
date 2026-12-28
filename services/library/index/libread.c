@@ -18,10 +18,13 @@ static int get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32
     return ix_read(q->x, part, i * size, to, size, q->buf + 128u * b, &q->have[b]) ? LQ_EIO : LQ_OK;
 }
 
+int lq_get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32_t size) { return get(q, part, i, to, size); }
+
 /* number i of an order, or of the artists shown */
 static int number(struct lib_reader *q, unsigned part, uint32_t i, uint32_t *n)
 {
     uint16_t h = 0;
+    if (part == LI_LISTS) { *n = i; return LQ_OK; }
     if (part != LI_SHOWN) return get(q, part, i, n, 4);
     int e = get(q, part, i, &h, 2);
     *n = h;
@@ -109,6 +112,8 @@ static int span_of(struct lib_reader *q, const struct lib_list *l, struct span *
         s->part = LI_GEN_ALBUMS; s->kind = LIB_R_ALBUM | RUNS;
         TRY(between(q, LI_GENRES, m->genres, l->a, 1, s));
         return genre_artist(q, l->b, s);
+    case LIB_L_PLAYLISTS: s->part = LI_LISTS; s->kind = LIB_R_PLAYLIST; s->n = m->lists; return q->lists ? LQ_OK : LQ_EINVAL;
+    case LIB_L_PLAYLIST_SONGS: s->part = LI_LIST_SONGS; return q->lists ? q->lists->songs(q, l->a, &s->first, &s->n) : LQ_EINVAL;
     default: return LQ_EINVAL;
     }
 }
@@ -287,7 +292,7 @@ int lq_rows(struct lib_reader *q, const struct lib_list *l, uint32_t first, uint
             TRY(name_row(q, s.kind, at, r));
         } else {
             TRY(number(q, s.part, at, &num));
-            TRY(s.kind == LIB_R_SONG ? song_row(q, num, r) : name_row(q, s.kind, num, r));
+            TRY(s.kind == LIB_R_SONG ? song_row(q, num, r) : s.kind == LIB_R_PLAYLIST ? q->lists->row(q, num, r) : name_row(q, s.kind, num, r));
         }
         ++*n;
     }
@@ -424,6 +429,7 @@ int lq_find(struct lib_reader *q, const struct lib_list *l, const uint32_t id[2]
         if (one && same_id(r.id, id)) { *row = hint; return LQ_OK; }
     }
     unsigned kind = s.kind & (unsigned)~RUNS;
+    if (kind == LIB_R_PLAYLIST) return q->lists->find(q, id, row);
     if (kind == LIB_R_SONG) TRY(song_of(q, id, &num));
     else if (s.kind == (LIB_R_ALBUM | RUNS)) {
         TRY(no_album_id(q, l->list == LIB_L_ARTIST_ALBUMS ? l->a : l->b, r.id));
@@ -482,6 +488,13 @@ int lq_id(struct lib_reader *q, unsigned list, uint32_t num, uint32_t id[2])
     int ar = list == LIB_L_ARTISTS, al = list == LIB_L_ALBUMS;
     uint32_t n = ar ? m->artists : al ? m->albums : m->genres;
     struct li_name name;
+    if (list == LIB_L_PLAYLISTS && q->lists) {
+        struct lib_row r = { 0 };
+        TRY(q->lists->row(q, num, &r));
+        id[0] = r.id[0];
+        id[1] = r.id[1];
+        return LQ_OK;
+    }
     if ((!ar && !al && list != LIB_L_GENRES) || num > n) return LQ_EINVAL;
     if (num == n) { unknown_id(ar ? LIB_R_ARTIST : al ? LIB_R_ALBUM : LIB_R_GENRE, id); return LQ_OK; }
     TRY(get(q, ar ? LI_ARTISTS : al ? LI_ALBUMS : LI_GENRES, num, &name, sizeof name));

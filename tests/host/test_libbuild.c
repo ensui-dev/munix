@@ -153,7 +153,7 @@ static void card(uint32_t copy_sectors, uint32_t scratch)
 static void setup(void)
 {
     memset(&b, 0x5A, sizeof b);
-    b.x = &x; b.walk = &walk; b.scratch = scr; b.scratch_n = scr_n; b.buf = buf; b.nbuf = nbuf; b.nbuf_late = late; b.serial = 77; b.sectors = 999; b.stop = 0;
+    b.x = &x; b.walk = &walk; b.lists = 0; b.scratch = scr; b.scratch_n = scr_n; b.buf = buf; b.nbuf = nbuf; b.nbuf_late = late; b.serial = 77; b.sectors = 999; b.stop = 0;
     buf[(late > nbuf ? late : nbuf) * 128u] = 0xC0FFEE00u;
     keep = x.cur < 0 ? 9u : (uint32_t)x.cur;
 }

@@ -31,6 +31,7 @@ struct lb_ent {                         /* a folder, or a music file */
     uint32_t size, time, cluster;       /* size: at most 4 GB - 1 */
     uint32_t run;                       /* a folder in one piece without a chain: its sectors, else 0 */
     uint8_t dir, contiguous, format;    /* format: 0-15, the walk's own numbers */
+    uint8_t list;                       /* a playlist: no song */
 };
 struct lb_tags { struct tags_lib text; uint16_t track, year, len_s; uint8_t sound, ext; };        /* lr_sound; ext: a title made of the file's name keeps its extension */
 
@@ -66,6 +67,8 @@ struct lb {
     uint32_t nbuf;
     uint32_t nbuf_late;                 /* sectors from buf on once the songs are read and the walk isn't asked any more: its
                                            memory may lie there. 0: as before */
+    int (*lists)(struct lb *b);         /* the playlists' parts (munix/playlists.h), after all others: LB_*. buf is nbuf
+                                           sectors long again, and the walk is asked again. NULL: none */
     uint32_t serial, sectors;           /* the volume's, for the header */
     uint32_t most;                      /* songs the file was made for. 0: take what fits, the others are counted (left_out) */
     volatile uint8_t stop;              /* not 0: end soon. The caller's to clear */

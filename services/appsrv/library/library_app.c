@@ -128,6 +128,7 @@ static void publish(struct libapp *la, const struct ix *x, unsigned busy_now)
         n.artists = (uint16_t)m->shown;
         n.albums = (uint16_t)m->albums;
         n.genres = (uint16_t)m->genres;
+        n.playlists = la->q.lists ? (uint16_t)m->lists : 0u;
         n.left_out = m->left_out;
         if (m->left_out) n.problem = LIB_P_LEFT_OUT;
     } else la->view->x.cur = -1;
@@ -230,6 +231,25 @@ static void fail(struct libapp *la, unsigned problem)
     say(la, s == LIB_ST_READY || s == LIB_ST_EMPTY ? s : LIB_ST_FAILED, problem, LIB_B_NO);
 }
 
+static void walk_ready(struct libapp *la, struct work *k)
+{
+    k->lw.v = la->card;
+    k->lw.buf = k->tag;
+    k->lw.nbuf = TAG_SECTORS;
+    k->lw.turn = turn;
+    k->lw.lists = la->q.lists != 0;
+    k->lw.gen = la->gen;
+}
+static int lists(struct lb *b)                   /* (the sort had the walk's memory) */
+{
+    struct work *k = (struct work *)(void *)((uint8_t *)b - offsetof(struct work, b));
+    walk_ready(me, k);
+    k->walk.next = next_of;                      /* (reading playlists is deep enough by itself) */
+    int e = me->q.lists->build(b);
+    k->walk.next = next;
+    return e;
+}
+
 /* with the RAM: to the end, or until it is wanted back */
 static void run(struct libapp *la, struct work *k)
 {
@@ -256,10 +276,7 @@ static void run(struct libapp *la, struct work *k)
     uint32_t want = 0;                           /* a larger file */
     for (unsigned tries = 0; tries < 4u; tries++) {
         __builtin_memset(b, 0, sizeof *b);
-        k->lw.v = la->card;
-        k->lw.buf = k->tag;
-        k->lw.nbuf = TAG_SECTORS;
-        k->lw.turn = turn;
+        walk_ready(la, k);
         lw_init(&k->lw, &k->walk);
         next_of = k->walk.next;
         k->walk.next = next;
@@ -268,6 +285,7 @@ static void run(struct libapp *la, struct work *k)
         b->buf = k->buf;
         b->nbuf = WORK_SECTORS;
         b->nbuf_late = LATE_SECTORS;
+        b->lists = la->q.lists ? lists : 0;
         b->serial = la->f.serial;
         b->sectors = la->f.vsectors;
         if (have && !all && !tries) {
@@ -578,7 +596,8 @@ void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fs
 /* the list the number a of l is a row of; 0: it has none */
 static unsigned above(unsigned list)
 {
-    return list == LIB_L_ARTIST_SONGS ? LIB_L_ARTISTS : list == LIB_L_ALBUM_SONGS ? LIB_L_ALBUMS : list == LIB_L_GENRE_SONGS ? LIB_L_GENRES : 0u;
+    return list == LIB_L_ARTIST_SONGS ? LIB_L_ARTISTS : list == LIB_L_ALBUM_SONGS ? LIB_L_ALBUMS : list == LIB_L_GENRE_SONGS ? LIB_L_GENRES :
+           list == LIB_L_PLAYLIST_SONGS ? LIB_L_PLAYLISTS : 0u;
 }
 static int usable(struct libapp *la, const struct lib_list *l) { return la->view->x.cur >= 0 && l->gen == gen_of(la, l); }
 

@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The music library for apps: DRAFT 4 (2026-12-28); services/appsrv/library serves it, except for the favourites and the
- * playlists (not yet). Lists by artist, album, genre and title, the favourites and the playlists of a volume. What the
- * library holds and what it is doing is on its status page, read without a call (app_page_read); a list's rows are copied
- * a page at a time.
+ * The music library for apps: DRAFT 4 (2026-12-28), served by services/appsrv/library; the favourites and the playlists
+ * where a firmware has those parts (else SYS_EINVAL, and none in the counts). Lists by artist, album, genre and title,
+ * the favourites and the playlists of a volume. What the library holds and what it is doing is on its status page, read
+ * without a call (app_page_read); a list's rows are copied a page at a time.
  * Not part of app ABI 1.3: numbers and structs may still change while it is a draft; only one app uses it.
  *
  * LIB_PLAY goes to the player (APP_CAP_PLAYER), all others to the folder browser's service (APP_CAP_MUSIC). No

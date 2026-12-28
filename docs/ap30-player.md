@@ -157,6 +157,10 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **Favourites (F-001, UI backlog B-8):** the track menu (Function held) starts with Favourite, Yes or No, for the playing
   track; OK, Left and Right change it. When a change can't be made or kept, the row says why. The list of all
   favourites is one of the library's; it shows once the library is switched on.
+* **Playlists (`products/ap30-player/playlists`):** the `.m3u` and `.m3u8` files on the card are lists of the library, by
+  name, once it is switched on. They are read when the library is, and only read. An entry is the song at its path; if
+  there is none, the one song with that file name in a folder of that name. Others are left out. At most 256 lists.
+  With 4,010 songs in ap30emu, three lists, one of 2,000 songs, add 3 s to the 21 s of a first reading.
 * **Theme files (UI backlog S-1):** `.mthm` files in `MUNIX/THEMES` on the internal volume and the card, at most 32,
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
@@ -277,7 +281,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 7daa4ae35a840c6e1f23f2d18628e9b873635974c9fd65e6e2e4e3f4a5c1e0c8.
+Image sha256 8749d69990133bb4ebd22d4bb90765a29792c74b08b697284d7f7204cb3524d5.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

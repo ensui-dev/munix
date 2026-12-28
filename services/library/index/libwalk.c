@@ -3,8 +3,9 @@
 /* The volume as the library's builder sees it: see munix/libwalk.h. */
 #include "munix/libwalk.h"
 
-static const char *const exts[] = { "WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS",         /* LW_* - 1; the last two are one */
-                                    "M4A", "AAC", "OGG", "WMA", "APE", "AIFF", "AIF" };
+static const char *const exts[] = { "WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS",         /* LW_* - 1; AIFF and AIF are one */
+                                    "M4A", "AAC", "OGG", "WMA", "APE", "AIFF", "AIF", "M3U", "M3U8" };
+#define SONGS 13u                                /* of these */
 
 static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 static int same(const char *a, const char *b) { while (*a && up(*a) == up(*b)) { a++; b++; } return up(*a) == up(*b); }
@@ -13,7 +14,7 @@ static unsigned format_of(const char *n)
 {
     const char *dot = 0;
     for (; *n; n++) if (*n == '.') dot = n;
-    for (unsigned i = 0; dot && i < sizeof exts / sizeof *exts; i++) if (same(dot + 1, exts[i])) return i < LW_AIFF ? i + 1u : LW_AIFF;
+    for (unsigned i = 0; dot && i < sizeof exts / sizeof *exts; i++) if (same(dot + 1, exts[i])) return i < LW_AIFF ? i + 1u : i < SONGS ? LW_AIFF : LW_LIST;
     return 0;
 }
 
@@ -46,7 +47,7 @@ static int w_open(void *c, const struct li_folder *f)
     if (stopped(w)) return LB_WALK_STOP;
     w->top = !f->cluster;
     if (fs_opendir(w->v, &w->dir, arg(w, f->cluster, run * 512u, run != 0))) return bad(w);
-    fs_dir_filter(&w->dir, exts, sizeof exts / sizeof *exts);
+    fs_dir_filter(&w->dir, exts, w->lists ? sizeof exts / sizeof *exts : SONGS);
     if (w->turn) fs_dir_turn(&w->dir, w->turn);
     return 0;
 }
@@ -74,6 +75,8 @@ static int w_next(void *c, struct lb_ent *e)
         }
         e->format = (uint8_t)format_of(f->name);
         if (!e->format || !f->size || !f->cluster || f->size > 0xFFFFFFFFu) continue;
+        e->list = e->format == LW_LIST;
+        if (e->list && !w->lists) continue;
         e->size = (uint32_t)f->size;
         e->time = f->time;
         return 1;
@@ -109,17 +112,24 @@ static int rd(void *c, uint32_t off, void *dst, uint32_t n)
     return w->lost ? -1 : (int)done;
 }
 
+int lw_file(void *c, const struct lb_ent *e)
+{
+    struct lw *w = (struct lw *)c;
+    uint32_t all;
+    w->at = w->n = w->nx = 0;
+    int r = fs_extents(w->v, arg(w, e->cluster, e->size, e->contiguous), w->x, LW_EXTENTS, &w->nx, &all);
+    w->lost = r && r != FS_ENOSPC && !w->nx;
+    return w->lost ? -1 : 0;
+}
+int lw_read(void *c, uint32_t off, void *dst, uint32_t n) { return rd(c, off, dst, n) == (int)n ? 0 : -1; }
+
 /* a file whose tags can't be read is a song all the same, without them or with those read before */
 static int w_tags(void *c, const struct lb_ent *e, struct lb_tags *t)
 {
     struct lw *w = (struct lw *)c;
     struct tags_format fm;
-    uint32_t all;
     if (stopped(w)) return LB_WALK_STOP;
-    w->at = w->n = w->nx = 0;
-    int r = fs_extents(w->v, arg(w, e->cluster, e->size, e->contiguous), w->x, LW_EXTENTS, &w->nx, &all);
-    w->lost = r && r != FS_ENOSPC && !w->nx;
-    if (!w->lost) {
+    if (!lw_file(w, e)) {
         tags_read_lib(rd, w, e->size, &w->tag, &t->text, w->text);
         t->track = w->tag.track;
         t->year = w->tag.year;

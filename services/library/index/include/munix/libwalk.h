@@ -13,7 +13,8 @@
 #include "munix/libbuild.h"
 
 enum { LW_WAV = 1, LW_FLAC, LW_MP3, LW_DSF, LW_DFF, LW_OPUS,     /* lb_ent.format; stored in the index */
-       LW_M4A, LW_AAC, LW_OGG, LW_WMA, LW_APE, LW_AIFF };       /* listed for their names: no tags are read from these */
+       LW_M4A, LW_AAC, LW_OGG, LW_WMA, LW_APE, LW_AIFF,         /* listed for their names: no tags are read from these */
+       LW_LIST };                                                /* a playlist: never in a song's record */
 
 #define LW_EXTENTS 32u                  /* a file in more pieces: tags at its end may be missed */
 struct lw {
@@ -23,6 +24,7 @@ struct lw {
     uint32_t nbuf;
     int (*turn)(void);                  /* before each read of folders or files: let others work; not 0, and from then
                                            on: stop */
+    uint8_t lists;                      /* give out playlists too */
     /* the walk's */
     uint32_t gen;                       /* the volume's when the walk began */
     uint32_t at, n;                     /* the file's sectors in buf */
@@ -37,5 +39,8 @@ struct lw {
 
 /* w's functions into *o; w is the caller's to keep. After a volume was swapped: again */
 void lw_init(struct lw *w, struct lb_walk *o);
+/* another file than a song, w->next gave it last: made ready to be read, and n bytes of it from off on. 0 = ok; c: w */
+int lw_file(void *c, const struct lb_ent *e);
+int lw_read(void *c, uint32_t off, void *dst, uint32_t n);
 
 #endif
