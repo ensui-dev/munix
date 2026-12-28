@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The favourites as one of the library's lists (munix/library_favs.h). For a firmware with both; without it the library
+# says that the list isn't served.
+[component]
+name = "library-favs"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["library-favs"]
+requires = ["appsrv-library", "appsrv-favs", "favs"]
+sources = ["library_favs.c"]
+include = ["include"]
+
+[about]
+title = "List of favourites"
+text = "Shows the marked tracks as a list of the music library, the newest first."

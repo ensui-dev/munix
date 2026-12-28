@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Joins the player's favourites and its music library: the favourites as a list. Goes with either of the two; off the
+# product's list the library says that this list isn't served.
+[component]
+name = "ap30-player-library-favs"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player-library", "ap30-player-favs", "library-favs", "hooks"]
+sources = ["library_favs.c"]
+include = []
+
+[about]
+title = "List of favourites"
+text = "Shows the tracks you marked as a list in the music library. Without it you can still mark tracks."
+
+[[buffer]]
+name = "ap30_library_favs"
+region = "PMUSRAM"
+base = 0x03094200
+size = 0x200

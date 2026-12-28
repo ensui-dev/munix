@@ -72,6 +72,46 @@ static void say(struct libapp *la, unsigned state, unsigned problem, unsigned bu
 }
 static void busy(struct libapp *la, unsigned b) { if (la->st.vol[0].busy != b) say(la, la->st.vol[0].state, la->st.vol[0].problem, b); }
 
+/* a step to the favourites' list as it is now. Under the lock. 0, or a LIBAPP_BUSY or LQ_EIO of theirs */
+static int favs(struct libapp *la)
+{
+    uint32_t n = 0;
+    if (!la->favs) return 0;
+    int none = la->view->x.cur < 0;
+    int e = la->favs->look(la->favs->ctx, none ? 0 : &la->q, la->st.vol[0].c_lists | (uint32_t)none << 16, &n);
+    if (e != 1) return e;
+    uint32_t k = port_crit_enter();
+    la->st.seq++;
+    BARRIER();
+    la->st.favs = (uint16_t)n;
+    if (!++la->st.c_favs) la->st.c_favs = 1;     /* (0: not served) */
+    la->st.c_state++;
+    BARRIER();
+    la->st.seq++;
+    port_crit_exit(k);
+    la->ops->changed();
+    return 0;
+}
+/* to its end. The lock is free between the steps: nothing read under it before is good any more. LQ_EIO also for turn's stop */
+static int favs_ready(struct libapp *la, int (*turn)(void))
+{
+    int e;
+    while ((e = favs(la)) == LIBAPP_BUSY) {
+        unlock(la);
+        la->ops->nap(1);
+        lock(la);
+        if (turn && turn()) return LQ_EIO;
+    }
+    return e;
+}
+static void favs_now(struct libapp *la)          /* the library's task, now and then */
+{
+    if (!la->favs) return;
+    lock(la);
+    (void)favs_ready(la, 0);
+    unlock(la);
+}
+
 /* x as what the lists come from; NULL: no lists. The state follows */
 static void publish(struct libapp *la, const struct ix *x, unsigned busy_now)
 {
@@ -125,6 +165,7 @@ static int (*next_of)(void *ctx, struct lb_ent *e);
 static int next(void *ctx, struct lb_ent *e)
 {
     if (me->ops->also) me->ops->also();
+    favs_now(me);
     return next_of(ctx, e);
 }
 /* waits until writing disturbs nobody. 1: stop */
@@ -283,7 +324,7 @@ static void run(struct libapp *la, struct work *k)
     fail(la, LIB_P_WRITE);
 }
 
-uint32_t libapp_work(struct libapp *la)
+static uint32_t work(struct libapp *la)
 {
     struct fs_vol *v = la->card, *home = la->f.v;
     int there = fs_state(v) == FS_READY, at_home = home && fs_state(home) == FS_READY;
@@ -316,8 +357,126 @@ uint32_t libapp_work(struct libapp *la)
     return la->done ? IDLE_MS : 20u;
 }
 
+uint32_t libapp_work(struct libapp *la)
+{
+    uint32_t ms = work(la);
+    favs_now(la);
+    return ms;
+}
+
+/* ---- a list, the favourites' among them (volume 0) */
+static int wait(struct libapp *la, int (*turn)(void))    /* the favourites are in use: 1 = stop */
+{
+    if (turn && turn()) return 1;
+    la->ops->nap(1);
+    return 0;
+}
+/* favourite n: *num its song, or LIB_NOROW: not found. 1, 0 = the list's end, LQ_E* */
+static int fav(struct libapp *la, const struct lib_list *l, uint32_t n, int (*turn)(void), struct lq_file *f, uint32_t *num)
+{
+    int e;
+    while ((e = la->favs->row(la->favs->ctx, n, l->b, f, lq_spare(&la->q))) == LIBAPP_BUSY)
+        if (wait(la, turn) || favs(la) == LQ_EIO) return LQ_EIO;
+    if (e > 0 && (e = lq_match(&la->q, f, num)) == 0) e = 1;
+    return e;
+}
+static int is_favs(const struct libapp *la, const struct lib_list *l) { return l->list == LIB_L_FAVS && la->favs; }
+
+/* (the favourites' side of each is a function of its own: the other lists don't pay for its stack) */
+static __attribute__((noinline)) int fav_rows(struct libapp *la, const struct lib_list *l, uint32_t first, uint32_t *n, struct lib_row *r, uint32_t *len,
+                                              int (*turn)(void))
+{
+    uint32_t want = *n;
+    *len = la->st.favs;
+    for (*n = 0; *n < want; ++*n, r++) {
+        struct lq_file f;
+        uint32_t num;
+        int e = fav(la, l, first + *n, turn, &f, &num);
+        if (e <= 0) return e;
+        if (num == LIB_NOROW) *r = (struct lib_row){ .id = { f.id[0], f.id[1] }, .flags = LIB_F_MISSING };
+        else if ((e = lq_row(&la->q, num, r)) != 0) return e;
+        r->flags |= LIB_F_FAV;
+    }
+    return LQ_OK;
+}
+static int rows(struct libapp *la, const struct lib_list *l, uint32_t first, uint32_t *n, struct lib_row *r, uint32_t *len, int (*turn)(void))
+{
+    return is_favs(la, l) ? fav_rows(la, l, first, n, r, len, turn) : lq_rows(&la->q, l, first, n, r, len);
+}
+static __attribute__((noinline)) int fav_song(struct libapp *la, const struct lib_list *l, uint32_t row, uint32_t *num, struct lib_rec *rec, int (*turn)(void))
+{
+    struct lq_file f;
+    int e = fav(la, l, row, turn, &f, num);
+    if (e <= 0) return e ? e : LQ_EINVAL;
+    return *num == LIB_NOROW ? LQ_EINVAL : lq_rec(&la->q, *num, rec);
+}
+static int song(struct libapp *la, const struct lib_list *l, uint32_t row, uint32_t *num, struct lib_rec *rec, int (*turn)(void))
+{
+    return is_favs(la, l) ? fav_song(la, l, row, num, rec, turn) : lq_song(&la->q, l, row, num, rec);
+}
+static __attribute__((noinline)) int fav_find_row(struct libapp *la, const struct lib_list *l, const uint32_t id[2], uint32_t hint, uint32_t *row)
+{
+    *row = LIB_NOROW;
+    for (uint32_t i = 0, n = la->st.favs; i <= n; i++) {         /* the hint, then all */
+        uint32_t at = i ? i - 1u : hint, one = 1, len;
+        struct lib_row r;
+        if (at >= n) continue;
+        int e = fav_rows(la, l, at, &one, &r, &len, 0);
+        if (e) return e;
+        if (one && r.id[0] == id[0] && r.id[1] == id[1]) { *row = at; return LQ_OK; }
+    }
+    return LQ_OK;
+}
+static int find(struct libapp *la, const struct lib_list *l, const uint32_t id[2], uint32_t hint, uint32_t *row)
+{
+    return is_favs(la, l) ? fav_find_row(la, l, id, hint, row) : lq_find(&la->q, l, id, hint, row);
+}
+/* a row's song as the favourites know it */
+static int file_of(struct libapp *la, const struct lib_row *r, struct lq_file *f)
+{
+    struct lib_rec c;
+    int e = lq_rec(&la->q, r->num, &c);
+    *f = (struct lq_file){ .id = { r->id[0], r->id[1] }, .name = c.name, .size = c.size, .vol = lq_meta(&la->q)->serial };
+    return e;
+}
+/* the favourites among n rows of songs */
+static int marks(struct libapp *la, struct lib_row *r, uint32_t n)
+{
+    struct lq_file f[LIB_ROWS];
+    uint32_t is = 0;
+    int e = 0;
+    if (!la->favs || !n || r->kind != LIB_R_SONG) return 0;
+    for (uint32_t i = 0; i < n; i++) if ((e = file_of(la, &r[i], &f[i])) != 0) return e;
+    while ((e = la->favs->are(la->favs->ctx, f, n, &is, lq_spare(&la->q))) == LIBAPP_BUSY) (void)wait(la, 0);
+    if (e) return 0;                             /* (shown without: the list itself is right) */
+    for (uint32_t i = 0; i < n; i++) if (is >> i & 1u) r[i].flags |= LIB_F_FAV;
+    return 0;
+}
+
 /* ---- the requests */
 static int32_t err(int e) { return e == LQ_EINVAL ? SYS_EINVAL : SYS_ESTATE; }       /* unreadable: as a list that is gone */
+
+static uint16_t gen_of(const struct libapp *la, const struct lib_list *l) { return is_favs(la, l) ? la->st.c_favs : la->st.vol[0].c_lists; }
+
+static int32_t mark(struct libapp *la, const struct appsrv_caller *c, const struct lib_list *l, k_msg_t *m)
+{
+    struct lib_row r;
+    struct lq_file f;
+    uint32_t n = 1, len, num, is = 0, why = 0;
+    int e;
+    if (m->w[4] > 2u) return SYS_EINVAL;
+    if (!la->favs || (m->w[4] && !la->ops->may_change(c->task))) return SYS_ENOSYS;
+    if ((e = rows(la, l, m->w[2], &n, &r, &len, 0)) != 0) return err(e);
+    if (n && r.kind != LIB_R_SONG) return SYS_EINVAL;
+    if (!n || r.id[0] != m->w[3]) return SYS_ESTATE;     /* another song by now */
+    e = is_favs(la, l) ? fav(la, l, m->w[2], 0, &f, &num) : file_of(la, &r, &f);         /* (a missing one as it is kept) */
+    if (e < 0) return err(e);
+    while ((e = la->favs->set(la->favs->ctx, &f, m->w[4], &is, &why, lq_spare(&la->q))) == LIBAPP_BUSY) (void)wait(la, 0);
+    if (e) return SYS_ESTATE;
+    m->w[1] = is;
+    m->w[2] = why;
+    return APP_OK;
+}
 
 static int32_t serve(struct libapp *la, const struct appsrv_caller *c, k_msg_t *m)
 {
@@ -327,12 +486,19 @@ static int32_t serve(struct libapp *la, const struct appsrv_caller *c, k_msg_t *
     if (!appsrv_range(c, m->w[1], sizeof l) || (m->w[1] & 3u)) return SYS_EFAULT;
     __builtin_memcpy(&l, (const void *)(uintptr_t)m->w[1], sizeof l);
     if (l.volume > 1u) return SYS_EINVAL;
-    if (l.volume || la->view->x.cur < 0 || l.gen != la->st.vol[0].c_lists) return SYS_ESTATE;
+    if (l.volume) return SYS_ESTATE;
+    if (is_favs(la, &l)) {
+        l.b = ~0u;                               /* (all of them) */
+        if (favs_ready(la, 0)) return SYS_ESTATE;
+    }
+    if (la->view->x.cur < 0 || l.gen != gen_of(la, &l)) return SYS_ESTATE;
+    if (op == LIB_FAV) return mark(la, c, &l, m);
     if (op == LIB_LIST) {
         n = m->w[4] / sizeof(struct lib_row);
         if (n > LIB_ROWS) n = LIB_ROWS;
         if (!appsrv_range(c, m->w[3], n * sizeof(struct lib_row)) || (m->w[3] & 3u)) return SYS_EFAULT;
-        e = lq_rows(&la->q, &l, m->w[2], &n, (struct lib_row *)(uintptr_t)m->w[3], &len);
+        e = rows(la, &l, m->w[2], &n, (struct lib_row *)(uintptr_t)m->w[3], &len, 0);
+        if (!e && !is_favs(la, &l)) e = marks(la, (struct lib_row *)(uintptr_t)m->w[3], n);
         if (e) return err(e);
         for (uint32_t i = 0; i < n; i++) {
             struct lib_row *r = (struct lib_row *)(uintptr_t)m->w[3] + i;
@@ -346,13 +512,14 @@ static int32_t serve(struct libapp *la, const struct appsrv_caller *c, k_msg_t *
         uint32_t id[2];
         if (!appsrv_range(c, m->w[2], sizeof id) || (m->w[2] & 3u)) return SYS_EFAULT;
         __builtin_memcpy(id, (const void *)(uintptr_t)m->w[2], sizeof id);
-        if ((e = lq_find(&la->q, &l, id, m->w[3], &row)) != 0) return err(e);
+        if ((e = find(la, &l, id, m->w[3], &row)) != 0) return err(e);
         m->w[1] = row;
         return APP_OK;
     }
     if (m->w[3] < 4u * LIB_LETTERS_N) return SYS_EINVAL;
     if (!appsrv_range(c, m->w[2], 4u * LIB_LETTERS_N) || (m->w[2] & 3u)) return SYS_EFAULT;
-    if ((e = lq_letters(&la->q, &l, (uint32_t *)(uintptr_t)m->w[2])) < 0) return err(e);
+    e = is_favs(la, &l) ? 0 : lq_letters(&la->q, &l, (uint32_t *)(uintptr_t)m->w[2]);
+    if (e < 0) return err(e);
     m->w[1] = e ? LIB_LETTERS_N : 0u;
     return APP_OK;
 }
@@ -373,7 +540,7 @@ int32_t libapp_serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         if (la->st.vol[0].state <= LIB_ST_USB) return SYS_ESTATE;
         la->again = 1;
         return APP_OK;
-    case LIB_LIST: case LIB_FIND: case LIB_LETTERS:
+    case LIB_LIST: case LIB_FIND: case LIB_LETTERS: case LIB_FAV:
         lock(la);
         r = serve(la, c, m);
         unlock(la);
@@ -410,7 +577,7 @@ static unsigned above(unsigned list)
 {
     return list == LIB_L_ARTIST_SONGS ? LIB_L_ARTISTS : list == LIB_L_ALBUM_SONGS ? LIB_L_ALBUMS : list == LIB_L_GENRE_SONGS ? LIB_L_GENRES : 0u;
 }
-static int usable(struct libapp *la, unsigned gen) { return la->view->x.cur >= 0 && gen == la->st.vol[0].c_lists; }
+static int usable(struct libapp *la, const struct lib_list *l) { return la->view->x.cur >= 0 && l->gen == gen_of(la, l); }
 
 int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg_t *m, struct libapp_src *s)
 {
@@ -423,7 +590,8 @@ int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg
     if (l.volume > 1u) return SYS_EINVAL;
     lock(la);
     int32_t er = SYS_ESTATE;
-    if (!l.volume && usable(la, l.gen)) {
+    if (is_favs(la, &l)) l.b = ~0u;
+    if (!l.volume && (!is_favs(la, &l) || !favs_ready(la, 0)) && usable(la, &l)) {
         *s = (struct libapp_src){ .list = l.list, .row = m->w[2] };
         unsigned up = above(l.list);
         if (up && (e = lq_id(&la->q, up, l.a, s->a)) == LQ_EINVAL && l.list == LIB_L_ALBUM_SONGS) {
@@ -433,9 +601,9 @@ int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg
             s->b[1] = l.a;
             e = 0;
         }
-        if (!e) e = lq_rows(&la->q, &l, m->w[2], &n, &r, &len);
+        if (!e) e = rows(la, &l, m->w[2], &n, &r, &len, 0);
         if (e) er = err(e);
-        else if (!n || r.kind != LIB_R_SONG) er = SYS_EINVAL;
+        else if (!n || r.kind != LIB_R_SONG || (r.flags & LIB_F_MISSING)) er = SYS_EINVAL;
         else if (r.id[0] == m->w[3]) {           /* else: another song by now */
             s->song[0] = r.id[0];
             s->song[1] = r.id[1];
@@ -453,6 +621,11 @@ static int32_t find_list(struct libapp *la, const struct libapp_src *s, struct l
     uint32_t num = 0;
     *l = (struct lib_list){ .list = s->list, .gen = la->st.vol[0].c_lists };
     if (la->view->x.cur < 0) return SYS_ESTATE;
+    if (is_favs(la, l)) {
+        l->gen = la->st.c_favs;
+        l->b = s->b[0];
+        return APP_OK;
+    }
     if (s->raw) {
         l->a = s->b[1];
         return s->b[0] == l->gen ? APP_OK : SYS_ESTATE;
@@ -475,15 +648,22 @@ int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t 
     uint32_t at = *row;
     lock(la);
     la->playing.list = 0;
-    int32_t e = find_list(la, s, &l);
-    if (!e && lq_len(&la->q, &l, total)) e = SYS_ESTATE;
+    struct libapp_src now = *s;
+    int32_t e = 0;
+    if (la->favs && s->list == LIB_L_FAVS) {
+        if (favs_ready(la, 0)) e = SYS_ESTATE;
+        now.b[0] = la->favs->newest(la->favs->ctx);      /* (those added later don't move the rows) */
+    }
+    la->src = now;
+    if (!e) e = find_list(la, &now, &l);
+    if (!e && is_favs(la, &l)) *total = la->st.favs;
+    else if (!e && lq_len(&la->q, &l, total)) e = SYS_ESTATE;
     if (!e && *total && at == LIB_NOROW) {
-        if (lq_find(&la->q, &l, s->song, s->row, &at)) e = SYS_ESTATE;
+        if (find(la, &l, s->song, s->row, &at)) e = SYS_ESTATE;
         else if (at == LIB_NOROW) at = s->row;   /* gone: what is there now */
     }
     if (!e) {
         *row = *total && at >= *total ? *total - 1u : at;
-        la->src = *s;
         la->playing = l;
     }
     unlock(la);
@@ -496,23 +676,25 @@ int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slo
     int e = 0;
     lock(la);
     if (!la->playing.list) e = SYS_ESTATE;
-    else if (!usable(la, la->playing.gen) && (e = find_list(la, &la->src, &la->playing)) != 0) la->playing.list = 0;
+    else if (is_favs(la, &la->playing) && favs_ready(la, turn)) e = SYS_ESTATE;
+    else if (!usable(la, &la->playing) && (e = find_list(la, &la->src, &la->playing)) != 0) la->playing.list = 0;
     for (; !e && i < n; i++) {
         struct lib_row r;
         struct lib_rec rec;
-        struct lib_song song;
+        struct lib_song song_;
         uint32_t one = 1, len, num;
         if (turn()) { e = SYS_ESTATE; break; }
-        if (lq_rows(&la->q, &la->playing, first + i, &one, &r, &len)) { e = SYS_ESTATE; break; }
+        if (rows(la, &la->playing, first + i, &one, &r, &len, turn)) { e = SYS_ESTATE; break; }
         if (!one) break;                         /* (the list's end) */
-        if (turn() || lq_song(&la->q, &la->playing, first + i, &num, &rec)) { e = SYS_ESTATE; break; }
-        lr_unpack(&rec, &song);
         struct pg_slot *o = &out[i];
+        if (r.flags & LIB_F_MISSING) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }      /* (a file without a place: skipped) */
+        if (turn() || song(la, &la->playing, first + i, &num, &rec, turn)) { e = SYS_ESTATE; break; }
+        lr_unpack(&rec, &song_);
         o->key.hash = rec.name;
-        o->cluster = song.cluster;
+        o->cluster = song_.cluster;
         o->size = rec.size;
-        o->contiguous = song.contiguous;
-        o->kind = song.format;                   /* (LW_*: the player's own order) */
+        o->contiguous = song_.contiguous;
+        o->kind = song_.format;                  /* (LW_*: the player's own order) */
         unsigned k = fs_utf8_fit(r.text, sizeof o->name - 1u);
         for (unsigned j = 0; j < k; j++) o->name[j] = r.text[j];
         o->name[k] = 0;
@@ -528,7 +710,7 @@ int libapp_src_folder(struct libapp *la, uint32_t row, uint32_t *path, uint32_t 
     uint32_t num, depth = 0;
     int e = SYS_ESTATE;
     lock(la);
-    if (la->playing.list && usable(la, la->playing.gen) && !lq_song(&la->q, &la->playing, row, &num, &rec) &&
+    if (la->playing.list && usable(la, &la->playing) && !song(la, &la->playing, row, &num, &rec, 0) &&
         !lq_folder(&la->q, rec.folder, &f, path, max, &depth)) {
         dir->cluster = f.cluster;
         dir->attr = FS_ATTR_DIR;
@@ -546,8 +728,8 @@ int32_t libapp_src_at(struct libapp *la, uint32_t row, struct libapp_src *s)
     uint32_t n = 1, len;
     int32_t e = SYS_ESTATE;
     lock(la);
-    if (la->playing.list && !la->src.raw && usable(la, la->playing.gen) &&
-        !lq_rows(&la->q, &la->playing, row, &n, &r, &len) && n) {
+    if (la->playing.list && !la->src.raw && usable(la, &la->playing) &&
+        !rows(la, &la->playing, row, &n, &r, &len, 0) && n) {
         *s = la->src;
         s->song[0] = r.id[0];
         s->song[1] = r.id[1];

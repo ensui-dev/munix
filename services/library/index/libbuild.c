@@ -22,8 +22,8 @@ struct refs { uint32_t ent[3], zero; };           /* a song's entries by kind, o
 _Static_assert(sizeof(struct ent) == 16 && sizeof(struct refs) == 16, "32 to a sector");
 enum { ARTIST = 0, ALBUM, GENRE, TITLES };         /* what is put in order */
 #define NAME_BYTES 66u                  /* a name's in the parts to come: li_name twice, LI_SHOWN */
-#define SONG_BYTES 32u                  /* a song's: four orders, two li_run */
-#define REST_BYTES (16u * 512u + 12u * 32u + 2u * 8u + 608u)      /* rounding, end marks, letters */
+#define SONG_BYTES 40u                  /* a song's: four orders, two li_run, li_named */
+#define REST_BYTES (17u * 512u + 12u * 32u + 2u * 8u + 608u)      /* rounding, end marks, letters */
 #define VARIOUS "Various artists"
 
 static uint32_t *sector(struct lb *b, uint32_t i) { return b->buf + 128u * i; }
@@ -820,6 +820,30 @@ static __attribute__((noinline)) int by_name(struct lb *b, const struct xs_io *i
     return ix_err(ix_part_close(&shown));
 }
 
+/* the songs by their file names' hashes: a file is found from its name without a pass through the records */
+static __attribute__((noinline)) int by_file(struct lb *b, const struct xs_io *io)
+{
+    struct ix_s out;
+    uint32_t n = b->m.songs, x = extra(b);
+    int e;
+    sort_begin(b, io);
+    for (uint32_t i = 0; i < n; i++) {
+        const struct lib_rec *r = get(b, 0, x, ix_part_sector(&b->w, LI_SONGS), i, sizeof *r);
+        if (!r) return b->err;
+        const uint8_t key[XS_KEY] = { (uint8_t)(r->name >> 24), (uint8_t)(r->name >> 16), (uint8_t)(r->name >> 8), (uint8_t)r->name };
+        if (xs_add(&b->s, key, i)) return LB_EIO;
+    }
+    if (xs_end(&b->s)) return LB_EIO;
+    if ((e = ix_err(ix_part_open(&out, &b->w, LI_BY_NAME, n / 64u + 1u, sector(b, 1)))) != LB_OK) return e;
+    for (uint32_t i = 0; i < n; i++) {
+        const struct xs_ent *p = xs_at(&b->s, i);
+        if (!p) return LB_EIO;
+        const struct li_named o = { (uint32_t)p->key[0] << 24 | (uint32_t)p->key[1] << 16 | (uint32_t)p->key[2] << 8 | p->key[3], p->num };
+        if ((e = ix_err(ix_put(&out, &o, sizeof o))) != LB_OK) return e;
+    }
+    return ix_err(ix_part_close(&out));
+}
+
 /* The steps of a build are functions of their own, never inlined: what one keeps on the stack is gone before the next
    one, and sorting is deep enough by itself (the library's task has 1.5 KB) */
 #define AGAIN 1                                  /* no LB_ code: from the beginning */
@@ -910,7 +934,8 @@ static int build(struct lb *b, int all)
     int e = begin(b, &queued);
     if (!e) e = collect(b, all, queued, &at);
     if (e == AGAIN && (e = begin(b, &queued)) == LB_OK) e = collect(b, 0, queued, &at);
-    if (e || (at != AT_ORDERS && (e = name_all(b, &io)) != LB_OK) || (e = by_album(b, &io)) != LB_OK || (e = by_name(b, &io, 0)) != LB_OK || (e = by_name(b, &io, 1)) != LB_OK) return e;
+    if (e || (at != AT_ORDERS && (e = name_all(b, &io)) != LB_OK) || (e = by_album(b, &io)) != LB_OK || (e = by_name(b, &io, 0)) != LB_OK || (e = by_name(b, &io, 1)) != LB_OK ||
+        (e = by_file(b, &io)) != LB_OK) return e;
     return finish(b);
 }
 

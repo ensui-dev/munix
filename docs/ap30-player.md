@@ -155,8 +155,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **Key actions (F-010, UI backlog B-7):** Settings > Keys and Long press give each key an action of the UI or the player
   (`SETK_KEYMAP`), short and long. With the screen off, Play, Left and Right keep play / pause, previous and next.
 * **Favourites (F-001, UI backlog B-8):** the track menu (Function held) starts with Favourite, Yes or No, for the playing
-  track; OK, Left and Right change it. When a change can't be made or kept, the row says why. The list of all favourites
-  comes with the library; "Library" shows "soon" until then.
+  track; OK, Left and Right change it. When a change can't be made or kept, the row says why. The list of all
+  favourites is one of the library's; it shows once the library is switched on.
 * **Theme files (UI backlog S-1):** `.mthm` files in `MUNIX/THEMES` on the internal volume and the card, at most 32,
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
@@ -275,7 +275,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 04e14b5bb17a3289e8fccbbe4eb1377187292f951d880db3701ce4a58dfbbba0.
+Image sha256 2380854be22e6769310959fab930b3f9669f168ced047b404ed465b0a38ef2e1.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

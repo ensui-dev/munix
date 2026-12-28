@@ -21,4 +21,4 @@ text = "Lets you mark tracks as favourites. The marks stay when the device is sw
 name = "ap30_favs"
 region = "PMUSRAM"
 base = 0x03093B00
-size = 0x900
+size = 0x700

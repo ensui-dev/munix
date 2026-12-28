@@ -42,6 +42,18 @@ int lq_id(struct lib_reader *q, unsigned list, uint32_t num, uint32_t id[2]);
 int lq_letters(struct lib_reader *q, const struct lib_list *l, uint32_t first[LIB_LETTERS_N]);
 /* for the player: the song in a row of a list of songs (EINVAL: another kind of list) */
 int lq_song(struct lib_reader *q, const struct lib_list *l, uint32_t row, uint32_t *num, struct lib_rec *rec);
+/* the songs whose file has this name (pg_name_hash), in any folder, one after the other: *at = LIB_NOROW to start.
+   1 = *num, 0 = no more. A few reads, however many songs there are */
+int lq_named(struct lib_reader *q, uint32_t name, uint32_t *at, uint32_t *num);
+/* the song that a favourite or a playlist means, or LIB_NOROW: the one at that place (munix/libid.h) if its size is the
+   same or `vol` is this volume's serial number; else, on this volume, one of that name and size in another folder */
+struct lq_file { uint32_t id[2], name, size, vol, more[3]; } __attribute__((aligned(8)));       /* more: the caller's */
+int lq_match(struct lib_reader *q, const struct lq_file *f, uint32_t *num);
+/* song `num` as a row; what the player asks of it */
+int lq_row(struct lib_reader *q, uint32_t num, struct lib_row *r);
+int lq_rec(struct lib_reader *q, uint32_t num, struct lib_rec *rec);
+/* a sector of the reader's for the caller, until its next call but lq_match, lq_named and lq_rec */
+uint32_t *lq_spare(struct lib_reader *q);
 /* a folder, and the name hashes on the way to it from the top, at most max: *depth of them (EINVAL: deeper) */
 int lq_folder(struct lib_reader *q, uint32_t num, struct li_folder *f, uint32_t *path, uint32_t max, uint32_t *depth);
 

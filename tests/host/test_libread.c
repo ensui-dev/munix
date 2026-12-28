@@ -155,6 +155,7 @@ static void albums_are(unsigned kind, uint32_t a, uint32_t c, int artist, int ge
     }
 }
 
+static void files_by_name(void);
 static void check(int all)
 {
     begin();
@@ -221,6 +222,7 @@ static void check(int all)
         for (int k = song_file[num]->dir; k; k = dirs[k].parent) CHECK(d && path[--d] == pg_name_hash(dirs[k].name));
         CHECK(!d && (!depth || lq_folder(&q, r.folder, &f, path, depth - 1u, &d) == LQ_EINVAL));
     }
+    files_by_name();
     /* what isn't there */
     const struct { uint8_t list; uint32_t a, b; } bad[] = {
         { 0, 0, 0 }, { LIB_L_FAVS, 0, 0 }, { LIB_L_PLAYLISTS, 0, 0 }, { LIB_L_PLAYLIST_SONGS, 0, 0 }, { 99, 0, 0 },
@@ -240,6 +242,68 @@ static void check(int all)
     CHECK(lq_song(&q, &l, m.songs, &n, &r) == LQ_EINVAL);
     l.list = LIB_L_ALBUMS;
     CHECK(lq_song(&q, &l, 0, &n, &r) == LQ_EINVAL);
+}
+
+/* files found by their names, and what a favourite or a playlist entry means */
+static void files_by_name(void)
+{
+    begin();
+    const struct li_named *t = (const struct li_named *)(const void *)part[LI_BY_NAME];
+    CHECK(x.part[LI_BY_NAME].bytes == m.songs * sizeof *t);
+    for (uint32_t i = 1; i < m.songs; i++) CHECK(t[i - 1].name < t[i].name || (t[i - 1].name == t[i].name && t[i - 1].num < t[i].num));
+    for (uint32_t i = 0; i < m.songs; i++) {
+        const struct file *f = song_file[i];
+        uint32_t h = pg_name_hash(f->name), at = LIB_NOROW, num, n = 0, first = LIB_NOROW;
+        int e, seen = 0;
+        while ((e = lq_named(&q, h, &at, &num)) > 0) { CHECK(rec(num)->name == h); seen += num == i; n++; }
+        CHECK(!e && seen == 1);
+        for (uint32_t k = 0; k < m.songs; k++) {
+            if (rec(k)->name != h) continue;
+            n--;
+            if (rec(k)->size == rec(i)->size && first == LIB_NOROW) first = k;
+        }
+        CHECK(!n);
+        uint64_t id = lib_song_id(dir_id(f->dir), h);
+        struct lq_file w = { { (uint32_t)id, (uint32_t)(id >> 32) }, h, rec(i)->size, m.serial, { 0 } };
+        CHECK(lq_match(&q, &w, &num) == LQ_OK && num == i);
+        w.vol ^= 1u;                             /* the same place and size on another card */
+        CHECK(lq_match(&q, &w, &num) == LQ_OK && num == i);
+        w.size += 1000003u;                      /* another file there */
+        CHECK(lq_match(&q, &w, &num) == LQ_OK && num == LIB_NOROW);
+        w.vol ^= 1u;                             /* the tags were edited */
+        CHECK(lq_match(&q, &w, &num) == LQ_OK && num == i);
+        w.size = rec(i)->size;
+        w.id[0] ^= 5u;                           /* moved to another folder */
+        CHECK(lq_match(&q, &w, &num) == LQ_OK && num == first);
+        w.vol ^= 1u;                             /* not on another card */
+        CHECK(lq_match(&q, &w, &num) == LQ_OK && num == LIB_NOROW);
+        for (int d = -1; d <= 1; d += 2) {       /* names next to it that aren't there */
+            uint32_t none = h + (uint32_t)d, have = 0;
+            for (uint32_t k = 0; k < m.songs; k++) have += rec(k)->name == none;
+            at = LIB_NOROW;
+            CHECK(lq_named(&q, none, &at, &num) == (have != 0));
+        }
+    }
+    static const uint32_t ends[] = { 0, 1, 0x7FFFFFFFu, 0xFFFFFFFFu };
+    for (unsigned i = 0; i < 4; i++) {
+        uint32_t at = LIB_NOROW, num, have = 0;
+        for (uint32_t k = 0; k < m.songs; k++) have += rec(k)->name == ends[i];
+        CHECK(lq_named(&q, ends[i], &at, &num) == (have != 0));
+    }
+    if (!m.songs) return;
+    uint64_t id = lib_song_id(dir_id(song_file[0]->dir), rec(0)->name);
+    const struct lq_file w = { { (uint32_t)id, (uint32_t)(id >> 32) }, rec(0)->name, rec(0)->size, m.serial, { 0 } };
+    uint32_t num;
+    begin();
+    ops = 0;
+    CHECK(lq_match(&q, &w, &num) == LQ_OK);
+    for (uint32_t f = 1, all = ops; f <= all; f++) {
+        begin();
+        ops = 0;
+        fail_at = f;
+        CHECK(lq_match(&q, &w, &num) == LQ_EIO);
+        fail_at = 0;
+    }
 }
 
 /* each read failing: an error, never a wrong row */
@@ -327,6 +391,24 @@ int main(int argc, char **argv)
         CHECK(build(0) == LB_OK);
         verify();
         check(1);
+        what = "one name in many folders";       /* as 01.flac in every album; some copies have the same size */
+        clear();
+        for (int i = 0; i < 40; i++) {
+            char name[40];
+            snprintf(name, sizeof name, "Album %d", i);
+            int d = add_dir(0, name);
+            for (int k = 1; k < 4; k++) {
+                snprintf(name, sizeof name, "%02d.flac", k);
+                struct file *g = add_file(d, name);
+                g->size = 1000u + (uint32_t)(i * 7 % 5);
+                snprintf(g->t.text.title, 64, "Song %d", i * 4 + k);
+            }
+        }
+        volume();
+        card(1200, 900);
+        CHECK(build(0) == LB_OK);
+        verify();
+        check(1);
         what = "each read failing";
         card(1200, 900);
         mixed(6, 120);
@@ -361,6 +443,18 @@ int main(int argc, char **argv)
         nrd = 0;
         CHECK(lq_find(&q, &l, rows[0].id, 3, &row) == LQ_OK && row == 15000);
         printf("  a song found again without its row: %u reads\n", nrd);
+        uint32_t sum = 0, most = 0;
+        for (uint32_t i = 0; i < m.songs; i += 7) {
+            const struct li_folder *d = (const struct li_folder *)(const void *)part[LI_FOLDERS] + rec(i)->folder;
+            uint64_t id = lib_song_id(d->id[0] | (uint64_t)d->id[1] << 32, rec(i)->name);
+            const struct lq_file w = { { (uint32_t)id, (uint32_t)(id >> 32) }, rec(i)->name, rec(i)->size, m.serial, { 0 } };
+            begin();
+            nrd = 0;
+            CHECK(lq_match(&q, &w, &row) == LQ_OK && row == i);
+            sum += nrd;
+            if (nrd > most) most = nrd;
+        }
+        printf("  a file found by its name: %u.%u reads, %u at most\n", sum / (m.songs / 7u + 1u), sum * 10u / (m.songs / 7u + 1u) % 10u, most);
     }
     puts("ok");
     return 0;

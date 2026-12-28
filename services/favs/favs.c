@@ -191,20 +191,27 @@ int fav_find(const struct fav_store *f, const struct fav_rec *song, unsigned n, 
     return FAV_OK;
 }
 
+int fav_place(const struct fav_store *f, uint32_t i, struct fav_rec *out, uint32_t *buf, uint32_t *have)
+{
+    const struct fav_rec *r;
+    if (i >= f->count) {
+        r = &f->chg[i - f->count];
+        if (!added(f, i - f->count, f->nchg)) return 0;
+    } else {
+        if (!(r = record(f, i, buf, have))) return FAV_EIO;
+        if (removed(f, r, 0, f->nchg)) return 0;
+    }
+    *out = *r;
+    return 1;
+}
+
 int fav_next(const struct fav_store *f, uint32_t *pos, struct fav_rec *out, uint32_t *buf)
 {
     uint32_t have = ~0u;
-    for (; *pos < f->count; ++*pos) {
-        const struct fav_rec *r = record(f, *pos, buf, &have);
-        if (!r) return FAV_EIO;
-        if (removed(f, r, 0, f->nchg)) continue;
-        *out = *r;
-        ++*pos;
-        return 1;
-    }
-    for (; *pos - f->count < f->nchg; ++*pos)
-        if (added(f, *pos - f->count, f->nchg)) { *out = f->chg[*pos - f->count]; ++*pos; return 1; }
-    return 0;
+    int e = 0;
+    while (*pos < fav_places(f) && (e = fav_place(f, *pos, out, buf, &have)) >= 0)
+        if (++*pos, e) return 1;
+    return e;
 }
 
 int fav_set(struct fav_store *f, const struct fav_rec *song, int on, uint32_t *buf)

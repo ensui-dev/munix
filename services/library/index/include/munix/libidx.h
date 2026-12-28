@@ -30,6 +30,7 @@ enum {
     LI_GEN_ALBUMS,      /* struct li_run: LI_BY_GENRE likewise */
     LI_LETTERS,         /* uint32_t[4][COL_LETTERS]: the first row at a letter or after it; title, artist (rows of
                            LI_SHOWN), album, genre */
+    LI_BY_NAME,         /* struct li_named: the songs by their file names' hashes, equal ones by number */
     LI_PARTS,
     LI_NAMES = LI_PARTS,        /* the three kinds of names as the builder first wrote them, without `first`: not for reading */
     LI_ALL = LI_NAMES + 3
@@ -61,6 +62,7 @@ struct li_name {                        /* 32 bytes */
 #define LI_YEAR   22u                   /* and the letter: from this bit on */
 #define LI_TAGGED 0x40000000u           /* the album's artist comes from an album artist tag */
 
+struct li_named { uint32_t name, num; };        /* pg_name_hash of the file's name; the song */
 struct li_run { uint16_t artist, album; uint32_t first; };      /* LR_NONE: unknown; first: its first row */
 
 struct li_meta {                        /* in the header (IX_META bytes) */

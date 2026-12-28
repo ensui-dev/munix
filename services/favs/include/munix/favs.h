@@ -86,6 +86,10 @@ int fav_flush(struct fav_store *f);
 /* a change is not kept yet */
 static inline int fav_unkept(const struct fav_store *f) { return f->nchg > f->kept; }
 
+/* the favourites by place, in the order they were added: 0 .. fav_places - 1. 1 = *out filled, 0 = none there (taken away),
+   FAV_EIO. *have = ~0 to start: what buf holds. A place is good until the next fav_set or fav_work */
+static inline uint32_t fav_places(const struct fav_store *f) { return f->count + f->nchg; }
+int fav_place(const struct fav_store *f, uint32_t i, struct fav_rec *out, uint32_t *buf, uint32_t *have);
 /* the favourites one after the other, oldest first: *pos = 0 to start. 1 = *out filled, 0 = the end, FAV_EIO.
    Any fav_set or fav_work in between: start again */
 int fav_next(const struct fav_store *f, uint32_t *pos, struct fav_rec *out, uint32_t *buf);

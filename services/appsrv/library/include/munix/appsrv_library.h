@@ -37,15 +37,33 @@ struct libapp_ops {
                                                     sorted; about 700 bytes of stack are free for it. May be 0 */
 };
 
+/* the favourites as one of the lists (services/appsrv/library_favs), or whoever keeps some. Any task, under the library's
+   lock; each may answer LIBAPP_BUSY: again a little later. buf: a sector, 8-byte aligned */
+enum { LIBAPP_BUSY = 2 };
+struct libapp_favs {
+    void *ctx;
+    /* works out the list, a step at a time, if it may be another than last time: `lists` tells the index's states apart,
+       q NULL: there is none. 0 = as before, 1 = another list, *n long, LIBAPP_BUSY = not at its end yet, or LQ_EIO */
+    int (*look)(void *ctx, struct lib_reader *q, uint32_t lists, uint32_t *n);
+    /* row n; upto: without those added after newest() said so, ~0: all. 1 = *f filled, 0 = the end, LQ_EIO; LIBAPP_BUSY
+       also when look() has to go first */
+    int (*row)(void *ctx, uint32_t n, uint32_t upto, struct lq_file *f, uint32_t *buf);
+    uint32_t (*newest)(void *ctx);
+    int (*are)(void *ctx, const struct lq_file *f, unsigned n, uint32_t *is, uint32_t *buf);        /* bit i of *is: f[i] */
+    /* what, *is and *why: LIB_FAV's w4, and its answers */
+    int (*set)(void *ctx, const struct lq_file *f, unsigned what, uint32_t *is, uint32_t *why, uint32_t *buf);
+};
+
 struct libapp_view { struct ix x; };             /* x.cur < 0: no lists */
 
-/* a list that plays, by identities (raw: see library_app.c) */
+/* a list that plays, by identities (raw: see library_app.c). LIB_L_FAVS: b[0] = the newest song in it when it was opened */
 struct libapp_src { uint8_t list, zero; uint16_t raw; uint32_t a[2], b[2], song[2], row; };
 struct libapp {
     const struct libapp_ops *ops;
     struct fs_vol *card;                         /* what the lists are about: only read */
     struct lf f;                                 /* where they are kept; f.v (NULL: nowhere), f.write given by libapp_init */
     struct libapp_view *view;
+    const struct libapp_favs *favs;              /* 0: none (set after libapp_init) */
     struct lib_reader q;
     struct lib_list playing;                     /* libapp_src_open's; list 0: none, or the lists have changed since */
     struct libapp_src src;

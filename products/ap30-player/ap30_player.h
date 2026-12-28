@@ -46,6 +46,10 @@ int ap30_computer(void);                         /* a computer uses the volumes 
 /* the way to the folder that plays: its levels' name hashes, *depth of them; own: room for one. Main loop */
 const uint32_t *ap30_playing_where(uint32_t *own, unsigned *depth);
 void ap30_playing_folder(const uint32_t *path, unsigned depth, uint32_t id);      /* the playing song's, from a list */
+struct favapp;
+struct favapp *ap30_favs(void);                 /* products/ap30-player/favs, from PART_LATE on */
+struct library;
+struct library *ap30_library(void);              /* products/ap30-player/library */
 struct ap30_lists {                              /* playing from lists (munix/player.h, munix/library_play.h) */
     int (*open)(const struct player_src *s, uint32_t *row, uint32_t *total);
     int (*rows)(uint32_t first, unsigned n, struct pg_slot *out);

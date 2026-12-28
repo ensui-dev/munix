@@ -80,4 +80,5 @@ static void start(void)
     hooks_add(&hook);
     ap30_can(SYSI_CAN_FAVS);
 }
+struct favapp *ap30_favs(void) { return &A; }
 SVC_PART(favs, PART_READY, start);

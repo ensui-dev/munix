@@ -8,7 +8,7 @@
 struct hdr {
     uint32_t magic, version, seq, copy, used, table_crc;
     struct ix_part part[IX_PARTS];
-    uint32_t meta[IX_META / 4u], zero[38], crc;
+    uint32_t meta[IX_META / 4u], zero[35], crc;
 };
 _Static_assert(sizeof(struct hdr) == 512u, "a sector");
 

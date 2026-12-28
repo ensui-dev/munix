@@ -5,7 +5,7 @@
  * playlists (not yet). Lists by artist, album, genre and title, the favourites and the playlists of a volume. What the
  * library holds and what it is doing is on its status page, read without a call (app_page_read); a list's rows are copied
  * a page at a time.
- * Not part of app ABI 1.3: numbers and structs may still change while it is a draft; only the UI app uses it.
+ * Not part of app ABI 1.3: numbers and structs may still change while it is a draft; only one app uses it.
  *
  * LIB_PLAY goes to the player (APP_CAP_PLAYER), all others to the folder browser's service (APP_CAP_MUSIC). No
  * session: a request names its list whole. An image without a library answers SYS_EINVAL to LIB_STATUS.
@@ -108,7 +108,7 @@ enum {
     LIB_ST_FIRST,       /* no lists yet: songs are being read for the first time (`read` of `to_read`) */
     LIB_ST_READY,       /* the lists can be used; `busy`: changes are being looked for or read */
     LIB_ST_EMPTY,       /* read to the end, no music */
-    LIB_ST_FAILED,      /* no lists, `problem` says why. Folders works */
+    LIB_ST_FAILED,      /* no lists, `problem` says why. The folder browser works all the same */
 };
 enum {
     LIB_P_NONE = 0,
@@ -117,7 +117,7 @@ enum {
     LIB_P_READONLY,     /* can't be written to */
     LIB_P_EJECT,        /* pulled out of a computer without ejecting: eject or repair it there */
     LIB_P_WRITE,        /* failed while the index was written */
-    LIB_P_LEFT_OUT,     /* more songs than fit: `left_out` of them are only in Folders */
+    LIB_P_LEFT_OUT,     /* more songs than fit: `left_out` of them are only in their folders */
     LIB_P_FOLDER,       /* the index's folder has no free entry */
     LIB_P_HOME,         /* the player's internal storage, where the lists are kept, can't be used */
 };

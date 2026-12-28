@@ -26,6 +26,13 @@ static int made, making, lent, computer, playing, may_any, may_create, allowed =
 static long ops, usb_at, out_at;
 static unsigned events;
 static void other_task(void);
+#ifdef WITH_FAVS
+static void favs_nap(void);
+static void favs_read(void);
+#else
+static void favs_nap(void) { }
+static void favs_read(void) { }
+#endif
 
 static void happens(void)                        /* something from outside, at a card access */
 {
@@ -45,6 +52,7 @@ static int d_read(void *c, uint32_t lba, uint32_t n, void *b)
 }
 static int h_read(void *c, uint32_t lba, uint32_t n, void *b)
 {
+    favs_read();
     (void)c;
     CHECK(n && ((size_t)lba + n) * 512u <= hd_n);
     if (!nested) happens();
@@ -81,6 +89,7 @@ static void *o_take(volatile uint8_t *stop)
 static void o_give(void) { CHECK(lent && work_ram[LIBAPP_WORK / 8u] == 0x1122334455667788u); lent = 0; stop_byte = 0; memset(work_ram, 0x5A, LIBAPP_WORK); }
 static void o_nap(uint32_t ms)
 {
+    favs_nap();
     now += ms;
     CHECK(!nested);                              /* (the browser's task would wait for ever: this test asks only when it needn't) */
     if (la.st.vol[0].busy == LIB_B_PAUSE && ++naps_paused == 40) playing = 0;
@@ -141,6 +150,10 @@ static void other_task(void)
 {
     if (nested || la.taken || ++asks % 7) return;
     nested = 1;
+    const k_msg_t m0 = m;                        /* (it asks in the middle of another question) */
+    const struct lib_list l0 = l;
+    static struct lib_row r0[LIB_ROWS + 1];
+    memcpy(r0, rows, sizeof r0);
     asked++;
     const struct lib_vol *v = &la.st.vol[0];
     CHECK(!(la.st.seq & 1u));
@@ -151,6 +164,9 @@ static void other_task(void)
     if (!e) CHECK(m.w[2] == v->songs);
     l.gen++;
     CHECK(ask(LIB_LIST, P(&l), 0, P(rows), sizeof rows[0]) == SYS_ESTATE);
+    m = m0;
+    l = l0;
+    memcpy(rows, r0, sizeof r0);
     nested = 0;
 }
 
@@ -310,6 +326,274 @@ static void sources(uint32_t songs)
     CHECK(libapp_src_rows(&la, at, 1, slots, turn) == 1 && slots[0].cluster == c);
 }
 
+#ifdef WITH_FAVS
+/* the favourites as a list (services/appsrv/library_favs), with the real store, against a plain model of it */
+#include "munix/library_favs.h"
+#include "munix/svc_browser.h"
+const struct pg_slot *br_at(struct browser *b, int i) { (void)b; (void)i; return 0; }
+#define FAV_N (2u * FAV_HALF)
+static uint8_t flash[FAV_N * 512u];
+static long fav_reads;
+static int fav_bad, fav_held;
+static int f_read(void *c, uint32_t s, uint32_t n, void *b) { (void)c; fav_reads++; if (fav_bad) return -1; memcpy(b, flash + s * 512u, n * 512u); return 0; }
+static int f_write(void *c, uint32_t s, uint32_t n, const void *b) { (void)c; memcpy(flash + s * 512u, b, n * 512u); return 0; }
+static const struct area far = { FAV_N, f_read, f_write, 0 };
+static struct brapp br;
+static struct favapp fa;
+static struct library_favs lf;
+static const struct favapp_ops fops = { 0, 0, 0, 0 };
+static struct fav_rec all_songs[512], model[FAV_MAX + 8u];       /* every song of the card; the favourites, oldest first */
+static uint32_t nsongs, nmodel, serial;
+
+static int alike(const struct fav_rec *a, const struct fav_rec *b)       /* (the store's rules, munix/favs.h) */
+{
+    return (a->id == b->id && (a->size == b->size || a->vol == b->vol)) || (a->name == b->name && a->size == b->size && a->vol == b->vol);
+}
+static int in_model(const struct fav_rec *r) { for (uint32_t i = 0; i < nmodel; i++) if (alike(&model[i], r)) return 1; return 0; }
+static const struct fav_rec *on_card(const struct fav_rec *r)            /* where it is found, or 0 */
+{
+    const struct fav_rec *f = 0;
+    for (uint32_t i = 0; i < nsongs; i++) if (all_songs[i].id == r->id && (r->vol == serial || all_songs[i].size == r->size)) return &all_songs[i];
+    if (r->vol == serial) for (uint32_t i = 0; i < nsongs && !f; i++) if (all_songs[i].name == r->name && all_songs[i].size == r->size) f = &all_songs[i];
+    return f;
+}
+static void favs_nap(void) { if (fav_held && !--fav_held) favapp_give(&fa); }
+static int fav_saves;                            /* the product's task writes everything at the n-th read from here */
+static void favs_read(void) { if (fav_saves && !fa.taken && !--fav_saves) (void)favapp_flush(&fa); }
+static void favs_on(void) { fav_bad = fav_held = 0; favapp_init(&fa, &br, &far, &fops); memset(&lf, 0xEE, sizeof lf); library_favs_init(&lf, &fa, &la); }
+static void change(const struct fav_rec *r, int on)      /* the model's side */
+{
+    uint32_t k = 0;
+    if (on) { if (!in_model(r)) model[nmodel++] = *r; return; }
+    for (uint32_t i = 0; i < nmodel; i++) if (!alike(&model[i], r)) model[k++] = model[i];
+    nmodel = k;
+}
+static int32_t fav_op(unsigned kind, uint32_t a, uint32_t row, uint32_t song, uint32_t op)
+{
+    l = (struct lib_list){ (uint8_t)kind, 0, kind == LIB_L_FAVS ? la.st.c_favs : la.st.vol[0].c_lists, a, 0 };
+    return ask(LIB_FAV, P(&l), row, song, op);
+}
+static uint64_t id_of(const struct lib_row *r) { return r->id[0] | (uint64_t)r->id[1] << 32; }
+static void same_list(void)                      /* the list is the model's, and the marks in the list of songs too */
+{
+    uint32_t shown = 0, n = 0;
+    static const struct fav_rec *want[FAV_MAX + 8u];
+    static uint8_t gone[FAV_MAX + 8u];
+    for (uint32_t i = nmodel; i--;) {
+        const struct fav_rec *f = on_card(&model[i]);
+        if (!f && model[i].vol != serial) continue;
+        want[shown] = f ? f : &model[i];
+        gone[shown++] = !f;
+    }
+    libapp_work(&la);
+    CHECK(la.st.c_favs && la.st.favs == shown);
+    do {
+        l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+        CHECK(ask(LIB_LIST, P(&l), n, P(rows), sizeof rows[0] * LIB_ROWS) == APP_OK && m.w[2] == shown);
+        for (uint32_t i = 0; i < m.w[1]; i++, n++) {
+            CHECK(n < shown && (rows[i].flags & LIB_F_FAV) && !(rows[i].flags & LIB_F_MISSING) == !gone[n]);
+            CHECK(gone[n] ? id_of(&rows[i]) == want[n]->id : rows[i].kind == LIB_R_SONG);
+            if (!gone[n] && id_of(&rows[i]) != want[n]->id) {    /* (several of one name and size: any of them) */
+                const struct fav_rec *o = 0;
+                for (uint32_t k = 0; k < nsongs; k++) if (all_songs[k].id == id_of(&rows[i])) o = &all_songs[k];
+                CHECK(o && o->name == want[n]->name && o->size == want[n]->size);
+            }
+        }
+    } while (m.w[1]);
+    CHECK(n == shown);
+    for (uint32_t k = 0; k < nsongs; k += m.w[1]) {
+        l = (struct lib_list){ LIB_L_SONGS, 0, la.st.vol[0].c_lists, 0, 0 };
+        CHECK(ask(LIB_LIST, P(&l), k, P(rows), sizeof rows[0] * LIB_ROWS) == APP_OK && m.w[1]);
+        for (uint32_t i = 0; i < m.w[1]; i++) CHECK(id_of(&rows[i]) == all_songs[k + i].id && !(rows[i].flags & LIB_F_FAV) == !in_model(&all_songs[k + i]));
+    }
+}
+static void with_favs(uint32_t songs)
+{
+    uint32_t len, at, total, num;
+    static struct lib_rec rec;
+    what = "favourites: none";
+    favs_on();
+    CHECK(!la.st.c_favs && run(50) == 1);
+    CHECK(la.st.c_favs && !la.st.favs);
+    serial = lq_meta(&la.q)->serial;
+    l = (struct lib_list){ LIB_L_SONGS, 0, la.st.vol[0].c_lists, 0, 0 };
+    nested = 1;                                  /* (asked without the lock) */
+    for (nsongs = 0; nsongs < songs; nsongs++) {
+        uint32_t one = 1;
+        CHECK(!lq_rows(&la.q, &l, nsongs, &one, rows, &len) && !lq_song(&la.q, &l, nsongs, &num, &rec));
+        all_songs[nsongs] = (struct fav_rec){ .id = id_of(rows), .name = rec.name, .size = rec.size, .vol = serial };
+    }
+    nested = 0;
+    same_list();
+    CHECK(fav_op(LIB_L_FAVS, 0, 0, 0, 0) == SYS_ESTATE);
+
+    what = "favourites: marking";
+    srand(7);
+    uint16_t c = la.st.c_favs, e = la.st.c_state;
+    CHECK(fav_op(LIB_L_SONGS, 0, 3, (uint32_t)all_songs[3].id, 0) == APP_OK && !m.w[1] && !m.w[2]);
+    CHECK(fav_op(LIB_L_SONGS, 0, 3, (uint32_t)all_songs[3].id ^ 1u, 1) == SYS_ESTATE && fav_op(LIB_L_SONGS, 0, 3, (uint32_t)all_songs[3].id, 3) == SYS_EINVAL);
+    CHECK(fav_op(LIB_L_ARTISTS, 0, 0, 0, 1) == SYS_EINVAL);
+    allowed = 0;
+    CHECK(fav_op(LIB_L_SONGS, 0, 3, (uint32_t)all_songs[3].id, 1) == SYS_ENOSYS && fav_op(LIB_L_SONGS, 0, 3, (uint32_t)all_songs[3].id, 0) == APP_OK);
+    allowed = 1;
+    libapp_work(&la);
+    CHECK(la.st.c_favs == c && la.st.c_state == e && !fa.changes);       /* asking moves nothing */
+    for (nth = 0; nth < 600; nth++) {
+        uint32_t i = (uint32_t)rand() % (nth < 300 ? 40u < songs ? 40u : songs : songs), on = (uint32_t)rand() % 5u < 3u;
+        c = la.st.c_favs;
+        uint32_t was = nmodel;
+        if (nmodel && !on && rand() % 2) {       /* from the favourites' own list */
+            uint32_t r = (uint32_t)rand() % nmodel;
+            l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+            CHECK(ask(LIB_LIST, P(&l), r, P(rows), sizeof rows[0]) == APP_OK && m.w[1] == 1);
+            CHECK(fav_op(LIB_L_FAVS, 0, r, rows[0].id[0], 2) == APP_OK && !m.w[1] == !m.w[2]);  /* (too many wait: still one) */
+            if (!m.w[2]) change(&(struct fav_rec){ model[nmodel - 1u - r].id, model[nmodel - 1u - r].name, model[nmodel - 1u - r].size, serial, 0, 0, 0 }, 0);
+        } else {
+            CHECK(fav_op(LIB_L_SONGS, 0, i, (uint32_t)all_songs[i].id, on ? 1 : 2) == APP_OK);
+            if (!m.w[2]) { change(&all_songs[i], (int)on); CHECK(m.w[1] == on); }
+        }
+        CHECK(!m.w[2] || (m.w[2] == BRS_FAV_BUSY && fa.st.nchg - fa.st.kept == FAV_PEND));
+        libapp_work(&la);
+        CHECK((la.st.c_favs != c) == (nmodel != was));
+        c = la.st.c_favs;
+        for (int k = rand() % 4; k-- > 0;) { (void)favapp_work(&fa); if (rand() % 2) { libapp_work(&la); CHECK(la.st.c_favs == c); } }
+        libapp_work(&la);
+        CHECK(la.st.c_favs == c);                /* writing isn't a change */
+        if (nth % 7 == 0) same_list();
+        if (nth % 97 == 96) { CHECK(favapp_flush(&fa)); power_on(); favs_on(); CHECK(run(50) == 1); same_list(); }
+    }
+    nth = 0;
+
+    what = "favourites: playing";
+    while (nmodel < 6u) { static uint32_t k; CHECK(fav_op(LIB_L_SONGS, 0, k, (uint32_t)all_songs[k].id, 1) == APP_OK && !m.w[2]); change(&all_songs[k++], 1); while (favapp_work(&fa) == FAV_MORE) ; }
+    same_list();
+    len = la.st.favs;
+    struct appsrv_caller who = { 0, &me, 0 };
+    l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+    CHECK(ask(LIB_LIST, P(&l), 2, P(rows), sizeof rows[0]) == APP_OK);
+    uint64_t third = id_of(rows);
+    m = (k_msg_t){ { LIB_PLAY, P(&l), 2, (uint32_t)third, 0, 0 } };
+    CHECK(libapp_src(&la, &who, &m, &src) == APP_OK && src.list == LIB_L_FAVS);
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == 2 && total == len);
+    static struct pg_slot was[4];
+    CHECK(libapp_src_rows(&la, 1, 4, was, turn) == 4 && was[1].cluster);
+    CHECK(favapp_flush(&fa));                    /* (room for more changes) */
+    slots[0] = was[1];
+    there(2);
+    for (uint32_t i = 0, k = 0; i < songs && k < 3u; i++)        /* newer ones: the rows that play stay where they are */
+        if (!in_model(&all_songs[i])) { CHECK(fav_op(LIB_L_SONGS, 0, i, (uint32_t)all_songs[i].id, 1) == APP_OK && !m.w[2]); change(&all_songs[i], 1); k++; }
+    CHECK(libapp_src_rows(&la, 1, 4, slots, turn) == 4 && !memcmp(slots, was, sizeof was));
+    CHECK(la.st.favs == len + 3u && libapp_src_rows(&la, len - 1u, 4, slots, turn) == 1);
+    while (favapp_work(&fa) == FAV_MORE) ;
+    CHECK(libapp_src_rows(&la, 1, 4, slots, turn) == 4 && !memcmp(slots, was, sizeof was));
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) == 1);
+    CHECK(libapp_src_rows(&la, 1, 4, slots, turn) == 4 && !memcmp(slots, was, sizeof was));
+    slots[0] = was[1];
+    there(2);
+    struct libapp_src kept;
+    CHECK(libapp_src_at(&la, 2, &kept) == APP_OK && kept.list == LIB_L_FAVS && (kept.song[0] | (uint64_t)kept.song[1] << 32) == third);
+    CHECK(favapp_flush(&fa));
+    power_on();                                  /* after a restart: the list as it is now, at the same song */
+    favs_on();
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &kept, &at, &total) == SYS_ESTATE);
+    CHECK(run(50) == 1);
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &kept, &at, &total) == APP_OK && at == 5 && total == len + 3u);
+    CHECK(libapp_src_rows(&la, 5, 1, slots, turn) == 1 && slots[0].cluster == was[1].cluster);
+
+    what = "favourites: other cards, files that are gone";
+    struct fav_rec x = all_songs[0], r;
+    uint32_t sect[128], foreign = 0;
+    for (uint32_t i = 0; i < songs && foreign < 8u; i++) {       /* another card's, at a place this card has too */
+        if (in_model(&all_songs[i])) continue;
+        r = all_songs[i];
+        r.vol = serial ^ 0x77u;
+        r.size += foreign & 1u;                  /* (every other one of another size: not this file) */
+        if (in_model(&r)) continue;
+        CHECK(!fav_set(&fa.st, &r, 1, sect));
+        change(&r, 1);
+        foreign++;
+        CHECK(favapp_flush(&fa));
+        same_list();
+    }
+    CHECK(foreign >= 2u);
+    r = (struct fav_rec){ .id = 0x1234567812345678u, .name = 0x4242u, .size = 99, .vol = serial };
+    CHECK(!fav_set(&fa.st, &r, 1, sect));
+    change(&r, 1);
+    same_list();
+    l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+    m = (k_msg_t){ { LIB_PLAY, P(&l), 0, 0x12345678u, 0, 0 } };
+    CHECK(libapp_src(&la, &who, &m, &kept) == SYS_EINVAL);       /* a missing one doesn't play; in the list it is skipped */
+    at = 1;
+    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && libapp_src_rows(&la, 0, 2, slots, turn) == 2 && !slots[0].cluster && !slots[0].size && slots[1].cluster);
+    CHECK(ask(LIB_LETTERS, P(&l), P(letters), sizeof letters, 0) == APP_OK && !m.w[1]);
+    id[0] = id[1] = 0x12345678u;
+    CHECK(ask(LIB_FIND, P(&l), P(id), 3, 0) == APP_OK && m.w[1] == 0);
+    id[0] = 5;
+    CHECK(ask(LIB_FIND, P(&l), P(id), 3, 0) == APP_OK && m.w[1] == LIB_NOROW);
+    CHECK(fav_op(LIB_L_FAVS, 0, 0, 0x12345678u, 2) == APP_OK && !m.w[1] && !m.w[2]);
+    change(&r, 0);
+    same_list();
+
+    what = "favourites: the store is in use, or can't be read";
+    CHECK(favapp_flush(&fa));
+    CHECK(favapp_take(&fa));
+    fav_held = 5;
+    l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+    CHECK(ask(LIB_LIST, P(&l), 0, P(rows), sizeof rows[0] * 3u) == APP_OK && m.w[1] == 3 && !fav_held && !fa.taken);
+    what = "favourites: written between two rows";
+    for (int k = 1; k < 40; k++) {
+        static struct lib_row before[LIB_ROWS];
+        uint32_t i = (uint32_t)k % songs, was_in = (uint32_t)in_model(&all_songs[i]);
+        uint8_t moved = fa.changes;
+        CHECK(fav_op(LIB_L_SONGS, 0, i, (uint32_t)all_songs[i].id, was_in ? 2 : 1) == APP_OK && !m.w[2] && (uint8_t)(fa.changes - moved) == 1);
+        change(&all_songs[i], !was_in);
+        same_list();
+        uint32_t n = la.st.favs < LIB_ROWS ? la.st.favs : LIB_ROWS;
+        l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+        CHECK(ask(LIB_LIST, P(&l), la.st.favs - n, P(before), sizeof before) == APP_OK && m.w[1] == n);
+        for (unsigned b = 0; b < LQ_BUFS; b++) la.q.have[b] = 0;
+        fav_saves = k;
+        CHECK(ask(LIB_LIST, P(&l), la.st.favs - n, P(rows), sizeof before) == APP_OK && m.w[1] == n && !memcmp(rows, before, n * sizeof rows[0]));
+        fav_saves = 0;
+        CHECK(favapp_flush(&fa));
+        same_list();
+    }
+    what = "favourites: can't be read";
+    l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+    fav_bad = 1;
+    CHECK(ask(LIB_LIST, P(&l), la.st.favs - 1u, P(rows), sizeof rows[0]) == SYS_ESTATE && !fa.taken);    /* (the newest are in RAM) */
+    l = (struct lib_list){ LIB_L_SONGS, 0, la.st.vol[0].c_lists, 0, 0 };
+    CHECK(ask(LIB_LIST, P(&l), 0, P(rows), sizeof rows[0] * 3u) == APP_OK && m.w[1] == 3);        /* (without marks) */
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) == 1);
+    fav_bad = 0;
+    same_list();
+
+    what = "favourites: a full list of another card";
+    for (uint32_t i = 0; fa.st.total < FAV_MAX; i++) {
+        r = (struct fav_rec){ .id = 0x5000000000000000u + i, .name = 0x10000u + i, .size = 7, .vol = serial ^ 1u };
+        CHECK(!fav_set(&fa.st, &r, 1, sect));
+        change(&r, 1);
+        if (fa.st.nchg - fa.st.kept == FAV_PEND) CHECK(favapp_flush(&fa));
+    }
+    long f0 = fav_reads;
+    int a0 = asked;
+    same_list();
+    for (uint32_t i = 0; i < songs; i++) if (!in_model(&all_songs[i])) {
+        CHECK(fav_op(LIB_L_SONGS, 0, i, (uint32_t)all_songs[i].id, 1) == APP_OK && m.w[2] == BRS_FAV_FULL && !m.w[1]);
+        break;
+    }
+    printf("a full list: %ld reads of the store, asked %d times in between\n", fav_reads - f0, asked - a0);
+    CHECK(asked - a0 > 5);                       /* the others get their turn while it is worked out */
+    fav_reads = 0;
+    libapp_work(&la);
+    CHECK(!fav_reads);                           /* nothing new: nothing read */
+    (void)x;
+}
+#endif
+
 static uint8_t *image(const char *name, size_t *n)
 {
     FILE *f = fopen(name, "rb");
@@ -350,6 +634,11 @@ int main(int argc, char **argv)
     memcpy(clean, hd, hd_n);
     uint32_t songs = (uint32_t)atoi(argv[3]);
     power_on();
+#ifdef WITH_FAVS
+    with_favs(songs);
+    puts("ok");
+    return 0;
+#endif
 #ifdef LIBAPP_SIZE
     if (!strcmp(argv[1], "grow") || !strcmp(argv[1], "tight")) {
         grown(songs, argv[1][0] == 't');

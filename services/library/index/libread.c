@@ -292,6 +292,18 @@ int lq_song(struct lib_reader *q, const struct lib_list *l, uint32_t row, uint32
     return get(q, LI_SONGS, *num, rec, sizeof *rec);
 }
 
+int lq_row(struct lib_reader *q, uint32_t num, struct lib_row *r)
+{
+    *r = (struct lib_row){ 0 };
+    return song_row(q, num, r);
+}
+int lq_rec(struct lib_reader *q, uint32_t num, struct lib_rec *rec) { return get(q, LI_SONGS, num, rec, sizeof *rec); }
+uint32_t *lq_spare(struct lib_reader *q)
+{
+    q->have[2] = 0;                              /* (names: none of the three uses it) */
+    return q->buf + 256;
+}
+
 int lq_folder(struct lib_reader *q, uint32_t num, struct li_folder *f, uint32_t *path, uint32_t max, uint32_t *depth)
 {
     struct li_folder t;
@@ -323,6 +335,49 @@ static int name_of(struct lib_reader *q, unsigned kind, unsigned part, uint32_t 
     }
     *num = LIB_NOROW;
     return LQ_OK;
+}
+
+int lq_named(struct lib_reader *q, uint32_t name, uint32_t *at, uint32_t *num)
+{
+    struct li_named e;
+    uint32_t n = lq_meta(q)->songs;
+    if (*at == LIB_NOROW) {
+        /* the first entry not below `name` lies in lo .. hi. The hashes are spread evenly, so it is close to where its
+           value says: that is tried first, in turn with the middle, which ends it however they lie */
+        uint32_t lo = 0, hi = n;
+        uint64_t from = 0, to = 1ull << 32;      /* what lies at lo and hi */
+        for (unsigned turn = 0; lo < hi; turn++) {
+            uint32_t i = lo + (hi - lo) / 2u;
+            if (!(turn & 1u) && to > from) i = lo + (uint32_t)((uint64_t)(hi - lo - 1u) * ((name - from) >> 8) / (((to - from) >> 8) + 1u));
+            TRY(get(q, LI_BY_NAME, i, &e, sizeof e));
+            if (e.name < name) { lo = i + 1u; from = e.name; } else { hi = i; to = e.name; }
+        }
+        *at = lo;
+    } else ++*at;
+    if (*at >= n) return 0;
+    TRY(get(q, LI_BY_NAME, *at, &e, sizeof e));
+    if (e.name != name) return 0;
+    if (e.num >= n) return LQ_EIO;
+    *num = e.num;
+    return 1;
+}
+
+int lq_match(struct lib_reader *q, const struct lq_file *f, uint32_t *num)
+{
+    uint32_t at = LIB_NOROW, n;
+    int e, here = f->vol == lq_meta(q)->serial;
+    *num = LIB_NOROW;
+    while ((e = lq_named(q, f->name, &at, &n)) > 0) {
+        struct lib_rec r;
+        struct li_folder d;
+        TRY(get(q, LI_SONGS, n, &r, sizeof r));
+        if (r.size != f->size && !here) continue;
+        TRY(get(q, LI_FOLDERS, r.folder, &d, sizeof d));
+        uint64_t id = lib_song_id(d.id[0] | (uint64_t)d.id[1] << 32, r.name);
+        if (f->id[0] == (uint32_t)id && f->id[1] == (uint32_t)(id >> 32)) { *num = n; return LQ_OK; }
+        if (here && r.size == f->size && *num == LIB_NOROW) *num = n;
+    }
+    return e;
 }
 
 /* a pass through the records; a folder's songs lie together, so its entry is read once (in the names' buffer) */

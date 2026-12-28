@@ -694,7 +694,7 @@ int main(int argc, char **argv)
     CHECK(build(0) == LB_OK);
     verify();
     printf("copies of 64 KB: %u of %d songs\n", m.songs, nsong);
-    CHECK(m.songs > 450);
+    CHECK(m.songs > 380);
     what = "each access failing";
     card(1200, 900);
     mixed(6, 60);

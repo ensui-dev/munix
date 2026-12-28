@@ -21,6 +21,11 @@ SOURCES = ["services/appsrv/library/library_app.c", *walk.SOURCES, "services/lib
            "services/storage/fsw.c", "soc/rknanod/src/crc32.c", "tests/host/test_libapp.c"]
 
 
+FAVS = ["services/appsrv/library_favs/library_favs.c", "services/appsrv/favs/favs_app.c", "services/favs/favs.c",
+        *["-I" + i for i in ("services/appsrv/library_favs/include", "services/appsrv/favs/include", "services/appsrv/browser/include",
+                             "services/favs/include", "services/browser/include")]]
+
+
 def count(files_):
     return sum(1 for p, what in files_ if what is not None and not p.startswith(walk.HIDDEN))
 
@@ -31,8 +36,10 @@ class LibappHost(unittest.TestCase):
     def setUpClass(cls):
         cls.dir = tempfile.TemporaryDirectory(prefix="munix-libapp-")
         cls.exe, cls.small, cls.img, cls.home = (os.path.join(cls.dir.name, n) for n in ("t", "s", "img", "home"))
+        cls.favs = os.path.join(cls.dir.name, "f")
         # (a non-PIE link: the protocol's words hold 32-bit addresses)
-        for exe, more in ((cls.exe, []), (cls.small, ["-DLIBAPP_SONGS(n)=((n)/1024u)", "-DLIBAPP_SIZE(s)=(((s)+1u)/2u*2048u)"])):
+        for exe, more in ((cls.exe, []), (cls.small, ["-DLIBAPP_SONGS(n)=((n)/1024u)", "-DLIBAPP_SIZE(s)=(((s)+1u)/2u*2048u)"]),
+                          (cls.favs, ["-DWITH_FAVS", *FAVS])):
             subprocess.run([HOSTCC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
                             "-fno-sanitize-recover=all", "-fno-pie", "-no-pie", "-DLIBAPP_WORK=18432u", *more,
                             *["-I" + i for i in INC], *SOURCES, "-o", exe], cwd=ROOT, check=True)
@@ -55,6 +62,11 @@ class LibappHost(unittest.TestCase):
         walk.make_exfat(self.img)
         files.fat32(self.home, "")
         self.run_it("good", count(walk.ALL))
+
+    def test_favourites(self):
+        walk.make_fat32(self.img)
+        files.fat32(self.home, "")
+        self.run_it("good", count(walk.FEW), self.favs)
 
     def test_grown(self):
         walk.make_exfat(self.img)

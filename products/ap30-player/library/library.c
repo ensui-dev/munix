@@ -13,6 +13,7 @@
 _Static_assert(AP30_WORKRAM_BYTES >= LIBAPP_WORK, "the library's work memory");
 
 static struct library lib;
+struct library *ap30_library(void) { return &lib; }
 
 /* a slow card can hold up the player's reads (measured in ap30emu with simulated breaks): written while a track plays only
    beside one that needs little */

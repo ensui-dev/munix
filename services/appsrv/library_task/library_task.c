@@ -4,7 +4,7 @@
 #include "munix/library_task.h"
 #include "config.h"
 
-#define STACK 0x600u                             /* then struct libapp_view, both in the component's buffer */
+#define STACK 0x780u                             /* then struct libapp_view, both in the component's buffer */
 #define RAM   ((uint8_t *)CFG_BUF_LIBRARY_RAM_BASE)
 _Static_assert(STACK + sizeof(struct libapp_view) <= CFG_BUF_LIBRARY_RAM_SIZE, "the library's buffer");
 

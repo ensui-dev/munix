@@ -44,6 +44,11 @@ void favapp_init(struct favapp *fa, struct brapp *b, const struct area *a, const
 /* a step of writing (fav_work's answers; FAV_MORE when the browser's task has the store) */
 int favapp_work(struct favapp *fa);
 int favapp_flush(struct favapp *fa);             /* before switching off: 1 = all kept */
+/* for another service that looks into fa->st: 1 = its turn, until favapp_give; 0 = later. Any task */
+int favapp_take(struct favapp *fa);
+void favapp_give(struct favapp *fa);
+/* between the two: BRS_FAV_ASK, _ADD or _REMOVE for a song; *is: it is one now. Returns BRS_FAV_OK or what went wrong */
+uint32_t favapp_set(struct favapp *fa, const struct fav_rec *song, unsigned what, uint32_t *is, uint32_t *buf);
 /* for the player's page, any task: FAVAPP_* of the song at c_track; *changes counts changes to the list */
 uint8_t favapp_state(const struct favapp *fa, uint16_t c_track, uint8_t *changes);
 

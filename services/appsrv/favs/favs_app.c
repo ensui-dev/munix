@@ -9,7 +9,7 @@
 
 _Static_assert(BRS_FAVS_MAX + 1u <= 32u, "the rows and the playing song in one lookup");
 
-static int take(struct favapp *fa)
+int favapp_take(struct favapp *fa)
 {
     uint32_t k = port_crit_enter();
     int got = !fa->taken;
@@ -17,7 +17,7 @@ static int take(struct favapp *fa)
     port_crit_exit(k);
     return got;
 }
-static void give(struct favapp *fa)
+void favapp_give(struct favapp *fa)
 {
     uint32_t k = port_crit_enter();
     fa->taken = 0;
@@ -53,11 +53,32 @@ static void note(struct favapp *fa, uint16_t c_track, int is)
     port_crit_exit(k);
 }
 
+uint32_t favapp_set(struct favapp *fa, const struct fav_rec *song, unsigned what, uint32_t *is, uint32_t *buf)
+{
+    uint32_t why = BRS_FAV_OK;
+    *is = 0;
+    if (what != BRS_FAV_ASK) {
+        uint32_t was = fa->st.order;
+        int e = fav_set(&fa->st, song, what == BRS_FAV_ADD, buf);
+        why = e == FAV_EFULL ? BRS_FAV_FULL : e == FAV_EBUSY ? BRS_FAV_BUSY : e ? BRS_FAV_UNREAD : BRS_FAV_OK;
+        if (fa->st.order != was) {               /* (not when it was so already) */
+            uint32_t k = port_crit_enter();
+            fa->changes++;
+            fa->known = 0;                       /* (it may be the playing song: asked again) */
+            port_crit_exit(k);
+        }
+    }
+    if (fav_find(&fa->st, song, 1, is, buf)) return BRS_FAV_UNREAD;
+    *is &= 1u;
+    if (!why && fav_unkept(&fa->st) && (fa->never || fa->st.rdonly)) why = BRS_FAV_UNKEPT;
+    return why;
+}
+
 static int32_t one(struct favapp *fa, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct brapp *b = fa->b;
     struct favapp_song s;
-    uint32_t what = m->w[3], is = 0, why = BRS_FAV_OK;
+    uint32_t what = m->w[3], is, why;
     int of_row = m->w[1] == 1u;
     if (m->w[1] > 1u || what > BRS_FAV_REMOVE) return SYS_EINVAL;
     if (what != BRS_FAV_ASK && !fa->ops->may_change(fa->ops->ctx, c->task)) return SYS_ENOSYS;
@@ -73,21 +94,9 @@ static int32_t one(struct favapp *fa, const struct appsrv_caller *c, k_msg_t *m)
         if (s.rec.name != m->w[4]) return SYS_ESTATE;
     } else if (!fa->ops->playing(fa->ops->ctx, &s) || s.c_track != (uint16_t)m->w[4]) return SYS_ESTATE;
 
-    if (what != BRS_FAV_ASK) {
-        uint32_t was = fa->st.order;
-        int e = fav_set(&fa->st, &s.rec, what == BRS_FAV_ADD, sector(b));
-        why = e == FAV_EFULL ? BRS_FAV_FULL : e == FAV_EBUSY ? BRS_FAV_BUSY : e ? BRS_FAV_UNREAD : BRS_FAV_OK;
-        if (fa->st.order != was) {               /* (not when it was so already) */
-            uint32_t k = port_crit_enter();
-            fa->changes++;
-            if (of_row) fa->known = 0;           /* (it may be the playing song: asked again) */
-            port_crit_exit(k);
-        }
-    }
-    if (fav_find(&fa->st, &s.rec, 1, &is, sector(b))) why = BRS_FAV_UNREAD;
-    else if (!of_row) note(fa, s.c_track, (int)is);
-    if (!why && fav_unkept(&fa->st) && (fa->never || fa->st.rdonly)) why = BRS_FAV_UNKEPT;
-    m->w[1] = is & 1u;
+    why = favapp_set(fa, &s.rec, what, &is, sector(b));
+    if (why != BRS_FAV_UNREAD && !of_row) note(fa, s.c_track, (int)is);
+    m->w[1] = is;
     m->w[2] = why;
     return APP_OK;
 }
@@ -123,9 +132,9 @@ static int32_t rows(struct favapp *fa, const struct appsrv_caller *c, k_msg_t *m
 static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct favapp *fa = ctx;
-    while (!take(fa)) fa->ops->nap(fa->ops->ctx);
+    while (!favapp_take(fa)) fa->ops->nap(fa->ops->ctx);
     int32_t r = m->w[0] == BRS_FAV ? one(fa, c, m) : rows(fa, c, m);
-    give(fa);
+    favapp_give(fa);
     return r;
 }
 
@@ -141,18 +150,18 @@ void favapp_init(struct favapp *fa, struct brapp *b, const struct area *a, const
 
 int favapp_work(struct favapp *fa)
 {
-    if (!take(fa)) return FAV_MORE;
+    if (!favapp_take(fa)) return FAV_MORE;
     int r = fav_work(&fa->st);
     fa->never = r == FAV_NEVER;
-    give(fa);
+    favapp_give(fa);
     return r;
 }
 
 int favapp_flush(struct favapp *fa)
 {
-    if (!take(fa)) return 0;
+    if (!favapp_take(fa)) return 0;
     int r = fav_flush(&fa->st);
-    give(fa);
+    favapp_give(fa);
     return r;
 }
 
