@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t30"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",
+              "soc/rknanod/clk", "soc/rknanod/pwm", "soc/rknanod/dmac", "soc/rknanod/mshc", "soc/rknanod/system",
+              "boards/ap30/base", "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/display",
+              "services/storage", "services/cfgstore", "services/res", "services/inflash", "tests/images/t30"]
+image = "T30.IMG"
+# SD/eMMC addresses only inside mshc_* (the driver); writes compiled in, every one through the write guard.
+mkimage_flags = "--storage-in mshc_"
+
+[image]
+data_limit = 0x0302D500
+
+[options]
+"soc-rknanod-mshc.writes" = true
+"soc-rknanod-mshc.write_max" = 128
+"inflash.files" = true

@@ -156,6 +156,7 @@ tests/images/t26/   T26: a service loaded on demand: start, work, stop, a crash,
 tests/images/t27/   T27: the talk with the Bluetooth module, by hand: search, connect, keys, leave
 tests/images/t28/   T28: how long writes to the internal flash take, by size and order (MUNIX's own area only)
 tests/images/t29/   T29: apps from the card: a home app opens one, and comes back when it has ended
+tests/images/t30/   T30: the first files on the internal volume, with checksums of the whole storage before and after
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)
