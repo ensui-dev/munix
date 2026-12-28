@@ -79,8 +79,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   writes fail as write-protected. The player and the browser go on reading the same media: two readers, no writer,
   so the music keeps playing. The system page reports `SYSI_USB_PC` once a computer has configured the device, and
   `SYSI_USB_CHARGER` with only power; a computer reading keeps the screen on, and core A keeps its full clock while
-  USB is up. The Rockchip vendor command reboots into loader USB mode (alpha gate item 5). The class state (two
-  8 KiB transfer buffers) and the USB tasks' stacks live in PMU-SRAM; reads into memory that DMAC1 is not known to
+  USB is up. The Rockchip vendor command reboots into loader USB mode (alpha gate item 5). The class state,
+  its two 8 KiB transfer buffers (`products/ap30-player/workram`, which the library borrows while it builds its index) and
+  the USB tasks' stacks live in PMU-SRAM; reads into memory that DMAC1 is not known to
   reach (PMU-SRAM, HIGHRAM0) go by PIO.
 * **Start-up and power-off screens (UI backlog S-9, `ui/core/card.c`):** the chosen theme's, drawn by the base: at
   start from the moment the settings are read until the UI's first frame (nothing waits for it), and for 0.7 s when an
@@ -274,7 +275,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 ad2923fc5578e48b9ca7ee626a177a0df3670a94d4ff05f7ad8e53448890e803.
+Image sha256 3fa885960249ad0c96e2b3749177cb12a9e427eb9bf0841d32015a671be95cb5.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

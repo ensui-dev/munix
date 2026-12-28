@@ -1,23 +1,16 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /* The player's music library: looks through the microSD, keeps the index on the internal volume and plays its lists
-   (munix/library_task.h, munix/library_play.h). It works in the USB class's transfer buffers, or in RAM of its own when
-   the image has no USB. */
+   (munix/library_task.h, munix/library_play.h). It builds the index in the player's work memory, which is also the USB
+   class's transfer buffers (ap30_workram.h). */
 #include "munix/appsrv_browser.h"
 #include "munix/coreb_module.h"
 #include "munix/hooks.h"
 #include "munix/library_play.h"
 #include "munix/settings.h"
 #include "ap30_player.h"
-#include "config.h"
-#ifdef CFG_BUF_USBDISK_MSC_BASE
-#include "munix/usbdisk.h"
-#define WORK usbdisk_buffer()
-#else
-static uint32_t own[LIBAPP_WORK / 4u] __attribute__((aligned(8)));
-static struct lend own_lend = { .p = own, .bytes = sizeof own };
-#define WORK (&own_lend)
-#endif
+#include "ap30_workram.h"
+_Static_assert(AP30_WORKRAM_BYTES >= LIBAPP_WORK, "the library's work memory");
 
 static struct library lib;
 
@@ -42,7 +35,7 @@ static void start(void)
     if (!conf.write) return;                     /* no files are written in this image: apps find no library */
     conf.srv = b->srv;
     conf.card = ap30_card();
-    conf.work = WORK;
+    conf.work = ap30_workram();
     if (library_start(&lib, &conf)) { ap30_log("LIBRARY: NO MEMORY"); return; }
     library_chain(&lib, b->more, b->more_ctx);
     brapp_more(b, library_serve, &lib);

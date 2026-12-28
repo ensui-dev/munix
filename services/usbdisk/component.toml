@@ -2,7 +2,8 @@
 # Copyright (c) the MUNIX contributors
 #
 # USB storage mode as a part of its own (munix/usbdisk.h): the two tasks around the class (services/usb) and the
-# controller (soc/rknanod/usb), with their fixed memory. Read-only disks. What the disks are is the firmware's.
+# controller (soc/rknanod/usb), with their fixed memory. Read-only disks. What the disks are is the firmware's, and so
+# are the two transfer buffers, which may be lent out while no computer is there.
 [component]
 name = "service-usbdisk"
 layer = "service"
@@ -22,12 +23,12 @@ text = "Lets a computer read the device's storage while the music plays on."
 [[irq]]
 line = 5
 
-# the class's state, then its two transfer buffers (lent out while no computer is there)
+# the class's state
 [[buffer]]
 name = "usbdisk_msc"
 region = "PMUSRAM"
 base = 0x03098B00
-size = 0x4400
+size = 0x400
 
 # the two tasks' stacks
 [[buffer]]

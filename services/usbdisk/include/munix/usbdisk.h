@@ -22,12 +22,13 @@ struct usbdisk_conf {
     void (*state)(int up, int computer);
     void (*before_loader)(int dark);             /* the reboot into loader mode: 0 end apps and sound, 1 the light goes */
     void (*log)(const char *text);
+    struct lend *bufs;                           /* the two transfer buffers: USBMSC_BUF_BYTES, word-aligned. This side is the
+                                                    owner and sets tell; another part may borrow them (munix/lend.h) */
 };
 #define USBDISK_LUNS 4
 
 void usbdisk_start(const struct usbdisk_conf *c);        /* from a task; c stays */
 void usbdisk_media(unsigned lun, uint32_t blocks);       /* a medium came, changed or went (0 blocks); any task */
 void usbdisk_stop(void);                                 /* before the power goes: off the bus */
-struct lend *usbdisk_buffer(void);                       /* USBMSC_BUF_BYTES, for a borrower (munix/lend.h) */
 
 #endif

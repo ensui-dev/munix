@@ -8,7 +8,7 @@ name = "ap30-player-usb"
 layer = "product"
 origin = "own"
 licence = "GPL-2.0-only"
-requires = ["ap30-player", "usbdisk", "hooks"]
+requires = ["ap30-player", "usbdisk", "hooks", "ap30-workram"]
 sources = ["usb.c"]
 include = []
 

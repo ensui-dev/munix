@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# 16 KiB that the player's USB storage mode and its music library use in turns (munix/lend.h): the USB class's transfer
+# buffers while a computer reads, the library's work memory while it builds its index. In an image with one of the two it
+# is that one's alone, with neither it isn't there.
+[component]
+name = "ap30-player-workram"
+layer = "product"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["ap30-workram"]
+requires = ["lend"]
+sources = ["workram.c"]
+include = ["."]
+
+[about]
+title = "Work memory"
+text = "Memory that the USB drive and the music library use in turns. Comes with them."
+
+[[buffer]]
+name = "ap30_player_workram"
+region = "PMUSRAM"
+base = 0x03098F00
+size = 0x4000

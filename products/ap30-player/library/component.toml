@@ -8,7 +8,7 @@ name = "ap30-player-library"
 layer = "product"
 origin = "own"
 licence = "GPL-2.0-only"
-requires = ["ap30-player", "library-task", "library-play", "lend", "hooks"]
+requires = ["ap30-player", "library-task", "library-play", "lend", "hooks", "ap30-workram"]
 sources = ["library.c"]
 include = []
 

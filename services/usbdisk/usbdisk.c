@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* USB storage mode: munix/usbdisk.h. The class state and the transfer buffers are read into by PIO (dma_dst). */
+/* USB storage mode: munix/usbdisk.h. The class state and the firmware's transfer buffers are read into by PIO (dma_dst). */
 #include "config.h"
 #include "munix/usbdisk.h"
 #include "munix/kernel.h"
@@ -15,18 +15,16 @@
 #define BIT_BUFS      8u                         /* to the USB task: its lent buffers are back */
 #define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
 #define STACK_WORDS 256u
-#define MSC_BUFS 0x400u                          /* the state, then the two transfer buffers */
 
 static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_USBDISK_MSC_BASE;
 #define msc (*mscp)
-_Static_assert(sizeof(struct usbmsc) <= MSC_BUFS && MSC_BUFS + USBMSC_BUF_BYTES <= CFG_BUF_USBDISK_MSC_SIZE, "msc buffer");
+_Static_assert(sizeof(struct usbmsc) <= CFG_BUF_USBDISK_MSC_SIZE, "msc buffer");
 _Static_assert(CFG_BUF_USBDISK_STACKS_SIZE >= 2u * STACK_WORDS * 4u, "USB stacks");
 
 static const struct usbdisk_conf *conf;
 static struct k_task t_usb, t_rd;
 static volatile int up;
 static void bufs_back(void) { k_signal(&t_usb, BIT_BUFS); }
-static struct lend bufs = { (void *)(CFG_BUF_USBDISK_MSC_BASE + MSC_BUFS), USBMSC_BUF_BYTES, bufs_back, 0, 0, 0 };
 static uint8_t bufs_want;                        /* a command of the computer waits for them (USB task only) */
 static void buf_want(void) { bufs_want = 1; }
 static volatile struct { uint32_t blocks; uint8_t changed; } media[USBDISK_LUNS];
@@ -88,9 +86,9 @@ static void usb_entry(void *arg)
         if (got & BIT_USB) rk_usbd_service();
         if (got & BIT_READ_DONE) usbmsc_read_done(&msc, rq.err);
         if (bufs_want) {                         /* now, or once BIT_BUFS says that the borrower has let go */
-            void *p = lend_own(&bufs);
+            void *p = lend_own(conf->bufs);
             if (p) { bufs_want = 0; (void)usbmsc_buffers(&msc, p); }
-        } else if (!up && msc.buf && usbmsc_buffers(&msc, 0) == 0) lend_free(&bufs);
+        } else if (!up && msc.buf && usbmsc_buffers(&msc, 0) == 0) lend_free(conf->bufs);
         for (unsigned i = 0; i < (unsigned)conf->nluns; i++) {
             if (!media[i].changed) continue;     /* UNIT ATTENTION, medium changed */
             media[i].changed = 0;                /* (first: one that comes meanwhile is seen in the next round) */
@@ -112,7 +110,7 @@ static void usb_entry(void *arg)
             msc.config = 0;                      /* not usbmsc_reset(): the controller's clock is off now */
             msc.state = MSC_OFF;
             msc.have_pending = 0;
-            if (bufs_want) { bufs_want = 0; lend_free(&bufs); }
+            if (bufs_want) { bufs_want = 0; lend_free(conf->bufs); }
             up = 0;
             computer = 0;
             tell(0, 0);
@@ -129,8 +127,9 @@ static const struct k_task_def rd_def = { "usbrd", rd_entry, 0, (uint32_t *)CFG_
 
 void usbdisk_start(const struct usbdisk_conf *c)
 {
-    if (c->nluns > USBDISK_LUNS) return;
+    if (c->nluns > USBDISK_LUNS || !c->bufs || c->bufs->bytes < USBMSC_BUF_BYTES) return;
     conf = c;
+    c->bufs->tell = bufs_back;
     for (uint32_t i = 0; i < sizeof(struct usbmsc) / 4u; i++) ((volatile uint32_t *)mscp)[i] = 0;    /* PMU-SRAM is
                                                     not zeroed at boot */
     k_task_create(&t_rd, &rd_def);
@@ -145,4 +144,3 @@ void usbdisk_media(unsigned lun, uint32_t blocks)
 }
 
 void usbdisk_stop(void) { if (up) rk_usbd_stop(); }
-struct lend *usbdisk_buffer(void) { return &bufs; }

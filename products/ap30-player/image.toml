@@ -20,7 +20,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/library/index", "services/appsrv/library", "services/appsrv/library_task", "services/appsrv/library_play",
               "services/appsrv/browser", "services/favs", "services/appsrv/favs", "services/appsrv/font", "services/appsrv/theme", "services/appsrv/settings", "services/appsrv/system",
-              "soc/rknanod/usb", "services/usb", "apps/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/usb",
+              "soc/rknanod/usb", "services/usb", "apps/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/workram", "products/ap30-player/usb",
               "products/ap30-player/themes", "products/ap30-player/eq",
               "products/ap30-player/fonts", "products/ap30-player/favs",
               "products/ap30-player/library"]
