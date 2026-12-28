@@ -13,3 +13,7 @@ provides = ["tags", "pager", "favs"]
 requires = ["fs"]
 sources = ["tags.c", "pager.c", "favs.c"]
 include = ["include"]
+
+[about]
+title = "Track information"
+text = "Reads titles, artists and other details from music files, and lists large folders in order."

@@ -17,3 +17,7 @@ ldscript = "../module.ld"
 [module]
 name = "mp3"
 formats = ["MPG3"]
+
+[about]
+title = "MP3"
+text = "Plays .mp3 files. Without it these files can't be played."

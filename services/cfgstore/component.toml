@@ -12,3 +12,7 @@ licence = "GPL-2.0-only"
 provides = ["cfgstore"]
 sources = ["cfgstore.c"]
 include = ["include"]
+
+[about]
+title = "Settings storage"
+text = "Keeps the settings when the device is switched off."

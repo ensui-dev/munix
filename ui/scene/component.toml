@@ -10,6 +10,7 @@ name = "ui-scene"
 layer = "sdk"
 origin = "own"
 licence = "MIT"
+helper = true
 provides = ["ui-scene"]
 requires = ["ui-core"]
 sources = ["scene.c", "nodes.c"]

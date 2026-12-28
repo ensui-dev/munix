@@ -13,3 +13,7 @@ requires = ["startup", "pwm", "clk"]
 sources = ["board.c"]
 include = ["include"]
 uses = ["powerhold", "backlight", "bt_power"]
+
+[about]
+title = "Board basics"
+text = "Keeps the device powered and its pins safe, and controls the backlight. Every firmware on this board needs it."

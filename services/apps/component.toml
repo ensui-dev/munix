@@ -13,3 +13,7 @@ provides = ["app-loader"]
 requires = ["sdk-headers"]
 sources = ["app_loader.c", "sha256.c"]
 include = ["include"]
+
+[about]
+title = "App loader"
+text = "Checks apps and puts them into memory. Without it no app can start."

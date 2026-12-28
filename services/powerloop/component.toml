@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The battery, Power held and the screen's idle time in one call of a firmware's main loop (munix/power.h), on
+# services/power. Host-tested: tools/tests/test_power_host.py.
+[component]
+name = "service-power-loop"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["power"]
+requires = ["kernel", "board", "input", "power-manager"]
+sources = ["power.c"]
+include = ["include"]
+
+[about]
+title = "Battery and power button"
+text = "Switches off when the battery is empty or Power is held."

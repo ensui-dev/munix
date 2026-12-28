@@ -18,3 +18,7 @@ ldscript = "../module.ld"
 [module]
 name = "wav"
 formats = ["WAVE"]
+
+[about]
+title = "WAV"
+text = "Plays .wav files. Without it these files can't be played."

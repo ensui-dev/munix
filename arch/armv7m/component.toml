@@ -11,3 +11,7 @@ provides = ["port-cpu"]
 requires = ["kernel"]
 sources = ["src/port.c", "src/switch.S"]
 include = ["include"]
+
+[about]
+title = "Processor support"
+text = "Lets the kernel run on this kind of processor. Every firmware needs it."

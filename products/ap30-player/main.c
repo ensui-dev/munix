@@ -34,9 +34,8 @@
 #include "munix/port.h"
 #include "munix/port_user.h"
 #include "munix/rk_kport.h"
-#include "munix/rk_vop.h"
 #include "munix/rk_dmac.h"
-#include "munix/panel.h"
+#include "munix/screen.h"
 #include "munix/console.h"
 #include "munix/input.h"
 #include "munix/rk_mshc.h"
@@ -59,7 +58,6 @@
 #include "munix/cfgstore.h"
 #include "munix/ui_card.h"
 #include "munix/ui_theme_gen.h"
-#include "munix/battery.h"
 #include "munix/plug.h"
 #include "munix/ui.h"
 #include "munix/appsrv.h"
@@ -73,7 +71,7 @@
 #include "munix/libid.h"
 #include "munix/appsrv_settings.h"
 #include "munix/appsrv_system.h"
-#include "munix/pm.h"
+#include "munix/power.h"
 #include "munix/system.h"
 #include "munix/board.h"
 #include "munix/deadspot.h"
@@ -840,7 +838,7 @@ static void theme_chosen(char name[THM_NAME])
 static struct thmapp_keep theme_copy = { .chosen = theme_chosen,
                                          .buf = (uint32_t *)CFG_BUF_AP30_PLAYER_THEMEKEEP_BASE };
 #endif
-static struct pm pm;
+static struct power power;
 static void set_changed(void *ctx, uint16_t key)
 {
     (void)ctx;
@@ -1016,8 +1014,8 @@ static int start_app(void)
     l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B READ + PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");
     log_line(&l);
     if (e != APP_LOAD_OK) { l_init(&l); l_str(&l, "UI APP REFUSED: "); l_str(&l, app_load_error(e)); log_line(&l); return -1; }
-    img.start->win_w = PANEL_W;
-    img.start->win_h = PANEL_H;
+    img.start->win_w = DISP_W;
+    img.start->win_h = DISP_H;
     img.start->perms = img.h.perms;
     app_perms = img.h.perms;
     struct k_task_def td = { .name = "app", .entry = (void (*)(void *))img.entry, .arg = img.start,
@@ -1030,7 +1028,7 @@ static int start_app(void)
                                                     font service is on srv_brs) */
     appsrv_set_front(&srv, &t_app);
     appsrv_set_front(&srv_brs, &t_app);
-    dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
+    dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
     brapp_reset(&bra);
     sysapp_app(&sysa, img.h.id, MAPP_ID_LEN);
     l_init(&l); l_str(&l, "UI APP STARTED, GRANTED "); l_hex(&l, g); log_line(&l);
@@ -1095,7 +1093,7 @@ static void app_ended(void)
     k_cap_revoke_all(&t_app);
     appsrv_set_front(&srv, 0);
     appsrv_set_front(&srv_brs, 0);
-    dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, 0);
+    dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, 0);
     brapp_reset(&bra);
     struct line l; l_init(&l);
     l_str(&l, "UI APP END: "); l_str(&l, death_name(t_app.death));
@@ -1148,7 +1146,6 @@ static uint8_t app_type(uint8_t t)
 }
 
 /* ---- power: the screen, the clock, the battery (services/power) -------------------------------------------------- */
-static struct bat bat;
 static int usb_present(void) { return board_usb_power(); }
 static unsigned clk_level;
 static void set_clock(unsigned level)            /* T14's switch: core A's divider and APB, the PLL untouched */
@@ -1175,7 +1172,7 @@ static void bl_set(int on)
     board_backlight(on ? (backlight_pct ? backlight_pct : 1u) : 0);
 }
 static void h_backlight(int on) { bl_set(on); }
-static void h_panel_sleep(int on) { disp_wait(); panel_sleep(on); }
+static void h_panel_sleep(int on) { disp_wait(); board_screen_sleep(on); }
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
 static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
 static void h_clock_low(int low)
@@ -1193,7 +1190,7 @@ static void pm_policy_from_settings(void)
     uint16_t own = settings_keys_set(&set.v);    /* with Play, Left, Right: the keys the user gave a player's action */
     for (uint8_t k = 1; k < 16u; k++)
         if (app_key(k) && ((own >> app_key(k)) & 1u)) p.pass_keys |= PM_KEY(k);
-    pm_set_policy(&pm, &p);
+    pm_set_policy(&power.pm, &p);
 }
 /* the last step of both power-offs: dark, the hold released. USB power or a held Power key can keep the supply up:
    then it stays dark until Power is pressed anew, which starts it again */
@@ -1202,7 +1199,7 @@ static void usb_stop(void) { if (usb_on) rk_usbd_stop(); }
 static void drop_power(void)
 {
     bl_set(0);
-    panel_sleep(1);
+    board_screen_sleep(1);
     system_power_off(input_power_down, usb_stop);
 }
 
@@ -1426,9 +1423,9 @@ static const struct k_task_def rd_def = { "usbrd", rd_entry, 0,
 /* the apps' system page: the battery, USB, the screen, the uptime */
 static void system_page(uint32_t t, unsigned resume_in)
 {
-    struct sysapp_now n = { (uint16_t)bat.mv, bat.level, bat.charging, bat.warned,
+    struct sysapp_now n = { (uint16_t)power.bat.mv, power.bat.level, power.bat.charging, power.bat.warned,
                             (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
-                            (uint8_t)!pm_is_off(&pm), t / 1000u, read_errs + ifl_errs, (uint8_t)resume_in };
+                            (uint8_t)!pm_is_off(&power.pm), t / 1000u, read_errs + ifl_errs, (uint8_t)resume_in };
     sysapp_update(&sysa, &n);
 }
 
@@ -1437,16 +1434,11 @@ static void system_page(uint32_t t, unsigned resume_in)
 static void panel_entry(void *arg)
 {
     (void)arg;
-    rk_vop_init();
-    panel_init();
-    rk_vop_timing(1, 1, 1);
-    panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
+    board_screen_init();
     k_signal(&t_base, BIT_PANEL);
 }
 static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE,
                                              USB_STACK_WORDS, 11 };
-#define PANEL_SHOWN_MS 40u                       /* a whole frame sent (about 15 ms), then a refresh of the glass */
-#define BAT_FIRST_MS   200u                      /* the input service's battery mean has its first samples */
 
 static void base_entry(void *arg)
 {
@@ -1462,8 +1454,6 @@ static void base_entry(void *arg)
 #if CFG_AP30_PLAYER_FLASH_SETTINGS
     settings_open_flash();
 #endif
-    pm_init(&pm, &pm_ops, &pm_policy_default, now_ms());
-    pm_policy_from_settings();
     backlight_pct = set.v.backlight;
     eq_apply();
     system_phase(0x10);
@@ -1474,9 +1464,9 @@ static void base_entry(void *arg)
     while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
     while (t_usb.state != K_EXITED) k_sleep(1u * MS);
     disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
-    bat_init(&bat, 0);
-    while (now_ms() < BAT_FIRST_MS) k_sleep(5u * MS);
-    if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present())) {
+    int cell_ok = power_start(&power, &pm_ops, &pm_policy_default);
+    pm_policy_from_settings();
+    if (!cell_ok) {
         bl_set(1);
         battery_off("BATTERY TOO LOW TO START");
     }
@@ -1509,14 +1499,12 @@ static void base_entry(void *arg)
     favs_up();
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     system_phase(0x11);
-    while (now_ms() - card_t < PANEL_SHOWN_MS) k_sleep(1u * MS);
+    while (now_ms() - card_t < SCREEN_SHOWN_MS) k_sleep(1u * MS);
     bl_set(1);                                   /* the stored Backlight setting, on a finished picture */
-    (void)bat_sample(&bat, input_battery_mv(), usb_present(), now_ms());
     system_page(now_ms(), 0);                    /* before the UI starts: it draws nothing until it reads "screen on" */
     plapp_update(&pla);                          /* and its first picture has the volume and the track */
     (void)start_app();
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
-    struct pm_hold hold = { 0 };
     struct plug plug = { 0 };
     unsigned resume_in = 0;
     for (;;) {
@@ -1524,10 +1512,6 @@ static void base_entry(void *arg)
         (void)k_wait(BIT_INPUT | BIT_APP_END, 50u * MS, &got);
         k_wd_checkin();
         uint32_t t = now_ms();
-        if (power_req || pm_power_hold(&hold, input_power_down(), input_key_down() != KEY_NONE, t)) {
-            pm_screen(&pm, 1, t);                /* the power-off screen shows, whatever the screen was doing */
-            power_off();
-        }
         card_watch(t);
         /* USB power arrives: the output is silent for some seconds (M-044), so the music waits for it, whoever starts it */
         if (stay_req) {
@@ -1545,8 +1529,8 @@ static void base_entry(void *arg)
             if (pk == PM_KEY_POWER && (e.type == INPUT_PRESS || e.type == INPUT_SHORT_RELEASE) &&
                 plug_ghost(&plug, e.type == INPUT_PRESS, e.t_ms)) continue;   /* no one's press (M-045) */
             if (e.key == KEY_START && plug_late_play(&plug, e.type == INPUT_PRESS, e.t_ms)) continue;       /* M-050 */
-            int was_off = pm_is_off(&pm);
-            if (pm_key(&pm, pk, e.type, t) != PM_PASS) continue;   /* Power, a waking press, or held back */
+            int was_off = pm_is_off(&power.pm);
+            if (pm_key(&power.pm, pk, e.type, t) != PM_PASS) continue;   /* Power, a waking press, or held back */
             if (was_off) { key_while_off(e.key, e.type); continue; }
             off_down = 0;
             uint8_t k = app_key(e.key);
@@ -1558,8 +1542,8 @@ static void base_entry(void *arg)
         set.unlock(set.lock_ctx);
         int32_t w = input_wheel_take();
         if (w) key_t = t;
-        if (w && pm_wheel(&pm, w, t) == PM_PASS) {
-            if (wheel_mode && app_running && !pm_is_off(&pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
+        if (w && pm_wheel(&power.pm, w, t) == PM_PASS) {
+            if (wheel_mode && app_running && !pm_is_off(&power.pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
             else player_cmd(PLAYER_VOLUME, (int)w);  /* volume mode: the system turns it, UI or not (§ 4) */
         }
         if (app_running) {                          /* the kill chord: Power + B held 1 s (§ 5.5) */
@@ -1588,12 +1572,15 @@ static void base_entry(void *arg)
             backlight_pct = set.v.backlight;
             if (bl_lit) bl_set(1);               /* a new Backlight setting shows at once */
         }
-        pm_tick(&pm, t);
+        unsigned pe = power_step(&power, t);
+        if (power_req || (pe & POWER_HELD)) {
+            pm_screen(&power.pm, 1, t);          /* the power-off screen shows, whatever the screen was doing */
+            power_off();
+        }
+        if (pe & POWER_LOW) log_msg("BATTERY LOW");
+        if (pe & POWER_EMPTY) battery_off("BATTERY EMPTY: POWER OFF");
         if (t - last_sys >= 500u || plug_resume_in_s(&plug, t) != resume_in) {
             resume_in = plug_resume_in_s(&plug, t);
-            unsigned be = bat_sample(&bat, input_battery_mv(), usb_present(), t);
-            if (be & BAT_EV_WARN) log_msg("BATTERY LOW");
-            if (be & BAT_EV_OFF) battery_off("BATTERY EMPTY: POWER OFF");
             system_page(t, resume_in);
             resume_track(t);
             (void)settings_poll(&set, t, keys_in_use(t));
@@ -1634,6 +1621,7 @@ void firmware_start(uint32_t core_hz)
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
     sysa.stay_paused = sys_stay_paused;
     sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);
+    sysapp_can(&sysa, SYSI_CAN_EQ | SYSI_CAN_FAVS);
 
     k_task_create(&t_srv, &srv_def);
     k_task_create(&t_brs, &brs_def);

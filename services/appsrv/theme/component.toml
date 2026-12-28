@@ -11,3 +11,7 @@ provides = ["appsrv-theme"]
 requires = ["appsrv", "appsrv-browser", "fs", "sdk-headers", "ui-core", "cfgstore"]
 sources = ["theme_app.c"]
 include = ["include"]
+
+[about]
+title = "Theme files"
+text = "Uses themes from files on the card or the internal storage. Without it only the built-in themes remain."

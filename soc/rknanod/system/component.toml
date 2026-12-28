@@ -22,3 +22,7 @@ name = "system_record"
 region = "PMUSRAM"
 base = 0x03090000
 size = 0x100
+
+[about]
+title = "System start"
+text = "Starts the clocks, the kernel and the watchdog, and records why the last run ended."

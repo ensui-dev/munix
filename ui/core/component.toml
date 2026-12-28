@@ -29,3 +29,7 @@ command = "tools/uitheme.py {ui} --tokens {tokens} --board {board} --out-c {out}
 deps = ["tools/uitheme.py", "tools/strokefont.py", "tools/gen.py", "ui/fonts/munix-icons.strokes", "ui/theme/sprites.txt"]
 compile = ["theme_gen.c"]
 include = ["include"]
+
+[about]
+title = "Letters and themes"
+text = "Draws text, lists and bars, and holds the built-in letters and themes."

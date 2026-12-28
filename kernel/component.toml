@@ -12,3 +12,7 @@ provides = ["kernel"]
 requires = ["port-cpu", "port-soc"]
 sources = ["src/sched.c", "src/ipc.c", "src/time.c"]
 include = ["include"]
+
+[about]
+title = "Kernel"
+text = "The heart of the firmware: shares the processor between everything that runs."

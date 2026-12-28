@@ -13,3 +13,7 @@ provides = ["browser"]
 requires = ["fs", "pager"]
 sources = ["browser.c"]
 include = ["include"]
+
+[about]
+title = "Folder list"
+text = "Lists the folders and music files on a card in order."

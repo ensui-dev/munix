@@ -19,3 +19,7 @@ include = ["include"]
 files = ["large.mfnt"]
 command = "tools/fontfile.py build --board {board} --tokens {tokens} {stored} {ui} --stroke ui/fonts/munix-sans.strokes --out {out}/large.mfnt"
 deps = ["tools/fontfile.py", "tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix"]
+
+[about]
+title = "Stored parts"
+text = "Reads apps, codecs and fonts that are kept in the firmware's storage until they are needed."

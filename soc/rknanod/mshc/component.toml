@@ -23,3 +23,7 @@ doc = "Data waits also look at the slot (mshc_set_presence): a read under way wh
 type = "bool"
 default = false
 doc = "Compile in the block-write path (mshc_write / sd_write: CMD24 / CMD25, PIO). Every write also needs the controller's write guard (mshc_set_write_guard) to allow its sectors. Off: the image has no write code (decision D-017)."
+
+[about]
+title = "Card connection"
+text = "Talks to the memory card and the internal storage."

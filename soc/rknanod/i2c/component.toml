@@ -11,3 +11,7 @@ provides = ["i2c"]
 requires = ["port-soc", "clk", "kernel"]
 sources = ["i2c.c"]
 include = ["include", "../include"]
+
+[about]
+title = "Control bus"
+text = "Carries commands to other chips on the board."

@@ -11,3 +11,7 @@ licence = "MIT"
 provides = ["sdk-headers"]
 sources = []
 include = ["include"]
+
+[about]
+title = "App interface"
+text = "The definitions that apps are written against. It takes no space of its own."

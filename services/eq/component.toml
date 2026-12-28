@@ -13,3 +13,7 @@ provides = ["eq"]
 requires = ["kernel", "player", "dsp-peq"]
 sources = ["eq.c", "eqcoef.c", "stage.c", "peq_blob.S"]
 include = ["include"]
+
+[about]
+title = "Equaliser"
+text = "Lets you change the sound, for example more bass. Without it music plays unchanged."

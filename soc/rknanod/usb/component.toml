@@ -12,3 +12,7 @@ provides = ["usbd"]
 requires = ["port-soc"]
 sources = ["usbd.c"]
 include = ["include", "../include"]
+
+[about]
+title = "USB connection"
+text = "Talks to a computer through the USB port. Needed for the USB drive."

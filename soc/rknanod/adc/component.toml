@@ -12,3 +12,7 @@ provides = ["adc"]
 requires = ["port-soc"]
 sources = ["adc.c"]
 include = ["include", "../include"]
+
+[about]
+title = "Voltage input"
+text = "Measures voltages, for the keys and the battery level."

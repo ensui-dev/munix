@@ -11,3 +11,7 @@ provides = ["appsrv-favs"]
 requires = ["appsrv-browser", "favs", "sdk-headers"]
 sources = ["favs_app.c"]
 include = ["include"]
+
+[about]
+title = "Favourites"
+text = "Lets you mark tracks as favourites and find them again. Without it there is no favourites list."

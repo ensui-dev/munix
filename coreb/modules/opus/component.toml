@@ -22,3 +22,7 @@ ldscript = "../module.ld"
 [module]
 name = "opus"
 formats = ["Opus"]
+
+[about]
+title = "Opus"
+text = "Plays .opus files with music. Without it these files can't be played."

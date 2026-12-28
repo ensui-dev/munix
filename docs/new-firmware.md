@@ -4,7 +4,7 @@
 
 A firmware is a folder with three files. The smallest complete one in this repository is
 [products/stopwatch](../products/stopwatch/): a stopwatch with a settings page, keys, battery level and switching off, in
-about 180 lines of its own. It has no storage, no sound, no USB and no apps, and nothing of them is in its image.
+about 160 lines of its own. It has no storage, no sound, no USB and no apps, and nothing of them is in its image.
 
 | File | Says |
 |---|---|
@@ -32,6 +32,8 @@ the watchdog are started. A crash restarts the device. So does a hang of a task 
 | `board_backlight(percent)`, `board_usb_power()` | the same on every board ([munix/board.h](../boards/ap30/base/include/munix/board.h)) |
 | `system_power_off(...)` | switching off, also with a cable in ([munix/system.h](../soc/rknanod/system/include/munix/system.h)) |
 | `system_phase(n)` | a note in the crash record |
+| `screen_start(...)`, `board_screen_init()` | the screen, black, with its light still off ([munix/screen.h](../boards/ap30/screen/include/munix/screen.h)) |
+| `power_start(...)`, `power_step(...)` | the battery, Power held, the screen's idle time, in one call per round of your loop ([munix/power.h](../services/powerloop/include/munix/power.h)) |
 
 ## Take only what you show
 Without a word about it, an image has every theme, both lettering styles and every size. `[ui]` in `image.toml` says
@@ -70,10 +72,8 @@ doesn't fit ([building.md](building.md)).
 
 ## Not good enough yet
 Found by writing the stopwatch; each is work on MUNIX, not something a firmware should have to live with.
-* Starting the panel, the order of the first picture and the light, and the battery and power handling are still a
-  dozen lines that every firmware repeats.
+* The order of the first picture and the light is still the firmware's: draw, wait `SCREEN_SHOWN_MS`, then the light.
 * The settings of the stopwatch are lost when it is switched off: keeping them needs storage, which it leaves out.
-* `main.c` includes headers of the chip's display and DMA drivers only to start them.
 
 ## State
 The stopwatch runs in ap30emu; it has not been run on a device.

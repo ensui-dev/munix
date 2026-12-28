@@ -19,3 +19,7 @@ ldscript = "exec.ld"
 type = "bool"
 default = false
 doc = "COREB_R_TIME's arithmetic and pipeline rows (T22 part 8.6: SMULL / SMLAL by operand size, shifted operands, loads with writeback, an address computed just before), for test images; off, the executive carries only the load / store loops."
+
+[about]
+title = "Second core"
+text = "Runs decoding and sound effects on the second processor core. Needed for music."

@@ -12,3 +12,7 @@ provides = ["appsrv"]
 requires = ["kernel", "kernel-user", "sdk-headers"]
 sources = ["appsrv.c"]
 include = ["include"]
+
+[about]
+title = "App services"
+text = "Passes requests from apps to the system. Only needed with apps."

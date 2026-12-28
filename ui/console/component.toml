@@ -6,9 +6,14 @@
 [component]
 name = "ui-console"
 layer = "service"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["console"]
 requires = ["panel"]
 sources = ["console.c", "font5x7.c"]
 include = ["include"]
+
+[about]
+title = "Plain text screen"
+text = "Shows simple text, for start-up and error messages."

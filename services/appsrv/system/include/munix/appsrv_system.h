@@ -34,6 +34,8 @@ void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *c
 /* the launcher: the app now running (its MAPP id); its kept state is offered to it, any other's is dropped */
 void sysapp_app(struct sysapp *a, const char *id, unsigned idlen);
 void sysapp_update(struct sysapp *a, const struct sysapp_now *now);
+/* a part of the image says that it is there (SYSI_CAN_*): after sysapp_init, before the first app starts */
+void sysapp_can(struct sysapp *a, uint32_t can);
 /* the kernel's and the product's versions for the page (once, after sysapp_init) */
 void sysapp_versions(struct sysapp *a, const char *kernel, const char *product);
 

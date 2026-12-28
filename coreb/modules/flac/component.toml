@@ -17,3 +17,7 @@ ldscript = "../module.ld"
 [module]
 name = "flac"
 formats = ["fLaC"]
+
+[about]
+title = "FLAC"
+text = "Plays .flac files. Without it these files can't be played."

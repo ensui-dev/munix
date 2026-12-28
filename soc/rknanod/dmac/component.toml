@@ -12,3 +12,7 @@ provides = ["dmac"]
 requires = ["port-soc"]
 sources = ["dmac.c"]
 include = ["include", "../include"]
+
+[about]
+title = "Data mover"
+text = "Moves data without the processor, for the screen, the sound and the card."

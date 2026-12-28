@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Starting this board's screen (munix/screen.h): the display controller, the panel, a black picture; for a small
+# firmware the display service with it. The light stays off: board_backlight() when the first picture is there.
+[component]
+name = "board-ap30-screen"
+layer = "board"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["screen"]
+requires = ["vop", "panel", "dmac", "disp"]
+sources = ["screen.c"]
+include = ["include"]
+
+[about]
+title = "Screen start"
+text = "Brings up the board's screen before the first picture."

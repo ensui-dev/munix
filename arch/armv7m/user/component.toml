@@ -13,3 +13,7 @@ provides = ["port-user"]
 requires = ["kernel", "port-cpu", "kernel-user"]
 sources = ["src/user.c", "src/svc.S"]
 include = ["include"]
+
+[about]
+title = "Processor support for apps"
+text = "Lets apps run apart from the system, so that a crashed app can be ended. Only needed with apps."

@@ -6,8 +6,13 @@
 [component]
 name = "service-hooks"
 layer = "service"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["hooks"]
 sources = ["hooks.c"]
 include = ["include"]
+
+[about]
+title = "Main loop calls"
+text = "Lets optional parts do regular work without the firmware knowing them."

@@ -36,3 +36,7 @@ doc = "The own table's tracks (16 bytes each): a folder is held a chunk of up to
 type = "int"
 default = 5120
 doc = "The own table's bytes for the chunk's file names (each cut at 39 characters, plus its end): 5120 holds 128 names at that cap; with less, a chunk's later files can be left out."
+
+[about]
+title = "Playback"
+text = "Plays music files in order. Without it there is no music."

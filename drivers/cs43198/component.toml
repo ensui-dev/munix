@@ -12,3 +12,7 @@ provides = ["dac"]
 requires = ["i2c", "port-soc", "kernel"]
 sources = ["cs43198.c"]
 include = ["include"]
+
+[about]
+title = "Headphone converter"
+text = "Controls the chip that turns digital sound into a headphone signal. Without it there is no sound."

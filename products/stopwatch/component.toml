@@ -8,7 +8,7 @@ name = "stopwatch"
 layer = "product"
 origin = "own"
 licence = "GPL-2.0-only"
-requires = ["system", "board", "kernel", "port-cpu", "vop", "panel", "dmac", "disp", "input", "power-manager", "ui-core", "ui-scene",
+requires = ["system", "board", "kernel", "port-cpu", "screen", "disp", "input", "power", "ui-core", "ui-scene",
             "ui-pages"]
 sources = ["main.c"]
 include = ["."]
@@ -18,3 +18,7 @@ name = "stopwatch_fb"
 region = "SYSRAM0"
 base = 0x0302D500
 size = 0x22B00
+
+[about]
+title = "Stopwatch"
+text = "A stopwatch with settings for the backlight and the screen. It is this firmware's own program."

@@ -24,3 +24,7 @@ doc = "1: low-wake input sampling from the start (design review I2, T12 passed);
 
 [[irq]]
 line = 36
+
+[about]
+title = "Keys and wheel"
+text = "Reads the keys and the volume wheel."

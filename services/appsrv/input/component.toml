@@ -11,3 +11,7 @@ provides = ["appsrv-input"]
 requires = ["appsrv", "sdk-headers"]
 sources = ["input_app.c"]
 include = ["include"]
+
+[about]
+title = "Keys for apps"
+text = "Lets an app react to the keys and the wheel."

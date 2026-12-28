@@ -18,3 +18,7 @@ ldscript = "../dsp.ld"
 [module]
 name = "peq"
 id = "PEQB"
+
+[about]
+title = "Equaliser sound stage"
+text = "Changes the sound the way the equaliser is set. It belongs to the equaliser."

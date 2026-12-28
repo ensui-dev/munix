@@ -13,3 +13,7 @@ provides = ["kernel-user"]
 requires = ["kernel", "port-user", "sdk-headers"]
 sources = ["src/syscall.c"]
 include = ["include"]
+
+[about]
+title = "App support in the kernel"
+text = "Gives apps their permissions and checks what they ask for. Only needed with apps."

@@ -15,3 +15,7 @@ include = ["include", "../include"]
 
 [[irq]]
 line = 19
+
+[about]
+title = "Kernel clock"
+text = "Gives the kernel its time and its watchdog."

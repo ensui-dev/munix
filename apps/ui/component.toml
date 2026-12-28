@@ -27,3 +27,7 @@ version = "1.0.0"
 perms = ["display", "input", "player", "music", "settings", "system", "font"]
 fullscreen = true
 stack = 6144
+
+[about]
+title = "Screens and menus"
+text = "Everything you see and operate on the player. Without it the player shows nothing."

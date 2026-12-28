@@ -14,3 +14,7 @@ provides = ["settings"]
 requires = ["cfgstore"]
 sources = ["settings.c"]
 include = ["include"]
+
+[about]
+title = "Settings"
+text = "Holds the settings and checks each one when it is loaded."

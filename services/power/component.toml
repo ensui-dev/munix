@@ -12,3 +12,7 @@ licence = "GPL-2.0-only"
 provides = ["power-manager"]
 sources = ["pm.c", "battery.c", "plug.c"]
 include = ["include"]
+
+[about]
+title = "Power saving"
+text = "Switches the screen off when it isn't used, and tells how full the battery is."

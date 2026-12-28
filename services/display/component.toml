@@ -12,3 +12,7 @@ provides = ["disp"]
 requires = ["kernel", "vop", "dmac", "panel", "console"]
 sources = ["disp.c"]
 include = ["include"]
+
+[about]
+title = "Display"
+text = "Sends finished pictures to the screen while the firmware goes on working."

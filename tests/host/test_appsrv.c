@@ -691,6 +691,11 @@ int main(int argc, char **argv)
     static struct appsrv srv2;
     sysapp_init(&without, &srv2, 0, policy, 0);
     CHECK(without.page.can == 0);
+    sysapp_can(&without, SYSI_CAN_FAVS);         /* each part adds its own */
+    sysapp_can(&without, SYSI_CAN_EQ);
+    CHECK(without.page.can == (SYSI_CAN_EQ | SYSI_CAN_FAVS));
+    sysapp_can(&sya, SYSI_CAN_EQ);
+    CHECK(ss->can == (SYSI_CAN_POWER_OFF | SYSI_CAN_EQ));
 
     /* a privileged task of the system calls with the badge it sets itself, and passes every region check */
     m = msg(APP_GFX_INFO | (APP_CAP_DISPLAY + 1u) << 24, 0, 0, 0, 0, 0);

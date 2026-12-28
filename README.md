@@ -47,6 +47,7 @@ soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or D
 services/bt/        the Bluetooth module's protocol, hardware-free (host-tested, T27)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
+services/powerloop/ the battery, Power held and the screen's idle time in one call of a firmware's main loop
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
 services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)

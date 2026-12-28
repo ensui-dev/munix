@@ -11,3 +11,7 @@ provides = ["appsrv-settings"]
 requires = ["appsrv", "settings", "sdk-headers"]
 sources = ["settings_app.c"]
 include = ["include"]
+
+[about]
+title = "Settings for apps"
+text = "Lets an app read and change the settings."

@@ -48,6 +48,10 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
 * **`component.toml`** (one per directory): name, layer, `origin` (`"own"` or
   `"third-party"`), SPDX licence, sources, include dirs, `requires`/`provides`, board roles it `uses` (exclusive), raw `[[pin]]`, `[[irq]]`,
   `[[dma]]` claims, `[[buffer]]` placements (`load = false` = NOLOAD), typed `[options.*]`.
+  Optional `helper = true`: of no use by itself (e.g. shared memory for others); the builder leaves it out together with
+  the last part that requires it. A product's own list stays as it is written.
+  Optional `[about]`: `title` (at most 40 characters) and `text`, one or two plain sentences on what somebody gets or
+  loses with it, for people who choose parts; nothing of it goes into the image.
   A **core-B component** (`core = "b"`, layer `coreb-exec`, `ldscript = "<file>"`) is compiled
   with `-DMUNIX_CORE_B` and linked into its own ELF (`build/<product>/coreb/coreb_exec.elf`,
   same post-link check). Its binary `coreb_exec.bin` is embedded in the core-A image by an

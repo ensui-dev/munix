@@ -5,8 +5,13 @@
 [component]
 name = "service-lend"
 layer = "service"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["lend"]
 sources = ["lend.c"]
 include = ["include"]
+
+[about]
+title = "Shared memory"
+text = "Lets two parts take turns with the same piece of memory."

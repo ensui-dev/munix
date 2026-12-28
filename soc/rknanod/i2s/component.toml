@@ -11,3 +11,7 @@ provides = ["i2s"]
 requires = ["port-soc", "clk"]
 sources = ["i2s.c"]
 include = ["include", "../include"]
+
+[about]
+title = "Sound output"
+text = "Sends the sound to the headphone converter. Without it there is no sound."

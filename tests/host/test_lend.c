@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * services/usb/lend.c: every order of up to eight calls of owner and borrower. The piece never has two holders, the
+ * services/lend/lend.c: every order of up to eight calls of owner and borrower. The piece never has two holders, the
  * borrower is asked exactly when the owner waits, the owner is told exactly once when it comes back, and nobody waits
  * for a piece that is free. Then with the USB class: a command that comes while its buffers are lent.
  */

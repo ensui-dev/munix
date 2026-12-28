@@ -10,3 +10,7 @@ licence = "GPL-2.0-only"
 provides = ["pwm"]
 sources = ["pwm.c"]
 include = ["include", "../include"]
+
+[about]
+title = "Dimmer"
+text = "Makes the signal that sets the backlight's brightness."

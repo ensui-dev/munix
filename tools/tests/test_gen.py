@@ -65,6 +65,22 @@ class GenChecks(unittest.TestCase):
         self.assertTrue(any(needle in e for e in cm.exception.errors),
                         f"{needle!r} not in {cm.exception.errors}")
 
+    def test_helper(self):
+        for ok in (True, False):
+            c = comp("a")
+            c["component"]["helper"] = ok
+            self.resolve([c])
+        c["component"]["helper"] = "yes"
+        self.assertGenError([c], "helper must be true or false")
+
+    def test_about_section(self):
+        self.resolve([comp("a", about={"title": "Card", "text": "Reads files from the card."})])
+        for bad, needle in (({"title": "Card"}, "about.text must be"), ({"title": " ", "text": "x"}, "about.title must be"),
+                            ({"title": "x" * 41, "text": "x"}, "longer than 40"), ({"title": 1, "text": "x"}, "about.title must be"),
+                            ({"title": "a", "text": "x\ny"}, "about.text must be"), ("Card", "[about] must be a table"),
+                            ({"title": "a", "text": "x", "cost": "1"}, "unknown about key 'cost'")):
+            self.assertGenError([comp("a", about=bad)], needle)
+
     def test_ui_section(self):
         ok = {"name": "Stopwatch", "themes": ["dark"], "styles": ["smooth"], "large_text": False,
               "chars": {"hero": "0123456789:.", "heading": ""}, "scene": {"nodes": 16, "arena": 512}}

@@ -18,3 +18,7 @@ ldscript = "../module.ld"
 [module]
 name = "dsd"
 formats = ["DSDF", "DSDI"]
+
+[about]
+title = "DSD"
+text = "Plays .dsf and .dff files. Without it these files can't be played."

@@ -48,3 +48,7 @@ role = "lcd_wrn"
 [[pin]]
 pin = "GPIO0_25"
 role = "lcd_rs"
+
+[about]
+title = "Screen connection"
+text = "Carries pictures from memory to the screen."

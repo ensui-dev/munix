@@ -13,3 +13,7 @@ provides = ["coreb-ctl"]
 requires = ["port-soc", "coreb-exec"]
 sources = ["coreb.c", "coreb_mod.c", "exec_blob.S"]
 include = ["include", "../include", "../../../coreb/include"]
+
+[about]
+title = "Second core control"
+text = "Switches the second processor core on and off and talks to it. Needed for music."

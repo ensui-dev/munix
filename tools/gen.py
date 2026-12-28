@@ -706,6 +706,24 @@ def check_ui(ui) -> list:
     return errors
 
 
+ABOUT_TITLE_MAX = 40
+
+
+def check_about(about, cname: str) -> list:
+    """A component's optional [about] section: a title of a few plain words and a text that says what somebody gets or
+    loses with it, for people who choose parts (docs/builder.md). Nothing of it goes into the image."""
+    if not isinstance(about, dict):
+        return [f"{cname}: [about] must be a table"]
+    errors = [f"{cname}: unknown about key {k!r} (known: title, text)" for k in about if k not in ("title", "text")]
+    for k in ("title", "text"):
+        v = about.get(k)
+        if not isinstance(v, str) or not v.strip() or not v.isprintable():
+            errors.append(f"{cname}: about.{k} must be a line of text")
+    if isinstance(about.get("title"), str) and len(about["title"]) > ABOUT_TITLE_MAX:
+        errors.append(f"{cname}: about.title is longer than {ABOUT_TITLE_MAX} characters")
+    return errors
+
+
 def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
     errors: list[str] = []
     s = soc.get("soc", {})
@@ -851,6 +869,10 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                     errors.append(f"{cname}: [module] id must be four characters A-Z a-z 0-9 _")
         if meta.get("layer") == "app":
             errors.extend(check_app_manifest(c, cname))
+        if not isinstance(meta.get("helper", False), bool):     # for the builder: of no use by itself, it goes when
+            errors.append(f"{cname}: helper must be true or false")     # no part that is left requires it
+        if "about" in c:
+            errors.extend(check_about(c["about"], cname))
         if not meta.get("licence"):
             errors.append(f"{cname}: no SPDX licence")
         errors.extend(check_manifest_provenance(meta))

@@ -13,3 +13,7 @@ provides = ["ui-pages"]
 requires = ["ui-core", "ui-scene"]
 sources = ["pages.c"]
 include = ["include"]
+
+[about]
+title = "Screens for a small firmware"
+text = "Pages with settings, lists and key hints, for a firmware of your own."

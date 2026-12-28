@@ -65,6 +65,8 @@ void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *c
     appsrv_add(srv, APP_CAP_SYSTEM, serve, a);
 }
 
+void sysapp_can(struct sysapp *a, uint32_t can) { a->page.can |= can; }
+
 void sysapp_app(struct sysapp *a, const char *id, unsigned idlen)
 {
     uint32_t h = 2166136261u;

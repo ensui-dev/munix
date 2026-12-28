@@ -14,3 +14,7 @@ requires = ["vop", "port-soc"]
 sources = ["panel.c"]
 include = ["include"]
 uses = ["lcd_reset"]
+
+[about]
+title = "Screen panel"
+text = "Starts the board's screen. Without it nothing can be shown."

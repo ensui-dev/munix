@@ -6,9 +6,14 @@
 [component]
 name = "soc-rknanod-clk"
 layer = "soc-driver"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["clk"]
 requires = ["port-soc"]
 sources = ["clk.c"]
 include = ["include", "../include"]
+
+[about]
+title = "Clock speed"
+text = "Sets how fast the chip runs."
