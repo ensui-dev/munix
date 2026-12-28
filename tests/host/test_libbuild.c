@@ -99,6 +99,8 @@ static struct file *add_file(int dir, const char *name)
     f->time = rnd(1u << 30);
     f->cluster = rnd(1u << 24);
     f->t.len_s = (uint16_t)rnd(600);
+    f->t.sound = (uint8_t)rnd(32);
+    f->t.ext = !rnd(4);
     return f;
 }
 static void clear(void) { nfiles = ndirs = 0; add_dir(0, ""); }
@@ -269,12 +271,12 @@ static void verify(void)
         lr_unpack(r, &s);
         trimmed(t[0], q->t.text.title); trimmed(t[1], q->t.text.artist); trimmed(t[2], q->t.text.album);
         trimmed(t[3], q->t.text.album_artist); trimmed(t[4], q->t.text.genre);
-        CHECK(r->name == pg_name_hash(q->name) && r->size == q->size && r->time == q->time && (r->cluster & 0x3FFFFFFFu) == q->cluster && r->len_s == q->t.len_s);
+        CHECK(r->name == pg_name_hash(q->name) && r->size == q->size && r->time == ((q->time & ~31u) | q->t.sound) && (r->cluster & 0x3FFFFFFFu) == q->cluster && r->len_s == q->t.len_s);
         CHECK(s.track == q->t.track && s.disc == q->t.text.disc && s.year == q->t.year && s.format == 3 && s.contiguous == (q->cluster & 1u));
         if (*t[0]) CHECK(!strcmp(txt(lr_title(r)), t[0]));
         else {
             const char *a = txt(lr_title(r)), *dot = strrchr(q->name, '.');
-            size_t l = strlen(a), whole = dot && dot != q->name ? (size_t)(dot - q->name) : strlen(q->name);
+            size_t l = strlen(a), whole = dot && dot != q->name && !q->t.ext ? (size_t)(dot - q->name) : strlen(q->name);
             CHECK(l < 64 && (l == whole ? !memcmp(a, q->name, l) : whole > 63 && !strcmp(a + l - 3, "\xE2\x80\xA6") && !memcmp(a, q->name, l - 3)));
         }
         CHECK(*t[1] ? r->artist < m.artists && same_name(txt(nam(LI_ARTISTS, r->artist)->text), t[1]) : r->artist == LR_NONE);
@@ -425,7 +427,7 @@ static void change(void)                         /* some files edited, gone, new
 {
     for (int i = 0; i < nfiles; i++) {
         struct file *f = &files[i];
-        if (!rnd(12)) { f->time++; phrase(f->t.text.artist, 2); phrase(f->t.text.title, 3); }
+        if (!rnd(12)) { f->time += 32; phrase(f->t.text.artist, 2); phrase(f->t.text.title, 3); }
         else if (!rnd(12)) f->gone = 1;
         else if (!rnd(20)) f->cluster ^= 5u;     /* moved, not changed: its tags aren't read again */
     }
@@ -482,7 +484,7 @@ static void going_on(int first)
     static uint32_t s[128];
     card(1200, 1200);
     mixed(7, 150);
-    if (!first) { CHECK(build(0) == LB_OK); for (int i = 0; i < nfiles; i++) if (rnd(3)) files[i].time++; }
+    if (!first) { CHECK(build(0) == LB_OK); for (int i = 0; i < nfiles; i++) if (rnd(3)) files[i].time += 32; }
     memcpy(start, disk, sizeof start);
     struct ix was = x;
     ops = tag_reads = 0;
@@ -529,7 +531,7 @@ static void going_on(int first)
         CHECK(r == LB_ESTOP || r == LB_OK);
         halt_at = 0;
         struct file *q = &files[rnd((uint32_t)nfiles)];
-        q->time++;
+        q->time += 32;
         phrase(q->t.text.title, 3);
         CHECK(build(0) == LB_OK);
         verify();
@@ -620,7 +622,7 @@ int main(int argc, char **argv)
     mixed(10, 100);
     CHECK(build(0) == LB_OK && same() == LB_SAME);
     files[50].size++; CHECK(same() == LB_OK); files[50].size--;
-    files[50].time++; CHECK(same() == LB_OK); files[50].time--;
+    files[50].time += 32; CHECK(same() == LB_OK); files[50].time -= 32;
     files[50].gone = 1; CHECK(same() == LB_OK); files[50].gone = 0;
     files[50].cluster++; CHECK(same() == LB_OK); files[50].cluster--;
     what = "a file comes or goes during the build";
@@ -763,7 +765,7 @@ big_ones:;
         costs(big[i].name);
         CHECK(!m.left_out);
         nrd = nwr = srd = swr = tag_reads = 0;
-        files[77].time++;
+        files[77].time += 32;
         CHECK(build(0) == LB_OK && tag_reads == 1);
         a = nrd; c = srd; d = nwr; e = swr;
         verify();

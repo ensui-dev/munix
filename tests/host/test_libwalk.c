@@ -37,6 +37,7 @@ static const struct ix_io io = { rd, wr, 0 };
 static struct ix x;
 static struct lb b;
 static struct lw w;
+static int cant(unsigned format, uint32_t rate, unsigned ch) { return format > 6u ? LIB_N_FORMAT : (rate && rate != 44100u) || ch > 2u ? LIB_N_SOUND : 0; }
 static uint32_t buf[11 * 128], tbuf[16 * 128 + 1], qbuf[LQ_BUFS * 128], sb[128];
 
 static uint32_t nbuf = 16;
@@ -81,6 +82,7 @@ static uint32_t show(int print)
     memset(&q, 0, sizeof q);
     q.x = &x;
     q.buf = qbuf;
+    q.cant = cant;
     uint32_t n = lq_meta(&q)->songs, seen = 0;
     struct lib_list l = { LIB_L_SONGS, 0, 0, 0, 0 };
     for (uint32_t i = 0; i < n; i++, seen++) {
@@ -90,8 +92,15 @@ static uint32_t show(int print)
         uint32_t num, one = 1, len;
         CHECK(lq_song(&q, &l, i, &num, &c) == LQ_OK && lq_rows(&q, &l, i, &one, &r, &len) == LQ_OK);
         lr_unpack(&c, &s);
-        if (print) printf("S %08x%08x|%s|%s|%s|%s|%u|%u|%u|%u|%u|%u|%u\n", r.id[1], r.id[0], r.text, r.text2, name(LIB_L_ALBUMS, c.album),
-                          name(LIB_L_GENRES, c.genre), r.track, r.disc, r.year, r.len_s, s.format, c.size, c.time);
+        uint32_t rate;
+        unsigned ch;
+        lr_sound_of(c.time & LR_SOUND, &rate, &ch);
+        CHECK(!(r.flags & LIB_F_CANT) == !r.why && r.why == cant(s.format, rate, ch));
+        q.cant = 0;                              /* a firmware that plays it all, over the same index */
+        CHECK(lq_rows(&q, &l, i, &one, &r, &len) == LQ_OK && !(r.flags & LIB_F_CANT) && !r.why);
+        q.cant = cant;
+        if (print) printf("S %08x%08x|%s|%s|%s|%s|%u|%u|%u|%u|%u|%u|%u|%u|%u\n", r.id[1], r.id[0], r.text, r.text2, name(LIB_L_ALBUMS, c.album),
+                          name(LIB_L_GENRES, c.genre), r.track, r.disc, r.year, r.len_s, s.format, c.size, c.time & ~LR_SOUND, (unsigned)rate, ch);
     }
     return seen;
 }

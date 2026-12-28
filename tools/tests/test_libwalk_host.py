@@ -21,7 +21,7 @@ SOURCES = ["services/library/index/%s.c" % n for n in ("libbuild", "libread", "l
 SOURCES += ["services/library/tags.c", "services/library/pager.c"]
 
 
-def song(title, artist, album, genre="", track=0, disc=0, year=0, seconds=0, pad=0, kind="flac", before=0):
+def song(title, artist, album, genre="", track=0, disc=0, year=0, seconds=0, pad=0, kind="flac", before=0, rate=44100, ch=2):
     """a file's bytes and what the library should say of it"""
     want = (title, artist, album, genre or "-", track, disc, year, seconds)
     if kind == "mp3":
@@ -30,7 +30,7 @@ def song(title, artist, album, genre="", track=0, disc=0, year=0, seconds=0, pad
     c = ["COMMENT=" + "z" * before] * bool(before) + ["%s=%s" % (k, v) for k, v in (("TITLE", title), ("ARTIST", artist), ("ALBUM", album), ("GENRE", genre), ("TRACKNUMBER", track),
                                        ("DISCNUMBER", disc), ("DATE", year)) if v]
     info = bytearray(34)
-    struct.pack_into(">Q", info, 10, 44100 << 44 | 1 << 41 | 15 << 36 | seconds * 44100)
+    struct.pack_into(">Q", info, 10, rate << 44 | (ch - 1) << 41 | 15 << 36 | seconds * rate)
     return b"fLaC\0" + struct.pack(">I", 34)[1:] + bytes(info) + tg.vorbis_block(c) + b"\xff\xf8" + b"\0" * pad, want
 
 
@@ -43,6 +43,10 @@ FILES = [       # path, song or bytes; None: a folder. Those marked are not to b
     ("/Music/late.Mp3", song("Late", "Bo", "Two", "Rock", kind="mp3", pad=9000)),
     ("/Music/no tags.wav", (b"RIFF\x24\0\0\0WAVEfmt \x10\0\0\0\1\0\2\0\x44\xac\0\0\x10\xb1\2\0\4\0\x10\0data\0\0\0\0",
                             ("no tags", "", "-", "-", 0, 0, 0, 0))),
+    ("/Music/other.M4a", (b"\0\0\0\x18ftypM4A " + b"\0" * 600, ("other.M4a", "", "-", "-", 0, 0, 0, 0))),     # in the lists, though it can't be played
+    ("/Music/some.Aif", (b"FORM\0\0\0\0AIFF" + b"\0" * 600, ("some.Aif", "", "-", "-", 0, 0, 0, 0))),
+    ("/Music/slow.flac", song("Slow", "Bo", "Two", "Rock", 2, seconds=9, rate=32000)),
+    ("/Music/wide.flac", song("Wide", "Bo", "Two", "Rock", 3, seconds=9, ch=6)),
     ("/Music/MUNIX/", None), ("/Music/MUNIX/in.flac", song("In", "Ann", "One", "Jazz", 4)),
     ("/Music/.trash/", None), ("/Music/.trash/gone.flac", b"x"),
     ("/MUNIX/", None), ("/MUNIX/own.flac", b"x"),
@@ -51,7 +55,8 @@ FILES = [       # path, song or bytes; None: a folder. Those marked are not to b
     ("/Empty/", None),
 ]
 HIDDEN = ("/.hidden", "/readme", "/empty.flac", "/noext", "/a.flac.txt", "/Music/.trash", "/MUNIX", "/$recycle", "/System")
-FORMATS = {"wav": 1, "flac": 2, "mp3": 3}
+FORMATS = {"wav": 1, "flac": 2, "mp3": 3, "m4a": 7, "aif": 12}
+SOUND = {"/Music/slow.flac": (32000, 2), "/Music/wide.flac": (44100, 3), "/Music/other.M4a": (0, 2), "/Music/some.Aif": (0, 2), "/Music/late.Mp3": (0, 2)}    # 3: more than two
 
 
 def crowd():                             # (more than fsimage's FAT32 folders hold: exFAT has all)
@@ -130,7 +135,7 @@ class LibwalkHost(unittest.TestCase):
                     continue
                 blob, (title, artist, album, genre, track, disc, year, seconds) = what
                 want.add("|".join(map(str, (title, artist, album, genre, track, disc, year, seconds, FORMATS[p.rsplit(".", 1)[1].lower()],
-                                            len(blob), times[p]))))
+                                            len(blob), times[p] & ~31, *SOUND.get(p, (44100, 2))))))
             got = [ln.split("|", 1) for ln in r.stdout.splitlines() if ln.startswith("S ")]
             self.assertEqual(len({i for i, _ in got}), len(got))
             self.assertEqual(sorted({g for _, g in got} ^ want), [])

@@ -3,7 +3,8 @@
 /* The volume as the library's builder sees it: see munix/libwalk.h. */
 #include "munix/libwalk.h"
 
-static const char *const exts[] = { "WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS" };        /* LW_* - 1 */
+static const char *const exts[] = { "WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS",         /* LW_* - 1; the last two are one */
+                                    "M4A", "AAC", "OGG", "WMA", "APE", "AIFF", "AIF" };
 
 static int up(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 static int same(const char *a, const char *b) { while (*a && up(*a) == up(*b)) { a++; b++; } return up(*a) == up(*b); }
@@ -12,7 +13,7 @@ static unsigned format_of(const char *n)
 {
     const char *dot = 0;
     for (; *n; n++) if (*n == '.') dot = n;
-    for (unsigned i = 0; dot && i < sizeof exts / sizeof *exts; i++) if (same(dot + 1, exts[i])) return i + 1u;
+    for (unsigned i = 0; dot && i < sizeof exts / sizeof *exts; i++) if (same(dot + 1, exts[i])) return i < LW_AIFF ? i + 1u : LW_AIFF;
     return 0;
 }
 
@@ -122,9 +123,11 @@ static int w_tags(void *c, const struct lb_ent *e, struct lb_tags *t)
         tags_read_lib(rd, w, e->size, &w->tag, &t->text, w->text);
         t->track = w->tag.track;
         t->year = w->tag.year;
-        if (!w->lost && tags_format(rd, w, e->size, &fm) && fm.rate) {
+        t->ext = e->format >= LW_M4A;
+        if (!w->lost && !t->ext && tags_format(rd, w, e->size, &fm) && fm.rate) {
             uint32_t s = fm.frames / fm.rate;
             t->len_s = (uint16_t)(s > 0xFFFFu ? 0xFFFFu : s);
+            t->sound = (uint8_t)lr_sound(fm.rate, fm.ch);
         }
     }
     if (stopped(w)) return LB_WALK_STOP;

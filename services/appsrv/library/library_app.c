@@ -563,6 +563,7 @@ void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fs
     view->x.cur = -1;
     la->q.x = &view->x;
     la->q.buf = buf;
+    la->q.cant = ops->cant;
     la->gen = card->gen;
     la->home_gen = home ? home->gen : 0;
     la->st.size = sizeof la->st;
@@ -603,7 +604,7 @@ int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg
         }
         if (!e) e = rows(la, &l, m->w[2], &n, &r, &len, 0);
         if (e) er = err(e);
-        else if (!n || r.kind != LIB_R_SONG || (r.flags & LIB_F_MISSING)) er = SYS_EINVAL;
+        else if (!n || r.kind != LIB_R_SONG || (r.flags & (LIB_F_MISSING | LIB_F_CANT))) er = SYS_EINVAL;
         else if (r.id[0] == m->w[3]) {           /* else: another song by now */
             s->song[0] = r.id[0];
             s->song[1] = r.id[1];
@@ -683,11 +684,15 @@ int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slo
         struct lib_rec rec;
         struct lib_song song_;
         uint32_t one = 1, len, num;
+        struct pg_slot *o = &out[i];
         if (turn()) { e = SYS_ESTATE; break; }
+        /* can't be played: known without its texts, which are most of the reads (a card may have thousands in a row) */
+        if (!lq_song(&la->q, &la->playing, first + i, &num, &rec)) {      /* (not the favourites: below) */
+            if (lq_cant(&la->q, &rec)) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }
+        }
         if (rows(la, &la->playing, first + i, &one, &r, &len, turn)) { e = SYS_ESTATE; break; }
         if (!one) break;                         /* (the list's end) */
-        struct pg_slot *o = &out[i];
-        if (r.flags & LIB_F_MISSING) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }      /* (a file without a place: skipped) */
+        if (r.flags & (LIB_F_MISSING | LIB_F_CANT)) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }      /* (nothing to open: skipped) */
         if (turn() || song(la, &la->playing, first + i, &num, &rec, turn)) { e = SYS_ESTATE; break; }
         lr_unpack(&rec, &song_);
         o->key.hash = rec.name;

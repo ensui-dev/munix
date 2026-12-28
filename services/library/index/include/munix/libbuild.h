@@ -26,13 +26,13 @@
 #include "munix/names.h"
 #include "munix/tags.h"
 
-struct lb_ent {                         /* a folder, or a file the player can play */
+struct lb_ent {                         /* a folder, or a music file */
     const char *name;                   /* whole, until the next call */
     uint32_t size, time, cluster;       /* size: at most 4 GB - 1 */
     uint32_t run;                       /* a folder in one piece without a chain: its sectors, else 0 */
     uint8_t dir, contiguous, format;    /* format: 0-15, the walk's own numbers */
 };
-struct lb_tags { struct tags_lib text; uint16_t track, year, len_s; };
+struct lb_tags { struct tags_lib text; uint16_t track, year, len_s; uint8_t sound, ext; };        /* lr_sound; ext: a title made of the file's name keeps its extension */
 
 enum { LB_WALK_END = 0, LB_WALK_BAD = -1, LB_WALK_STOP = -2 };
 struct lb_walk {                        /* the volume */

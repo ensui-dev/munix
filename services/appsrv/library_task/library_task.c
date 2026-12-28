@@ -22,9 +22,10 @@ static int may_write(int create)
     return !computer() && (load == LIBRARY_QUIET || (load == LIBRARY_LIGHT && !create));
 }
 static int may_change(const struct k_task *t) { return lib->conf->may_change(t); }
+static int cant(unsigned format, uint32_t rate, unsigned ch) { return lib->conf->cant ? lib->conf->cant(format, rate, ch) : 0; }
 static void changed(void) { appsrv_signal(lib->conf->srv, APP_EV_LIBRARY); }
 static void also(void) { if (lib->also) lib->also(); }
-static const struct libapp_ops ops = { take, give, nap, now_ms, computer, may_write, playing, may_change, changed, also };
+static const struct libapp_ops ops = { take, give, nap, now_ms, computer, may_write, playing, may_change, cant, changed, also };
 
 static void entry(void *arg)
 {

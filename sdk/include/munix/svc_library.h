@@ -42,8 +42,8 @@ enum {
        (the list's length after the last), so the letter of a row is the last i whose entry is not above it */
     LIB_LETTERS = 51,
     /* w1 = struct lib_list, w2 = row, w3 = the low word of the identity the caller saw there: the list plays from that
-       row on, to its end (repeat and shuffle as set). Lists of songs only, else SYS_EINVAL; another song in that row
-       by now: SYS_ESTATE, nothing changes */
+       row on, to its end (repeat and shuffle as set). Lists of songs only, else SYS_EINVAL, as for a song that can't be
+       played (LIB_F_CANT); another song in that row by now: SYS_ESTATE, nothing changes */
     LIB_PLAY = 52,
     /* as LIB_PLAY's w1 to w3, w4 = 0 ask, 1 add, 2 remove -> as BRS_FAV: w1 = it is a favourite now, w2 = 0 no problem,
        1 full, 2 busy, 3 can't be read now, 4 done, but not kept after switching off */
@@ -86,6 +86,14 @@ enum { LIB_R_SONG = 0, LIB_R_ARTIST, LIB_R_ALBUM, LIB_R_GENRE, LIB_R_PLAYLIST };
 #define LIB_F_UNKNOWN  0x08u            /* the row of songs without this tag, always last: `text` is empty, the UI has
                                            the word for it */
 #define LIB_F_VARIOUS  0x10u            /* the artist "Various artists" that the library made up: likewise */
+#define LIB_F_CANT     0x20u            /* a song that can't be played, `why` says why: it is listed and counted; a list that
+                                           plays goes past it, LIB_PLAY from it is SYS_EINVAL. Worked out when the row is
+                                           read, by the decoders and rates of the firmware that runs: the index only says
+                                           what the file is */
+enum {                                  /* lib_row.why. More may follow: a number an app doesn't know is "can't be played" */
+    LIB_N_FORMAT = 1,                   /* a format the player has no decoder for */
+    LIB_N_SOUND,                        /* a sampling rate or a number of channels that it can't play */
+};
 struct lib_row {                        /* 124 bytes */
     uint32_t id[2];                     /* the identity, low word first */
     uint32_t num;                       /* for lib_list.a and .b */
@@ -94,7 +102,7 @@ struct lib_row {                        /* 124 bytes */
     uint16_t year;                      /* a song's or an album's, 0 unknown */
     uint16_t track;                     /* a song's number on its disc, 0 unknown */
     uint8_t disc, kind, flags, volume;  /* 0 unknown; LIB_R_*; LIB_F_*; where the file is */
-    uint8_t pad[2];
+    uint8_t why, pad;                   /* LIB_N_*, with LIB_F_CANT */
     char text[64];                      /* UTF-8, a longer one cut at a character and ended with "..." as one
                                            character (U+2026), inside the size: title or name; a song without a title: its file's
                                            name without the extension */

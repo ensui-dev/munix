@@ -12,6 +12,7 @@
 #include "ap30_workram.h"
 _Static_assert(AP30_WORKRAM_BYTES >= LIBAPP_WORK, "the library's work memory");
 
+_Static_assert((int)PLAYER_CANT_FORMAT == LIB_N_FORMAT && (int)PLAYER_CANT_SOUND == LIB_N_SOUND, "the same reasons");
 static struct library lib;
 struct library *ap30_library(void) { return &lib; }
 
@@ -28,7 +29,7 @@ _Static_assert(LIBRARY_PLAY_DEPTH <= SET_RES_DEPTH && LIBRARY_PLAY_WORDS == SET_
 
 static void start(void)
 {
-    static struct library_conf conf = { .prio = 5, .load = load, .computer = ap30_computer, .may_change = ap30_may_change };
+    static struct library_conf conf = { .prio = 5, .load = load, .computer = ap30_computer, .may_change = ap30_may_change, .cant = player_cant };
     static const struct library_play_conf play = { &lib, ap30_playing_where, ap30_playing_folder, before };
     static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept };
     struct brapp *b = ap30_browser();

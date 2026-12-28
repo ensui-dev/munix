@@ -5,6 +5,7 @@
 #include "munix/fs.h"
 #include "munix/libid.h"
 #include "munix/libread.h"
+#include "munix/libwalk.h"
 
 _Static_assert(LIB_LETTERS_N == COL_LETTERS, "the letters apps know are the ones names sort under");
 #define TRY(x) do { int e_ = (x); if (e_) return e_; } while (0)
@@ -178,6 +179,14 @@ static int text(struct lib_reader *q, uint32_t place, char *to, uint32_t cap)
     return LQ_OK;
 }
 
+int lq_cant(const struct lib_reader *q, const struct lib_rec *rec)
+{
+    uint32_t rate;
+    unsigned ch;
+    lr_sound_of(rec->time & LR_SOUND, &rate, &ch);
+    return q->cant ? q->cant(rec->where >> 20 & 15u, rate, ch) : 0;
+}
+
 static int song_row(struct lib_reader *q, uint32_t num, struct lib_row *r)
 {
     const struct li_meta *m = lq_meta(q);
@@ -196,6 +205,8 @@ static int song_row(struct lib_reader *q, uint32_t num, struct lib_row *r)
     r->track = s.track;
     r->disc = s.disc;
     r->kind = LIB_R_SONG;
+    r->why = (uint8_t)lq_cant(q, &c);
+    if (r->why) r->flags |= LIB_F_CANT;
     TRY(text(q, s.title, r->text, sizeof r->text));
     if (c.artist >= m->artists) return LQ_OK;
     struct li_name a;

@@ -30,6 +30,7 @@ struct library_conf {
     int (*load)(void);                           /* LIBRARY_* now */
     int (*computer)(void);                       /* a computer reads the card */
     int (*may_change)(const struct k_task *t);   /* t may change what plays and what is kept */
+    int (*cant)(unsigned format, uint32_t rate, unsigned ch);    /* munix/libread.h; 0 also while it isn't known yet */
 };
 
 struct library {

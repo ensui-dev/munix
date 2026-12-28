@@ -221,7 +221,7 @@ static __attribute__((noinline)) int old_song(struct lb *b, struct old *o, const
         if (r.name == name) break;
     }
     if (i == o->first) o->first++;               /* (the same order as last time: found at once) */
-    if (r.size != e->size || r.time != e->time) return 0;
+    if (r.size != e->size || (r.time ^ e->time) > LR_SOUND) return 0;
     if (!o->valid) __builtin_memset(t, 0, sizeof *t);
     int as = o->valid && r.artist == o->artist, al = o->valid && r.album == o->album, ge = o->valid && r.genre == o->genre;
     o->valid = 0;
@@ -240,6 +240,7 @@ static __attribute__((noinline)) int old_song(struct lb *b, struct old *o, const
     t->track = s.track;
     t->year = s.year;
     t->len_s = r.len_s;
+    t->sound = r.time & LR_SOUND;
     o->artist = r.artist;
     o->album = r.album;
     o->genre = r.genre;
@@ -400,11 +401,11 @@ static int fits(const struct lb *b, const struct songs *o, uint32_t n)
            (o->text.bytes + 5u * 64u) / 4u <= LR_TITLE_MAX;
 }
 
-static void file_title(char to[TAGS_LIB_TEXT], const char *name)
+static void file_title(char to[TAGS_LIB_TEXT], const char *name, int ext)
 {
     uint32_t n = lr_strlen(name), dot = n;
     while (dot && name[dot] != '.') dot--;
-    if (dot) n = dot;                            /* without the extension */
+    if (dot && !ext) n = dot;
     if (n < TAGS_LIB_TEXT) { __builtin_memcpy(to, name, n); to[n] = 0; return; }
     n = fs_utf8_fit(name, TAGS_LIB_TEXT - 4u);
     __builtin_memcpy(to, name, n);
@@ -414,7 +415,7 @@ static void file_title(char to[TAGS_LIB_TEXT], const char *name)
 static __attribute__((noinline)) int song(struct lb *b, struct songs *o, const struct lb_ent *e, uint32_t name, uint32_t folder, uint64_t folder_id)
 {
     struct tags_lib *t = &b->tag.text;
-    struct lib_rec r = { .name = name, .size = e->size, .time = e->time, .folder = (uint16_t)folder,
+    struct lib_rec r = { .name = name, .size = e->size, .time = (e->time & ~LR_SOUND) | b->tag.sound, .folder = (uint16_t)folder,
                          .artist = LR_NONE, .album = LR_NONE, .genre = LR_NONE, .len_s = b->tag.len_s };
     struct refs has = { { NM_NONE, NM_NONE, NM_NONE }, 0 };
     struct lib_song s = { .cluster = e->cluster, .year = b->tag.year, .track = b->tag.track, .disc = t->disc, .format = e->format & 15u,
@@ -422,7 +423,7 @@ static __attribute__((noinline)) int song(struct lb *b, struct songs *o, const s
     uint8_t key[COL_KEY];
     char *const each[5] = { t->title, t->artist, t->album, t->album_artist, t->genre };
     for (unsigned i = 0; i < 5; i++) nm_trim(each[i]);
-    if (!*t->title) file_title(t->title, e->name);
+    if (!*t->title) file_title(t->title, e->name, b->tag.ext);
     int err = put_text(o, t->title, &s.title);
     if (!err && *t->artist) err = name_entry(b, o, ARTIST, nm_hash(NM_SEED, t->artist), t->artist, NM_NONE, &has.ent[ARTIST]);
     if (!err && *t->album) {

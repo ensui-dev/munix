@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * The folders of a FAT32 / exFAT volume and the tags of their songs, for the library's builder (munix/libbuild.h): the
- * files the player plays, without hidden names and what other systems keep at the top of a volume. No kernel calls
+ * files of music, whether the player can play them or not, without hidden names and what other systems keep at the top of a volume. No kernel calls
  * (host-tested on made-up volumes: tools/tests/test_libwalk_host.py).
  */
 #ifndef MUNIX_LIBWALK_H
@@ -12,7 +12,8 @@
 #include "munix/fs.h"
 #include "munix/libbuild.h"
 
-enum { LW_WAV = 1, LW_FLAC, LW_MP3, LW_DSF, LW_DFF, LW_OPUS };   /* lb_ent.format; stored in the index */
+enum { LW_WAV = 1, LW_FLAC, LW_MP3, LW_DSF, LW_DFF, LW_OPUS,     /* lb_ent.format; stored in the index */
+       LW_M4A, LW_AAC, LW_OGG, LW_WMA, LW_APE, LW_AIFF };       /* listed for their names: no tags are read from these */
 
 #define LW_EXTENTS 32u                  /* a file in more pieces: tags at its end may be missed */
 struct lw {

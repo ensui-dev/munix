@@ -51,6 +51,20 @@ int main(void)
     bad.cluster = 0; bad.format = 16;
     CHECK(lr_pack(&r, &bad) == -1);
 
+    static const uint32_t rates[] = { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800 };
+    uint32_t used = 0, fs;
+    unsigned ch;
+    for (unsigned i = 0; i < 16; i++)
+        for (unsigned c = 1; c <= 8; c++) {
+            uint32_t want = i < 14 ? rates[i] : i == 14 ? 0 : 37800;
+            unsigned k = lr_sound(want, c);
+            CHECK(k <= LR_SOUND);
+            used |= 1u << k;
+            lr_sound_of(k, &fs, &ch);
+            CHECK(fs == (i == 15 ? 1 : want) && ch == (c > 2 ? 3 : 2));
+        }
+    CHECK(used == 0xFFFFFFFFu && lr_sound(384000, 2) == lr_sound(64000, 2) && lr_sound(1, 1) == 15);
+
     for (unsigned i = 0; i < 6; i++) col_key(files[i], keys[i]);
     static const uint16_t ids[] = { 0, 1, 255, 256, 19999, LR_NONE }, ys[] = { 0, 1901, 1970, 2154 };
     static const uint16_t discs[] = { 0, 1, 2, 31 }, tracks[] = { 0, 1, 2, 255, 256, 1023 };

@@ -171,6 +171,10 @@ int player_head(int *track, uint32_t *frame);
 /* the tracks of the folder: how many, and a copy of one (0; -1 past the last). Safe from any task. */
 #define PLAYER_MAX_TRACKS 4096                  /* a folder's most tracks (the browser's BR_MAX) */
 int player_count(void);
+/* a file of that format (as pg_slot.kind), sampling rate (0: unknown) and number of channels can be played: 0, else why not,
+   by the decoders and rates of this image. Before the player has looked at its decoders: 0. Any task */
+enum { PLAYER_CANT_FORMAT = 1, PLAYER_CANT_SOUND };
+int player_cant(unsigned kind, uint32_t rate, unsigned ch);
 /* the folder-wide number of track 0 of the page in the player's list (0 for a folder of one page) */
 int player_base(void);
 int player_track(int i, struct player_track *out);

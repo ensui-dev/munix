@@ -315,7 +315,7 @@ static int place_in(unsigned slot, int k)
 static int ensure_module(uint32_t fmt)
 {
     int k = -1;
-    for (int i = 0; i < ncat; i++)
+    for (int i = 0; fmt && i < ncat; i++)        /* (0: a list's empty slot; a module of one format has a 0 too) */
         if (cat[i].fmt[0] == fmt || cat[i].fmt[1] == fmt) k = i;
     if (k < 0) return -1;
     for (unsigned s = 0; s < 2u; s++)
@@ -331,6 +331,7 @@ static int ensure_module(uint32_t fmt)
     return place_in(v, k);
 }
 
+static volatile uint8_t cat_known;              /* cat[] says which formats this image has */
 static int load_modules(void)
 {
     ncat = (int)(cfg->nmods < MAXCAT ? cfg->nmods : MAXCAT);
@@ -354,6 +355,7 @@ static int load_modules(void)
         for (unsigned c = 0; c < 4u; c++) cat[i].name[c] = (char)h[12 + c];
         cat[i].name[4] = 0;
     }
+    cat_known = 1;
     /* the first two that can be placed to start with; the others when a track needs them. A refused module is left
        out (M-017); only core B or the store failing, or no module left, stops the player */
     int e = -1;
@@ -669,7 +671,7 @@ static int take_chunk(const struct pg_slot *sl, int c, uint32_t first, uint32_t 
         if (pool_n + j + 1u > pool_max) { player_st.left_out++; continue; }
         tk[n] = (struct tk){ sl[i].cluster, sl[i].size, sl[i].key.hash, (uint16_t)pool_n,
                              (uint8_t)(sl[i].kind | sl[i].pad[1] << 3),
-                             (uint8_t)((sl[i].contiguous ? TK_CONTIG : 0) | sl[i].pad[0]) };
+                             (uint8_t)((sl[i].contiguous ? TK_CONTIG : 0) | (sl[i].kind ? 0 : TK_BAD) | sl[i].pad[0]) };
         for (unsigned k = 0; k < j; k++) pool[pool_n++] = sl[i].name[k];
         pool[pool_n++] = 0;
         n++;
@@ -930,8 +932,10 @@ static int next_from(int t, int dir_)
 static int step_track(int t, int dir_)
 {
     int n = next_from(t, dir_);
-    for (unsigned tries = 0; (n == NEXT_PAGE || n == PREV_PAGE) && tries < 64u; tries++) {
-        if (load_chunk(chunkwalk_edge(&cw, dir_, total())) <= 0) return -1;
+    for (uint32_t seen = 0; (n == NEXT_PAGE || n == PREV_PAGE) && seen <= total();) {    /* all of it once, no more */
+        uint32_t p = chunkwalk_edge(&cw, dir_, total());
+        if (load_chunk(p) <= 0) return -1;
+        seen += dir_ > 0 ? cw.first + cw.n - p : p + 1u - cw.first;
         n = next_from(chunkwalk_from(&cw, dir_), dir_);
     }
     return n < 0 ? -1 : n;
@@ -1160,6 +1164,14 @@ static const struct rate rates[] = {
 };
 #define NRATES (sizeof rates / sizeof rates[0])
 static int rate_index(uint32_t fs) { for (unsigned i = 0; i < NRATES; i++) if (rates[i].fs == fs) return (int)i; return -1; }
+int player_cant(unsigned kind, uint32_t rate, unsigned ch)
+{
+    uint32_t f = kind < sizeof fmts / sizeof *fmts ? fmts[kind] : 0u;
+    int have = !cat_known;
+    for (int i = 0; i < ncat; i++) have |= cat[i].fmt[0] == f || cat[i].fmt[1] == f;
+    if (!f || !have) return PLAYER_CANT_FORMAT;
+    return (rate && rate_index(rate) < 0) || ch > 2u ? PLAYER_CANT_SOUND : 0;
+}
 
 #define RING_BLOCKS 16u
 static struct rk_dma_lli lli[RING_BLOCKS] __attribute__((aligned(8)));

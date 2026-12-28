@@ -98,6 +98,8 @@ static void o_nap(uint32_t ms)
 static uint32_t o_now(void) { return now; }
 static int o_computer(void) { return computer; }
 static int o_may(int create) { return !playing || (may_any && (!create || may_create)); }
+static int no_flac;
+static int o_cant(unsigned format, uint32_t rate, unsigned ch) { return format > 6u || (no_flac && format == 2u) ? LIB_N_FORMAT : (rate && rate != 44100u) || ch > 2u ? LIB_N_SOUND : 0; }
 static int o_playing(void) { return playing; }
 static int o_change(const struct k_task *t) { (void)t; return allowed; }
 static void o_changed(void)
@@ -108,7 +110,7 @@ static void o_changed(void)
 }
 static uint32_t alsos;
 static void o_also(void) { alsos++; CHECK(!la.taken); }     /* it may lock the index itself */
-static const struct libapp_ops lops = { o_take, o_give, o_nap, o_now, o_computer, o_may, o_playing, o_change, o_changed, o_also };
+static const struct libapp_ops lops = { o_take, o_give, o_nap, o_now, o_computer, o_may, o_playing, o_change, o_cant, o_changed, o_also };
 
 static struct k_task me;
 static k_msg_t m;
@@ -254,6 +256,7 @@ static void there(uint32_t row)                  /* the file of slots[0] is in t
     nested = n;
     CHECK(found);
 }
+static uint32_t cant;
 static uint32_t plays(unsigned kind, uint32_t a)
 {
     uint32_t len = whole(kind, a), total, at;
@@ -263,6 +266,16 @@ static uint32_t plays(unsigned kind, uint32_t a)
         CHECK(ask(LIB_LIST, P(&l), i, P(rows), sizeof rows[0]) == APP_OK && m.w[1] == 1);
         id[0] = rows[0].id[0];
         id[1] = rows[0].id[1];
+        if (rows[0].flags & LIB_F_CANT) {        /* listed; not to be played, and gone past in a list that plays */
+            struct libapp_src any = { .list = LIB_L_SONGS };
+            CHECK(rows[0].why && source(kind, a, i, id[0]) == SYS_EINVAL);
+            if (kind != LIB_L_SONGS) continue;
+            at = i;
+            CHECK(libapp_src_open(&la, &any, &at, &total) == APP_OK && at == i && libapp_src_rows(&la, i, 1, slots, turn) == 1 && !slots[0].cluster && !slots[0].size && !slots[0].kind);
+            cant++;
+            continue;
+        }
+        CHECK(!rows[0].why);
         CHECK(source(kind, a, i, id[0]) == APP_OK && src.song[0] == id[0] && src.song[1] == id[1]);
         CHECK(source(kind, a, i, id[0] ^ 1u) == SYS_ESTATE && source(kind, a, i, id[0]) == APP_OK);
         src.row = (i + 3u) % len;                /* the row is only a hint */
@@ -283,7 +296,13 @@ static uint32_t plays(unsigned kind, uint32_t a)
 }
 static void sources(uint32_t songs)
 {
-    CHECK(plays(LIB_L_SONGS, 0) == songs);
+    cant = 0;
+    CHECK(plays(LIB_L_SONGS, 0) == songs && cant == 4);
+    uint32_t few = cant;                         /* a firmware without the FLAC decoder, over the same index */
+    no_flac = 1;
+    cant = 0;
+    CHECK(plays(LIB_L_SONGS, 0) == songs && cant > few && cant < songs);
+    no_flac = 0;
     uint32_t sum = 0;
     for (uint32_t i = 0, n = whole(LIB_L_ARTISTS, 0); i < n; i++) {
         l = (struct lib_list){ LIB_L_ARTISTS, 0, la.st.vol[0].c_lists, 0, 0 };
@@ -466,6 +485,19 @@ static void with_favs(uint32_t songs)
 
     what = "favourites: playing";
     while (nmodel < 6u) { static uint32_t k; CHECK(fav_op(LIB_L_SONGS, 0, k, (uint32_t)all_songs[k].id, 1) == APP_OK && !m.w[2]); change(&all_songs[k++], 1); while (favapp_work(&fa) == FAV_MORE) ; }
+    for (uint32_t i = 0; i < songs; i++) {       /* one that can't be played, as the newest */
+        l = (struct lib_list){ LIB_L_SONGS, 0, la.st.vol[0].c_lists, 0, 0 };
+        CHECK(ask(LIB_LIST, P(&l), i, P(rows), sizeof rows[0]) == APP_OK && m.w[1] == 1);
+        if (!(rows[0].flags & LIB_F_CANT)) continue;
+        for (uint32_t on = in_model(&all_songs[i]) ? 0 : 1; on < 2u; on++) {
+            while (favapp_work(&fa) == FAV_MORE) ;
+            CHECK(fav_op(LIB_L_SONGS, 0, i, (uint32_t)all_songs[i].id, on ? 1 : 2) == APP_OK && !m.w[2]);
+            change(&all_songs[i], (int)on);
+        }
+        cant++;
+        break;
+    }
+    CHECK(cant == 1);
     same_list();
     len = la.st.favs;
     struct appsrv_caller who = { 0, &me, 0 };
@@ -476,6 +508,12 @@ static void with_favs(uint32_t songs)
     CHECK(libapp_src(&la, &who, &m, &src) == APP_OK && src.list == LIB_L_FAVS);
     at = LIB_NOROW;
     CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == 2 && total == len);
+    CHECK(libapp_src_rows(&la, 0, 1, slots, turn) == 1 && !slots[0].cluster && !slots[0].size && !slots[0].kind);  /* gone past */
+    l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
+    CHECK(ask(LIB_LIST, P(&l), 0, P(rows), sizeof rows[0]) == APP_OK && rows[0].flags & LIB_F_CANT && rows[0].why);
+    m = (k_msg_t){ { LIB_PLAY, P(&l), 0, rows[0].id[0], 0, 0 } };
+    struct libapp_src none;
+    CHECK(libapp_src(&la, &who, &m, &none) == SYS_EINVAL);
     static struct pg_slot was[4];
     CHECK(libapp_src_rows(&la, 1, 4, was, turn) == 4 && was[1].cluster);
     CHECK(favapp_flush(&fa));                    /* (room for more changes) */

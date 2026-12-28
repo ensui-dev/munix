@@ -26,6 +26,21 @@ void lr_unpack(const struct lib_rec *r, struct lib_song *s)
     s->contiguous = r->pos >> 15;
 }
 
+static const uint16_t rates[] = { 80, 110, 120, 160, 220, 240, 320, 441, 480, 882, 960, 1764, 1920, 3528 };     /* / 100 */
+#define NRATES (sizeof rates / sizeof rates[0])
+unsigned lr_sound(uint32_t rate, unsigned ch)
+{
+    unsigned i = 0;
+    while (rate && i < NRATES && rate / 100u != rates[i]) i++;
+    return (rate ? i + 1u : 0u) | (ch > 2u ? 16u : 0u);
+}
+void lr_sound_of(unsigned sound, uint32_t *rate, unsigned *ch)
+{
+    unsigned i = sound & 15u;
+    *rate = !i ? 0u : i > NRATES ? 1u : rates[i - 1u] == 110u ? 11025u : rates[i - 1u] == 220u ? 22050u : rates[i - 1u] * 100u;
+    *ch = sound & 16u ? 3u : 2u;
+}
+
 static uint8_t *put16(uint8_t *k, uint32_t v)
 {
     k[0] = (uint8_t)(v >> 8);

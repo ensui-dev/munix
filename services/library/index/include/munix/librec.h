@@ -16,7 +16,8 @@
 #define LR_KEY 16u
 
 struct lib_rec {                        /* as stored: 32 bytes, little-endian */
-    uint32_t name, size, time;          /* pg_name_hash; bytes; as the volume has it */
+    uint32_t name, size, time;          /* pg_name_hash; bytes; as the volume has it, but bits 0-4 (its seconds) are the
+                                           sound (lr_sound) */
     uint32_t cluster;                   /* bits 0-29 the first cluster, 30-31 bits 20-21 of the title's place */
     uint16_t folder, artist, album, genre;               /* numbers of the folder and of the names' entries */
     uint32_t where;                     /* bits 0-19 of the title's place, 20-23 the format, 24-31 year - 1900 (0: unknown) */
@@ -34,6 +35,11 @@ struct lib_song {                       /* the same in the clear */
 int lr_pack(struct lib_rec *r, const struct lib_song *s);
 static inline uint32_t lr_title(const struct lib_rec *r) { return (r->where & 0xFFFFFu) | r->cluster >> 30 << 20; }
 void lr_unpack(const struct lib_rec *r, struct lib_song *s);
+
+/* sampling rate and channels in 5 bits, and back: rate 0 unknown, 1 one without a number here; ch 2: one or two, 3: more */
+#define LR_SOUND 31u
+unsigned lr_sound(uint32_t rate, unsigned ch);
+void lr_sound_of(unsigned sound, uint32_t *rate, unsigned *ch);
 
 struct lr_place {                       /* what a song's place in the lists depends on */
     uint16_t artist, album, genre;      /* final numbers; artist: the album artist, else the artist */

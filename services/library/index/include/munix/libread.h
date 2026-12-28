@@ -27,9 +27,13 @@ struct lib_reader {
     const struct ix *x;                 /* with a current copy */
     uint32_t have[LQ_BUFS];             /* 0 to start, and whenever the copy changed */
     uint32_t *buf;                      /* LQ_BUFS sectors */
+    int (*cant)(unsigned format, uint32_t rate, unsigned ch);       /* LIB_N_*: the player can't play such a song now (LW_*;
+                                           lr_sound_of), 0: it can. NULL: all */
 };
 static inline const struct li_meta *lq_meta(const struct lib_reader *q) { return (const struct li_meta *)(const void *)q->x->meta; }
 
+/* LIB_N_* or 0, for a song's record */
+int lq_cant(const struct lib_reader *q, const struct lib_rec *rec);
 /* the list's length */
 int lq_len(struct lib_reader *q, const struct lib_list *l, uint32_t *n);
 /* rows first .. first + n - 1 (fewer at the list's end: *n); flags without FAV, PLAYING and MISSING. *len as lq_len */

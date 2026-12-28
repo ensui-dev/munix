@@ -32,6 +32,7 @@ struct libapp_ops {
     int (*may_write)(int create);                /* nothing would suffer: create: from making a file, else from a sector */
     int (*playing)(void);
     int (*may_change)(const struct k_task *t);   /* t has the player's permission (MAPP_P_PLAYER) */
+    int (*cant)(unsigned format, uint32_t rate, unsigned ch);    /* munix/libread.h */
     void (*changed)(void);                       /* APP_EV_LIBRARY */
     void (*also)(void);                          /* from libapp_work between two files, but not while the lists are
                                                     sorted; about 700 bytes of stack are free for it. May be 0 */
