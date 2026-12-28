@@ -1,0 +1,546 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""The MUNIX builder's core: what a firmware is made of, what can be left out, what each limit has left, the image.
+
+The command line (munix-builder.py) shows what this file answers; an app is to use the same functions. No rule of the
+build is written here a second time: tools/gen.py checks a choice, tools/mkimage.py and tools/appfit.py make and
+measure the image. No product, board or part is named here: they are found through their manifests.
+
+A choice is a small text file (TOML):
+    [choice]
+    name = "my-player"                             # also the name of the build folder
+    base = "products/<product>/image.toml"         # what it starts from
+    without = ["<component>", ...]                 # what is left out of it
+
+Every figure carries its state: "measured" (read from a finished build of exactly this source), "estimated" or
+"unknown". Only the Python standard library is used.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import shlex
+import struct
+import subprocess
+import sys
+import tempfile
+import tomllib
+from dataclasses import dataclass, field
+
+MEASURED, ESTIMATED, UNKNOWN = "measured", "estimated", "unknown"
+NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")       # with "MUNIX " it fits the image header's model field
+STAMP = ".builder-stamp.json"
+JOBS = min(4, os.cpu_count() or 1)              # compilers at once: quick, and the computer stays usable
+SKIP_DIRS = {"build", ".git", "__pycache__", "docs", "builder"}
+
+
+class Refused(Exception):
+    """A choice that cannot work, or a build that failed: the reasons, one plain sentence each."""
+
+    def __init__(self, reasons):
+        self.reasons = list(reasons)
+        super().__init__("\n".join(self.reasons))
+
+
+@dataclass
+class Part:
+    name: str
+    dir: str                                     # relative to the root
+    manifest: dict
+    title: str = ""
+    text: str = ""
+
+    @property
+    def meta(self):
+        return self.manifest["component"]
+
+    @property
+    def layer(self):
+        return self.meta.get("layer", "?")
+
+    @property
+    def follows(self):
+        """It comes and goes with the parts that require it: a helper (component.toml: helper = true) or a piece of
+        modules (gen.py: a codec-module without [module]). Nobody has to choose it; its cost is shown all the same."""
+        return self.meta.get("helper") is True or self.layer == "codec-module" and "module" not in self.manifest
+
+
+@dataclass
+class Limit:
+    name: str
+    used: int | None
+    total: int
+    state: str
+    note: str = ""
+
+    @property
+    def left(self):
+        return None if self.used is None else self.total - self.used
+
+
+@dataclass
+class Choice:
+    base: str
+    name: str = ""
+    without: list = field(default_factory=list)
+
+
+@dataclass
+class Resolved:
+    """a choice that passed every check"""
+    choice: Choice
+    product: dict
+    parts: list                                  # Part, in the build's order
+    removed: list                                # Part: what was asked, plus the pieces only they used
+    cfg: object
+    dirs: list
+    warnings: list = field(default_factory=list)
+    remade: bool = False                         # the build makes other fonts or tables for it ([without])
+
+
+def _tool(root, name):
+    key = f"munix_tool_{name}"
+    path = os.path.join(root, "tools", name + ".py")
+    if key in sys.modules and getattr(sys.modules[key], "__file__", "") == path:
+        return sys.modules[key]
+    spec = importlib.util.spec_from_file_location(key, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[key] = mod                       # dataclasses look their module up
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# ---- a small TOML writer: what a product manifest holds -----------------------------------------------------------
+
+def _value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+    if isinstance(v, list):
+        return "[" + ", ".join(_value(x) for x in v) + "]"
+    if isinstance(v, dict):
+        return "{ " + ", ".join(f"{json.dumps(k)} = {_value(x)}" for k, x in v.items()) + " }"
+    raise TypeError(f"cannot write {type(v).__name__} to a manifest")
+
+
+def to_toml(data):
+    """tables of values and arrays of tables, one level deep; deeper tables are written inline"""
+    out = []
+    for key, tab in data.items():
+        many = isinstance(tab, list)
+        for t in tab if many else [tab]:
+            if not isinstance(t, dict):
+                raise TypeError(f"{key}: only tables at the top of a manifest")
+            out.append(f"[[{key}]]" if many else f"[{key}]")
+            out += [f"{json.dumps(k)} = {_value(v)}" for k, v in t.items()]
+            out.append("")
+    return "\n".join(out)
+
+
+def load_choice(path):
+    with open(path, "rb") as f:
+        c = tomllib.load(f).get("choice")
+    if not isinstance(c, dict) or not isinstance(c.get("base"), str):
+        raise Refused([f"{path} is not a builder choice: it has no [choice] with a base"])
+    unknown = set(c) - {"name", "base", "without"}
+    if unknown:
+        raise Refused([f"{path}: this builder does not know {', '.join(sorted(unknown))}"])
+    without = c.get("without", [])
+    if not isinstance(without, list) or not all(isinstance(x, str) for x in without):
+        raise Refused([f"{path}: without must be a list of part names"])
+    return Choice(base=c["base"], name=str(c.get("name", "")), without=without)
+
+
+def save_choice(path, choice):
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(to_toml({"choice": {"name": choice.name, "base": choice.base, "without": sorted(choice.without)}}))
+
+
+class Builder:
+    def __init__(self, root):
+        self.root = os.path.abspath(root)
+        self.gen = _tool(self.root, "gen")
+        self.mkimage = _tool(self.root, "mkimage")
+        self.appfit = _tool(self.root, "appfit")
+        self.mkmod = _tool(self.root, "mkmod")
+        self._source = None
+
+    def path(self, *p):
+        return os.path.join(self.root, *p)
+
+    # ---- what there is --------------------------------------------------------------------------------------------
+
+    def bases(self):
+        """the firmwares a choice can start from: products/*/image.toml, less the ones another one uses as its first
+        stage"""
+        found, first = {}, set()
+        top = self.path("products")
+        for d in sorted(os.listdir(top)) if os.path.isdir(top) else []:
+            rel = f"products/{d}/image.toml"
+            if os.path.isfile(self.path(rel)):
+                p = self.gen.load_toml(self.path(rel)).get("product", {})
+                found[rel] = p
+                first.add(p.get("first_stage"))
+        return {k: v for k, v in found.items() if k not in first}
+
+    def find_base(self, name):
+        for rel, p in self.bases().items():
+            if name in (rel, p.get("name"), os.path.dirname(rel)):
+                return rel
+        raise Refused([f"There is no firmware called {name}. There are: "
+                       + ", ".join(p.get("name", k) for k, p in self.bases().items())])
+
+    def parts(self, product):
+        out = []
+        for d in product.get("product", {}).get("components", []):
+            m = self.gen.load_toml(self.path(d, "component.toml"))
+            about = m.get("about", {})
+            name = m["component"]["name"]
+            out.append(Part(name, d, m, str(about.get("title", name)), str(about.get("text", ""))))
+        return out
+
+    # ---- a choice ------------------------------------------------------------------------------------------------
+
+    def resolve(self, choice, full=True):
+        """Apply a choice and check it with the build's own rules. full: provenance and licences too."""
+        base = self.find_base(choice.base)
+        product = self.gen.load_toml(self.path(base))
+        choice = Choice(base, choice.name or product["product"]["name"] + "-custom", list(dict.fromkeys(choice.without)))
+        reasons = []
+        if not NAME.fullmatch(choice.name):
+            reasons.append(f"The name {choice.name!r} won't do: 1 to 24 characters a-z, 0-9 and -, a letter first.")
+        elif choice.name in {os.path.basename(os.path.dirname(b)) for b in self._image_dirs()}:
+            reasons.append(f"The name {choice.name} belongs to a firmware of the repository: choose another.")
+        parts = self.parts(product)
+        known = {p.name: p for p in parts}
+        for n in choice.without:
+            if n not in known:
+                reasons.append(f"{n} is not in this firmware, so it can't be left out.")
+            elif known[n].layer == "product" and known[n].dir.rstrip("/") == os.path.dirname(base):
+                reasons.append(f"{known[n].title} can't be left out: it is this firmware's own program.")
+        if reasons:
+            raise Refused(reasons)
+        gone = self._orphans(choice.without, parts)
+        kept = [p for p in parts if p.name not in gone]
+        removed = [p for p in parts if p.name in gone]
+        product["product"]["components"] = [p.dir for p in kept]
+        product["resource"], dropped = self._resources(product.get("resource", []), removed)
+        product["resource"], remade = self._without(product, removed)
+        if not product["resource"]:
+            del product["resource"]
+        if "options" in product:                 # gen.py refuses an option of a part that isn't there
+            product["options"] = {k: v for k, v in product["options"].items()
+                                  if not any(k.startswith(p.name + ".") for p in removed)}
+        for r in dropped:                        # an app the firmware itself places in memory is one it starts
+            app = next((p for p in removed if p.manifest.get("app", {}).get("file") == r.get("app")), None)
+            if "arena" in r and app and not app.manifest["app"].get("service"):
+                reasons.append(f"{app.title} can't be left out: this firmware starts it itself and shows nothing without it.")
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "image.toml")
+            with open(f, "w", encoding="utf-8") as o:
+                o.write(to_toml(product))
+            soc, board, comps, prod, dirs = self.gen.load_product(f, self.root)
+        cfg = None
+        try:
+            cfg = self.gen.resolve(soc, board, comps, prod)
+            if full:
+                errs = self.gen.check_provenance(comps, dirs, self.root, self.gen.load_registry(self.root))
+                with open(self.path("NOTICE"), encoding="utf-8") as o:
+                    errs += self.gen.notice_missing(o.read(), comps)
+                if errs:
+                    raise self.gen.GenError(errs)
+        except self.gen.GenError as e:
+            reasons += self._plain(e.errors, kept, removed)
+        if reasons:
+            raise Refused(reasons)
+        warnings = []
+        if any(p.layer == "codec-module" and "module" in p.manifest for p in removed) and \
+                not any(p.layer == "codec-module" and "module" in p.manifest for p in kept):
+            warnings.append("No audio format is left: this firmware can't play any file.")
+        return Resolved(choice, prod, kept, removed, cfg, dirs, warnings, remade)
+
+    def _image_dirs(self):
+        out = list(self.bases())
+        for top in ("products", "tests/images"):
+            if os.path.isdir(self.path(top)):
+                out += [f"{top}/{d}/image.toml" for d in os.listdir(self.path(top))]
+        return out
+
+    @staticmethod
+    def _orphans(gone, parts):
+        """The parts left out and what goes along: each part that only follows others (Part.follows), when one left out
+        required it and none left does. One that nothing required in the first place stays: the firmware's list has it on
+        purpose."""
+        gone = set(gone)
+        while True:
+            asked = {r for p in parts if p.name in gone for r in p.meta.get("requires", [])}
+            needed = {r for p in parts if p.name not in gone for r in p.meta.get("requires", [])}
+            more = {p.name for p in parts if p.name not in gone
+                    and p.follows for names in [set(p.meta.get("provides", []) + [p.name])] if asked & names and not needed & names}
+            if not more:
+                return gone
+            gone |= more
+
+    @staticmethod
+    def _resources(res, removed):
+        apps = {p.manifest["app"]["file"] for p in removed if "app" in p.manifest}
+        mods = {p.manifest["module"]["name"] for p in removed if "module" in p.manifest}
+        names = {p.name for p in removed}
+        keep, drop = [], []
+        for r in res:
+            out = r.get("app") in apps or r.get("module") in mods or \
+                str(r.get("generated", "")).partition(":")[0] in names
+            (drop if out else keep).append(r)
+        return keep, drop
+
+    @staticmethod
+    def _without(product, removed):
+        """What the parts left out say changes with them ([without] in component.toml): -> the files still stored, and
+        whether the build makes something else then, so that no figure is known before it."""
+        res, ui = product["resource"], {}
+        for p in removed:
+            w = p.manifest.get("without", {})
+            res = [r for r in res if r.get("name") not in w.get("stored", [])]
+            ui |= w.get("ui", {})
+        if ui:
+            product["ui"] = product.get("ui", {}) | ui
+        return res, bool(ui) or len(res) != len(product["resource"])
+
+    @staticmethod
+    def _plain(errors, kept, removed):
+        title = {p.name: p.title for p in kept + removed}
+        gives = {}
+        for p in removed:
+            for n in p.meta.get("provides", []) + [p.name]:
+                gives[n] = p
+        out = []
+        for e in errors:
+            m = re.fullmatch(r"(\S+): requires '([^']+)', which no component provides", e)
+            p = gives.get(m.group(2)) if m else None
+            if p:
+                line = f"{p.title} can't be left out: {title.get(m.group(1), m.group(1))} needs it."
+            else:
+                line = f"The build's check says: {e}"
+            if line not in out:
+                out.append(line)
+        return out
+
+    def optional(self, base):
+        """{part name: None when it can be left out on its own, else the reasons} (checked, not built)"""
+        product = self.gen.load_toml(self.path(self.find_base(base)))
+        parts = self.parts(product)
+        out = {}
+        for p in parts:
+            try:
+                self.resolve(Choice(base, "check", [p.name]), full=False)
+                out[p.name] = None
+            except Refused as e:
+                out[p.name] = e.reasons
+        return out
+
+    # ---- builds --------------------------------------------------------------------------------------------------
+
+    def source_id(self):
+        """one hash over every file a build can read, and the compiler's version"""
+        if self._source is None:
+            h = hashlib.sha256()
+            for d, dirs, files in os.walk(self.root):
+                dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
+                for n in sorted(files):
+                    f = os.path.join(d, n)
+                    if os.path.islink(f) or not os.path.isfile(f):
+                        continue
+                    with open(f, "rb") as o:
+                        data = o.read()
+                    h.update(f"{os.path.relpath(f, self.root)}\0{len(data)}\0".encode() + data)
+            try:
+                h.update(subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "gcc", "--version"],
+                                        capture_output=True).stdout)
+            except OSError:
+                h.update(b"no compiler")
+            self._source = h.hexdigest()
+        return self._source
+
+    def is_built(self, name):
+        try:
+            with open(self.path("build", name, STAMP)) as f:
+                return json.load(f).get("source") == self.source_id()
+        except (OSError, ValueError):
+            return False
+
+    def _make(self, product, name):
+        self._source = None                      # the source may have changed since it was last looked at
+        stamp = self.path("build", name, STAMP)
+        img = self.path("build", name, self.gen.load_toml(self.path(product))["product"].get("image", "IMAGE.IMG"))
+        for f in (stamp, img):                   # make keeps an old image when only the list of stored parts changed
+            if os.path.exists(f):
+                os.remove(f)
+        before = self.source_id()
+        try:
+            r = subprocess.run(["make", f"-j{JOBS}", f"PRODUCT={product}"], cwd=self.root, capture_output=True, text=True)
+        except OSError as e:
+            raise Refused([f"make could not be started: {e.strerror}"])
+        if r.returncode:
+            text = (r.stdout + r.stderr).splitlines()
+            why = [ln for ln in text if re.search(r"error|undefined reference|overflow|\d+ over", ln, re.I)
+                   and not ln.startswith("arm-none-eabi-")]
+            raise Refused(["The image could not be built. The build says:"] + (why or text)[:8])
+        self._source = None
+        if self.source_id() == before:           # else a file changed meanwhile: the build belongs to neither source
+            with open(stamp, "w") as f:
+                json.dump({"source": before}, f)
+
+    def build_base(self, base):
+        base = self.find_base(base)
+        self._make(base, os.path.basename(os.path.dirname(base)))
+
+    def build(self, res):
+        """compile the choice; returns the image's path"""
+        rel = f"build/choices/{res.choice.name}/image.toml"
+        os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+        self.gen.write_if_changed(self.path(rel), to_toml(res.product))
+        self._make(rel, res.choice.name)
+        return self.path("build", res.choice.name, res.product["product"].get("image", "IMAGE.IMG"))
+
+    # ---- joining: the image from parts that are compiled already -----------------------------------------------------
+
+    def joinable(self, res):
+        """True when what is left out are files of their own in the resource store, so the base stays as it is"""
+        base = self.gen.load_toml(self.path(res.choice.base))
+        stored = {r.get("app") for r in base.get("resource", [])} | {r.get("module") for r in base.get("resource", [])}
+        for p in res.removed:
+            if p.layer == "app" and p.manifest["app"]["file"] in stored:
+                continue
+            if p.layer == "codec-module" and ("module" not in p.manifest or p.manifest["module"]["name"] in stored):
+                continue
+            return False
+        return True
+
+    def _vars(self, res, build):
+        """the build's own list of what goes into the image (gen.py's sources.mk), for the files in build/<build>"""
+        text = self.gen.emit_sources_mk(res.cfg, res.dirs, self.root, None, self.path("build", build, "gen"))
+        return dict(re.findall(r"^(GEN_\w+) := ?(.*)$", text, re.M))
+
+    def _store(self, v, build):
+        out = [(n, "app", f"build/{build}/apps/{f}.mapp") for n, f in (x.split(":") for x in v["GEN_RES_APPS"].split())]
+        out += [(n, "module", f"build/{build}/modules/{f}.mmod") for n, f in (x.split(":") for x in v["GEN_RES_MODS"].split())]
+        out += [(n, "data", f) for n, f in (x.split(":", 1) for x in v["GEN_RES_GENS"].split())]
+        return out
+
+    def _elfs(self, v, build):
+        first = v["GEN_FIRST"].strip()
+        fd = os.path.basename(os.path.dirname(first)) if first else ""
+        return f"build/{build}/{build}.elf", f"build/{fd}/{fd}.elf" if first else None
+
+    def join(self, res, out, build=None):
+        """Make the image with tools/mkimage.py alone from the parts of the base's build (default) or of `build`."""
+        build = build or os.path.basename(os.path.dirname(res.choice.base))
+        v = self._vars(res, build)
+        elf, first = self._elfs(v, build)
+        cmd = [sys.executable, "-I", "tools/mkimage.py", "build", "--elf", elf, "--out", os.path.abspath(out),
+               "--model", f"MUNIX {res.choice.name}"] + (["--first-stage", first] if first else []) \
+            + shlex.split(v["GEN_MKIMAGE_FLAGS"]) + shlex.split(v["GEN_MKIMAGE_VERSION"])
+        for name, _, path in self._store(v, build):
+            cmd += ["--res", f"{name}={path}"]
+        r = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
+        if r.returncode:
+            raise Refused(["The image could not be put together:"] + r.stderr.splitlines())
+        return out
+
+    # ---- figures -------------------------------------------------------------------------------------------------
+
+    def limits(self, res):
+        """What each limit has left, from the finished build of the choice or of its base. Storage, memory taken all
+        the time and memory taken while something is open are separate limits."""
+        base = os.path.basename(os.path.dirname(res.choice.base))
+        own = self.is_built(res.choice.name) and self._built_manifest(res)
+        build, joined = (res.choice.name, True) if own else (base, self.joinable(res))
+        im, m = res.cfg.image, self.mkimage
+        code_t, data_t, slot_t = (im["code_limit"] - im["code_base"], im["data_limit"] - im["data_base"], im["slot_size"])
+        time = Limit("processing time", None, 0, UNKNOWN, "no part has been measured on a device for this")
+        if not own and (res.remade or not self.is_built(base)):
+            why = "known after building: other parts are built differently without it" if res.remade else ""
+            return [Limit(n, None, t, UNKNOWN, why) for n, t in
+                    (("storage in the slot", slot_t), ("program code", code_t), ("permanent memory", data_t))] + [time]
+        v = self._vars(res, build)
+        elf, _ = self._elfs(v, build)
+        with open(self.path(elf), "rb") as f:
+            _, code, db, data, bb, bsz = m.split_sections(m.read_elf_sections(f.read())[1])
+        used_code, used_data = len(code), bb + bsz - db
+        state = MEASURED if joined else ESTIMATED
+        if not joined:
+            cost = self.linked(base, res.removed)
+            used_code -= sum(c for c, _ in cost.values())
+            used_data -= sum(d for _, d in cost.values())
+        out = [Limit("storage in the slot", self._stored(res, build), slot_t, state),
+               Limit("program code", used_code, code_t, state), Limit("permanent memory", used_data, data_t, state)]
+        fits = {x.split(":")[0]: int(x.split(":")[2]) for x in v["GEN_RES_FITS"].split()}
+        big = {}
+        for name, kind, path in self._store(v, build):
+            with open(self.path(path), "rb") as f:
+                blob = f.read()
+            if name in fits:
+                out.append(Limit(f"memory for {name}", max(self.appfit.need(blob)), fits[name] & ~7, MEASURED, "while it runs"))
+            if kind == "module":
+                c, d, b = struct.unpack_from("<3I", blob, 32)
+                for what, n in (("code", c), ("data", d + b)):
+                    big[what] = max(big.get(what, (0, "")), (n, name))
+        for what, top in (("code", self.mkmod.CODE_MAX), ("data", self.mkmod.DATA_MAX)):
+            if what in big:
+                out.append(Limit(f"largest module, {what}", big[what][0], top, MEASURED, f"{big[what][1]}, while it is open"))
+        return out + [time]
+
+    def _built_manifest(self, res):
+        try:
+            with open(self.path("build", "choices", res.choice.name, "image.toml"), encoding="utf-8") as f:
+                return f.read() == to_toml(res.product)
+        except OSError:
+            return False
+
+    def _stored(self, res, build):
+        with tempfile.TemporaryDirectory() as d:
+            with open(self.join(res, os.path.join(d, "i"), build), "rb") as f:
+                head = f.read(self.mkimage.HEADER_SIZE)
+        off, size = struct.unpack_from("<II", head, self.mkimage.group_offset("unk") + 4 + 8)
+        return off + size if size else struct.unpack_from("<I", head, self.mkimage.OFF_SIZE)[0]
+
+    def linked(self, build, parts):
+        """{part name: (code bytes, data bytes)} of the parts linked into the base, from the linker's map. Leaving one
+        out saves at least about this much: what only it called goes too."""
+        with open(self.path("build", build, build + ".map"), encoding="utf-8", errors="replace") as f:
+            text = f.read().partition("Linker script and memory map")[2]
+        sums = {}
+        for a, n, obj in re.findall(r"^ \.\S+\s+(0x[0-9a-f]+)\s+(0x[0-9a-f]+) (\S+\.o)$", text, re.M):
+            if int(a, 16) >= self.mkimage.VECTORS:  # (0 = thrown away; debug sections count from 0 up)
+                c = sums.setdefault(os.path.relpath(obj, f"build/{build}/obj"), [0, 0])
+                c[0 if int(a, 16) >= self.mkimage.STAGE3_BASE else 1] += int(n, 16)
+        out = {}
+        for p in parts:
+            if p.layer in ("app", "codec-module", "dsp-module", "coreb-exec"):
+                continue
+            mine = {os.path.normpath(os.path.join(p.dir, s)) + ".o" for s in p.meta.get("sources", [])}
+            pre = f"build/{build}/gen/{p.name}/"
+            hit = [c for o, c in sums.items() if o in mine or o.startswith(pre)]
+            out[p.name] = (sum(c[0] for c in hit), sum(c[1] for c in hit))
+        return out
+
+    def file_sizes(self, base):
+        """{part name: bytes in the slot} of the parts that are files of their own"""
+        res = self.resolve(Choice(base, "check", []), full=False)
+        build = os.path.basename(os.path.dirname(res.choice.base))
+        by = {}
+        for p in res.parts:
+            by[("app", p.manifest.get("app", {}).get("file"))] = p.name
+            by[("module", p.manifest.get("module", {}).get("name"))] = p.name
+        out = {}
+        for _, kind, path in self._store(self._vars(res, build), build):
+            n = by.get((kind, os.path.splitext(os.path.basename(path))[0]))
+            if n:
+                out[n] = os.path.getsize(self.path(path))
+        return out

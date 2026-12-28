@@ -1,0 +1,216 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""The builder's core on a small made-up repository (no compiler), and on this one's manifests. With BUILDER_BUILD=1
+also real builds: the choice compiled and joined must be the same file, and the parts' sizes must add up.
+
+    python3 -I -m unittest discover -s builder/tests
+"""
+import hashlib
+import os
+import shutil
+import sys
+import tempfile
+import tomllib
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "builder"))
+import core  # noqa: E402
+
+OWN = 'origin = "own"\nlicence = "GPL-2.0-only"\n'
+FILES = {
+    "soc/x/soc.toml": '[soc]\nname = "x"\nirq_lines = 4\ngpio_banks = 1\n[[memory]]\nname = "R"\nbase = 0x1000\nsize = 0x9000\n',
+    "boards/b/board.toml": '[board]\nname = "b"\nsoc = "x"\n',
+    "a/component.toml": '[component]\nname = "alpha"\nlayer = "service"\nprovides = ["a"]\n' + OWN
+                        + '[about]\ntitle = "Alpha"\ntext = "The first."\n',
+    "z/component.toml": '[component]\nname = "zeta"\nlayer = "service"\nrequires = ["a"]\n' + OWN,
+    "free/component.toml": '[component]\nname = "free"\nlayer = "service"\n' + OWN,
+    "m/component.toml": '[component]\nname = "mod-m"\nlayer = "codec-module"\ncore = "b"\nldscript = "x.ld"\n'
+                        'requires = ["tab"]\n' + OWN + '[module]\nname = "m"\nformats = ["MMMM"]\n',
+    "t/component.toml": '[component]\nname = "tab"\nlayer = "codec-module"\ncore = "b"\nprovides = ["tab"]\n' + OWN,
+    "ui/component.toml": '[component]\nname = "app-ui"\nlayer = "app"\nldscript = "x.ld"\n' + OWN
+                         + '[app]\nfile = "ui"\nname = "UI"\nid = "org.t.ui"\n',
+    "products/p/component.toml": '[component]\nname = "main"\nlayer = "product"\n' + OWN
+                           + '[[buffer]]\nname = "arena"\nregion = "R"\nsize = 0x1000\n',
+    "extra/component.toml": '[component]\nname = "main-extra"\nlayer = "product"\n' + OWN
+                            + '[options.size]\ntype = "int"\ndefault = 1\ndoc = "A size."\n',
+    "products/p/image.toml": '[product]\nname = "p"\nboard = "boards/b/board.toml"\nfirst_stage = "products/f/image.toml"\n'
+                             'components = ["a", "z", "free", "m", "t", "ui", "products/p", "extra"]\n'
+                             '[[resource]]\nname = "m.mmod"\nmodule = "m"\n'
+                             '[[resource]]\nname = "ui.mapp"\napp = "ui"\narena = "arena"\n'
+                             '[options]\n"main-extra.size" = 2\n',
+    "products/f/image.toml": '[product]\nname = "f"\nboard = "boards/b/board.toml"\ncomponents = []\n',
+}
+
+
+class Small(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        for n in ("gen", "mkimage", "appfit", "mkmod"):
+            os.makedirs(os.path.join(self.d, "tools"), exist_ok=True)
+            shutil.copy(os.path.join(ROOT, "tools", n + ".py"), os.path.join(self.d, "tools"))
+        shutil.copy(os.path.join(ROOT, "NOTICE"), self.d)
+        for f, t in FILES.items():
+            os.makedirs(os.path.dirname(os.path.join(self.d, f)), exist_ok=True)
+            with open(os.path.join(self.d, f), "w") as o:
+                o.write(t)
+        self.b = core.Builder(self.d)
+
+    def refused(self, *without, **kw):
+        with self.assertRaises(core.Refused) as e:
+            self.b.resolve(core.Choice("p", without=list(without), **kw))
+        return e.exception.reasons
+
+    def test_firmwares_without_first_stages(self):
+        self.assertEqual(list(self.b.bases()), ["products/p/image.toml"])
+
+    def test_leaving_nothing_out_changes_nothing(self):
+        r = self.b.resolve(core.Choice("p"))
+        self.assertEqual(r.product, self.b.gen.load_toml(os.path.join(self.d, "products/p/image.toml")))
+
+    def test_needed_part_is_refused_in_plain_words(self):
+        self.assertEqual(self.refused("alpha"), ["Alpha can't be left out: zeta needs it."])
+        self.assertEqual([p.name for p in self.b.resolve(core.Choice("p", without=["alpha", "zeta"])).removed],
+                         ["alpha", "zeta"])
+
+    def test_module_takes_its_file_and_its_own_pieces_along(self):
+        r = self.b.resolve(core.Choice("p", without=["mod-m"]))
+        self.assertEqual({p.name for p in r.removed}, {"mod-m", "tab"})
+        self.assertEqual([x["name"] for x in r.product["resource"]], ["ui.mapp"])
+        self.assertEqual(len(r.warnings), 1)
+        self.assertTrue(self.b.joinable(r))
+
+    def test_helpers_go_with_their_last_user(self):
+        def put(d, name, more):
+            os.makedirs(os.path.join(self.d, d))
+            with open(os.path.join(self.d, d, "component.toml"), "w") as f:
+                f.write(f'[component]\nname = "{name}"\nlayer = "service"\n{more}{OWN}')
+        put("h1", "help-1", 'helper = true\nrequires = ["help-2"]\n')
+        put("h2", "help-2", "helper = true\n")
+        put("h3", "help-3", "helper = true\n")             # nothing requires it: on the list on purpose
+        put("u1", "user-1", 'requires = ["help-1"]\n')
+        put("u2", "user-2", 'requires = ["help-1"]\n')
+        f = os.path.join(self.d, "products/p/image.toml")
+        with open(f) as o:
+            t = o.read()
+        with open(f, "w") as o:
+            o.write(t.replace('"extra"]', '"extra", "h1", "h2", "h3", "u1", "u2"]'))
+        gone = lambda *w: {p.name for p in self.b.resolve(core.Choice("p", without=list(w))).removed}  # noqa: E731
+        self.assertEqual({p.name for p in self.b.resolve(core.Choice("p")).parts if p.follows},
+                         {"help-1", "help-2", "help-3", "tab"})
+        self.assertEqual(gone(), set())
+        self.assertEqual(gone("user-1"), {"user-1"})
+        self.assertEqual(gone("user-1", "user-2"), {"user-1", "user-2", "help-1", "help-2"})
+
+    def test_app_the_firmware_starts_stays(self):
+        self.assertIn("starts it itself", self.refused("app-ui")[0])
+
+    def test_the_firmwares_own_program_stays(self):
+        self.assertEqual(self.refused("main"), ["main can't be left out: it is this firmware's own program."])
+
+    def test_a_part_of_the_firmwares_own_takes_its_options_along(self):
+        r = self.b.resolve(core.Choice("p", without=["main-extra"]))
+        self.assertEqual([p.name for p in r.removed], ["main-extra"])
+        self.assertEqual(r.product.get("options"), {})
+
+    def test_a_part_says_what_else_changes_without_it(self):
+        with open(os.path.join(self.d, "extra/component.toml"), "a") as f:
+            f.write('[without]\nstored = ["ui.mapp"]\nui = { large_text = false }\n')
+        r = self.b.resolve(core.Choice("p", without=["main-extra"]))
+        self.assertEqual([x["name"] for x in r.product["resource"]], ["m.mmod"])
+        self.assertEqual(r.product["ui"], {"large_text": False})
+        self.assertTrue(r.remade)
+        r.cfg.image = {"code_base": 0, "code_limit": 9, "data_base": 0, "data_limit": 9, "slot_size": 9}
+        self.assertEqual({x.state for x in self.b.limits(r)}, {core.UNKNOWN})      # never an estimate that may be wrong
+        self.assertFalse(self.b.resolve(core.Choice("p", without=["free"])).remade)
+
+    def test_linked_part_changes_the_base(self):
+        self.assertFalse(self.b.joinable(self.b.resolve(core.Choice("p", without=["free"]))))
+
+    def test_unknown_names(self):
+        self.assertEqual(self.refused("nope"), ["nope is not in this firmware, so it can't be left out."])
+        for bad in ("p", "../x", "A", "a b", "x" * 25):
+            self.assertTrue(self.refused(name=bad), bad)
+        with self.assertRaises(core.Refused):
+            self.b.resolve(core.Choice("q"))
+
+    def test_optional(self):
+        o = self.b.optional("p")
+        self.assertEqual({n for n, why in o.items() if why is None}, {"zeta", "free", "mod-m", "main-extra"})
+
+    def test_choice_file(self):
+        f = os.path.join(self.d, "c.toml")
+        core.save_choice(f, core.Choice("products/p/image.toml", "mine", ["zeta", "free"]))
+        c = core.load_choice(f)
+        self.assertEqual((c.base, c.name, c.without), ("products/p/image.toml", "mine", ["free", "zeta"]))
+        for bad in ("[x]\n", '[choice]\nbase = "p"\nwith = []\n', '[choice]\nbase = "p"\nwithout = "a"\n'):
+            with open(f, "w") as o:
+                o.write(bad)
+            with self.assertRaises(core.Refused):
+                core.load_choice(f)
+
+    def test_toml_round_trip(self):
+        d = {"a": {"s": 'q"\\\n\u00e9', "n": 5, "t": True, "l": ["x", 1], "d": {"hero": "0:.", "x y": ""}},
+             "r": [{"n": 1}, {"n": 2}]}
+        self.assertEqual(tomllib.loads(core.to_toml(d)), d)
+
+    def test_figures_are_unknown_before_a_build(self):
+        r = self.b.resolve(core.Choice("p"))
+        r.cfg.image.update(code_base=0, code_limit=10, data_base=0, data_limit=10, slot_size=10)
+        self.assertEqual({x.state for x in self.b.limits(r)}, {core.UNKNOWN})
+
+
+class ThisRepository(unittest.TestCase):
+    def test_every_firmware_resolves_whole(self):
+        b = core.Builder(ROOT)
+        self.assertTrue(b.bases())
+        for base in b.bases():
+            r = b.resolve(core.Choice(base))
+            self.assertEqual(r.product, b.gen.load_toml(os.path.join(ROOT, base)))
+
+    def test_no_product_board_or_part_is_named(self):
+        b = core.Builder(ROOT)
+        text = ""
+        for n in ("core.py", "munix-builder.py"):
+            with open(os.path.join(ROOT, "builder", n)) as f:
+                text += f.read()
+        for base in b.bases():
+            product = b.gen.load_toml(os.path.join(ROOT, base))
+            for n in [product["product"]["name"]] + [p.name for p in b.parts(product) if "-" in p.name and p.name not in b.gen.LAYERS]:
+                self.assertNotIn(n, text)
+
+
+@unittest.skipUnless(os.environ.get("BUILDER_BUILD"), "real builds only with BUILDER_BUILD=1")
+class Real(unittest.TestCase):
+    @staticmethod
+    def sha(path):
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def test_joined_is_compiled(self):
+        b = core.Builder(ROOT)
+        for base in b.bases():
+            name = os.path.basename(os.path.dirname(base))
+            if not b.is_built(name):
+                b.build_base(base)
+            r = b.resolve(core.Choice(base))
+            fig = {x.name: x for x in b.limits(r)}
+            linked = b.linked(name, r.parts)
+            for i, n in enumerate(("program code", "permanent memory")):
+                self.assertLessEqual(abs(sum(x[i] for x in linked.values()) - fig[n].used), fig[n].used // 50, (base, n))
+            for part in [n for n, why in b.optional(base).items() if why is None]:
+                r = b.resolve(core.Choice(base, "builder-test", [part]))
+                if not b.joinable(r):
+                    continue
+                before = [(x.name, x.used) for x in b.limits(r)]
+                with tempfile.TemporaryDirectory() as d:
+                    j = self.sha(b.join(r, os.path.join(d, "j")))
+                c = self.sha(b.build(r))         # (each into the same folder: an image left from the last one shows)
+                self.assertEqual(j, c, part)
+                self.assertEqual(before, [(x.name, x.used) for x in b.limits(r)], part)
+
+
+if __name__ == "__main__":
+    unittest.main()

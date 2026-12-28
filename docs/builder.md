@@ -1,0 +1,60 @@
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- Copyright (c) the MUNIX contributors -->
+# The builder
+
+Choose which parts of a firmware you want, see what that does to its limits, and build the image. Today it is a command
+line for developers: it needs what [building.md](building.md) lists. It makes a file and never writes to a device.
+
+```
+builder/munix-builder.py firmwares                          what you can start from
+builder/munix-builder.py parts  <firmware>                  its parts, their cost, which can be left out
+builder/munix-builder.py show   <firmware> --without a,b    what each limit has left
+builder/munix-builder.py choose <firmware> --save my.toml   switch parts on and off, limits after each step
+builder/munix-builder.py image  my.toml --out MY.IMG        build it
+```
+Start it with `python3 -I`. The first use builds the firmware once, to measure it.
+
+## A choice is a file
+```toml
+[choice]
+name = "my-player"
+base = "products/<firmware>/image.toml"
+without = ["mod-opus"]
+```
+It can be kept, shared and built again. The same choice, source, compiler and `SOURCE_DATE_EPOCH` give the same image.
+
+## The limits
+They run out separately, so each is shown on its own: storage in the firmware slot, program code, permanent memory,
+the memory an app gets while it runs, and the largest module while it is open.
+
+| Word | Means |
+|---|---|
+| measured | read from a finished build of exactly this source |
+| estimated | a part linked into the firmware is left out: the total less that part's share in the linker's map |
+| unknown | nobody has measured it. Processing time is unknown for every part today |
+
+## What "can be left out" means
+The build's own checks (`tools/gen.py`) allow it. That does not yet show that the firmware *works* without the part:
+such a firmware has to be run too. A part that others need, or that the firmware starts itself, is refused with the reason.
+
+## Two ways to the same image
+Parts that are files of their own (codec modules, apps in the resource store) can be left out without compiling again:
+`tools/mkimage.py` joins what is there. The tests check that the joined image and the compiled one are the same file.
+A part linked into the firmware always needs a build.
+
+## For a part to show up well
+Its `component.toml` is all the builder reads. An optional section gives it a name and a sentence in plain words:
+```toml
+[about]
+title = "Opus"
+text = "Plays .opus files with music. Without it these files can't be played."
+```
+The title has at most 40 characters. `helper = true` in `[component]` marks a part that is of no use by itself: it is left
+out together with the last part that requires it, and listed as "comes with others" with its cost.
+
+## Tests
+`python3 -I -m unittest discover -s builder/tests`; with `BUILDER_BUILD=1` they also build every firmware, and build
+it without each part that is a file of its own.
+
+## Not there yet
+Adding parts a firmware doesn't list, choosing by needs, options, joining without a compiler on the user's side, and the app.
