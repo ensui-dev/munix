@@ -624,7 +624,7 @@ static void grown(uint32_t songs, int tight)
 }
 #endif
 
-int main(int argc, char **argv)
+static int test(int argc, char **argv)
 {
     CHECK(argc == 5);
     img = image(argv[2], &img_n);
@@ -767,4 +767,13 @@ int main(int argc, char **argv)
     (void)gen;
     puts("ok");
     return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int r = test(argc, argv);
+    free(img);                                   /* (here for each of its ends: a build may not use all three) */
+    free(hd);
+    free(clean);
+    return r;
 }
