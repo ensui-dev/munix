@@ -15,7 +15,7 @@
 /* What else goes on: writing the index can hold up reads of the same storage */
 enum {
     LIBRARY_QUIET = 0,                           /* nothing plays: everything may be written */
-    LIBRARY_LIGHT,                               /* something plays that needs little: the index a sector at a time */
+    LIBRARY_LIGHT,                               /* something plays that needs little: the index, up to 8 sectors at a time */
     LIBRARY_BUSY,                                /* nothing is written */
 };
 

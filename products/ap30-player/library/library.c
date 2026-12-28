@@ -8,9 +8,14 @@
 #include "munix/hooks.h"
 #include "munix/library_play.h"
 #include "munix/settings.h"
+#include "munix/rk_mshc.h"
+#include "munix/extsort.h"
 #include "ap30_player.h"
 #include "ap30_workram.h"
 _Static_assert(AP30_WORKRAM_BYTES >= LIBAPP_WORK, "the library's work memory");
+#if MSHC_WRITES
+_Static_assert(MSHC_WRITE_MAX >= XS_WIDE, "the library writes this many sectors at once");
+#endif
 
 _Static_assert((int)PLAYER_CANT_FORMAT == LIB_N_FORMAT && (int)PLAYER_CANT_SOUND == LIB_N_SOUND, "the same reasons");
 static struct library lib;

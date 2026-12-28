@@ -44,7 +44,7 @@ static const void *get(struct lb *b, unsigned r, uint32_t bufn, uint32_t at, uin
     return (const uint8_t *)sector(b, bufn) + i * size % 512u;
 }
 /* a part's buffer behind those with a number of their own: k = 0 or 1, WIDE sectors, if there is room */
-#define WIDE 8u
+#define WIDE XS_WIDE
 static void wide(struct lb *b, struct ix_s *s, uint32_t k)
 {
     uint32_t at = LB_BUF_MIN + k * WIDE;
