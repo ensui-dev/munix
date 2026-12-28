@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import itertools
 import json
 import os
 import re
@@ -43,6 +44,13 @@ class Refused(Exception):
     def __init__(self, reasons):
         self.reasons = list(reasons)
         super().__init__("\n".join(self.reasons))
+
+
+class TooLarge(Refused):
+    """over: {limit's name: bytes too much}"""
+    def __init__(self, over, advice=()):
+        super().__init__([f"It doesn't fit: {n / 1024:.1f} KB too much {what}." for what, n in over.items()] + list(advice))
+        self.over = over
 
 
 @dataclass
@@ -390,11 +398,52 @@ class Builder:
             text = (r.stdout + r.stderr).splitlines()
             why = [ln for ln in text if re.search(r"error|undefined reference|overflow|\d+ over", ln, re.I)
                    and not ln.startswith("arm-none-eabi-")]
+            over = self._overflow(text, name)
+            if over:
+                raise TooLarge(over)
             raise Refused(["The image could not be built. The build says:"] + (why or text)[:8])
         self._source = None
         if self.source_id() == before:           # else a file changed meanwhile: the build belongs to neither source
             with open(stamp, "w") as f:
                 json.dump({"source": before}, f)
+
+    @staticmethod
+    def _overflow(text, name):
+        """{limit's name: bytes too much} when linking the firmware itself failed for that alone, else {}. An app or a
+        module has regions of the same names, so the file that failed has to be the firmware's."""
+        failed = [ln for ln in text if ln.startswith("make: *** [")]
+        if len(failed) != 1 or f"build/{name}/{name}.elf]" not in failed[0]:
+            return {}
+        size = dict(re.findall(r"region `(\w+)' overflowed by (\d+) bytes", "\n".join(text)))
+        return {what: int(size[reg]) for reg, what in (("CODE", "program code"), ("DATA", "permanent memory")) if reg in size}
+
+    def _advice(self, res, over):
+        """What else to leave out so that it fits: the fewest parts, from their shares in the map of the build that failed. The base's map
+        would mislead: a part can need more once another is gone (memory they shared). For the same reason this stays an
+        estimate. A part that makes others be built differently is no candidate: what it saves isn't known."""
+        name = res.choice.name
+        if not os.path.exists(self.path("build", name, name + ".map")):
+            return []
+        limit = {"program code": 0, "permanent memory": 1}
+        gone = {p.name for p in res.removed}
+        saves = {}
+        for p in res.parts:
+            if p.follows or p.manifest.get("without"):
+                continue
+            try:
+                more = self.resolve(Choice(res.choice.base, res.choice.name, res.choice.without + [p.name]), full=False)
+            except Refused:
+                continue
+            cost = self.linked(name, [q for q in more.removed if q.name not in gone]).values()
+            saves[p.title] = [sum(c[i] for c in cost) for i in (0, 1)]
+        for n in (1, 2, 3):
+            sets = [(c, [sum(saves[t][i] for t in c) for i in (0, 1)]) for c in itertools.combinations(sorted(saves), n)]
+            fit = [(c, s) for c, s in sets if all(s[limit[w]] >= b for w, b in over.items())]
+            if fit:
+                fit.sort(key=lambda x: sum(x[1]))
+                return ["To make room, leave out " + ("one of these as well" if len(fit) > 1 else "this as well") + " (estimated, only a build shows it for sure):"] + [
+                    "  " + " and ".join(c) + ": frees " + " and ".join(f"{s[limit[w]] / 1024:.1f} KB {w}" for w in over) for c, s in fit[:4]]
+        return ["Leaving out three parts more isn't enough either (estimated)."]
 
     def build_base(self, base):
         base = self.find_base(base)
@@ -405,7 +454,10 @@ class Builder:
         rel = f"build/choices/{res.choice.name}/image.toml"
         os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
         self.gen.write_if_changed(self.path(rel), to_toml(res.product))
-        self._make(rel, res.choice.name)
+        try:
+            self._make(rel, res.choice.name)
+        except TooLarge as e:
+            raise TooLarge(e.over, self._advice(res, e.over)) from None
         return self.path("build", res.choice.name, res.product["product"].get("image", "IMAGE.IMG"))
 
     # ---- joining: the image from parts that are compiled already -----------------------------------------------------

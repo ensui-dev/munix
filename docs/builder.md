@@ -37,6 +37,16 @@ the memory an app gets while it runs, and the largest module while it is open.
 The build's own checks (`tools/gen.py`) allow it. That does not yet show that the firmware *works* without the part:
 such a firmware has to be run too. A part that others need, or that the firmware starts itself, is refused with the reason.
 
+## When it doesn't fit
+A build that is too large is refused with the limit, how much is too much, and what else could be left out:
+```
+It doesn't fit: 10.5 KB too much program code.
+To make room, leave out this as well (estimated, only a build shows it for sure):
+  Music library: frees 27.2 KB program code
+```
+The proposal is the smallest number of parts, at most three, whose shares in the failed build's map are enough. A part can
+need more once another is gone, for example memory they shared; so a proposal is an estimate until it is built.
+
 ## Two ways to the same image
 Parts that are files of their own (codec modules, apps in the resource store) can be left out without compiling again:
 `tools/mkimage.py` joins what is there. The tests check that the joined image and the compiled one are the same file.

@@ -126,6 +126,27 @@ class Small(unittest.TestCase):
         self.assertEqual({x.state for x in self.b.limits(r)}, {core.UNKNOWN})      # never an estimate that may be wrong
         self.assertFalse(self.b.resolve(core.Choice("p", without=["free"])).remade)
 
+    def test_too_large_in_plain_words(self):
+        ld = "ld: region `CODE' overflowed by 10724 bytes"
+        self.assertEqual(self.b._overflow([ld, "make: *** [Makefile:1: build/x/x.elf] Error 1"], "x"), {"program code": 10724})
+        # an app's own regions, or a second failure, is not the firmware's limit
+        self.assertEqual(self.b._overflow([ld, "make: *** [Makefile:1: build/x/apps/ui.elf] Error 1"], "x"), {})
+        self.assertEqual(self.b._overflow([ld, "make: *** [Makefile:1: build/x/x.elf] Error 1", "make: *** [m: y] Error 1"], "x"), {})
+        self.assertEqual(core.TooLarge({"program code": 10724}).reasons, ["It doesn't fit: 10.5 KB too much program code."])
+
+    def test_what_else_makes_room(self):
+        os.makedirs(os.path.join(self.d, "build/c"))
+        open(os.path.join(self.d, "build/c/c.map"), "w").close()
+        cost = {"free": (3000, 10), "zeta": (2000, 500), "main-extra": (900, 0)}
+        self.b.linked = lambda build, parts: self.assertEqual(build, "c") or {p.name: cost.get(p.name, (0, 0)) for p in parts}
+        r = self.b.resolve(core.Choice("p", "c", ["mod-m"]))
+        one = self.b._advice(r, {"program code": 1500})
+        self.assertEqual([x.split(":")[0].strip() for x in one[1:]], ["zeta", "free"])       # the smallest that is enough first
+        self.assertEqual(self.b._advice(r, {"program code": 4500})[1:], ["  free and zeta: frees 4.9 KB program code"])
+        self.assertIn("isn't enough", self.b._advice(r, {"program code": 99999})[0])
+        os.remove(os.path.join(self.d, "build/c/c.map"))
+        self.assertEqual(self.b._advice(r, {"program code": 1}), [])                          # no figures, no advice
+
     def test_linked_part_changes_the_base(self):
         self.assertFalse(self.b.joinable(self.b.resolve(core.Choice("p", without=["free"]))))
 
