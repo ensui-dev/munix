@@ -34,6 +34,7 @@ the watchdog are started. A crash restarts the device. So does a hang of a task 
 | `system_phase(n)` | a note in the crash record |
 | `screen_start(...)`, `board_screen_init()` | the screen, black, with its light still off ([munix/screen.h](../boards/ap30/screen/include/munix/screen.h)) |
 | `power_start(...)`, `power_step(...)` | the battery, Power held, the screen's idle time, in one call per round of your loop ([munix/power.h](../services/powerloop/include/munix/power.h)) |
+| `core_slow(...)` | a quarter of the speed while the screen is off, for `pm_ops.clock_low` ([munix/coreclk.h](../soc/rknanod/coreclk/include/munix/coreclk.h)) |
 
 ## Take only what you show
 Without a word about it, an image has every theme, both lettering styles and every size. `[ui]` in `image.toml` says

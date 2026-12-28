@@ -41,6 +41,7 @@ soc/rknanod/vop/    VOP (i8080 LCD bus) driver (M4): modes, timing, FIFO drain b
 soc/rknanod/pwm/    PWM driver (M4): backlight
 soc/rknanod/dmac/   DMAC1 driver (M4, M6): memory-to-peripheral and peripheral-to-memory, linked-list chaining
 soc/rknanod/clk/    system clock change (M4): PLL, core / APB dividers, SRAM response cycles
+soc/rknanod/coreclk/  core A at a quarter of its speed while the screen is off, for every firmware's power manager
 soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or DMAC1 reads; guarded PIO block writes
                     only with the option `writes` (M12b, D-017)

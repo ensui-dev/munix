@@ -47,7 +47,7 @@
 #include "munix/res.h"
 #include "rknanod/pmu.h"
 #include "munix/apprun.h"
-#include "munix/rk_clk.h"
+#include "munix/coreclk.h"
 #include "munix/rk_coreb.h"
 #include "munix/player.h"
 #include "munix/disp.h"
@@ -79,7 +79,6 @@
 #define BIT_PANEL   4u                           /* start-up only: the panel is ready and black */
 #define SD_DMA_CH 1u
 #define DISP_DMA_CH 0u
-static uint32_t sys_hz = 48000000u;
 static uint32_t now_ms(void) { return (uint32_t)(k_now() / MS); }
 
 /* ---- the log (the app's SYS_LOG lines and the base's own) ------------------------------------------------------- */
@@ -717,24 +716,9 @@ static uint8_t app_type(uint8_t t)
 
 /* ---- power: the screen, the clock, the battery (services/power) -------------------------------------------------- */
 static int usb_present(void) { return board_usb_power(); }
-static unsigned clk_level;
-static void set_clock(unsigned level)            /* T14's switch: core A's divider and APB, the PLL untouched */
-{
-    static const uint8_t divs[3] = { 1, 2, 4 }, apbs[3] = { 3, 2, 1 };
-    if (level == clk_level) return;
-    clk_level = level;
-    rk_dma_pause(SD_DMA_CH, 1);
-    rk_dma_pause(IFLASH_DMA_CH, 1);
-    (void)rk_clk_core_div(divs[level], apbs[level]);
-    rk_dma_pause(IFLASH_DMA_CH, 0);
-    rk_dma_pause(SD_DMA_CH, 0);
-    sys_hz = rk_clk_sys_hz();
-    input_set_core_hz(sys_hz);
-}
 /* the backlight (peripherals.md § 1.6, UI backlog B-4): PWM0 channel 0 on GPIO2_A4 at 15 kHz, as stock. Its DUTY
    is the off time (M4 DI-6: dark from 950 per mille on). The Backlight setting 5..100 % is an on-time of
-   10..100 %; 100 % is the pin high as a GPIO (no PWM clock), off the pin low. Set again after a clock change (the
-   period is counted in APB clocks). */
+   10..100 %; 100 % is the pin high as a GPIO (no PWM clock), off the pin low. */
 static int bl_lit;
 static void bl_set(int on)
 {
@@ -742,18 +726,20 @@ static void bl_set(int on)
     board_backlight(on ? (backlight_pct ? backlight_pct : 1u) : 0);
 }
 static void h_backlight(int on) { bl_set(on); }
-static void h_panel_sleep(int on) { disp_wait(); board_screen_sleep(on); }
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
 static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
 static volatile int usb_pc;                     /* a computer configured it */
 static void h_clock_low(int low)
 {
-    set_clock(low && !usb_on ? 2u : 0u);
-    if (bl_lit) bl_set(1);                       /* its period for the new APB clock */
+    static int slow;
+    low = low && !usb_on;
+    if (low == slow) return;
+    slow = low;
+    input_set_core_hz(core_slow(slow, 1u << SD_DMA_CH | 1u << IFLASH_DMA_CH));
 }
 static void h_lowwake(int on) { input_set_lowwake(on || CFG_INPUT_LOWWAKE); }
 static void h_changed(int off) { log_msg(off ? "SCREEN OFF" : "SCREEN ON"); }
-static const struct pm_ops pm_ops = { h_backlight, h_panel_sleep, h_hold, h_clock_low, h_lowwake, h_changed };
+static const struct pm_ops pm_ops = { h_backlight, board_screen_sleep, h_hold, h_clock_low, h_lowwake, h_changed };
 static void pm_policy_from_settings(void)
 {
     struct pm_policy p = pm_policy_default;
@@ -918,7 +904,7 @@ void ap30_usb_state(int up, int computer)
 {
     usb_on = up;                                 /* first: no clock drop from here on */
     usb_pc = computer;
-    if (up) set_clock(0);
+    if (up) h_clock_low(0);
 }
 void ap30_before_loader(int dark)
 {
@@ -1095,7 +1081,6 @@ void firmware_start(uint32_t core_hz)
 {
     gpio_set_input(BOARD_PIN_CARD_DETECT);
     GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
-    sys_hz = core_hz;
     port_user_init();
     k_sys_log = app_log;
 
@@ -1117,5 +1102,5 @@ void firmware_start(uint32_t core_hz)
     k_task_create(&t_brs, &brs_def);
     k_task_create(&t_base, &base_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
-    input_init(sys_hz, 24, &tm, &t_base, BIT_INPUT);
+    input_init(core_hz, 24, &tm, &t_base, BIT_INPUT);
 }

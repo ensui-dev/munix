@@ -10,7 +10,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["ap30-player"]
 requires = ["system", "board", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "pwm", "screen",
-            "console", "input", "clk", "dmac", "mshc", "sdcard", "cardslot", "inflash", "part", "fs", "blk", "sdk-headers", "app-run",
+            "console", "input", "coreclk", "dmac", "mshc", "sdcard", "cardslot", "inflash", "part", "fs", "blk", "sdk-headers", "app-run",
             "coreb-ctl", "player", "disp", "browser", "settings", "cfgstore",
             "power", "hooks", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
             "appsrv-settings", "appsrv-system", "res"]

@@ -7,6 +7,7 @@
 #include "munix/system.h"
 #include "munix/board.h"
 #include "munix/screen.h"
+#include "munix/coreclk.h"
 #include "munix/disp.h"
 #include "munix/input.h"
 #include "munix/power.h"
@@ -18,7 +19,7 @@ _Static_assert(CFG_BUF_STOPWATCH_FB_SIZE >= DISP_FB_BYTES, "frame buffer");
 
 static uint32_t now_ms(void) { return (uint32_t)(k_now() / MS); }
 static struct power power;
-static struct pm_policy policy = { .other_wakes = 1, .panel_sleep = 1, .off_after_ms = 60000u };
+static struct pm_policy policy = { .other_wakes = 1, .panel_sleep = 1, .clock_low = 1, .off_after_ms = 60000u };
 static struct ui_scene scene;
 static struct ui_pages pages;
 static uint32_t kept, since;                     /* ms counted before the last start; when that was */
@@ -102,8 +103,10 @@ static const uint8_t ev_of[INPUT_KEY_COUNT] = {
     [KEY_A] = UI_EV_OK, [KEY_B] = UI_EV_BACK };
 
 static void light(int on) { board_backlight(on ? (unsigned)bright : 0u); }
+static void slow(int low) { input_set_core_hz(core_slow(low, 0)); }
 static void screen(int off) { ui_pages_screen(&pages, !off); }
-static const struct pm_ops ops = { .backlight = light, .panel_sleep = board_screen_sleep, .changed = screen };
+static const struct pm_ops ops = { .backlight = light, .panel_sleep = board_screen_sleep, .clock_low = slow,
+                                  .changed = screen };
 
 static void draw(void)
 {

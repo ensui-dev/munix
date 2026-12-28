@@ -9,7 +9,7 @@
 /* the panel, black, the light still off. From a task: about 0.26 s, nearly all of it waiting, so a firmware with more
    to start can give it a task of its own */
 void board_screen_init(void);
-void board_screen_sleep(int on);                 /* the panel's standby; it keeps its picture */
+void board_screen_sleep(int on);                 /* the panel's standby, once a picture on its way is there; it is kept */
 /* for a firmware that starts nothing else beside it: board_screen_init(), the DMA controller and the display service
    (munix/disp.h) with this frame buffer, DMA channel and task priority */
 void screen_start(uint16_t *fb, unsigned dma_ch, uint8_t prio);

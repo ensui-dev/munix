@@ -15,7 +15,11 @@ void board_screen_init(void)
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
 }
 
-void board_screen_sleep(int on) { panel_sleep(on); }
+void board_screen_sleep(int on)
+{
+    disp_wait();                                 /* the panel's commands go over the same wires as a picture */
+    panel_sleep(on);
+}
 
 void screen_start(uint16_t *fb, unsigned dma_ch, uint8_t prio)
 {
