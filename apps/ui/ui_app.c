@@ -528,19 +528,6 @@ static void browser_reopen(void)
 static const volatile struct pl_status *plp;
 static const volatile struct sys_status *ssp;
 static struct sys_status ss;
-static void b_num(char *b, unsigned n, unsigned *k, uint32_t v)
-{
-    char t[10];
-    int m = 0;
-    do { t[m++] = (char)('0' + v % 10u); v /= 10u; } while (v && m < 10);
-    while (m && *k + 1 < n) b[(*k)++] = t[--m];
-    b[*k] = 0;
-}
-static void b_s(char *b, unsigned n, unsigned *k, const char *s)
-{
-    while (*s && *k + 1 < n) b[(*k)++] = *s++;
-    b[*k] = 0;
-}
 /* (from the pages' copies, which the main loop keeps current while About is open: M-036) */
 static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 {
@@ -551,33 +538,33 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     if (i < 0 || i >= (int)(sizeof labs / sizeof labs[0])) return 0;
     if (!ls || !vs) return 1;
     unsigned k = 0;
-    b_s(l, ls, &k, labs[i]);
+    k = ui_put(l, ls, k, labs[i]);
     k = 0;
     v[0] = 0;
     switch (i) {
-    case 0: b_s(v, vs, &k, has && ss.kernel[0] ? ss.kernel : "?"); break;
-    case 1: b_s(v, vs, &k, has && ss.product[0] ? ss.product : "?"); break;
+    case 0: k = ui_put(v, vs, k, has && ss.kernel[0] ? ss.kernel : "?"); break;
+    case 1: k = ui_put(v, vs, k, has && ss.product[0] ? ss.product : "?"); break;
     case 2: {
         uint32_t t = ssp ? ss.uptime_s : 0u;
-        if (t >= 3600u) { b_num(v, vs, &k, t / 3600u); b_s(v, vs, &k, " h "); b_num(v, vs, &k, t / 60u % 60u); b_s(v, vs, &k, " min"); }
-        else if (t >= 60u) { b_num(v, vs, &k, t / 60u); b_s(v, vs, &k, " min"); }
-        else { b_num(v, vs, &k, t); b_s(v, vs, &k, " s"); }
+        if (t >= 3600u) { k = ui_put_num(v, vs, k, t / 3600u, 1); k = ui_put(v, vs, k, " h "); k = ui_put_num(v, vs, k, t / 60u % 60u, 1); k = ui_put(v, vs, k, " min"); }
+        else if (t >= 60u) { k = ui_put_num(v, vs, k, t / 60u, 1); k = ui_put(v, vs, k, " min"); }
+        else { k = ui_put_num(v, vs, k, t, 1); k = ui_put(v, vs, k, " s"); }
         break;
     }
     case 3:
-        if (!ssp) { b_s(v, vs, &k, "?"); break; }
-        b_num(v, vs, &k, ss.battery_pct); b_s(v, vs, &k, " %");
-        if (ss.charging) b_s(v, vs, &k, ", charging");
+        if (!ssp) { k = ui_put(v, vs, k, "?"); break; }
+        k = ui_put_num(v, vs, k, ss.battery_pct, 1); k = ui_put(v, vs, k, " %");
+        if (ss.charging) k = ui_put(v, vs, k, ", charging");
         break;
     case 4:                                      /* (a row of its own: with the level it cut "Battery", M-023) */
-        if (!ssp) { b_s(v, vs, &k, "?"); break; }
-        b_num(v, vs, &k, ss.battery_mv / 1000u); b_s(v, vs, &k, ".");
-        b_num(v, vs, &k, ss.battery_mv / 100u % 10u); b_num(v, vs, &k, ss.battery_mv / 10u % 10u);
-        b_s(v, vs, &k, " V");
+        if (!ssp) { k = ui_put(v, vs, k, "?"); break; }
+        k = ui_put_num(v, vs, k, ss.battery_mv / 1000u, 1); k = ui_put(v, vs, k, ".");
+        k = ui_put_num(v, vs, k, ss.battery_mv / 100u % 10u, 1); k = ui_put_num(v, vs, k, ss.battery_mv / 10u % 10u, 1);
+        k = ui_put(v, vs, k, " V");
         break;
-    case 5: b_num(v, vs, &k, plp ? pl.underruns : 0u); break;
-    case 6: b_num(v, vs, &k, plp ? pl.skipped : 0u); break;
-    case 7: b_num(v, vs, &k, has ? ss.read_errs : 0u); break;
+    case 5: k = ui_put_num(v, vs, k, plp ? pl.underruns : 0u, 1); break;
+    case 6: k = ui_put_num(v, vs, k, plp ? pl.skipped : 0u, 1); break;
+    case 7: k = ui_put_num(v, vs, k, has ? ss.read_errs : 0u, 1); break;
     }
     return 1;
 }

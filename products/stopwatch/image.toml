@@ -7,6 +7,7 @@ board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",
               "soc/rknanod/clk", "soc/rknanod/pwm", "soc/rknanod/dmac", "soc/rknanod/system", "boards/ap30/base",
               "boards/ap30/panel", "ui/console", "services/input", "services/display", "services/power", "ui/core",
+              "ui/scene", "ui/pages",
               "products/stopwatch"]
 image = "STOPWTCH.IMG"
 mkimage_flags = "--forbid-storage"
@@ -19,6 +20,7 @@ themes = ["dark"]
 styles = ["smooth"]
 large_text = false
 chars = { hero = "0123456789:.", heading = "" }
+scene = { nodes = 16, arena = 512 }            # RAM for what is on the screen: two short pages
 
 [image]
 data_limit = 0x03010000

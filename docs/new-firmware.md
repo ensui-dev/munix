@@ -3,8 +3,8 @@
 # Writing a firmware with MUNIX
 
 A firmware is a folder with three files. The smallest complete one in this repository is
-[products/stopwatch](../products/stopwatch/): a stopwatch with its screen, keys, battery level and switching off, in
-about 120 lines of its own. It has no storage, no sound, no USB and no apps, and nothing of them is in its image.
+[products/stopwatch](../products/stopwatch/): a stopwatch with a settings page, keys, battery level and switching off, in
+about 180 lines of its own. It has no storage, no sound, no USB and no apps, and nothing of them is in its image.
 
 | File | Says |
 |---|---|
@@ -43,9 +43,18 @@ themes = ["dark"]
 styles = ["smooth"]           # smooth, pixel
 large_text = false            # the sizes for Settings > Text size
 chars = { hero = "0123456789:.", heading = "" }   # per text role: only these characters; "" = none
+scene = { nodes = 16, arena = 512 }                 # RAM for what is on the screen (without it: 48, 1536)
 ```
 The roles are caption, body, label, title, heading and hero; one that isn't named has every character. A character that
-isn't there shows as an empty box. For the stopwatch this section is worth 37 of its 81 KB: 43 KB are left.
+isn't there shows as an empty box. For the stopwatch this section saves 37 KB.
+
+## Screens
+A page is a constant table: what it shows, what its keys do, or the rows of a list or of settings. The component
+`ui-pages` ([munix/ui_pages.h](../ui/pages/include/munix/ui_pages.h)) keeps the way back, moves through lists, writes
+what the keys do at the bottom, and draws and sends only what changed. Your loop waits, passes the keys on and sends
+the rectangles; the header's first comment has it. In the stopwatch it takes about 14 KB of flash and 4 KB of RAM.
+With a `scene` that is too small the picture stays right, but the whole screen is drawn each time; `scene.overflow` is
+1 then.
 
 ## Services that need a regular look
 A service with work in your main loop adds a `struct svc_hook` ([munix/hooks.h](../services/hooks/include/munix/hooks.h));
@@ -63,6 +72,7 @@ doesn't fit ([building.md](building.md)).
 Found by writing the stopwatch; each is work on MUNIX, not something a firmware should have to live with.
 * Starting the panel, the order of the first picture and the light, and the battery and power handling are still a
   dozen lines that every firmware repeats.
+* The settings of the stopwatch are lost when it is switched off: keeping them needs storage, which it leaves out.
 * `main.c` includes headers of the chip's display and DMA drivers only to start them.
 
 ## State

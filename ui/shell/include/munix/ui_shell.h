@@ -16,18 +16,8 @@
 
 #include <stdint.h>
 #include "munix/ui.h"
+#include "munix/ui_nav.h"
 #include "munix/ui_screens.h"
-
-enum ui_ev {
-    UI_EV_UP = 1, UI_EV_DOWN, UI_EV_LEFT, UI_EV_RIGHT, UI_EV_OK, UI_EV_BACK, UI_EV_PLAY,
-    UI_EV_NOW,                                   /* open Now playing; there: back to the screen and row left (F-010) */
-    UI_EV_WHEEL,                                 /* arg: detents, + = up / louder */
-    UI_EV_TICK,                                  /* the play position moved (the owner updated now->elapsed) */
-    UI_EV_TRACK,                                 /* a new track or new tags (now updated) */
-    UI_EV_STATE,                                 /* playing / paused changed */
-    UI_EV_BATTERY,                               /* now->battery changed */
-    UI_EV_VOLUME,                                /* now->volume changed: the overlay shows (UI backlog L-9) */
-};
 
 enum ui_scr { UI_SCR_MENU, UI_SCR_FOLDERS, UI_SCR_NOW, UI_SCR_SETTINGS,
               UI_SCR_LIB,                        /* the library's lists (L-7) */
@@ -258,7 +248,6 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
    only on Max volume), else 0. In a list a held key
    moves a row each repeat, then a page each repeat once held UI_HOLD_PAGE_MS, stopping at the ends; the wheel turned
    fast moves 2 or 3 rows a detent (UI backlog B-2) */
-#define UI_HOLD_PAGE_MS 1200u
 /* the volume overlay (L-9) shows while the volume changes and this long after its last change (a working
    value: no source gives one; to judge on the device) */
 #define UI_VOL_OVERLAY_MS 1500u
@@ -280,7 +269,6 @@ void ui_shell_key(struct ui_shell *sh, unsigned key, unsigned type, uint32_t now
 int ui_shell_draw(struct ui_shell *sh);
 /* the shell's own timer (the volume overlay): call it each pass with the time; it marks the screen changed when the
    overlay's time is up, and returns the ms until it next will (UI_WAKE_NEVER: nothing pending), for the owner's wait */
-#define UI_WAKE_NEVER 0xFFFFFFFFu
 uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms);
 /* the owner found (1) or lost (0) the image's Large strikes (F-5, D-039): Large text shows only while they are
    there, Normal otherwise (the setting is kept), with a built-in size for a heading that is stored too;

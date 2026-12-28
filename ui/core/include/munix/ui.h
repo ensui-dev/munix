@@ -147,6 +147,10 @@ void ui_icon(struct ui *u, enum ui_icon id, int x, int y, uint16_t col, uint16_t
 void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int on, uint16_t bg);
 /* the main menu's four tiles (modern): tile i's box in the content area */
 struct ui_box ui_menu_tile_box(const struct ui *u, int i);
+/* append a text, or a number of at least digits digits (05), to the text of b (n bytes) that ends at at; never past its
+   end, and always ended. The new end: at = ui_put_num(b, n, ui_put(b, n, 0, "Lap "), 7, 1) */
+unsigned ui_put(char *b, unsigned n, unsigned at, const char *s);
+unsigned ui_put_num(char *b, unsigned n, unsigned at, uint32_t v, unsigned digits);
 /* "m:ss" or "h:mm:ss" into b (>= 12 bytes); returns b */
 char *ui_fmt_time(char *b, unsigned secs);
 
@@ -193,6 +197,18 @@ void ui_list_scrollbar(struct ui *u, int n, int y0, int rh, const struct ui_box 
                        const struct ui_lgeom *g);
 struct ui_box ui_list_row_box(const struct ui *u, int i, int y0, int rh, const struct ui_box *box);
 int ui_list_scrollbar_box(const struct ui_lgeom *g, int n, int y0, int rh, struct ui_box *b);
+/* a list of n rows of height rh as a screen has it between the bars: the first row's top, the rows visible, and with
+   *boxed (retro) the window around them, outer and inner */
+void ui_list_place(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
+                      int *boxed);
+/* the visible rows a list screen has at a row size (0 compact, 1 normal, 2 large, 3) */
+int ui_list_rows_visible(struct ui *u, int row_size);
+/* the display's canvas in theme t: px is its frame buffer, its size, order and shape are the tables' */
+void ui_on_display(struct ui *u, struct ui_canvas *c, uint16_t *px, const struct ui_theme *t, int font_style);
+/* what the keys do, in the band under the content (where a music player has its now-playing bar): up to UI_HINTS */
+#define UI_HINTS 3
+struct ui_hint { const char *key, *act; };
+void ui_hint_bar(struct ui *u, const struct ui_hint *h, int n);
 /* the retro word mark (role hero, a colour per letter, shadow) centred at row y; returns its height */
 int ui_word_mark(struct ui *u, int y, const char *word);
 /* the screen template's content area: rows between the bars */

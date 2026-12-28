@@ -63,6 +63,7 @@ ui/core/            UI core: MUNIX Sans text and the design system's components 
                     in the board's memory order, inside the panel's shape; fonts and themes generated per product and board
 ui/scene/           a screen as nodes: only what changed is drawn again (MIT)
 ui/scenes/          the screens built from the scene's nodes
+ui/pages/           the screens of a small firmware: a stack with Back, lists, settings rows, key hints, popups (MIT)
 ui/screens/         a music player's screens (main menu, lists, Now playing) and its own components (now-playing bar, volume, cover),
                     on ui/core
 ui/shell/           the UI shell: navigation from input events, settings through the settings service, partial redraws
@@ -171,7 +172,7 @@ See [docs/building.md](docs/building.md) and, before putting anything on a devic
   changes to MUNIX and code linked into the kernel image stay open; separately built apps and codec modules
   that use only the documented module interface may carry any licence. Summary: [COPYING](COPYING).
 * SDK (public app headers, libsys, app linker script, mkapp) and the sample apps in `apps/`: **MIT**
-  ([LICENSES/MIT.txt](LICENSES/MIT.txt)). So are the UI's parts an app builds on: `ui/core/`, `ui/scene/`, `ui/scenes/`,
+  ([LICENSES/MIT.txt](LICENSES/MIT.txt)). So are the UI's parts an app builds on: `ui/core/`, `ui/scene/`, `ui/pages/`, `ui/scenes/`,
   `ui/screens/`, `ui/theme/` and MUNIX Sans.
 * The four CELT tables of RFC 6716 in the Opus module: BSD-3-Clause (`third_party/APPROVED.toml`, D-038).
 * `research/libxaac/`: Apache-2.0 (built with the Apache-2.0 libxaac sources; never part of an image).

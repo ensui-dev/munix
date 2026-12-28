@@ -378,6 +378,12 @@ def ui_tokens(tokens, ui=None):
     if not sec.get("large_text", True):
         for r in ROLES:
             t["type"][r].pop("large", None)
+    scene = sec.get("scene", {})
+    if scene:
+        known("scene", list(scene), ["nodes", "arena"])
+    for k, lo, hi, step in (("nodes", 8, 128, 1), ("arena", 256, 8192, 8)):
+        if k in scene and not (lo <= scene[k] <= hi and scene[k] % step == 0):
+            raise SystemExit(f"{ui}: [ui] scene: {k} is {lo} to {hi}" + (f", a multiple of {step}" if step > 1 else ""))
     name = sec.get("name", NAME)
     for ch in name:
         if ch not in CHARS:
@@ -386,7 +392,8 @@ def ui_tokens(tokens, ui=None):
         for k in sizes:
             sizes[k] = sizes[k].replace("{name}", name)
     chars = {r: c + (name if r == "hero" else "") for r, c in chars.items()}
-    t["ui"] = {"name": name, "styles": styles, "large": sec.get("large_text", True), "chars": chars}
+    t["ui"] = {"name": name, "styles": styles, "large": sec.get("large_text", True), "chars": chars,
+               "scene": scene}
     return t
 
 

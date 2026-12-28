@@ -12,5 +12,5 @@ origin = "own"
 licence = "MIT"
 provides = ["ui-scene"]
 requires = ["ui-core"]
-sources = ["scene.c"]
+sources = ["scene.c", "nodes.c"]
 include = ["include"]

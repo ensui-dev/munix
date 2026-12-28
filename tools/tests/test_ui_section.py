@@ -49,6 +49,8 @@ class UiSection(unittest.TestCase):
     def test_errors(self):
         for section, words in (('themes = ["blue"]', "'blue'"), ('styles = ["round"]', "'round'"), ("themes = []", "at least one"),
                                ('themes = ["retro"]\nstyles = ["smooth"]', "needs 'pixel'"), ('chars = { big = "1" }', "'big'"),
+                               ('scene = { nodes = 4 }', "8 to 128"),
+                               ('scene = { arena = 1001 }', "multiple of 8"), ('scene = { rows = 9 }', "'rows'"),
                                ('name = "\\u6e2f"', "the font has no"), ('name = "A name that is much too long"', "wider")):
             with tempfile.TemporaryDirectory() as tmp:
                 err, _ = generate(tmp, "[ui]\n" + section + "\n")
@@ -79,7 +81,7 @@ class UiSection(unittest.TestCase):
                                    ["-Iui/core/include", "-Iui/screens/include", "-Iui/scene/include", "-Iui/scenes/include",
                                     "-Iui/shell/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_section.c",
                                     "ui/core/text.c", "ui/core/widgets.c", "ui/screens/screens.c", "ui/screens/player.c",
-                                    "ui/scene/scene.c", "ui/scenes/scenes.c", "ui/shell/shell.c",
+                                    "ui/scene/scene.c", "ui/scene/nodes.c", "ui/scenes/scenes.c", "ui/shell/shell.c",
                                     os.path.join(gen, "fonts_gen.c"), os.path.join(gen, "theme_gen.c"), "-o", exe],
                                    cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)

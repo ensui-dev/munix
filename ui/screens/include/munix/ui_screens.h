@@ -36,8 +36,6 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now);
 /* a list screen: title in the status bar, the rows (row size 0..2), the selected row, the scroll place */
 void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, int n, int sel, int first, int total,
                  int row_size, const struct ui_now *now);
-/* the visible rows a list screen has at a row size */
-int ui_scr_list_rows_visible(struct ui *u, int row_size);
 /* Now playing; layout 0 = cover left, 1 = cover top (D-026); the cover from now->cover, else a placeholder */
 void ui_scr_now(struct ui *u, const struct ui_now *now, int layout);
 /* Now playing when the player failed (L-12): the lines in place of the track ("Can't play", the cause, the fix in up to
@@ -47,8 +45,6 @@ struct ui_msg_line { const struct ui_font *f; int x, y, dim; char s[96]; };
 int ui_scr_now_msg(struct ui *u, const struct ui_now *now, struct ui_msg_line ln[UI_MSG_LINES]);
 
 /* the layout the screens use, for a renderer that builds them node by node (ui/scenes) */
-void ui_scr_list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
-                      int *boxed);
 int ui_scr_now_progress_y(struct ui *u, int layout);
 void ui_scr_now_yt(const struct ui_now *now, char yt[32]);     /* "2021 · 1 / 12" */
 /* the texts beside the cover (layout 0) as they are placed: per line its top (-1: not shown) and where it must end; the

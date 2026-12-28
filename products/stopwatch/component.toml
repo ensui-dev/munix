@@ -8,7 +8,8 @@ name = "stopwatch"
 layer = "product"
 origin = "own"
 licence = "GPL-2.0-only"
-requires = ["system", "board", "kernel", "port-cpu", "vop", "panel", "dmac", "disp", "input", "power-manager", "ui-core"]
+requires = ["system", "board", "kernel", "port-cpu", "vop", "panel", "dmac", "disp", "input", "power-manager", "ui-core", "ui-scene",
+            "ui-pages"]
 sources = ["main.c"]
 include = ["."]
 

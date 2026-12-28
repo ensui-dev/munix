@@ -47,44 +47,12 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
     bars(u, ui_tab->name, now, 1);
 }
 
-/* a list screen's geometry: the first row's top, the visible rows, the window (retro) or NULL */
-void ui_scr_list_geom(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
-                      int *boxed)
-{
-    int top, bot;
-    ui_content_area(u, &top, &bot);
-    if (u->t->retro) {
-        int l, r;
-        ui_content(u, top, bot, &l, &r);
-        int k = (bot - top - 8 - 2 * ui_m.s) / rh;
-        if (k > n) k = n;
-        *outer = (struct ui_box){ l, top, r, top + k * rh + 8 + 2 * ui_m.s - 1 };
-        *inner = (struct ui_box){ outer->x0 + 4, outer->y0 + 4, outer->x1 - 4, outer->y1 - 4 };
-        *y0 = inner->y0 + ui_m.s;
-        *rows = k;
-        *boxed = 1;
-    } else {
-        int k = (bot - top) / rh;
-        *rows = k > n ? n : k;
-        *y0 = top;
-        *boxed = 0;
-    }
-}
-
-int ui_scr_list_rows_visible(struct ui *u, int row_size)
-{
-    int y0, rows, boxed;
-    struct ui_box o, in;
-    ui_scr_list_geom(u, 1000, ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], &y0, &rows, &o, &in, &boxed);
-    return rows;
-}
-
 void ui_scr_list(struct ui *u, const char *title, const struct ui_item *items, int n, int sel, int first, int total,
                  int row_size, const struct ui_now *now)
 {
     int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], y0, rows, boxed;
     struct ui_box outer, inner;
-    ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
+    ui_list_place(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
     if (boxed) {
         bg_around(u, outer);
         ui_window(u, outer);

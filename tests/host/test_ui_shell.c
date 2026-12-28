@@ -383,7 +383,7 @@ int main(void)
         menu_go(1);
         ev(UI_EV_OK, 0); step();                 /* Folders: a folder of 20 */
         CHECK(sh.scr == UI_SCR_FOLDERS);
-        int rows = ui_scr_list_rows_visible(&sh.u, sh.p.density);
+        int rows = ui_list_rows_visible(&sh.u, sh.p.density);
         uint32_t t = clock_ms + 1000;
         ui_shell_event(&sh, UI_EV_DOWN, 0, t); step();           /* the press */
         CHECK(sh.sel[UI_SCR_FOLDERS] == 1);

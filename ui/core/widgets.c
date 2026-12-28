@@ -222,6 +222,21 @@ void ui_menu_tile(struct ui *u, struct ui_box b, const struct ui_item *it, int o
     }
 }
 
+unsigned ui_put(char *b, unsigned n, unsigned at, const char *s)
+{
+    while (*s && at + 1u < n) b[at++] = *s++;
+    if (at < n) b[at] = 0;
+    return at;
+}
+unsigned ui_put_num(char *b, unsigned n, unsigned at, uint32_t v, unsigned digits)
+{
+    char d[12];
+    unsigned i = sizeof d - 1u;
+    d[i] = 0;
+    do { d[--i] = (char)('0' + v % 10u); v /= 10u; } while (i && (v || sizeof d - 1u - i < digits));
+    return ui_put(b, n, at, d + i);
+}
+
 char *ui_fmt_time(char *b, unsigned s)
 {
     unsigned h = s / 3600u, m = s / 60u % 60u, sec = s % 60u;
@@ -692,4 +707,65 @@ int ui_word_mark(struct ui *u, int y, const char *word)
         x += ui_text(u->c, x, y, ch, f, t->nword ? t->word[k % t->nword] : t->text);
     }
     return UI_TEXT_H(f);
+}
+
+void ui_list_place(struct ui *u, int n, int rh, int *y0, int *rows, struct ui_box *outer, struct ui_box *inner,
+                      int *boxed)
+{
+    int top, bot;
+    ui_content_area(u, &top, &bot);
+    if (u->t->retro) {
+        int l, r;
+        ui_content(u, top, bot, &l, &r);
+        int k = (bot - top - 8 - 2 * ui_m.s) / rh;
+        if (k > n) k = n;
+        *outer = (struct ui_box){ l, top, r, top + k * rh + 8 + 2 * ui_m.s - 1 };
+        *inner = (struct ui_box){ outer->x0 + 4, outer->y0 + 4, outer->x1 - 4, outer->y1 - 4 };
+        *y0 = inner->y0 + ui_m.s;
+        *rows = k;
+        *boxed = 1;
+    } else {
+        int k = (bot - top) / rh;
+        *rows = k > n ? n : k;
+        *y0 = top;
+        *boxed = 0;
+    }
+}
+
+int ui_list_rows_visible(struct ui *u, int row_size)
+{
+    int y0, rows, boxed;
+    struct ui_box o, in;
+    ui_list_place(u, 1000, ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], &y0, &rows, &o, &in, &boxed);
+    return rows;
+}
+
+/* ---- the display's canvas; key hints ---- */
+void ui_on_display(struct ui *u, struct ui_canvas *c, uint16_t *px, const struct ui_theme *t, int font_style)
+{
+    if (ui_tab->columns_rtl) ui_canvas_columns_rtl(c, px, ui_tab->w, ui_tab->h);
+    else ui_canvas_rows(c, px, ui_tab->w, ui_tab->h, ui_tab->w);
+    ui_init(u, c, t, font_style, ui_tab->inset, ui_tab->inset_rows);
+}
+
+/* the caps and what they do in the bars' caption, space.l between them, centred in the lower band as one group */
+void ui_hint_bar(struct ui *u, const struct ui_hint *h, int n)
+{
+    const struct ui_theme *t = u->t;
+    const struct ui_font *f = u->bar->caption;
+    struct ui_canvas *c = u->c;
+    char kb[16], buf[32];
+    int y0 = c->h - ui_m.now_h, w = 0;
+    uint16_t bg = t->surface;
+    ui_fill(c, 0, y0, c->w - 1, c->h - 1, bg);
+    if (t->retro) ui_fill(c, 0, y0, c->w - 1, y0, t->border_in);
+    if (n > UI_HINTS) n = UI_HINTS;
+    for (int i = 0; i < n; i++)
+        w += (i ? ui_m.l : 0) + ui_text_width(f, ui_cased(u, h[i].key, kb, sizeof kb)) + 3 * ui_m.s +
+             ui_text_width(f, ui_cased(u, h[i].act, buf, sizeof buf));
+    int x = (c->w - w) / 2, y = y0 + (ui_m.now_h - UI_TEXT_H(f) - 2 * ui_m.xs) / 2;
+    for (int i = 0; i < n; i++) {
+        x = ui_key_cap(u, x, y, h[i].key) + ui_m.s;
+        x += ui_text_bg(c, x, y + ui_m.xs, ui_cased(u, h[i].act, buf, sizeof buf), f, UI_BAR_INK(t, t->text), bg) + ui_m.l;
+    }
 }

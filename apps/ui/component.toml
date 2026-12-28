@@ -12,7 +12,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 sources = ["ui_app.c", "ui_library.c", "glyph_cache.c", "../../ui/core/text.c", "../../ui/core/widgets.c", "../../ui/core/themefile.c",
            "../../ui/screens/screens.c", "../../ui/screens/player.c",
-           "../../ui/scene/scene.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
+           "../../ui/scene/scene.c", "../../ui/scene/nodes.c", "../../ui/scenes/scenes.c", "../../ui/shell/shell.c",
            "../../services/image/jpeg.c",
            "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
 include = ["../../ui/core/include", "../../ui/screens/include", "../../ui/scene/include", "../../ui/scenes/include",

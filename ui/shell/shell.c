@@ -673,14 +673,7 @@ static void list_move(struct ui_shell *sh, int d, int clamp)
 {
     int total = list_total(sh), s = sh->scr;
     if (total <= 0) return;
-    int rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
-    int nsel = sh->sel[s] + d, f = sh->first[s];
-    if (clamp) nsel = nsel < 0 ? 0 : nsel > total - 1 ? total - 1 : nsel;
-    else nsel = (nsel % total + total) % total;
-    sh->sel[s] = nsel;
-    if (nsel < f) f = nsel;
-    if (nsel >= f + rows) f = nsel - rows + 1;
-    sh->first[s] = f;
+    ui_nav_move(&sh->sel[s], &sh->first[s], total, ui_list_rows_visible(&sh->u, row_size(sh)), d, clamp);
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -707,7 +700,7 @@ static void key_move(struct ui_shell *sh, enum ui_ev ev, int repeat, uint32_t no
     int d = ev == UI_EV_UP ? -1 : 1;
     if (!repeat) sh->hold_t0 = now_ms;
     if (repeat && now_ms - sh->hold_t0 >= UI_HOLD_PAGE_MS) {
-        if (!letter_move(sh, d, now_ms)) list_move(sh, d * ui_scr_list_rows_visible(&sh->u, row_size(sh)), 1);
+        if (!letter_move(sh, d, now_ms)) list_move(sh, d * ui_list_rows_visible(&sh->u, row_size(sh)), 1);
     } else {
         sh->letter = 0;
         list_move(sh, d, 0);
@@ -781,7 +774,7 @@ static void track_close(struct ui_shell *sh)
 /* row r - 1 of the list selected, in the middle of the page (M-032) */
 static void sel_mid(struct ui_shell *sh, int r)
 {
-    int s = sh->scr, total = list_total(sh), rows = ui_scr_list_rows_visible(&sh->u, row_size(sh));
+    int s = sh->scr, total = list_total(sh), rows = ui_list_rows_visible(&sh->u, row_size(sh));
     int sel = r <= total ? r - 1 : 0, f = sel - rows / 2;
     if (f > total - rows) f = total - rows;
     sh->sel[s] = sel;
@@ -967,8 +960,8 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (setting_step(sh, set_sel(sh), ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
                 sh->first[s] = 0;
-                if (sh->sel[s] >= ui_scr_list_rows_visible(&sh->u, row_size(sh)))
-                    sh->first[s] = sh->sel[s] - ui_scr_list_rows_visible(&sh->u, row_size(sh)) + 1;
+                if (sh->sel[s] >= ui_list_rows_visible(&sh->u, row_size(sh)))
+                    sh->first[s] = sh->sel[s] - ui_list_rows_visible(&sh->u, row_size(sh)) + 1;
                 sh->dirty = UI_DIRTY_ALL;
             } else {
                 sh->dirty = UI_DIRTY_ALL;
@@ -1102,7 +1095,7 @@ int ui_shell_draw(struct ui_shell *sh)
     struct ui_item it[16];
     char lab[16][64], val[16][UI_VAL_MAX];
     int total = is_list(s) ? list_total(sh) : 0;
-    int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
+    int rows = total ? ui_list_rows_visible(u, row_size(sh)) : 0;
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
@@ -1157,7 +1150,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
     struct ui_item it[16];
     char lab[16][64], val[16][UI_VAL_MAX];
     int total = is_list(s) ? list_total(sh) : 0;
-    int rows = total ? ui_scr_list_rows_visible(u, row_size(sh)) : 0;
+    int rows = total ? ui_list_rows_visible(u, row_size(sh)) : 0;
     if (rows > 16) rows = 16;
     int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
     if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);

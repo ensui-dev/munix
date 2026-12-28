@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# The screens of a small firmware: a stack of pages with Back, lists and settings rows with held keys, key hints, and
+# drawing only when and where something changed. It knows no kernel, display or board: the owner waits, passes events
+# on and sends the rectangles. MIT, part of the app SDK (D-034). Host-tested: tools/tests/test_ui_pages_host.py.
+[component]
+name = "ui-pages"
+layer = "sdk"
+origin = "own"
+licence = "MIT"
+provides = ["ui-pages"]
+requires = ["ui-core", "ui-scene"]
+sources = ["pages.c"]
+include = ["include"]

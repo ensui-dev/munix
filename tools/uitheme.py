@@ -206,6 +206,8 @@ def gen(tokens, board, ui=None):
         for k in range(0, 512, 12):
             c_head.append("    " + ", ".join(f"0x{v:04x}" for v in lut[k:k + 12]) + ",\n")
         c_head.append("};\n")
+    for k, v in t["ui"]["scene"].items():        # (munix/ui_scene.h has the defaults)
+        h.append(f"#define UI_SCENE_{k.upper()} {v}\n")
     h.append("\n#endif\n")
     return "".join(h), "".join(c_head) + "".join(body)
 

@@ -211,7 +211,8 @@ $(IMAGE): $(FIRST_ELF)
 endif
 FORCE:
 
-$(IMAGE): $(ELF) tools/mkimage.py tools/appfit.py $(RES_FILES)
+# (sources.mk too: a shorter list of stored parts changes no file the image is made from)
+$(IMAGE): $(ELF) $(GEN)/sources.mk tools/mkimage.py tools/appfit.py $(RES_FILES)
 	$(RES_FIT_CMDS)
 	$(PYTHON) tools/mkimage.py build --elf $(ELF) $(FIRST_ARG) --out $@ --model "MUNIX $(NAME)" $(GEN_MKIMAGE_FLAGS) $(GEN_MKIMAGE_VERSION) $(RES_ARGS)
 	$(PYTHON) tools/mkimage.py info $@ --elf $(ELF) $(FIRST_ARG) $(GEN_MKIMAGE_FLAGS)

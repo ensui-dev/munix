@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "munix/ui_scenes.h"
+#include "munix/ui_nodes.h"
 
 #define TEXT_H(f) ((f)->ascent + (f)->descent)
 
@@ -34,37 +35,10 @@ static int mini(int a, int b) { return a < b ? a : b; }
 static int maxi(int a, int b) { return a > b ? a : b; }
 
 /* ---- fills and bars ---- */
-struct a_fill { struct ui_box b; uint16_t col; };
-static void p_fill(struct ui *u, const void *a)
-{
-    const struct a_fill *f = a;
-    ui_fill(u->c, f->b.x0, f->b.y0, f->b.x1, f->b.y1, f->col);
-}
-static void n_fill(struct ui_scene *s, uint16_t key, struct ui_box b, uint16_t col)
-{
-    struct a_fill *f = ui_scene_add(s, key, b, UI_NODE_OPAQUE, p_fill, 0, sizeof *f, 0, 0);
-    f->b = b;
-    f->col = col;
-}
-
-struct a_status { int playing, pct_on; unsigned pct, vol; char note[8]; };
-static void p_status(struct ui *u, const void *a)
-{
-    const struct a_status *t = a;
-    struct ui v = *u;                            /* (the paint from its arguments only: the setting is one) */
-    v.batt_pct = t->pct_on;
-    for (unsigned i = 0; i < sizeof v.bar_note; i++) v.bar_note[i] = t->note[i];
-    ui_status_bar(&v, ui_scene_str(a, sizeof *t, 0), t->playing, t->pct, t->vol);
-}
+#define n_fill ui_node_fill
 static void n_status(struct ui_scene *s, struct ui *u, const char *title, const struct ui_now *now)
 {
-    struct a_status *t = ui_scene_add(s, K_STATUS, bx(0, 0, u->c->w - 1, ui_m.status_h - 1), UI_NODE_OPAQUE,
-                                      p_status, 0, sizeof *t, &title, 1);
-    t->playing = now->playing;
-    t->pct = now->battery;
-    t->pct_on = u->batt_pct;
-    t->vol = now->volume;
-    for (unsigned i = 0, on = 1; i < sizeof t->note; i++) t->note[i] = on && u->bar_note[i] ? u->bar_note[i] : (char)(on = 0);
+    ui_node_status(s, u, K_STATUS, title, now->playing, now->battery, now->volume);
 }
 
 /* the volume overlay (L-9), in two nodes, so that a detent repaints the overlay alone and never what is under it
@@ -182,69 +156,6 @@ static void n_nowbar(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     l->pos = ui_now_bar_pos(u, &g, now->elapsed, now->length);
 }
 
-/* ---- lists ---- */
-/* a row: its position first (UI_NODE_MOVES: the hash leaves it out), then only what its pixels depend on besides
-   where it is: selected, and whether it draws its divider (not the last row, the row below not selected) */
-struct a_row { int32_t i; struct ui_box box; struct ui_lgeom g; int y0, rh; uint8_t on, div, icon, enabled, boxed,
-               has_value; uint16_t swatch[2]; };
-static void p_row(struct ui *u, const void *a)
-{
-    const struct a_row *r = a;
-    struct ui_item it = { r->icon, r->enabled, ui_scene_str(a, sizeof *r, 0),
-                          r->has_value ? ui_scene_str(a, sizeof *r, 1) : 0, { r->swatch[0], r->swatch[1] } };
-    int i = (int)r->i, sel = r->on ? i : -1, n = r->on || r->div ? i + 2 : i + 1;   /* the same on and divider */
-    ui_list_row(u, &it, i, n, sel, r->y0, r->rh, r->boxed ? &r->box : 0, &r->g);
-}
-
-struct a_sbar { struct ui_box box; struct ui_lgeom g; int n, y0, rh, first, total; uint8_t boxed; };
-static void p_sbar(struct ui *u, const void *a)
-{
-    const struct a_sbar *b = a;
-    ui_list_scrollbar(u, b->n, b->y0, b->rh, b->boxed ? &b->box : 0, b->first, b->total, &b->g);
-}
-
-static void n_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, int y0, int rh,
-                   const struct ui_box *box, int first, int total)
-{
-    struct ui_lgeom g;
-    ui_list_geom(u, n, y0, rh, box, total, &g);   /* once per list */
-    /* rows are keyed by their item, so after a scroll a row that only moved is the same node: the scene moves its
-       pixels instead of repainting it (UI backlog C-1). The offset: where the first or the last item was. */
-    if (n > 1) {
-        struct ui_box a = ui_list_row_box(u, 0, y0, rh, box), pb, last = ui_list_row_box(u, n - 1, y0, rh, box);
-        a.y1 = last.y1;
-        int dy = 0;
-        if (ui_scene_prev_box(s, (uint16_t)(K_ROW0 + (first & 63)), &pb) && pb.x0 == a.x0 && pb.x1 == a.x1 &&
-            pb.y1 - pb.y0 == rh - 1)
-            dy = a.y0 - pb.y0;
-        else if (ui_scene_prev_box(s, (uint16_t)(K_ROW0 + ((first + n - 1) & 63)), &pb) && pb.x0 == a.x0 &&
-                 pb.x1 == a.x1 && pb.y1 - pb.y0 == rh - 1)
-            dy = last.y0 - pb.y0;
-        if (dy % rh == 0) ui_scene_scroll(s, a, dy);
-    }
-    for (int i = 0; i < n; i++) {
-        /* a row shows only whether it is selected and whether it draws its divider: the selection elsewhere
-           changes nothing in it, so it is not in its arguments. A selected row of the modern themes follows the
-           panel's rounded edge at its height (ui_span), so it does not move: it is repainted. */
-        int on = i == sel, div = !u->t->retro && i < n - 1 && !on && i + 1 != sel;   /* (retro: no dividers) */
-        const char *str[2] = { it[i].label, it[i].value };
-        unsigned fl = UI_NODE_OPAQUE | UI_NODE_ON_BG | (on && !u->t->retro ? 0u : UI_NODE_MOVES);
-        struct a_row *r = ui_scene_add(s, (uint16_t)(K_ROW0 + ((first + i) & 63)), ui_list_row_box(u, i, y0, rh, box),
-                                       fl, p_row, 0, sizeof *r, str, it[i].value ? 2 : 1);
-        if (!r) continue;
-        if (box) r->box = *box;
-        r->g = g; r->i = i; r->on = (uint8_t)on; r->div = (uint8_t)div; r->y0 = y0; r->rh = rh;
-        r->icon = it[i].icon; r->enabled = it[i].enabled; r->boxed = box != 0; r->has_value = it[i].value != 0;
-        r->swatch[0] = it[i].swatch[0]; r->swatch[1] = it[i].swatch[1];
-    }
-    struct ui_box b;
-    if (ui_list_scrollbar_box(&g, n, y0, rh, &b)) {
-        struct a_sbar *sb = ui_scene_add(s, K_SBAR, b, UI_NODE_OPAQUE, p_sbar, 0, sizeof *sb, 0, 0);
-        if (box) sb->box = *box;
-        sb->g = g; sb->n = n; sb->y0 = y0; sb->rh = rh; sb->first = first; sb->total = total; sb->boxed = box != 0;
-    }
-}
-
 struct a_tile { struct ui_box b; uint8_t icon, enabled, on, hint; };
 static void p_tile(struct ui *u, const void *a)
 {
@@ -253,9 +164,6 @@ static void p_tile(struct ui *u, const void *a)
                           p->hint ? ui_scene_str(a, sizeof *p, 1) : 0, { 0, 0 } };
     ui_menu_tile(u, p->b, &it, p->on, u->t->bg);
 }
-
-struct a_win { struct ui_box b; };
-static void p_win(struct ui *u, const void *a) { (void)ui_window(u, ((const struct a_win *)a)->b); }
 
 struct a_word { int y; };
 static void p_word(struct ui *u, const void *a)
@@ -285,10 +193,9 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
         struct a_word *w = ui_scene_add(s, K_WORD, bx(0, y, u->c->w - 1, y + TEXT_H(u->ty->hero) + 2), 0, p_word, 0,
                                         sizeof *w, &word, 1);
         w->y = y;
-        struct a_win *wn = ui_scene_add(s, K_WIN, b, UI_NODE_OPAQUE, p_win, 0, sizeof *wn, 0, 0);
-        wn->b = b;
+        ui_node_window(s, K_WIN, b);
         struct ui_box in = { b.x0 + 4, b.y0 + 4, b.x1 - 4, b.y1 - 4 };
-        n_list(s, u, items, 4, sel, in.y0 + ui_m.s, big, &in, 0, 4);
+        ui_node_list(s, u, K_SBAR, K_ROW0, items, 4, sel, in.y0 + ui_m.s, big, &in, 0, 4);
     } else {                                     /* four tiles (UI backlog L-4): one opaque node each */
         for (int i = 0; i < 4; i++) {
             struct ui_box b = ui_menu_tile_box(u, i);
@@ -308,17 +215,8 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
 void ui_sc_list(struct ui_scene *s, struct ui *u, const char *title, const struct ui_item *items, int n, int sel,
                 int first, int total, int row_size, const struct ui_now *now)
 {
-    int rh = ui_m.row_h[row_size < 0 ? 0 : row_size > 3 ? 3 : row_size], y0, rows, boxed;
-    struct ui_box outer, inner;
-    ui_scr_list_geom(u, n, rh, &y0, &rows, &outer, &inner, &boxed);
     n_bg(s, u, 0);
-    if (boxed) {
-        struct a_win *wn = ui_scene_add(s, K_WIN, outer, UI_NODE_OPAQUE, p_win, 0, sizeof *wn, 0, 0);
-        wn->b = outer;
-        n_list(s, u, items, rows, sel, y0, rh, &inner, first, total);
-    } else {
-        n_list(s, u, items, rows, sel, y0, rh, 0, first, total);
-    }
+    ui_node_list_place(s, u, K_WIN, K_SBAR, K_ROW0, items, n, sel, first, total, row_size);
     n_status(s, u, title, now);
     n_nowbar(s, u, now);
 }

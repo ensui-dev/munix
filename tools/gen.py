@@ -678,7 +678,8 @@ def check_ui(ui) -> list:
         return ["product: [ui] must be a table"]
     errors = []
     kinds = {"name": (str, "a string"), "themes": (list, "a list of names"), "styles": (list, "a list of names"),
-             "large_text": (bool, "true or false"), "chars": (dict, "a table: text role = characters")}
+             "large_text": (bool, "true or false"), "chars": (dict, "a table: text role = characters"),
+             "scene": (dict, "a table: nodes, arena")}
     for k, v in ui.items():
         if k not in kinds:
             errors.append(f"product: unknown ui key {k!r} (known: {', '.join(kinds)})")
@@ -690,7 +691,13 @@ def check_ui(ui) -> list:
             errors.append(f"product: ui.{k} must be {what}, at least one, none twice")
         elif k == "name" and not (v.strip() and v.isprintable()):
             errors.append("product: ui.name must be a name that can be shown")
-        elif typ is dict:
+        elif k == "scene":
+            for part, n in v.items():
+                if part not in ("nodes", "arena"):
+                    errors.append(f"product: unknown ui.scene key {part!r} (known: nodes, arena)")
+                elif type(n) is not int:                       # (true is an int to isinstance)
+                    errors.append(f"product: ui.scene.{part} must be a whole number")
+        elif k == "chars":
             for role, chars in v.items():
                 if role not in UI_ROLES:
                     errors.append(f"product: ui.chars: unknown text role {role!r} (known: {', '.join(UI_ROLES)})")

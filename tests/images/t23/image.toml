@@ -27,7 +27,7 @@ arena_reserve = 128           # main.c's two 64-byte guards
 
 # data + bss end below the sector buffer
 [image]
-data_limit = 0x03012000
+data_limit = 0x03011000                         # the data ends 6 KiB below; the rest is the app arena's
 code_limit = 0x03084000                         # t23_sectors lies above it
 
 [options]

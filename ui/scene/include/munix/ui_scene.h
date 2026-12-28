@@ -31,6 +31,12 @@
 #include <stdint.h>
 #include "munix/ui.h"
 
+#if !defined(MUNIX_APP)
+#include "munix/ui_theme_gen.h"                  /* the product's own sizes (its manifest's [ui] scene) */
+#endif
+/* The scene's size: the nodes of one screen and the bytes for their arguments and texts, twice each. An app (MUNIX_APP)
+   is built apart from the product it runs on, so the product's [ui] scene has no effect on it: it has these, or what
+   its own build defines. */
 #ifndef UI_SCENE_NODES
 #define UI_SCENE_NODES 48
 #endif

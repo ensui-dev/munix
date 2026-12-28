@@ -67,15 +67,18 @@ class GenChecks(unittest.TestCase):
 
     def test_ui_section(self):
         ok = {"name": "Stopwatch", "themes": ["dark"], "styles": ["smooth"], "large_text": False,
-              "chars": {"hero": "0123456789:.", "heading": ""}}
+              "chars": {"hero": "0123456789:.", "heading": ""}, "scene": {"nodes": 16, "arena": 512}}
         self.resolve([], product={**PRODUCT, "ui": ok})
         self.resolve([], product={**PRODUCT, "ui": {}})
+        self.resolve([], product={**PRODUCT, "ui": {"scene": {"nodes": 16}}})
         for bad, needle in (({"theme": ["dark"]}, "unknown ui key 'theme'"), ({"themes": "dark"}, "ui.themes must be"),
                             ({"themes": []}, "at least one"), ({"styles": ["smooth", "smooth"]}, "none twice"),
                             ({"themes": [1]}, "ui.themes must be"), ({"large_text": 1}, "ui.large_text must be"),
                             ({"name": " "}, "can be shown"), ({"name": "a\nb"}, "can be shown"), ({"name": 3}, "ui.name must be"),
                             ({"chars": {"big": "1"}}, "unknown text role 'big'"), ({"chars": {"hero": 1}}, "ui.chars.hero"),
-                            ({"chars": "12"}, "ui.chars must be"), ([], "must be a table")):
+                            ({"chars": "12"}, "ui.chars must be"), ({"scene": 16}, "ui.scene must be"),
+                            ({"scene": {"node": 16}}, "unknown ui.scene key 'node'"), ({"scene": {"nodes": "16"}}, "ui.scene.nodes must be"),
+                            ({"scene": {"arena": True}}, "ui.scene.arena must be"), ([], "must be a table")):
             self.assertGenError([], needle, product={**PRODUCT, "ui": bad})
 
     def test_ui_reaches_only_generators_that_ask(self):
