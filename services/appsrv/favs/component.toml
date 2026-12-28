@@ -15,4 +15,4 @@ include = ["include"]
 
 [about]
 title = "Favourites service"
-text = "Lets you mark tracks as favourites and find them again. Without it there is no favourites list."
+text = "Lets apps mark tracks as favourites and see which ones are."

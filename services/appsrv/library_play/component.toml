@@ -4,6 +4,7 @@
 # Playing from the library's lists, for a firmware with the player and the library (munix/library_play.h).
 [component]
 name = "library-play"
+helper = true
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
@@ -11,3 +12,7 @@ provides = ["library-play"]
 requires = ["kernel", "library-task", "player", "hooks", "pager"]
 sources = ["library_play.c"]
 include = ["include"]
+
+[about]
+title = "Playing from the library"
+text = "Plays an album, an artist or another list of the library, and goes on in it after a restart."

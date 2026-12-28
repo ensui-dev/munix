@@ -5,6 +5,7 @@
 # doesn't name it has nothing of the library.
 [component]
 name = "library-task"
+helper = true
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
@@ -12,6 +13,10 @@ provides = ["library-task"]
 requires = ["kernel", "appsrv", "appsrv-library", "lend", "sdk-headers"]
 sources = ["library_task.c"]
 include = ["include"]
+
+[about]
+title = "Library in the background"
+text = "Reads new music while the device does other things. It belongs to the music library."
 
 # the task's stack, then what describes the index (its working memory is borrowed: munix/lend.h). CPU only
 [[buffer]]

@@ -5,6 +5,7 @@
 # tools/tests/test_favs_host.py.
 [component]
 name = "favs"
+helper = true
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
@@ -12,3 +13,7 @@ provides = ["favs"]
 requires = ["part"]
 sources = ["favs.c"]
 include = ["include"]
+
+[about]
+title = "Favourites store"
+text = "Keeps the marked tracks when the device is switched off."
