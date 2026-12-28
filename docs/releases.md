@@ -2,18 +2,50 @@
 <!-- Copyright (c) the MUNIX contributors -->
 # Releases: alpha, beta, v1
 
-Milestones (M0-M14) are engineering steps. Releases are counted separately, and this page tracks how far each
-release is. The definitions are in the specification (architecture.md § 11.1). Two things carry their own version:
-* **the kernel**: everything apps and core-B modules are built against (app ABI, module ABI, system call numbers,
-  the `.mapp` / `.mmod` containers, the image format, the updater);
-* **the player**: the product on top of the kernel (UI, library, settings).
+Two projects are released from this repository, each with its own goals and its own version number:
+* **MUNIX**: the kernel, its SDK, the services and modules, and the builder that makes a firmware out of them. It is
+  for everyone who wants a firmware of their own;
+* **the AP30 player**: a firmware built with MUNIX, the proof that the parts are good enough for a complete product. It
+  will get a name of its own.
 
-The kernel can reach v1 before the player does.
+What a second firmware could use belongs to MUNIX; what only this player needs stays in `products/ap30-player/`.
+The milestones (M0-M14) are engineering steps and are counted separately. The definitions are in the specification
+(architecture.md § 11.1).
 
-Status: 2026-12-27. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **open**
-(not started), **waits** (blocked on a decision in the last section).
+Status: 2026-12-28. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **in work**,
+**open** (not started), **waits** (blocked on a decision in the last section).
 
-## Alpha: a complete player
+# MUNIX
+## MUNIX alpha: others can build on it
+For developers who know the recovery path. Interfaces may still change; each change is named in the release notes.
+
+| # | Gate | State |
+|---|---|---|
+| X-1 | A second firmware made of the same parts, with nothing copied from the player, and a guide for writing one | **built**: the [stopwatch](new-firmware.md), 57 KB of code; not run on the device |
+| X-2 | What both firmwares do lives in components: the screen's start, the power loop, the watchdog, the settings, simple screens (`ui/pages`) | **in work**: these are; the services' tasks, the card's coming and going and the app's start are still in the player's `main.c` |
+| X-3 | Everything optional can be left out without a trace: no code, no memory, no menu entry | **in work**: USB drive, equaliser, font files, theme files, favourites and each codec module; next the library |
+| X-4 | The builder's core and command line: choose parts by what they do, see code size, memory and limits with every choice, get an image that was checked | **in work**: the first version of both is there ([builder.md](builder.md)) |
+| X-5 | The builder as an app with its own screens, for people who don't program (D-033) | **open** (after X-4) |
+| X-6 | Both firmwares are built, tested and hashed by the public CI on every change | **done** 2026-12-28 |
+| X-7 | Guides for an app, a core-B module, a service and a board, each with an example that the CI builds | **open**: building a firmware is described; the ABIs have headers and test images, but no guide |
+| X-8 | A tagged release with published hashes (D-024) | **open** |
+
+## MUNIX v1: interfaces frozen
+After v1, anything built for 1.x keeps working: apps, core-B modules, services and firmwares. MUNIX can reach it before
+the player does.
+
+| # | Gate | State |
+|---|---|---|
+| K-1 | The player's beta in use long enough, and a firmware by somebody else, to show what the ABIs miss; then the freeze: app ABI (now 1.3), module ABI (now 1.5), containers, settings and library on-disk formats | **open** |
+| K-2 | The updater proven repeatedly: power cuts at random points during updates (dozens of runs), failed trial boots rolling back, the return to the official firmware | **open** (after A-13) |
+| K-3 | Robustness: multi-day soaks, power cuts during writes, a real battery rundown (the thresholds use stock's figures now), fuzzing of every card-data parser (FAT32 / exFAT, tags, JPEG; the codec modules are fuzzed already) | **open** |
+| K-4 | More than one AP30 unit (flash, panel and DAC may differ between batches) | **waits** for N11 |
+| K-5 | Every [design review](design_review.md) experiment answered on the device; no release-blocking bug | **open** |
+| K-7 | The service interfaces versioned and frozen with the ABIs (D-031): player (commands, DSP chain, status page), settings, browser data, power, USB; a UI app built only against them | **open** |
+| K-6 | Reproducible release images with published hashes (GitHub releases, D-024); recovery documentation for users | **open**; builds are already reproducible (`SOURCE_DATE_EPOCH`) |
+
+# The AP30 player
+## Player alpha: a complete player
 For the developer and a few people who know the recovery path (D-019). Since 2026-12-27 the alpha has everything the
 finished player is to have (D-040); before, it was a read-only player without a library. What follows it is wider and
 longer use, then the freeze of the interfaces.
@@ -28,7 +60,7 @@ longer use, then the freeze of the interfaces.
 | A-6 | The settings store (volume, EQ, last position, theme, wheel behaviour), surviving power cuts (D-017 stage 1, D-018): a ring of checksummed slots in MUNIX's own area, the last 1 MiB of part 1 | **done**: [M12b](m12b.md) passed on the device 2026-12-27, and the AP30 player's user confirms the same day that theme, key actions and settings stay |
 | A-7 | A tagged release with published hashes and an install / recovery guide for the few testers (D-019) | **open** |
 | A-8 | Loader mode from the computer, without buttons, with a tool that needs no administrator rights | **built**: the reboot is A-5's; the tool needs root today |
-| A-9 | The music library: artists, albums, genres, search by letter, playlists; its index built once and kept, never a rebuild after a power cut | **open**: the tag readers and the folder pager exist; the index and its place do not |
+| A-9 | The music library: artists, albums, genres, search by letter, playlists; its index built once and kept, never a rebuild after a power cut | **in work**: runs in ap30emu with 20,000 songs, its index on the internal storage for now; not in the player yet; writing there is tried on the device first |
 | A-10 | Favourites that survive a card swap (F-001), and the actions menu for a track (UI backlog B-8) | **in work**: the menu, and marking the playing track as a favourite; the list of favourites comes with the library (A-9) |
 | A-11 | Writes to the card and the user volume: MUNIX's own files first (D-017 stage 1), FAT32 and exFAT | **in work**: creates, overwrites and deletes its own files in ap30emu; T25 on the device with a spare card; not in the player yet |
 | A-12 | Copying music over USB: the computer writes the card and the user volume (D-017 stage 2) | **open**: the USB class is read-only today |
@@ -36,9 +68,9 @@ longer use, then the freeze of the interfaces.
 | A-14 | AAC, our own decoder, AAC-LC first (D-021) | **open** |
 | A-15 | Bluetooth: MUNIX powers and drives the JieLi module (D-022), as a service loaded only when it is switched on (D-041) | **open**: loading a service on demand works in ap30emu ([T26](t26.md)); the module's commands are known from the stock firmware (peripherals.md § 3); the protocol and the serial line are written and run against ap30emu's model of the module ([T27](t27.md), 2026-12-27); [T20](t20.md) listens to the real one first. Open: the remembered devices, the volume while connected, the UI, the player's part |
 | A-16 | USB DAC mode: the audio path handed to the Realtek chip (D-022), loaded on demand in the same way (D-041) | **open**: the switch order is known from the stock firmware, some pins' roles are not |
-| A-17 | A friendly build tool and the configurator (D-033): choose by needs, see at once what fits, get an image | **open** |
+| A-17 | A friendly build tool and the configurator (D-033): choose by needs, see at once what fits, get an image | **in work**: MUNIX's X-4 and X-5 |
 
-## Beta: proven in longer use
+## Player beta: proven in longer use
 For testers beyond the developer.
 
 | # | Gate | State |
@@ -47,21 +79,8 @@ For testers beyond the developer.
 | B-4 | Format decisions settled: DSD128, EQ band budget | **waits** for N7, N8 (M12a) |
 | B-5 | A released USB identity in place of the test PID 1209:0001 (D-020: pid.codes; the alpha testers get the test PID) | **open**; application drafted when the beta is near |
 
-## Kernel v1: interfaces frozen
-After v1, anything built for 1.x keeps working.
-
-| # | Gate | State |
-|---|---|---|
-| K-1 | A beta in use long enough to show what the ABIs miss; then the freeze: app ABI (now 1.3), module ABI (now 1.5), containers, settings and library on-disk formats | **open** |
-| K-2 | The updater proven repeatedly: power cuts at random points during updates (dozens of runs), failed trial boots rolling back, the return to the official firmware | **open** (after A-13) |
-| K-3 | Robustness: multi-day soaks, power cuts during writes, a real battery rundown (the thresholds use stock's figures now), fuzzing of every card-data parser (FAT32 / exFAT, tags, JPEG; the codec modules are fuzzed already) | **open** |
-| K-4 | More than one AP30 unit (flash, panel and DAC may differ between batches) | **waits** for N11 |
-| K-5 | Every [design review](design_review.md) experiment answered on the device; no release-blocking bug | **open** |
-| K-7 | The service interfaces versioned and frozen with the ABIs (D-031): player (commands, DSP chain, status page), settings, browser data, power, USB; a UI app built only against them | **open** |
-| K-6 | Reproducible release images with published hashes (GitHub releases, D-024); recovery documentation for users | **open**; builds are already reproducible (`SOURCE_DATE_EPOCH`) |
-
 ## Player v1
-Kernel v1, plus:
+MUNIX v1, plus:
 
 | # | Gate | State |
 |---|---|---|
@@ -85,8 +104,8 @@ Grouped by the release they block. Each one is answered here when it is taken, a
 | N8 | Beta | The EQ band budget: fixed 10, a budget that follows the codec's load, or 5 | ten bands with a 320 kbit/s MP3 = 87 % of core B (ap30emu) | **waits** for M12a |
 | N9 | Alpha | Bluetooth and the USB DAC mode: when | both are separate chips; their control lines are only partly mapped | **decided** D-022: both; in the alpha (D-040) |
 | N10 | Player v1 | Scripts beyond Latin in the UI font (tags, folder names) | the stock fonts are not ours to ship; a free font and its size in flash decide it | **decided** D-023: the image has ASCII only; other scripts, CJK included, as font files on the card or user volume |
-| N11 | Kernel v1 | Testers with other AP30 units (e.g. Kickstarter backers): when and how to ask | needs a beta and user-facing recovery documentation | **open**, decided when the beta exists (user, 2026-12-23) |
-| N12 | Kernel v1 | Versioning and release channel: version numbers for kernel and player, where images are published | GitHub releases of ensui-dev/munix with hashes is the obvious default | **decided** D-024: SemVer, kernel and player versioned separately, GitHub releases with hashes |
+| N11 | MUNIX v1 | Testers with other AP30 units (e.g. Kickstarter backers): when and how to ask | needs a beta and user-facing recovery documentation | **open**, decided when the beta exists (user, 2026-12-23) |
+| N12 | MUNIX v1 | Versioning and release channel: version numbers for kernel and player, where images are published | GitHub releases of ensui-dev/munix with hashes is the obvious default | **decided** D-024: SemVer, kernel and player versioned separately, GitHub releases with hashes |
 | N13 | — | Writing the USB FIFO-size registers (design review U1) | undocumented fields; the M13a screen shows the reset values | **waits** for M13a R3 |
 | N14 | — | D-016: our own WebAssembly interpreter for the interpreted tier | built as a proof of concept in M11b, passed on the device | **decided**: D-016 approved |
 | N15 | Alpha | How the UI is built (asked 2026-12-23) | the UI was a privileged component linked into test images | **decided** D-031 (the UI is an app on service interfaces), D-032 (EQ and other DSP as core-B modules), D-033 (base image, presets, later a configurator), D-034 (the UI toolkit is MIT, in the SDK) |
