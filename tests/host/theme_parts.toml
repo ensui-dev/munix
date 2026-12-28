@@ -6,6 +6,7 @@
 # drawn and the scene's partial redraws are checked against full ones. Neutral values (amber bars on a warm ground),
 # not any shipped theme's.
 [theme.dark]
+id = 0
 style = "modern"
 font = "smooth"
 bg = "#14110b"

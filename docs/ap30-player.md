@@ -44,8 +44,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   The store writes it soon after a track change or a pause, otherwise every 60 s (below). A reset in between goes back
   to the last place stored, so by up to a minute; after a pause it is the exact frame. At boot it finds the folder again by its path from the
   card's root (up to the browser's 8 levels, a hash of each level's name, `SET_K_RES_PATH`) and starts there: playing if it was playing, else paused at the same frame (`player_cfg.resume_paused`;
-  Play starts it). It holds through a reset and through switching off. A kept store also keeps its theme: the AP30
-  default (retro) seeds only a fresh one.
+  Play starts it). It holds through a reset and through switching off. A kept store also keeps its theme: the player's
+  default (blue) seeds only a fresh one.
 * **Card swaps:** the microSD can be pulled and put back (or swapped) at any time, with or without USB. Out: every
   card read fails at once, one already waiting for data within about 4 ms (ap30emu, M-029: the driver looks at card
   detect meanwhile), the player holds its place (CARD OUT), the browser ends the app's
@@ -161,7 +161,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
   files on an exFAT card during playback: 26 ms for the first list, then from RAM, and about 1 ms to read a theme. The
-  chosen name is a setting (0x010A), kept like the others.
+  chosen name is a setting (0x010A), kept like the others. **Not usable with the player's own look:** a theme file
+  builds on the kit's dark or light theme, and this image has neither. The player's two colourings are blue and pale
+  (`products/ap30-player/ui/look`); Settings > Colours lists them, and a theme file chosen there says "Damaged".
 * **Folders:** up to 4096 playable files, 128 of them held at a time (F-005), names cut at 39 characters.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
@@ -275,7 +277,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 f7297945475d808969f8c1dc7e40ff9fd4f38d57314562d16be66cd4f4de3a12.
+Image sha256 a26febc60b396ebbea58be2a744d4f75a9453bf67944bb25ce6076fc06411dfc.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

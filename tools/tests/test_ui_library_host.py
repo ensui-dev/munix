@@ -50,7 +50,7 @@ class UiLibraryHost(unittest.TestCase):
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iui/core/include",
                     "-Iproducts/ap30-player/ui/screens/include", "-Iui/scene/include", "-Iproducts/ap30-player/ui/scenes/include", "-Iproducts/ap30-player/ui/shell/include", "-Iservices/settings/include", "-Isdk/include", "-Iproducts/ap30-player/ui",
                     "-Iservices/cfgstore/include", "-Isoc/rknanod/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_library.c",
-                    "ui/core/text.c", "ui/core/widgets.c", "products/ap30-player/ui/screens/screens.c", "products/ap30-player/ui/screens/player.c", "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "services/settings/settings.c",
+                    "ui/core/text.c", "ui/core/widgets.c", "products/ap30-player/ui/screens/screens.c", "products/ap30-player/ui/screens/player.c", "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "products/ap30-player/ui/shell/draw.c", "services/settings/settings.c",
                     "services/cfgstore/cfgstore.c", "soc/rknanod/src/crc32.c", os.path.join(gen, "fonts_gen.c"),
                     os.path.join(gen, "theme_gen.c"), "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],

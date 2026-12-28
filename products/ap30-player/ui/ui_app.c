@@ -23,6 +23,7 @@
 #include "munix/ui.h"
 #include "munix/ui_themefile.h"
 #include "munix/ui_scene.h"
+#include "munix/ui_look.h"
 #include "munix/ui_shell.h"
 #include "munix/jpeg.h"
 #include "ui_nowmsg.h"
@@ -412,7 +413,9 @@ static int f_open(void *c, int i)
         folder_info();
         return 1;
     }
-    return pl_open(hash) == APP_OK ? 2 : 0;
+    if (pl_open(hash) != APP_OK) return 0;
+    ui_chosen();
+    return 2;
 }
 static int f_up(void *c)
 {
@@ -648,6 +651,11 @@ static void fourcc_name(char *d, uint32_t f)
                     f == 0x46445344u || f == 0x49445344u ? "DSD" : f == 0x7375704Fu ? "OPUS" : "";
     scpy(d, 8, s);
 }
+/* WAV, FLAC, DSF, DSDIFF: every sample of the recording is in the file. A format not listed is taken as compressed */
+static int fmt_lossless(uint32_t f)
+{
+    return f == 0x45564157u || f == 0x43614C66u || f == 0x46445344u || f == 0x49445344u;
+}
 /* a track without tags: its file name without its playable extension (.wav .flac .mp3 .dsf .dff .opus), case kept
    (A-6) */
 static void file_title(char *d, int n, const char *f)
@@ -672,6 +680,21 @@ static void file_title(char *d, int n, const char *f)
 #define IDLE_MSG_MS 2000u
 static uint8_t idle;                             /* 0 a track is loaded, 1 none since idle_ms, 2 the message shows */
 static uint32_t idle_ms;
+static uint32_t bad_seen;                        /* the skipped files counted when something last played; 0 with every song
+                                                    chosen, as the player counts anew with each folder or list (M-078) */
+static int bad_known;
+static uint8_t chosen;                           /* 1: since a song was chosen the page still shows the one before it, */
+static uint16_t chosen_track;                    /* whose count says nothing about the new list; for CHOSEN_MS at most */
+static uint32_t chosen_ms;
+#define CHOSEN_MS 3000u
+void ui_chosen(void)
+{
+    bad_seen = 0;
+    bad_known = chosen = 1;
+    chosen_track = pl.c_track;
+    chosen_ms = sys_time_ms();
+    idle = 0;
+}
 static void now_from_page(void)
 {
     if (pl.title[0]) scpy(n_title, sizeof n_title, pl.title);
@@ -682,14 +705,11 @@ static void now_from_page(void)
     char fn[8];
     fourcc_name(fn, pl.fmt);
     if (fn[0] && pl.rate) {
-        b_str(&b, fn); b_str(&b, " \xc2\xb7 ");
+        b_str(&b, fn); b_str(&b, " ");           /* "FLAC 96 / 24": the file's figures, not the output's (L-11) */
         b_dec(&b, pl.rate / 1000u);
         if (pl.rate % 1000u) { b_str(&b, "."); b_dec(&b, pl.rate % 1000u / 100u); }
-        b_str(&b, " kHz");
-        if (pl.bits) { b_str(&b, " \xc2\xb7 "); b_dec(&b, pl.bits); b_str(&b, " bit"); }
-        /* the high-resolution flag (UI backlog L-11): only beyond the CD's 44.1 kHz / 16 bit, so it carries
-           information, as hi-fi players show it */
-        if (pl.rate > 44100u || pl.bits > 16u) b_str(&b, " \xc2\xb7 HR");
+        /* the depth only where the file keeps every sample: MP3 and Opus are decoded to 16 bits whatever they hold (M-075) */
+        if (pl.bits && fmt_lossless(pl.fmt)) { b_str(&b, " / "); b_dec(&b, pl.bits); }
     }
     scpy(n_format, sizeof n_format, b.s);
     /* the info line's right side: the processing state (EQ on, or empty: the path bit-perfect); the volume is in
@@ -715,11 +735,17 @@ static void now_from_page(void)
     /* the player failed (UI backlog L-12): the cause and the fix. No volume at all mounted includes the internal
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
     now.problem = now.fix = now.msg_head = 0;
+    if (chosen && (pl.c_track != chosen_track || sys_time_ms() - chosen_ms > CHOSEN_MS)) chosen = 0;
+    if (plp && !chosen && (now.playing >= 0 || !bad_known)) { bad_seen = pl.skipped; bad_known = 1; }
     if (now.playing >= 0) idle = 0;
     else if (!idle) { idle = 1; idle_ms = sys_time_ms(); }
     if (idle == 2) {                             /* nothing loaded, and nothing on its way (L-16) */
         now.msg_head = "Nothing playing";
         now.problem = "Choose a track in Folders";
+        if (bad_known && pl.skipped != bad_seen) {   /* a song was chosen, and no file of its list could be played */
+            now.msg_head = "Can't play this file";   /* (damaged, or fine but nothing here decodes it: the page can't say) */
+            now.problem = "Choose another in Folders";
+        }
     }
     const char *unopened = now_open_fail(&pl);
     if (unopened) {                              /* (M-066) */
@@ -748,7 +774,7 @@ static void now_from_page(void)
 
 /* ---- the cover: the playing track's embedded picture, decoded here straight into the canvas ---------------------- */
 /* The base only hands out the picture's bytes (BRS_PIC, BRS_PIC_READ); the decoder (services/image) runs in the app,
-   row by row into the cover box through ui_cover_row (masked or dithered per theme), so no whole picture is held
+   row by row into the cover box through lk_cover_row (the four shades), so no whole picture is held
    anywhere: the decoder's tables and one MCU row are all the memory it takes.
    A decode takes 0.2 s to seconds, so it never runs inside a frame (M-039): the scene's paint leaves the empty box
    and notes what of it is due, and the main loop then decodes a slice (one MCU row) a pass, with keys, the time and
@@ -777,7 +803,10 @@ static struct {
     int x, y, s;                                 /* the box */
     struct ui_box part;                          /* what of it */
     struct ui_box sent;                          /* rows drawn and not sent yet (y1 < y0: none) */
-    struct ui_cover c;
+    struct lk_cover c;
+    struct lk_count count;                       /* the picture's shades, from a first decode, and whose they are */
+    void *counted;
+    uint8_t drawing;
 } cov;
 static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
 {
@@ -814,10 +843,10 @@ static int cover_paint(void *ctx, struct ui *u, int x, int y, int s)
 }
 static int cover_row(void *ctx, uint32_t row, const uint16_t *px, uint32_t w)
 {
-    int y = cov.c.oy + (int)row;
+    int y = cov.c.y0 + (int)row;
     if (cov.sent.y1 < cov.sent.y0) cov.sent.y0 = y;
     cov.sent.y1 = y;
-    return ui_cover_row(ctx, row, px, w);
+    return lk_cover_row(ctx, row, px, w);
 }
 /* the next slice; its rows go to the panel some at a time. A picture that cannot be decoded: the empty box's icon */
 #define COVER_SEND_ROWS 8
@@ -831,11 +860,21 @@ static void cover_step(void)
         e = jpeg_begin(&mem.cover.jd, pic_read, 0, (uint16_t)cov.s, (uint16_t)cov.s, mem.cover.work,
                        sizeof mem.cover.work, &in);
         if (e == JPEG_OK) {
-            ui_cover_start(&sh.u, &cov.c, cov.x, cov.y, cov.s, in.out_w, in.out_h);
+            cov.drawing = cov.counted && cov.counted == now.cover_ctx;
+            if (cov.drawing) lk_cover_start(&sh.u, &cov.c, cov.x, cov.y, cov.s, in.out_w, in.out_h, &cov.count);
+            else for (unsigned i = 0; i < LK_TONES; i++) cov.count.n[i] = 0;
             cov.sent.y0 = 0; cov.sent.y1 = -1;
             cov.run = 1;
             return;
         }
+    } else if (!cov.drawing) {                   /* the first decode only counts the shades; then once more, drawing */
+        e = jpeg_slice(&mem.cover.jd, lk_cover_count, &cov.count);
+        if (e == JPEG_OK) {
+            cov.counted = now.cover_ctx;
+            cov.run = 0;
+            return;
+        }
+        cov.counted = 0;
     } else {
         const struct ui_canvas full = cv;
         cv.cx0 = cov.part.x0; cv.cy0 = cov.part.y0; cv.cx1 = cov.part.x1; cv.cy1 = cov.part.y1;

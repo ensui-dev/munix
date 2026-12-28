@@ -112,7 +112,14 @@ def gen(tokens, board, ui=None):
         c.append(f"    .{k} = {int(v)},\n")
     c.append("    .row_h = { " + ", ".join(str(int(v)) for v in lst["row_h"]) + " },\n};\n")
     # themes
-    names = list(t["theme"])
+    names, ids = list(t["theme"]), {}
+    for n in names:                              # the settings keep a theme by its number: one each, 0 to 255
+        i = t["theme"][n].get("id")
+        if type(i) is not int or not 0 <= i <= 255:
+            raise SystemExit(f"{tokens}: [theme.{n}] needs an id from 0 to 255 (the number the settings keep)")
+        if i in ids:
+            raise SystemExit(f"{tokens}: [theme.{n}] and [theme.{ids[i]}] have the same id, {i}")
+        ids[i] = n
     h.append(f"\n#define UI_THEMES {len(names)}\n")
     for i, n in enumerate(names):
         h.append(f"#define UI_THEME_{n.upper()} {i}\n")
@@ -145,7 +152,7 @@ def gen(tokens, board, ui=None):
         eq = [rgb565(v) for v in th.get("eq", [])] or [col["accent"]]
         c.append(f"    {{ /* {n} */ .name = \"{n.replace('_', ' ')}\", .retro = {int(retro)}, "
                  f".now_elapsed = {int(th.get('now_time', 'both') == 'elapsed')}, .font_style = "
-                 f"{0 if th['font'] == 'smooth' else 1},\n")
+                 f"{0 if th['font'] == 'smooth' else 1}, .id = {th['id']},\n")
         c.append("      " + ", ".join(f".{k} = 0x{v:04x}" for k, v in col.items()) + ",\n")
         c.append("      .icon_col = { " + ", ".join(f"0x{v:04x}" for v in sprite_cols) + " },\n")
         # a theme's own parts (S-4, S-5): only where the theme names them; without, the theme draws as before

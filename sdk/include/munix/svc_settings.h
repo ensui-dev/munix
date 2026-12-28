@@ -19,7 +19,7 @@ enum {
 #define SET_KEY_SYS_FIRST 0x0100u
 #define SET_KEY_SYS_LAST  0x0FFFu
 /* the system keys a UI keeps (storage.md § Settings keys), with their stored form */
-#define SETK_THEME        0x0101u        /* u8: 0 dark, 1 light, 2 retro, 3 retro LCD */
+#define SETK_THEME        0x0101u        /* u8: a theme's id: 0 dark, 1 light, 2 retro, 3 retro LCD, a product's own from 4 on */
 #define SETK_WHEEL        0x0102u        /* u8: 0 volume only, 1 volume + lists */
 #define SETK_KEYMAP       0x0103u        /* n x {u8 from, u8 to}: key actions, n <= 16.
                                             from: 1-8 the short press of APP_KEY_*, 19-24 the long press of Left,

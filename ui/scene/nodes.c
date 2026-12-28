@@ -78,25 +78,29 @@ static void p_sbar(struct ui *u, const void *a)
     ui_list_scrollbar(u, b->n, b->y0, b->rh, b->boxed ? &b->box : 0, b->first, b->total, &b->g);
 }
 
+void ui_node_rows_scroll(struct ui_scene *s, uint16_t key_row0, int first, int n, struct ui_box a, int rh)
+{
+    /* rows are keyed by their item, so after a scroll a row that only moved is the same node: the scene moves its
+       pixels instead of repainting it (UI backlog C-1). The offset: where the first or the last item was. */
+    if (n < 2) return;
+    struct ui_box pb;
+    int dy = 0, last = (n - 1) * rh;
+    if (ui_scene_prev_box(s, (uint16_t)(key_row0 + (first & 63)), &pb) && pb.x0 == a.x0 && pb.x1 == a.x1 &&
+        pb.y1 - pb.y0 == rh - 1)
+        dy = a.y0 - pb.y0;
+    else if (ui_scene_prev_box(s, (uint16_t)(key_row0 + ((first + n - 1) & 63)), &pb) && pb.x0 == a.x0 &&
+             pb.x1 == a.x1 && pb.y1 - pb.y0 == rh - 1)
+        dy = a.y0 + last - pb.y0;
+    a.y1 = a.y0 + last + rh - 1;
+    if (dy % rh == 0) ui_scene_scroll(s, a, dy);
+}
+
 void ui_node_list(struct ui_scene *s, struct ui *u, uint16_t key_bar, uint16_t key_row0, const struct ui_item *it,
                   int n, int sel, int y0, int rh, const struct ui_box *box, int first, int total)
 {
     struct ui_lgeom g;
     ui_list_geom(u, n, y0, rh, box, total, &g);   /* once per list */
-    /* rows are keyed by their item, so after a scroll a row that only moved is the same node: the scene moves its
-       pixels instead of repainting it (UI backlog C-1). The offset: where the first or the last item was. */
-    if (n > 1) {
-        struct ui_box a = ui_list_row_box(u, 0, y0, rh, box), pb, last = ui_list_row_box(u, n - 1, y0, rh, box);
-        a.y1 = last.y1;
-        int dy = 0;
-        if (ui_scene_prev_box(s, (uint16_t)(key_row0 + (first & 63)), &pb) && pb.x0 == a.x0 && pb.x1 == a.x1 &&
-            pb.y1 - pb.y0 == rh - 1)
-            dy = a.y0 - pb.y0;
-        else if (ui_scene_prev_box(s, (uint16_t)(key_row0 + ((first + n - 1) & 63)), &pb) && pb.x0 == a.x0 &&
-                 pb.x1 == a.x1 && pb.y1 - pb.y0 == rh - 1)
-            dy = last.y0 - pb.y0;
-        if (dy % rh == 0) ui_scene_scroll(s, a, dy);
-    }
+    ui_node_rows_scroll(s, key_row0, first, n, ui_list_row_box(u, 0, y0, rh, box), rh);
     for (int i = 0; i < n; i++) {
         /* a row shows only whether it is selected and whether it draws its divider: the selection elsewhere
            changes nothing in it, so it is not in its arguments. A selected row of the modern themes follows the

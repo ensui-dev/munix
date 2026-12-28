@@ -79,13 +79,14 @@ X..XXXX.
 ..XXXX..
 
 # ---- 12 px bold ----
-fix e 12 bold 7 6
+fix e 12 bold 7 7
 .XXXX.
-XX..XX
+XXXXXX
 XX..XX
 XXXXXX
 XX....
 XX..XX
+XXXXXX
 .XXXX.
 
 fix U+0023 12 bold 9 7
@@ -146,13 +147,13 @@ XX...XX.
 
 fix % 12 bold 10 8
 .XX....XX
-X..X..XX.
-X..X.XX..
+XXXX..XX.
+XXXX.XX..
 .XX.XX...
 ...XX....
 ..XX.XX..
-.XX.X..X.
-XX..X..X.
+.XX.XXXX.
+XX..XXXX.
 X....XX..
 
 # ---- 14 px bold ----
@@ -168,14 +169,14 @@ XXXXXXXXX
 
 fix % 14 bold 12 9
 .XX......XX
-X..X....XX.
-X..X...XX..
+XXXX....XX.
+XXXX...XX..
 .XX...XX...
 .....XX....
 ....XX.....
 ...XX..XX..
-..XX..X..X.
-.XX...X..X.
+..XX..XXXX.
+.XX...XXXX.
 XX.....XX..
 
 fix $ 14 bold 9 8
@@ -255,3 +256,63 @@ X.....X
 .X...X.
 X.....X
 X.....X
+
+# ---- i and j in bold: a clear row between dot and stem, else they read as l ----
+fix i 12 bold 4 10
+.XX
+.XX
+...
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+
+fix j 12 bold 5 10
+..XX
+..XX
+....
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+XXXX
+
+fix i 14 bold 4 11
+.XX
+.XX
+...
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+.XX
+
+fix j 14 bold 5 11
+..XX
+..XX
+....
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+..XX
+XXXX
+XXX.

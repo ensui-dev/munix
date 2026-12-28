@@ -20,6 +20,11 @@ void ui_node_window(struct ui_scene *s, uint16_t key, struct ui_box b);
 /* n rows from y0 (in box, or NULL): the visible part from first of total, sel among them; a scroll moves their pixels */
 void ui_node_list(struct ui_scene *s, struct ui *u, uint16_t key_bar, uint16_t key_row0, const struct ui_item *it,
                   int n, int sel, int y0, int rh, const struct ui_box *box, int first, int total);
+/* for a firmware's own rows: when the list has scrolled since the previous build, its pixels are moved instead of drawn
+   again. Call it before the rows are added. Row i of n (the item first + i) has the key key_row0 + ((first + i) & 63)
+   and is rh high; a: the top row's box, the others lie under it without gaps. A row's node needs UI_NODE_MOVES, and what
+   it draws must not depend on where it is (a pattern counts from the row's own corner). */
+void ui_node_rows_scroll(struct ui_scene *s, uint16_t key_row0, int first, int n, struct ui_box a, int rh);
 /* the same where a list screen has it (ui_list_place), with its window (retro) */
 void ui_node_list_place(struct ui_scene *s, struct ui *u, uint16_t key_win, uint16_t key_bar, uint16_t key_row0,
                         const struct ui_item *it, int n, int sel, int first, int total, int row_size);

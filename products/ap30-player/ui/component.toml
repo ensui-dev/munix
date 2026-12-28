@@ -1,22 +1,23 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
 #
-# The UI app (D-031; specs services.md § 9): ui/shell with the scene as a fullscreen native app on app ABI 1.3,
-# drawing through the frame-buffer lease with the base's shared UI tables. Built against the SDK only: the UI toolkit
-# (ui/core, ui/screens, ui/scene, ui/scenes: MIT) and the shell (GPL) are compiled into it; the fonts and themes are
-# not (they come from the base through the display page). An image bundles it (tests/images/t23).
+# The player's UI app (D-031; specs services.md § 9): what the keys do (shell/), the player's look (look/) and the
+# library's screens, as a fullscreen native app on app ABI 1.3, drawing through the frame-buffer lease with the base's
+# shared UI tables. Built against the SDK only: the toolkit (ui/core, ui/scene: MIT) and the shell (GPL) are compiled
+# into it; the fonts and themes are not (they come from the base through the display page). scenes/, screens/screens.c and
+# shell/draw.c are the look before this one: test images and host tests still use them.
 [component]
 name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
 sources = ["ui_app.c", "ui_library.c", "../../../ui/glyphs/glyph_cache.c", "../../../ui/core/text.c", "../../../ui/core/widgets.c", "../../../ui/core/themefile.c",
-           "screens/screens.c", "screens/player.c",
-           "../../../ui/scene/scene.c", "../../../ui/scene/nodes.c", "scenes/scenes.c", "shell/shell.c",
+           "../../../ui/scene/scene.c", "../../../ui/scene/nodes.c", "shell/shell.c",
+           "look/look.c", "look/look_scene.c", "look/shell_look.c", "screens/player.c",
            "../../../services/image/jpeg.c",
            "../../../sdk/src/crt0.c", "../../../sdk/src/libc.c"]
-include = ["../../../ui/core/include", "../../../ui/glyphs", "screens/include", "../../../ui/scene/include", "scenes/include",
-           "shell/include", "../../../services/image/include"]
+include = ["../../../ui/core/include", "../../../ui/glyphs", "screens/include", "../../../ui/scene/include",
+           "shell/include", "look/include", "../../../services/image/include"]
 ldscript = "../../../sdk/app.ld"
 
 [app]
@@ -29,5 +30,5 @@ fullscreen = true
 stack = 6144
 
 [about]
-title = "Screens and menus"
+title = "The player's screens"
 text = "Everything you see and operate on the player. Without it the player shows nothing."

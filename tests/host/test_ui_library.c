@@ -16,6 +16,7 @@ static int calls, gone, plays, have = 1;
 static struct { struct lib_list l; uint32_t row; } played;
 #define ARTISTS 300u
 static uint32_t big;                             /* the length of the lists of all albums and all songs, 0: 900 */
+static int cant;                                 /* songs 5 to 8 can't be played */
 static uint32_t shift;                           /* rows put before all others by a change */
 static uint32_t srv_len(const struct lib_list *l)
 {
@@ -60,6 +61,8 @@ static void srv_row(const struct lib_list *l, uint32_t i, struct lib_row *r)
         r->track = (uint16_t)(n + 1u);
         r->disc = 1;
         r->flags = n == 3 ? LIB_F_PLAYING : 0;
+        if (n >= 5 && n <= 7 && cant) { r->flags = LIB_F_CANT; r->why = (uint8_t)(n - 4u); }     /* 3: a reason the app doesn't know */
+        if (n == 8 && cant) r->flags = LIB_F_MISSING;
         snprintf(r->text, sizeof r->text, "Song %u", n);
         snprintf(r->text2, sizeof r->text2, "Artist %u", n);
     }
@@ -130,6 +133,7 @@ uint64_t sys_call4(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
 
 #include "munix/ui_scene.h"
 #include "munix/ui_scenes.h"
+#include "munix/ui_shell_view.h"
 static int fails;
 #define CHECK(x) do { if (!(x)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); } } while (0)
 #define W 296
@@ -149,6 +153,8 @@ static uint32_t t_ms = 1000;
 /* the rows' memory is the app's and shared (a cover, the theme files): with taken it goes to another after every step and
    comes back as rubbish, and each picture must still be the one of the run in which nobody took it */
 static struct ul_mem shared;
+static int chosen;                               /* songs chosen: the app is told of each one that starts */
+void ui_chosen(void) { chosen++; }
 struct ul_mem *ul_mem(void) { return &shared; }
 static int taken;
 static uint32_t pic[4096];
@@ -313,6 +319,39 @@ static void run(int theme)
     CHECK(!strcmp(lops.title(0), "Album 1 of 1045"));
     row(4, &it, l, v);
     CHECK(!strcmp(l, "5 Song 4") && it.icon == UI_ICON_NOTE);
+
+    /* songs that can't be played: grey, OK says why until the next key and starts nothing */
+    {
+        static const char *const why[4] = { "Can't read this format yet", "Rate or channels don't fit", 0, "Moved, or its card is out" };
+        int p0 = plays, at = SEL(), c0 = chosen;
+        cant = 1;
+        srv.vol[0].c_lists++; srv.c_state++;     /* (read again) */
+        news();
+        while (SEL() < 5) key(UI_KEY_DOWN);
+        for (int i = 0; i < 4; i++) {
+            row(5 + i, &it, l, v);
+            CHECK(!(it.enabled & UI_ITEM_ON) && !strcmp(v, i == 3 ? "Not found" : "Can't play"));
+            int f0 = sh.first[UI_SCR_LIB];
+            key(UI_KEY_A);
+            CHECK(SEL() - sh.first[UI_SCR_LIB] <= ui_shell_rows(&sh) - 3);
+            CHECK(sh.scr == UI_SCR_LIB && sh.say && (why[i] ? sh.say_why && !strcmp(sh.say_why, why[i]) : !sh.say_why));
+            key(i & 1 ? UI_KEY_B : UI_KEY_A);    /* only closes it */
+            CHECK(!sh.say && SEL() == 5 + i && lops.count(0) == 14);
+            CHECK(sh.first[UI_SCR_LIB] == f0);   /* the list is back where it was */
+            key(UI_KEY_A);
+            key(UI_KEY_DOWN);                    /* closes it and moves */
+            CHECK(!sh.say && SEL() == 6 + i);
+        }
+        key(UI_KEY_UP);
+        key(UI_KEY_A);
+        news();
+        CHECK(sh.say);
+        cant = 0;
+        srv.vol[0].c_lists++; srv.c_state++;     /* other lists: the note goes with its row */
+        news();
+        CHECK(!sh.say && plays == p0 && chosen == c0);
+        while (SEL() > at) key(UI_KEY_UP);
+    }
 
     /* the lists change under the open album: 7 artists before the others; the same album, the same row, the same way */
     key(UI_KEY_DOWN); key(UI_KEY_DOWN);

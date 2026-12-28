@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# The player's own UI tokens (the format: ui/theme/tokens.toml). One look in two colours, four shades each; everything
+# stands on cells of 8 px (munix/ui_look.h has the look itself).
+
+[font]
+source = "ui/fonts/munix-sans.strokes"   # MUNIX Sans (D-027); both styles are rendered from it
+
+[grid]
+unit = 4                       # every size and position below is a multiple of it, except type sizes and hairlines
+
+[space]                        # gaps and paddings
+xs = 2
+s = 4
+m = 8
+l = 12
+xl = 16
+
+[type]                         # text roles: size in px per font style (smooth / pixel), weight
+# large: the role's size with Settings > Text size = Large (UI backlog F-5, D-039): the content roles one step up
+# this scale, the bars' title and the word mark as they are (the pixel heading too: the next pixel size is the 32 px
+# word mark). A Large size the image has no table for comes from the image's font file (tools/fontfile.py --tokens)
+caption = { smooth = 12, pixel = 12, bold = true }      # values, small lines
+body    = { smooth = 14, pixel = 14, bold = true, large = { smooth = 16, pixel = 16 } }
+label   = { smooth = 14, pixel = 14, bold = true, large = { smooth = 16, pixel = 16 } }   # a row
+title   = { smooth = 12, pixel = 12, bold = true }      # the two bands
+heading = { smooth = 16, pixel = 16, bold = true }      # the song on its own screen
+hero    = { smooth = 24, pixel = 32, bold = true }     # the main menu's word mark (retro)
+
+# the sizes (b: bold) whose glyph lines are not linked into the image but read from its font file through the UI
+# app's glyph cache, as the Large sizes without a table are (it saves the base's code space), and the characters of each
+# that stay linked: the start and charging screens' (the base draws them, ui_card()) and the volume's, in
+# every unit, {name} = the product's name (its manifest's [ui] name; ui_vol_text(): "40", "62%", "-12.5 dB", "Off"). All metrics stay
+[type.stored]
+smooth = { 17b = "", 24b = "{name} 0123456789%-.dBOf" }
+pixel = { 16b = "", 32b = "{name} 0123456789%-.dBOf" }
+
+[bars]
+status_h = 24                  # the band at the top
+status_percent = false         # battery percent beside the icon (the icon always shows)
+now_artist = false             # now-playing bar: title only, or title · artist
+now_h = 24                     # the band at the foot
+progress_h = 4                 # the now-playing bar's progress line (continuous) or segment (segmented)
+
+[list]
+row_h = [24, 24, 24, 24]
+icon = 16                      # icon box (UI backlog L-8, was 12); the retro sprites' 8 x 8 art at 2x in it
+icon_gap = 8                   # icon to label
+pad = 12                       # list text column to the content edge
+value_gap = 8                  # label to value
+scrollbar_w = 3
+
+[content]
+margin = 12                    # minimum distance of content from the panel edge (the panel's corner spans add to it)
+
+[cover]
+a = 112                        # Now playing, cover left
+b = 96                         # Now playing, cover top
+
+[progress]
+h = 4                          # Now playing progress: track height (continuous) / segment height - 2 (segmented)
+segment = 8                    # segmented: pitch (6 px block + 2 px gap)
+handle = 10                    # continuous: handle diameter
+
+[radius]                       # modern only (retro: 0 everywhere)
+row = 6
+cover = 6
+track = 2
+
+# ---- the two colours: the ground, the light shade (bands), the second text, the ink ----
+
+[theme.blue]
+id = 5
+style = "retro"
+font = "pixel"
+weight = "bold"
+palette = ["#222d63", "#3b4b8e", "#9caee6", "#f6edd3"]           # covers, darkest first
+bg = "#222d63"
+surface = "#3b4b8e"
+window = "#222d63"
+select = "#f6edd3"
+text = "#f6edd3"
+text_dim = "#9caee6"
+accent = "#f6edd3"
+on_accent = "#222d63"
+divider = "#f6edd3"
+border_out = "#f6edd3"
+border_in = "#9caee6"
+shadow = "#3b4b8e"
+cursor = "#f6edd3"
+sprite = {}
+
+[theme.pale]
+id = 4
+style = "retro"
+font = "pixel"
+weight = "bold"
+palette = ["#1b1f1b", "#535b49", "#abb29e", "#d3d8c6"]           # covers, darkest first
+bg = "#d3d8c6"
+surface = "#abb29e"
+window = "#d3d8c6"
+select = "#1b1f1b"
+text = "#1b1f1b"
+text_dim = "#535b49"
+accent = "#1b1f1b"
+on_accent = "#d3d8c6"
+divider = "#1b1f1b"
+border_out = "#1b1f1b"
+border_in = "#535b49"
+shadow = "#abb29e"
+cursor = "#1b1f1b"
+sprite = {}

@@ -49,7 +49,7 @@ chars = { hero = "0123456789:.", heading = "" }   # per text role: only these ch
 scene = { nodes = 16, arena = 512 }                 # RAM for what is on the screen (without it: 48, 1536)
 ```
 The roles are caption, body, label, title, heading and hero; one that isn't named has every character. A character that
-isn't there shows as an empty box. For the stopwatch this section saves 37 KB.
+isn't there shows as an empty box. The first theme named is the one a new player starts with. For the stopwatch this section saves 37 KB.
 
 ## Screens
 A page is a constant table: what it shows, what its keys do, or the rows of a list or of settings. The component

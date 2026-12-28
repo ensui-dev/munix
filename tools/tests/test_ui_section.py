@@ -21,7 +21,7 @@ chars = { hero = "0123456789:.", heading = "" }
 """
 
 
-def generate(tmp, section, stored=False):
+def generate(tmp, section, stored=False, tokens="ui/theme/tokens.toml"):
     """(the messages when a tool failed, else "", the fonts' C text)"""
     gen = os.path.join(tmp, "gen")
     ui = []
@@ -34,7 +34,7 @@ def generate(tmp, section, stored=False):
     for tool, c, h in (("strokefont.py", "fonts_gen.c", "ui_fonts_gen.h"), ("uitheme.py", "theme_gen.c", "ui_theme_gen.h")):
         args = [sys.executable, "-I", os.path.join("tools", tool)] + (["cgen"] if tool == "strokefont.py" else [])
         args += ["--stored"] if stored and tool == "strokefont.py" else []
-        runs.append(subprocess.Popen(args + ui + ["--tokens", "ui/theme/tokens.toml", "--board", "boards/ap30/board.toml",
+        runs.append(subprocess.Popen(args + ui + ["--tokens", tokens, "--board", "boards/ap30/board.toml",
                                                   "--out-c", os.path.join(gen, c),
                                                   "--out-h", os.path.join(gen, "include/munix", h)],
                                      cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
@@ -55,6 +55,28 @@ class UiSection(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 err, _ = generate(tmp, "[ui]\n" + section + "\n")
                 self.assertIn(words, err, section)
+                self.assertNotIn("Traceback", err)
+
+    def test_the_first_theme_named_is_the_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(generate(tmp, '[ui]\nthemes = ["light", "dark"]\n')[0], "")
+            with open(os.path.join(tmp, "gen", "theme_gen.c")) as f:
+                c = f.read()
+            self.assertLess(c.index("/* light */ .name"), c.index("/* dark */ .name"))
+
+    def test_every_theme_has_a_number_of_its_own(self):
+        with open(os.path.join(ROOT, "ui", "theme", "tokens.toml")) as f:
+            good = f.read()
+        for old, new, words in (("id = 1\n", "", "[theme.light] needs an id"), ("id = 1\n", "id = 256\n", "[theme.light] needs an id"),
+                                ("id = 1\n", "id = true\n", "[theme.light] needs an id"),
+                                ("id = 3\n", "id = 0\n", "[theme.retro_lcd] and [theme.dark] have the same id, 0")):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(good.count(old), 1)
+                path = os.path.join(tmp, "tokens.toml")
+                with open(path, "w") as f:
+                    f.write(good.replace(old, new))
+                err, _ = generate(tmp, None, tokens=path)
+                self.assertIn(words, err)
                 self.assertNotIn("Traceback", err)
 
     def test_an_empty_section_changes_nothing(self):
@@ -81,7 +103,7 @@ class UiSection(unittest.TestCase):
                                    ["-Iui/core/include", "-Iproducts/ap30-player/ui/screens/include", "-Iui/scene/include", "-Iproducts/ap30-player/ui/scenes/include",
                                     "-Iproducts/ap30-player/ui/shell/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_section.c",
                                     "ui/core/text.c", "ui/core/widgets.c", "products/ap30-player/ui/screens/screens.c", "products/ap30-player/ui/screens/player.c",
-                                    "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c",
+                                    "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "products/ap30-player/ui/shell/draw.c",
                                     os.path.join(gen, "fonts_gen.c"), os.path.join(gen, "theme_gen.c"), "-o", exe],
                                    cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)

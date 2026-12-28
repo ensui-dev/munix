@@ -334,6 +334,23 @@ int main(void)
                            0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
+    /* ui_node_rows_scroll works its last row's box out of the first: as ui_list_row_box has it, in every theme and row
+       size, in a window and without */
+    for (int k = 0; k < ui_tab->nthemes; k++) {
+        struct ui v;
+        ui_init(&v, &ca, &ui_themes[k], -1, inset, 62);
+        for (int z = 0; z < 4; z++) {
+            int rh = ui_m.row_h[z], y0, rows, boxed;
+            struct ui_box o, in;
+            ui_list_place(&v, 1000, rh, &y0, &rows, &o, &in, &boxed);
+            CHECK(rows > 1 && boxed == v.t->retro);
+            for (int b = 0; b < 2; b++)
+                for (int i = 0; i < rows; i++) {
+                    struct ui_box a = ui_list_row_box(&v, 0, y0, rh, b ? &in : 0), r = ui_list_row_box(&v, i, y0, rh, b ? &in : 0);
+                    CHECK(r.x0 == a.x0 && r.x1 == a.x1 && r.y0 == a.y0 + i * rh && r.y1 == r.y0 + rh - 1);
+                }
+        }
+    }
     ui_scene_init(&scene, &ap30);
     ui_scene_init(&scene_c, &ap30);
     static const unsigned themes[4] = { 2, 3, 0, 1 };     /* retro (the AP30 default), retro lcd, dark, light */

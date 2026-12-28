@@ -47,7 +47,7 @@ static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint3
     case SET_K_VOL_LEVEL: *lo = 0; *hi = SET_VOL_MAX; return &v->vol_level;
     case SET_K_VOL_LIMIT: *lo = 1; *hi = SET_VOL_MAX; return &v->vol_limit;
     case SET_K_VOL_SHOW: *lo = 0; *hi = 2; return &v->vol_show;
-    case SET_K_THEME: *lo = 0; *hi = 3; return &v->theme;
+    case SET_K_THEME: *lo = 0; *hi = 255; return &v->theme;
     case SET_K_WHEEL: *lo = 0; *hi = 1; return &v->wheel;
     case SET_K_BACKLIGHT: *lo = SET_BL_MIN; *hi = 100; return &v->backlight;
     case SET_K_NP_LAYOUT: *lo = 0; *hi = 1; return &v->np_layout;

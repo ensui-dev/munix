@@ -44,7 +44,7 @@ class UiThemesHost(unittest.TestCase):
                     "-Iproducts/ap30-player/ui/screens/include", "-Iui/scene/include", "-Iproducts/ap30-player/ui/scenes/include", "-Iproducts/ap30-player/ui/shell/include",
                     "-Isoc/rknanod/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_themes.c",
                     "ui/core/text.c", "ui/core/widgets.c", "ui/core/themefile.c", "products/ap30-player/ui/screens/screens.c", "products/ap30-player/ui/screens/player.c",
-                    "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "soc/rknanod/src/crc32.c",
+                    "ui/scene/scene.c", "ui/scene/nodes.c", "products/ap30-player/ui/scenes/scenes.c", "products/ap30-player/ui/shell/shell.c", "products/ap30-player/ui/shell/draw.c", "soc/rknanod/src/crc32.c",
                     os.path.join(gen, "fonts_gen.c"), os.path.join(gen, "theme_gen.c"), "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],
                                cwd=ROOT, capture_output=True, text=True)

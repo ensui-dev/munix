@@ -3,12 +3,19 @@
 /* The UI shell. See munix/ui_shell.h; specs ui.md § Screen template. */
 #include <stdint.h>
 #include "munix/ui_shell.h"
-#include "munix/ui_scenes.h"
+#include "munix/ui_shell_view.h"
 #include "munix/ui_nodes.h"
 
-/* the settings' theme values (storage.md § Settings keys) and the theme each one names in the product's tables */
-static const char *const theme_names[4] = { "dark", "light", "retro", "retro lcd" };
-static const char *const theme_labels[4] = { "Dark", "Light", "Retro", "Retro LCD" };
+/* a built-in theme's name as the settings show it: as in its tokens, with a capital */
+static const char *theme_label(const struct ui_theme *t, char b[UI_VAL_MAX])
+{
+    unsigned n = 0;
+    if (t->id == 3u) return "Retro LCD";
+    for (; t->name[n] && n + 1u < UI_VAL_MAX; n++) b[n] = t->name[n];
+    b[n] = 0;
+    if (b[0] >= 'a' && b[0] <= 'z') b[0] = (char)(b[0] - 32);
+    return b;
+}
 
 static int streq(const char *a, const char *b)
 {
@@ -16,13 +23,7 @@ static int streq(const char *a, const char *b)
     return *a == *b;
 }
 
-static int theme_index(unsigned v)
-{
-    for (int i = 0; i < ui_tab->nthemes; i++)
-        if (v < 4u && streq(ui_themes[i].name, theme_names[v]))
-            return i;
-    return 0;
-}
+static int theme_index(unsigned v) { return (int)(ui_theme_by_id(v) - ui_themes); }
 
 /* the theme shown: the file's, else the built-in one */
 static const struct ui_theme *theme_of(const struct ui_shell *sh)
@@ -215,6 +216,7 @@ static int set_has(const struct ui_shell *sh, int id)
     case UI_SET_TEXT: return !(ui_tab->lacks & UI_LACKS_LARGE) && !(sh->lacks & UI_SHELL_NO_LARGE);
     case UI_SET_EQ: case UI_SET_EQB: return !(sh->lacks & UI_SHELL_NO_EQ);
     case UI_SET_POWER: return o && o->power_off;
+    case UI_SET_DENSITY: case UI_SET_NOW: return !(ui_shell_fixed() & 1);
     default: return 1;
     }
 }
@@ -231,9 +233,9 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
 {
     const struct ui_prefs *v = vals(sh);
     const char *s = "";
-    char num[8];
+    char num[8], name[UI_VAL_MAX];
     switch (i) {
-    case UI_SET_THEME: s = sh->ext ? v->theme_file : theme_labels[v->theme < 4 ? v->theme : 0]; break;
+    case UI_SET_THEME: s = sh->ext ? v->theme_file : theme_label(theme_of(sh), name); break;
     case UI_SET_FONT: s = theme_of(sh)->retro ? "Pixel" : v->font ? "Pixel" : "Smooth"; break;
     case UI_SET_TEXT: s = v->text_size && sh->large_ok ? "Large" : "Normal"; break;
     case UI_SET_DENSITY: s = v->density == 0 ? "Compact" : v->density == 2 ? "Large" : "Normal"; break;
@@ -435,11 +437,9 @@ static void keys_step(struct ui_shell *sh, int lng, int k, int dir)
 /* ---- the themes (S-6): the built-in ones the product has, then the files ---- */
 static int theme_builtin(int i)                  /* row i's settings value; -1: past the built-in ones */
 {
-    for (int c = 0; c < 4; c++)
-        if (streq(ui_themes[theme_index((unsigned)c)].name, theme_names[c]) && i-- == 0) return c;
-    return -1;
+    return i >= 0 && i < (int)ui_tab->nthemes ? ui_themes[i].id : -1;
 }
-static int theme_builtins(void) { int n = 0; while (theme_builtin(n) >= 0) n++; return n; }
+static int theme_builtins(void) { return (int)ui_tab->nthemes; }
 static int theme_file_item(const struct ui_shell *sh, int i, char *lab, unsigned ls, uint16_t sw[2])
 {
     return sh->ops && sh->ops->theme_item && sh->ops->theme_item(sh->ops->ctx, i, lab, ls, sw);
@@ -453,7 +453,7 @@ static int theme_rows(const struct ui_shell *sh)
 static int theme_in_use(const struct ui_shell *sh, int i, const char *file)   /* file: row i's name, a file's */
 {
     int c = theme_builtin(i);
-    return c >= 0 ? !sh->ext && sh->p.theme == c : sh->ext && streq(file, sh->p.theme_file);
+    return c >= 0 ? !sh->ext && theme_index(sh->p.theme) == i : sh->ext && streq(file, sh->p.theme_file);
 }
 static void theme_row(struct ui_shell *sh, int i, struct ui_item *it, char *lab, char *val)
 {
@@ -463,7 +463,7 @@ static void theme_row(struct ui_shell *sh, int i, struct ui_item *it, char *lab,
     lab[0] = 0;
     if (c >= 0) {
         const struct ui_theme *t = &ui_themes[theme_index((unsigned)c)];
-        it->label = theme_labels[c];
+        it->label = theme_label(t, lab);
         it->swatch[0] = t->bg;
         it->swatch[1] = t->accent;
     } else if (!theme_file_item(sh, i - theme_builtins(), lab, 64, it->swatch)) {
@@ -620,9 +620,6 @@ static int list_total(struct ui_shell *sh)
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
 
-/* the row height index: the row size, one step up with Large text (F-5: the larger text keeps its spacing) */
-static int row_size(const struct ui_shell *sh) { return vals(sh)->density + (vals(sh)->text_size && sh->large_ok); }
-
 static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], char val[][UI_VAL_MAX], int first, int n)
 {
     for (int i = 0; i < n; i++) {
@@ -646,7 +643,8 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             k = set_id(sh, k);
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro),
-                                      k == UI_SET_VLIMIT && sh->asked == k ? "Hearing risk" : ui_set_labels[k],
+                                      k == UI_SET_VLIMIT && sh->asked == k ? "Hearing risk" :
+                                      k == UI_SET_THEME && (ui_shell_fixed() & 1u) ? "Colours" : ui_set_labels[k],
                                       val[i][0] ? val[i] : 0, { 0, 0 } };
         } else {
             lab[i][0] = 0;
@@ -679,24 +677,154 @@ static void list_move(struct ui_shell *sh, int d, int clamp)
 {
     int total = list_total(sh), s = sh->scr;
     if (total <= 0) return;
-    ui_nav_move(&sh->sel[s], &sh->first[s], total, ui_list_rows_visible(&sh->u, row_size(sh)), d, clamp);
+    ui_nav_move(&sh->sel[s], &sh->first[s], total, ui_shell_rows(sh), d, clamp);
     sh->dirty = UI_DIRTY_ALL;
 }
 
 static void sel_mid(struct ui_shell *sh, int r);
-/* a held key in a list sorted by name (L-7): 1 when it goes by letters */
-static int letter_move(struct ui_shell *sh, int d, uint32_t now_ms)
+/* ---- letters (L-7) ---- */
+struct letters { const uint32_t *before; int names, off; const char *unit; };
+static int letters_of(const struct ui_shell *sh, struct letters *t)
 {
     const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
-    unsigned ch = 0;
-    if (!l) return 0;
+    t->before = l && l->letters ? l->letters(l->ctx, &t->names, &t->off, &t->unit) : 0;
+    return t->before && t->names > 0;
+}
+static int names_at(const struct letters *t, int k)
+{
+    return (k + 1 < UI_LETTERS ? (int)t->before[k + 1] : t->names) - (int)t->before[k];
+}
+static int letter_at(const struct letters *t, int name)
+{
+    int k = 0;
+    for (int j = 1; j < UI_LETTERS; j++) if ((int)t->before[j] <= name) k = j;
+    return k;
+}
+/* the next letter with names in a direction; k when there is none */
+static int letter_next(const struct letters *t, int k, int d)
+{
+    for (int j = k + d; j >= 0 && j < UI_LETTERS; j += d) if (names_at(t, j) > 0) return j;
+    return k;
+}
+static int kana(const struct letters *t) { return t->before[37] > t->before[27]; }
+
+int ui_az_at(int row, int col)
+{
+    if (row < 2) return 1 + row * UI_AZ_COLS + col;
+    if (row == 3) return 27 + col;
+    return col < 6 ? 21 + col : col == 8 ? 0 : col == 9 ? 37 : -1;
+}
+static unsigned letter_char(int k)
+{
+    static const uint8_t row[10] = { 0x42, 0x4B, 0x55, 0x5F, 0x6A, 0x6F, 0x7E, 0x84, 0x89, 0x8F };   /* U+3042.. */
+    return k == 0 ? '#' : k <= 26 ? (unsigned)('A' + k - 1) : k <= 36 ? 0x3000u + row[k - 27] : 0x2026u;
+}
+const char *ui_az_text(int k, char b[4])
+{
+    unsigned c = letter_char(k);
+    int n = 0;
+    if (c >= 0x80u) { b[n++] = (char)(0xE0u | c >> 12); b[n++] = (char)(0x80u | (c >> 6 & 63u)); c = 0x80u | (c & 63u); }
+    b[n++] = (char)c;
+    b[n] = 0;
+    return b;
+}
+
+/* the arrows in A-Z, round the ends, over the places without a letter */
+static void az_move(struct ui_shell *sh, int dr, int dc)
+{
+    struct letters t;
+    if (!letters_of(sh, &t)) { sh->az = 0; return; }
+    int rows = UI_AZ_ROWS - !kana(&t), r = 0, c = 0;
+    for (int i = 0; i < UI_AZ_ROWS * UI_AZ_COLS; i++)
+        if (ui_az_at(i / UI_AZ_COLS, i % UI_AZ_COLS) == sh->az - 1) { r = i / UI_AZ_COLS; c = i % UI_AZ_COLS; }
+    do {
+        r = (r + dr + rows) % rows;
+        c = (c + dc + UI_AZ_COLS) % UI_AZ_COLS;
+    } while (ui_az_at(r, c) < 0);
+    sh->az = 1 + ui_az_at(r, c);
+}
+/* where A-Z can be opened, and worth it: the list doesn't fit the screen */
+static int can_az(struct ui_shell *sh, struct letters *t)
+{
+    return ui_shell_has_az() && sh->scr == UI_SCR_LIB && list_total(sh) > ui_shell_rows(sh) && letters_of(sh, t);
+}
+/* a key while A-Z is open or that opens it; 0: not A-Z's */
+static int az_key(struct ui_shell *sh, enum ui_ev ev)
+{
+    struct letters t;
+    if (!sh->az) {
+        if (ev != UI_EV_LEFT || !can_az(sh, &t)) return 0;
+        int name = sh->sel[sh->scr] - t.off;
+        sh->az = 1 + letter_at(&t, name > 0 ? name : 0);
+        sh->letter = 0;
+    } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+        az_move(sh, ev == UI_EV_UP ? -1 : 1, 0);
+    } else if (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) {
+        az_move(sh, 0, ev == UI_EV_LEFT ? -1 : 1);
+    } else if (ev == UI_EV_BACK) {
+        sh->az = 0;
+    } else if (ev == UI_EV_OK) {
+        if (letters_of(sh, &t)) {
+            if (names_at(&t, sh->az - 1) <= 0) return 1;     /* (no name there: the screen says so) */
+            sel_mid(sh, 1 + t.off + (int)t.before[sh->az - 1]);
+        }
+        sh->az = 0;
+    } else {
+        return 0;
+    }
+    sh->dirty = UI_DIRTY_ALL;
+    return 1;
+}
+
+/* what A-Z and the letters of a held key show */
+static void letters_view(struct ui_shell *sh, struct ui_shell_view *w)
+{
+    struct letters t;
+    w->az = w->near_n = 0;
+    w->can_az = !w->msg && can_az(sh, &t);
+    if (w->msg || !(sh->az || sh->letter) || !letters_of(sh, &t)) { sh->az = 0; return; }
+    if (!sh->az) {                               /* the letter in the middle, or nearer to an end of the alphabet */
+        int name = sh->sel[sh->scr] - t.off, at = letter_at(&t, name > 0 ? name : 0), k = at, n;
+        for (n = 0; n < UI_NEAR / 2 && letter_next(&t, k, 1) != k; n++) k = letter_next(&t, k, 1);
+        k = at;
+        for (n = UI_NEAR - 1 - n; n > 0 && letter_next(&t, k, -1) != k; n--) k = letter_next(&t, k, -1);
+        for (;; k = letter_next(&t, k, 1)) {
+            if (k == at) w->near_at = w->near_n;
+            w->near[w->near_n++] = k;
+            if (w->near_n == UI_NEAR || letter_next(&t, k, 1) == k) return;
+        }
+    }
+    int k = sh->az - 1, n = names_at(&t, k);
+    unsigned p;
+    w->az = sh->az;
+    w->az_kana = kana(&t);
+    w->az_has[0] = w->az_has[1] = 0;
+    for (int j = 0; j < UI_LETTERS; j++) if (names_at(&t, j) > 0) w->az_has[j >> 5] |= 1u << (j & 31);
+    w->n = n > 0;
+    if (!w->n) return;
+    list_items(sh, w->it, w->lab, w->val, t.off + (int)t.before[k], 1);
+    p = ui_put_num(w->az_count, sizeof w->az_count, 0, (unsigned)n, 1);
+    p = ui_put(w->az_count, sizeof w->az_count, p, " ");
+    p = ui_put(w->az_count, sizeof w->az_count, p, t.unit);
+    if (n != 1) (void)ui_put(w->az_count, sizeof w->az_count, p, "s");
+}
+
+/* a held key in a list sorted by name: 1 when it goes by letters. Up: first to the first name of its own letter */
+static int letter_move(struct ui_shell *sh, int d, uint32_t now_ms)
+{
+    struct letters t;
+    if (sh->scr != UI_SCR_LIB) return 0;
     if (sh->letter && now_ms - sh->letter_t < UI_LETTER_MS) return 1;
-    int r = l->letter(l->ctx, sh->sel[sh->scr], d, &ch);
-    if (r < 0) return 0;
-    sh->letter = ch;
+    if (!letters_of(sh, &t)) return 0;
+    int name = sh->sel[sh->scr] - t.off, k, to;
+    if (name < 0) name = 0;
+    k = letter_at(&t, name);
+    to = d < 0 && name > (int)t.before[k] ? k : letter_next(&t, k, d);
+    if (to != k || d < 0) name = (int)t.before[to];
+    sh->letter = letter_char(to);
     sh->letter_t = now_ms;
     sh->letter_until = now_ms + UI_LETTER_SHOW_MS;
-    sel_mid(sh, 1 + r);
+    sel_mid(sh, 1 + t.off + name);
     return 1;
 }
 
@@ -706,7 +834,7 @@ static void key_move(struct ui_shell *sh, enum ui_ev ev, int repeat, uint32_t no
     int d = ev == UI_EV_UP ? -1 : 1;
     if (!repeat) sh->hold_t0 = now_ms;
     if (repeat && now_ms - sh->hold_t0 >= UI_HOLD_PAGE_MS) {
-        if (!letter_move(sh, d, now_ms)) list_move(sh, d * ui_list_rows_visible(&sh->u, row_size(sh)), 1);
+        if (!letter_move(sh, d, now_ms)) list_move(sh, d * ui_shell_rows(sh), 1);
     } else {
         sh->letter = 0;
         list_move(sh, d, 0);
@@ -730,6 +858,7 @@ static void go(struct ui_shell *sh, int scr)
     if (scr != sh->scr) sh->prev = sh->scr;
     sh->scr = scr;
     sh->letter = 0;
+    sh->az = 0;
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -792,11 +921,20 @@ static void track_close(struct ui_shell *sh)
 /* row r - 1 of the list selected, in the middle of the page (M-032) */
 static void sel_mid(struct ui_shell *sh, int r)
 {
-    int s = sh->scr, total = list_total(sh), rows = ui_list_rows_visible(&sh->u, row_size(sh));
+    int s = sh->scr, total = list_total(sh), rows = ui_shell_rows(sh);
     int sel = r <= total ? r - 1 : 0, f = sel - rows / 2;
     if (f > total - rows) f = total - rows;
     sh->sel[s] = sel;
     sh->first[s] = f > 0 ? f : 0;
+    sh->dirty = UI_DIRTY_ALL;
+}
+
+#define UI_NOTE_ROWS 2                           /* rows of a list that a note covers */
+static void note_end(struct ui_shell *sh)
+{
+    if (!sh->say) return;
+    sh->say = 0;
+    sh->first[UI_SCR_LIB] -= sh->say_up;
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -806,6 +944,8 @@ void ui_shell_lib_row(struct ui_shell *sh, int row)
     sh->scr = UI_SCR_LIB;                        /* (its place is kept while another screen shows) */
     int old = sh->sel[UI_SCR_LIB];
     sh->letter = 0;
+    sh->az = 0;
+    note_end(sh);                                /* (the row it was about can be another one now) */
     if (row == old) list_move(sh, 0, 1);         /* the same place: nothing jumps */
     else sel_mid(sh, 1 + row);
     sh->scr = s;
@@ -831,13 +971,17 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         sh->dirty = UI_DIRTY_ALL;
     }
     if (arg && (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) &&
-        !(s == UI_SCR_SETTINGS && !sh->sub && set_sel(sh) == UI_SET_VLIMIT))
-        return;                                  /* held: only Max volume's hundred levels repeat */
+        !(s == UI_SCR_SETTINGS && !sh->sub && set_sel(sh) == UI_SET_VLIMIT) && !sh->az)
+        return;                                  /* held: only Max volume's hundred levels and A-Z's letters repeat */
     if (ev == UI_EV_BACK && (overlay(sh) & UI_VOL_RESUME(0, 0))) {
         /* the music stays paused (L-15); nothing else goes back. A system that can't: the countdown goes on */
         sh->resume_hid = o && o->stay_paused && o->stay_paused(o->ctx) ? 2 : 1;
         sh->dirty = UI_DIRTY_ALL;
         return;
+    }
+    if (sh->say && ev <= UI_EV_WHEEL) {          /* the note goes with any key; these do nothing else */
+        note_end(sh);
+        if (ev == UI_EV_OK || ev == UI_EV_BACK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT) return;
     }
     switch (ev) {
     case UI_EV_PLAY:
@@ -871,6 +1015,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             uint32_t dt = now_ms - sh->wheel_t;  /* turned fast: 2 or 3 rows a detent (B-2) */
             int k = dt < 50u ? 3 : dt < 100u ? 2 : 1;
             sh->wheel_t = now_ms;
+            if (sh->az) { az_move(sh, 0, arg > 0 ? -1 : 1); sh->dirty = UI_DIRTY_ALL; return; }
             list_move(sh, -arg * k, k > 1);      /* up = towards the top */
         } else if (o && o->volume) {
             o->volume(o->ctx, arg);
@@ -978,8 +1123,8 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
             if (setting_step(sh, set_sel(sh), ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
                 sh->first[s] = 0;
-                if (sh->sel[s] >= ui_list_rows_visible(&sh->u, row_size(sh)))
-                    sh->first[s] = sh->sel[s] - ui_list_rows_visible(&sh->u, row_size(sh)) + 1;
+                if (sh->sel[s] >= ui_shell_rows(sh))
+                    sh->first[s] = sh->sel[s] - ui_shell_rows(sh) + 1;
                 sh->dirty = UI_DIRTY_ALL;
             } else {
                 sh->dirty = UI_DIRTY_ALL;
@@ -991,7 +1136,8 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         const struct ui_lib_ops *l = o ? o->lib : 0;
         const char *t[3];
         int none = l ? l->msg(l->ctx, t) : 1;    /* (a message is shown: the way out, or once more) */
-        if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
+        if (!none && az_key(sh, ev)) return;
+        if (ev == UI_EV_BACK) {
             int r = l ? l->up(l->ctx) : 0;
             sh->letter = 0;
             if (r > 0) sel_mid(sh, r);
@@ -1001,8 +1147,17 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && list_total(sh) > 0) {
-            int r = l->open(l->ctx, sh->sel[s]);
+            const char *w[2] = { 0, 0 };
+            int no = l->why && l->why(l->ctx, sh->sel[s], w);
+            int r = no ? 0 : l->open(l->ctx, sh->sel[s]);
             sh->letter = 0;
+            if (no) {
+                int up = sh->sel[s] - sh->first[s] - (ui_shell_rows(sh) - 1 - UI_NOTE_ROWS);
+                sh->say = w[0];
+                sh->say_why = w[1];
+                sh->say_up = up > 0 ? up : 0;
+                sh->first[s] += sh->say_up;
+            }
             if (r == 1) sh->sel[s] = sh->first[s] = 0;
             if (r == 3) list_move(sh, 0, 1);
             if (r == 2) go(sh, UI_SCR_NOW);
@@ -1019,7 +1174,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             } else if (r == 2) {
                 go(sh, UI_SCR_NOW);
             }
-        } else if (ev == UI_EV_BACK || ev == UI_EV_LEFT) {
+        } else if (ev == UI_EV_BACK) {
             int r = o && o->folder_up ? o->folder_up(o->ctx) : 0;
             if (r > 0) {                         /* the folder just left */
                 sel_mid(sh, r);
@@ -1044,6 +1199,7 @@ static void key_act(struct ui_shell *sh, unsigned a, int repeat, uint32_t now_ms
         sh->asked = 0;
         sh->dirty = UI_DIRTY_ALL;
     }
+    note_end(sh);
     if (a == UI_ACT_TRACK) {
         if (sh->scr == UI_SCR_TRACK) track_close(sh);
         else track_open(sh);
@@ -1081,14 +1237,6 @@ static const char *title_of(struct ui_shell *sh)
     }
 }
 
-static void drawn(struct ui_shell *sh, struct ui_box b)
-{
-    if (sh->ndrawn < 6)
-        sh->drawn[sh->ndrawn++] = b;
-    else                                         /* no room: the whole screen */
-        sh->drawn[5] = (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 };
-}
-
 /* the library has no lists (L-7): what it says instead, drawn as Now playing's message; returns ui_lib_ops.msg's */
 static int lib_msg(const struct ui_shell *sh, struct ui_now *m)
 {
@@ -1103,47 +1251,62 @@ static int lib_msg(const struct ui_shell *sh, struct ui_now *m)
     m->fix = t[2];
     return k;
 }
-static const struct ui_hint lib_hint[2] = { { "A", "Try again" }, { "B", "Back" } };   /* under messages 2 and 3 */
-#define K_LIB_HINT 0xFF00u                       /* (above every key of ui/scenes) */
 
-int ui_shell_draw(struct ui_shell *sh)
+/* what the screen shows now, for a look to draw (munix/ui_shell_view.h) */
+int ui_shell_view(struct ui_shell *sh, struct ui_shell_view *w)
 {
     sh->ndrawn = 0;
     if (!sh->dirty) return 0;
     sh->dirty = 0;
     resume_draw(sh);
-    struct ui *u = &sh->u;
-    int s = sh->scr;
-    struct ui_item it[16];
-    char lab[16][64], val[16][UI_VAL_MAX];
-    int total = is_list(s) ? list_total(sh) : 0;
-    int rows = total ? ui_list_rows_visible(u, row_size(sh)) : 0;
-    if (rows > 16) rows = 16;
-    int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
-    if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
-    int none = n <= 0 && !total && empty_row(sh, it);
-    struct ui_now m;
-    int msg = lib_msg(sh, &m);
-    switch (s) {
-    case UI_SCR_MENU: ui_scr_menu(u, sh->sel[s], sh->now); break;
-    case UI_SCR_NOW: ui_scr_now(u, sh->now, vals(sh)->np_layout); break;
-    default:
-        if (msg) {
-            ui_scr_now(u, &m, 0);
-            if (msg > 1) ui_hint_bar(u, &lib_hint[msg - 2], 1);
-            break;
-        }
-        ui_scr_list(u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
-                    row_size(sh), sh->now);
-        break;
+    int s = sh->scr, rows = ui_shell_rows(sh);
+    if (rows > UI_VIEW_ROWS) rows = UI_VIEW_ROWS;
+    w->total = is_list(s) ? list_total(sh) : 0;
+    w->first = sh->first[s];
+    w->sel = sh->sel[s];
+    w->n = w->total - w->first < rows ? w->total - w->first : rows;
+    if (w->n > 0) list_items(sh, w->it, w->lab, w->val, w->first, w->n);
+    else w->n = 0;
+    if (!w->n && !w->total && empty_row(sh, w->it)) { w->n = w->total = 1; w->sel = w->first - 1; }
+    w->msg = lib_msg(sh, &w->m);
+    w->title = title_of(sh);
+    letters_view(sh, w);
+    w->popup = overlay(sh);
+    /* what changes the whole look: the theme, the font, the text size as drawn (F-5: every role's size and the rows),
+       the row size (lists), the layout (Now playing), the screen, and the font set (the same text can draw other glyphs
+       at the same places: the scene's text diff compares code points) */
+    const struct ui_prefs *v = vals(sh);
+    w->epoch = (uint32_t)theme_index(v->theme) | (uint32_t)v->font << 4 |
+               (uint32_t)(v->text_size && sh->large_ok) << 5 | (uint32_t)s << 8 |
+               (s == UI_SCR_NOW ? (uint32_t)v->np_layout << 12 : (uint32_t)v->density << 12) |
+               (uint32_t)ui_font_gen() << 16;
+    if (w->msg) w->epoch = ui_hash_u32(w->epoch, 1u);    /* (another layout on the same screen) */
+    if (w->az) w->epoch = ui_hash_u32(w->epoch, 3u);
+    if (sh->ext) w->epoch = ui_hash_u32(w->epoch, 0x100u + sh->ext_gen);   /* (a theme file: each one loaded its own) */
+    return 1;
+}
+
+void ui_shell_drawn(struct ui_shell *sh, struct ui_box b)
+{
+    if (sh->ndrawn < 6)
+        sh->drawn[sh->ndrawn++] = b;
+    else                                         /* no room: the whole screen */
+        sh->drawn[5] = (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 };
+}
+
+/* the scene's commit into sh->drawn; returns as ui_shell_draw_scene */
+int ui_shell_commit(struct ui_shell *sh, struct ui_scene *sc)
+{
+    int nr = ui_scene_commit(sc, &sh->u);
+    for (int r = 0; r < nr; r++)
+        ui_shell_drawn(sh, sc->rect[r]);
+    if (nr == 1 && sc->rect[0].x0 == 0 && sc->rect[0].y0 == 0 && sc->rect[0].x1 == sh->c->w - 1 &&
+        sc->rect[0].y1 == sh->c->h - 1) {
+        sh->full++;
+        return 2;
     }
-    if (overlay(sh))
-        ui_volume_overlay(u, overlay(sh));
-    else if (sh->letter)
-        ui_letter_overlay(u, sh->letter);
-    sh->full++;
-    drawn(sh, (struct ui_box){ 0, 0, sh->c->w - 1, sh->c->h - 1 });
-    return 2;
+    if (nr) sh->partial++;
+    return nr ? 1 : 0;
 }
 
 uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms)
@@ -1160,64 +1323,4 @@ uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms)
         else if ((uint32_t)left < next) next = (uint32_t)left;
     }
     return next;
-}
-
-/* the same screens as ui_shell_draw, through a scene (ui/scene): the whole screen is rebuilt from the state on any
-   change, and only what differs from the last build is painted and reported (specs ui.md § Declarative updates) */
-int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
-{
-    sh->ndrawn = 0;
-    if (!sh->dirty) return 0;
-    sh->dirty = 0;
-    resume_draw(sh);
-    struct ui *u = &sh->u;
-    const struct ui_prefs *v = vals(sh);
-    int s = sh->scr, layout = v->np_layout;
-    struct ui_item it[16];
-    char lab[16][64], val[16][UI_VAL_MAX];
-    int total = is_list(s) ? list_total(sh) : 0;
-    int rows = total ? ui_list_rows_visible(u, row_size(sh)) : 0;
-    if (rows > 16) rows = 16;
-    int n = total - sh->first[s] < rows ? total - sh->first[s] : rows;
-    if (n > 0) list_items(sh, it, lab, val, sh->first[s], n);
-    int none = n <= 0 && !total && empty_row(sh, it);
-    struct ui_now m;
-    int msg = lib_msg(sh, &m);
-    /* what changes the whole look: the theme, the font, the text size as drawn (F-5: every role's size and the
-       rows), the row size (lists), the layout (Now playing), the screen, and the font set (the same text can draw
-       other glyphs at the same places: the scene's text diff compares code points) */
-    uint32_t epoch = (uint32_t)theme_index(v->theme) | (uint32_t)v->font << 4 |
-                     (uint32_t)(v->text_size && sh->large_ok) << 5 | (uint32_t)s << 8 |
-                     (s == UI_SCR_NOW ? (uint32_t)layout << 12 : (uint32_t)v->density << 12) |
-                     (uint32_t)ui_font_gen() << 16;
-    if (msg) epoch = ui_hash_u32(epoch, 1u);     /* (another layout on the same screen) */
-    if (sh->ext) epoch = ui_hash_u32(epoch, 0x100u + sh->ext_gen);   /* (a theme file: each one loaded its own) */
-    ui_scene_begin(sc, epoch);
-    switch (s) {
-    case UI_SCR_MENU: ui_sc_menu(sc, u, sh->sel[s], sh->now); break;
-    case UI_SCR_NOW: ui_sc_now(sc, u, sh->now, layout); break;
-    default:
-        if (msg) {
-            ui_sc_now(sc, u, &m, 0);
-            if (msg > 1) ui_node_hints(sc, u, K_LIB_HINT, &lib_hint[msg - 2], 1);
-            break;
-        }
-        ui_sc_list(sc, u, title_of(sh), it, none ? 1 : n > 0 ? n : 0, none ? -1 : sh->sel[s] - sh->first[s], sh->first[s], none ? 1 : total,
-                   row_size(sh), sh->now);
-        break;
-    }
-    if (overlay(sh))
-        ui_sc_volume(sc, u, overlay(sh));    /* last: over the screen (L-9) */
-    else if (sh->letter)
-        ui_sc_letter(sc, u, sh->letter);
-    int nr = ui_scene_commit(sc, u);
-    for (int r = 0; r < nr; r++)
-        drawn(sh, sc->rect[r]);
-    if (nr == 1 && sc->rect[0].x0 == 0 && sc->rect[0].y0 == 0 && sc->rect[0].x1 == sh->c->w - 1 &&
-        sc->rect[0].y1 == sh->c->h - 1) {
-        sh->full++;
-        return 2;
-    }
-    if (nr) sh->partial++;
-    return nr ? 1 : 0;
 }

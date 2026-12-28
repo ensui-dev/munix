@@ -44,7 +44,7 @@ def source(tmp, **more):
     """a theme source with theme_parts.toml's values; its marks as PGM files in tmp"""
     with open(os.path.join(ROOT, "tests/host/theme_parts.toml"), "rb") as f:
         t = dict(tomllib.load(f)["theme"]["dark"])
-    del t["style"], t["font"]
+    del t["style"], t["font"], t["id"]          # (a file has no number: the settings keep its name)
     marks = {}
     for k, (w, h) in SIZES.items():
         with open(os.path.join(tmp, k + ".pgm"), "wb") as f:
@@ -112,7 +112,7 @@ class UiThemeFileHost(unittest.TestCase):
                 f.write(f'[board]\ndisplay = {{ w = 296, h = 240, fb = "{order}" }}\n')
             with open(os.path.join(ROOT, "ui/theme/tokens.toml")) as f, \
                     open(os.path.join(ROOT, "tests/host/theme_parts.toml")) as g, open(tok, "w") as out:
-                out.write(f.read() + "\n" + g.read().replace("[theme.dark]", "[theme.parts]"))
+                out.write(f.read() + "\n" + g.read().replace("[theme.dark]\nid = 0\n", "[theme.parts]\nid = 4\n"))
             for tool, c, h in (("strokefont.py", "fonts_gen.c", "ui_fonts_gen.h"),
                                ("uitheme.py", "theme_gen.c", "ui_theme_gen.h")):
                 r = subprocess.run([sys.executable, "-I", os.path.join("tools", tool)] +

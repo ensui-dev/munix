@@ -240,7 +240,7 @@ static void settings_setup(int fresh, int on_flash)
         set.min_gap_ms = 900;
     }
     if (fresh)
-        set.v.theme = 2;                         /* the AP30 product's default: retro (D-029); a kept store keeps its own */
+        set.v.theme = ui_themes[0].id;           /* the first of the product's list; a kept store keeps its own */
     set.lock = set_lock;
     set.unlock = set_unlock;
 }
@@ -641,7 +641,7 @@ void ap30_card_theme(const struct ui_thm *(*fn)(void *buf)) { card_theme = fn; }
 static void card_screen(enum ui_card kind)
 {
     const struct ui_thm *file = 0;
-    int at = set.v.theme < UI_THEMES ? set.v.theme : 0;
+    int at = (int)(ui_theme_by_id(set.v.theme) - ui_themes);
     _Static_assert(CFG_BUF_AP30_PLAYER_ARENA_SIZE >= UI_THM_MAX, "a theme file in the arena");
     if (card_theme) file = card_theme((void *)CFG_BUF_AP30_PLAYER_ARENA_BASE);
     int b = file ? ui_thm_base(file, ui_themes, UI_THEMES) : -1;

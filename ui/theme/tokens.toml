@@ -70,11 +70,14 @@ cover = 6
 track = 2
 
 # ---- themes: colour roles + style ----
+# id: the number the settings keep for the theme, 0 to 255; never give a theme's number to another one.
+#     A number the product has no theme for: its first theme (the first its manifest's [ui] themes names)
 # weight: "bold" sets every text role bold (default: each role's own weight)
 # now_time: the now-playing bar's time, "both" (elapsed / length, the default) or "elapsed"
 # roles: bg, surface (bars, windows), select (selected row), text, text_dim, accent, on_accent, divider,
 #        border_out / border_in (retro windows), shadow; retro adds sprite colours and segment colours
 [theme.dark]
+id = 0
 style = "modern"
 font = "smooth"
 bg = "#0d0e12"
@@ -88,6 +91,7 @@ divider = "#2b2d36"
 shadow = "#000000"
 
 [theme.light]
+id = 1
 style = "modern"
 font = "smooth"
 bg = "#f7f6f2"
@@ -101,6 +105,7 @@ divider = "#d6d4cd"
 shadow = "#c4c2bc"
 
 [theme.retro]                  # coloured: MUNIX's own 16-colour palette (D-029), the retro default
+id = 2
 style = "retro"
 font = "pixel"
 weight = "bold"                # every text role in the bold weight: chunkier pixels, the retro look
@@ -127,6 +132,7 @@ eq = ["#ec5c60", "#ffde60", "#78d270", "#60baec"]
 dither = "palette"             # covers: ordered dither to the palette
 
 [theme.retro_lcd]              # MUNIX's own 4-tone LCD palette (D-029)
+id = 3
 style = "retro"
 font = "pixel"
 weight = "bold"                # every text role in the bold weight: chunkier pixels, the retro look

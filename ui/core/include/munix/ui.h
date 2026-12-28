@@ -34,6 +34,7 @@ struct ui_type {                                 /* the text roles (ui.md § Tok
 struct ui_theme {                                /* colour roles in RGB565 (ui.md § Colour roles; generated) */
     const char *name;
     uint8_t retro, now_elapsed, font_style;      /* font_style: the theme's default, 0 smooth / 1 pixel */
+    uint8_t id;                                  /* its number in the settings (the tokens' id; ui_theme_by_id) */
     uint16_t bg, surface, window, select, text, text_dim, accent, on_accent, divider, border_out, border_in, shadow,
              cursor;
     uint16_t icon_col[UI_ICONS];                 /* retro: a colour per sprite */
@@ -62,13 +63,14 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 7u                     /* = the display page's tables_id; bumped with this struct
+#define UI_TABLES_VERSION 8u                     /* = the display page's tables_id; bumped with this struct
                                                     (2: struct ui_theme's icons_big, UI backlog L-4;
                                                     3: the volume and mute icons, L-9;
                                                     4: the Large text tables and a fourth row height, F-5;
                                                     5: a theme's own parts, S-4 and S-5;
                                                     6: on_nowbar, the now bar's own ink, S-5;
-                                                    7: the product's name, and what it leaves out) */
+                                                    7: the product's name, and what it leaves out;
+                                                    8: a theme's id, the default theme first) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
@@ -76,7 +78,7 @@ struct ui_tables {
     uint8_t columns_rtl;                         /* the fonts' bit order: 1 = the columns-rtl frame buffer, 0 = rows */
     uint8_t nthemes, inset_rows, lacks;          /* lacks: UI_LACKS_* */
     const struct ui_metrics *m;
-    const struct ui_theme *themes;               /* nthemes */
+    const struct ui_theme *themes;               /* nthemes; the first is the product's default */
     const uint8_t *inset;                        /* the panel's corner insets (inset_rows), or NULL */
     const char *name;                            /* the product's name on screen (its manifest's [ui] name) */
 };
@@ -131,6 +133,8 @@ struct ui_item {
     uint16_t swatch[2];                          /* UI_ICON_SWATCH: a theme's ground and its colour (S-6) */
 };
 
+/* the image's theme with this id, else the product's default */
+const struct ui_theme *ui_theme_by_id(unsigned id);
 /* font_style: 0 smooth, 1 pixel, -1 the theme's own (a retro theme always draws pixel) */
 void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int font_style, const uint8_t *inset,
              int inset_rows);

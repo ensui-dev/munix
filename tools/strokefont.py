@@ -363,7 +363,9 @@ def ui_tokens(tokens, ui=None):
         if not given:
             raise SystemExit(f"{ui}: [ui] {what}: at least one")
         return [x for x in have if x in given]   # (in the tokens' order)
-    themes = known("themes", sec.get("themes", list(t["theme"])), list(t["theme"]))
+    themes = sec.get("themes", list(t["theme"]))
+    known("themes", themes, list(t["theme"]))
+    themes = list(dict.fromkeys(themes))         # (in the product's order: the first is its default)
     styles = known("styles", sec.get("styles", ["smooth", "pixel"]), ["smooth", "pixel"])
     chars = sec.get("chars", {})
     if chars:

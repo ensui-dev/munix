@@ -63,6 +63,7 @@ static void cat_year(char *d, unsigned n, uint32_t y)
 /* ---- the open list ---------------------------------------------------------------------------------------------- */
 static struct level *top(void) { return &lv[n_lv - 1]; }
 /* "All songs" stands above an artist's albums and a genre's artists */
+#define NOT_NOW (LIB_F_MISSING | LIB_F_CANT)      /* a song listed that can't be played now */
 static int has_all(const struct level *v) { return v->l.list == LIB_L_ARTIST_ALBUMS || v->l.list == LIB_L_GENRE_ARTISTS; }
 static uint16_t gen_of(unsigned list, unsigned v) { return list == LIB_L_FAVS ? st.c_favs : st.vol[v].c_lists; }
 void ul_drop(void) { win_n = 0; letters_n = -1; }
@@ -201,7 +202,7 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
     unsigned list = t->l.list;
     if (r->kind == LIB_R_SONG) {
         it->icon = r->flags & LIB_F_PLAYING ? UI_ICON_PLAY : UI_ICON_NOTE;
-        if (r->flags & LIB_F_MISSING) it->enabled = 0;
+        if (r->flags & NOT_NOW) it->enabled = 0;
         if (list == LIB_L_ALBUM_SONGS && r->track) {
             if (r->disc > 1u) { cat_year(l, ls, r->disc); cat(l, ls, "-"); }
             cat_year(l, ls, r->track);
@@ -209,6 +210,10 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
         }
     }
     cat(l, ls, text_of(r));
+    if (r->kind == LIB_R_SONG && r->flags & NOT_NOW) {   /* (OK says why: l_why) */
+        cat(v, vs, r->flags & LIB_F_MISSING ? "Not found" : "Can't play");
+        return;
+    }
     /* the value is what differs from row to row: the length where the artist is the same, else the artist */
     if (r->kind == LIB_R_SONG && (list == LIB_L_ALBUM_SONGS || list == LIB_L_ARTIST_SONGS)) {
         char b[16];
@@ -221,6 +226,19 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
     } else if (r->kind != LIB_R_ARTIST) {
         cat_n(v, vs, r->songs);
     }
+}
+static int l_why(void *c, int i, const char *t[2])
+{
+    (void)c;
+    if (!n_lv || i < has_all(top())) return 0;
+    const struct lib_row *r = row_at((uint32_t)(i - has_all(top())));
+    if (!r || r->kind != LIB_R_SONG || !(r->flags & NOT_NOW)) return 0;
+    int gone = (r->flags & LIB_F_MISSING) != 0;
+    t[0] = gone ? "File not found" : "Can't play this song";
+    t[1] = gone ? "Moved, or its card is out" :
+           r->why == LIB_N_FORMAT ? "Can't read this format yet" :
+           r->why == LIB_N_SOUND ? "Rate or channels don't fit" : 0;     /* (more reasons may follow) */
+    return 1;
 }
 static int l_open(void *c, int i)
 {
@@ -244,7 +262,9 @@ static int l_open(void *c, int i)
     case LIB_R_SONG: {
         int32_t e = lib_play(&t->l, (uint32_t)i, &r);
         if (e == SYS_ESTATE) stale = 1;
-        return e == APP_OK ? 2 : 0;
+        if (e != APP_OK) return 0;
+        ui_chosen();
+        return 2;
     }
     case LIB_R_ARTIST:
         if (t->l.list == LIB_L_GENRE_ARTISTS) return enter(LIB_L_GENRE_ALBUMS, t->l.a, r.num, r.id, at, r.songs, text_of(&r));
@@ -264,38 +284,24 @@ static int l_up(void *c)
     drop();
     return 1 + r;
 }
-/* the first row of the letter after (dir > 0) or before row i's, or its own first row when going up from further down */
-static int l_letter(void *c, int i, int dir, unsigned *ch)
+_Static_assert(LIB_LETTERS_N == UI_LETTERS, "the shell's letters are the service's");
+static const uint32_t *l_letters(void *c, int *names, int *off, const char **unit)
 {
-    static const uint16_t kana[10] = { 0x3042, 0x304B, 0x3055, 0x305F, 0x306A, 0x306F, 0x307E, 0x3084, 0x3089, 0x308F };
     (void)c;
-    if (!n_lv) return -1;
+    if (!n_lv) return 0;
     if (letters_n < 0) {
         mem = ul_mem();
         int32_t n = lib_letters(&top()->l, mem->letter);
         if (n == SYS_ESTATE) stale = 1;
-        if (n < 0) return -1;
+        if (n < 0) return 0;
         letters_n = n;
     }
-    if (letters_n != (int)LIB_LETTERS_N || !top()->len) return -1;
-    int all = has_all(top()), r = i - all, k = 0;
-    if (r < 0) r = 0;
-#define AT(x) do { k = 0; for (int j = 1; j < (int)LIB_LETTERS_N; j++) if ((int)mem->letter[j] <= (x)) k = j; } while (0)
-    AT(r);
-    if (dir > 0) {
-        int j = k + 1;
-        while (j < (int)LIB_LETTERS_N && (int)mem->letter[j] <= r) j++;
-        if (j < (int)LIB_LETTERS_N && (int)mem->letter[j] < (int)top()->len) r = (int)mem->letter[j];
-    } else if (r > (int)mem->letter[k]) {
-        r = (int)mem->letter[k];
-    } else if (r) {
-        AT(r - 1);
-        r = (int)mem->letter[k];
-    }
-    AT(r);
-#undef AT
-    *ch = k == 0 ? '#' : k <= 26 ? (unsigned)('A' + k - 1) : k <= 36 ? kana[k - 27] : 0x2026u;
-    return r + all;
+    if (letters_n != (int)LIB_LETTERS_N) return 0;
+    unsigned l = top()->l.list;
+    *names = (int)top()->len;
+    *off = has_all(top());
+    *unit = l == LIB_L_SONGS ? "song" : l == LIB_L_ALBUMS ? "album" : l == LIB_L_GENRES ? "genre" : "artist";
+    return mem->letter;
 }
 static const char *l_empty(void *c)
 {
@@ -414,12 +420,12 @@ int ul_news(int *row)
 }
 void ul_seen(int row)
 {
-    if (row == seen_row && !win_n) return;
+    uint32_t i = n_lv ? (uint32_t)(row - has_all(top())) : 0;
+    int in = n_lv && row >= has_all(top()) && i >= win_first && i < win_first + win_n;
+    if (row == seen_row && !in && (!win_n || n_lv)) return;      /* (A-Z may have read other rows) */
     seen_row = row;
     seen_id[0] = seen_id[1] = 0;
-    if (!n_lv) return;
-    uint32_t i = (uint32_t)(row - has_all(top()));
-    if (row >= has_all(top()) && i >= win_first && i < win_first + win_n) {
+    if (in) {
         seen_id[0] = mem->row[i - win_first].id[0];
         seen_id[1] = mem->row[i - win_first].id[1];
     }
@@ -435,6 +441,6 @@ int ul_init(struct ui_lib_ops *o)
     drop();
     (void)app_page_read(page, &st, sizeof st);
     pick_volume();
-    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letter, l_empty, l_msg };
+    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why };
     return 1;
 }

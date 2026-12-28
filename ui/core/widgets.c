@@ -26,6 +26,13 @@ int ui_tables_use(const void *tables, uint32_t id, int columns_rtl, int w, int h
 }
 #endif
 
+const struct ui_theme *ui_theme_by_id(unsigned id)
+{
+    for (int i = 0; i < ui_tab->nthemes; i++)
+        if (ui_themes[i].id == id) return &ui_themes[i];
+    return &ui_themes[0];
+}
+
 void ui_init(struct ui *u, struct ui_canvas *c, const struct ui_theme *t, int font_style, const uint8_t *inset,
              int inset_rows)
 {

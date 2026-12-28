@@ -25,7 +25,7 @@
 
 #define SET_K_VOLUME_DB   0x0100u                /* the volume before the levels, u8: attenuation in dB, 20..80. Only read,
                                                     when SET_K_VOL_LEVEL is missing; gone with the next write */
-#define SET_K_THEME       0x0101u                /* u8: 0 dark, 1 light, 2 retro, 3 retro LCD (D-029) */
+#define SET_K_THEME       0x0101u                /* u8: a theme's id (munix/ui.h); one the image doesn't have counts as its first */
 #define SET_K_WHEEL       0x0102u                /* u8: 0 volume only, 1 volume on Now playing + lists scroll */
 #define SET_K_KEYMAP      0x0103u                /* n x {u8 from, u8 to}: key actions, n <= SET_KEYMAP_MAX (codes: svc_settings.h) */
 #define SET_K_NP_LAYOUT   0x0104u                /* u8: Now playing 0 cover left, 1 cover top (D-026) */

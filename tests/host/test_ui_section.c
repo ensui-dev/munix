@@ -50,6 +50,7 @@ int main(void)
 #if defined(LEAN)
     CHECK(!strcmp(ui_tab->name, "Stopwatch") && ui_tab->nthemes == 1 && !strcmp(ui_themes[0].name, "dark"));
     CHECK(ui_tab->lacks == (UI_LACKS_PIXEL | UI_LACKS_LARGE));
+    CHECK(ui_theme_by_id(0) == &ui_themes[0] && ui_theme_by_id(2) == &ui_themes[0]);   /* not in this image */
     CHECK(!memcmp(&ui_themes[0].type[0], &ui_themes[0].type[1], sizeof *t));
     CHECK(!memcmp(&ui_themes[0].type[0], &ui_themes[0].type_large[0], sizeof *t));
     CHECK(ink(t->hero, "12:34.5") > 100 && ink(t->hero, "Stopwatch") > 100);
@@ -60,6 +61,9 @@ int main(void)
     CHECK(row_named(&sh, "Row size") == 1 && all == UI_SET_ROWS - 4);
 #else
     CHECK(!strcmp(ui_tab->name, "MUNIX") && ui_tab->nthemes == 4 && !ui_tab->lacks);
+    static const char *const by_id[4] = { "dark", "light", "retro", "retro lcd" };    /* (kept in settings: never renumbered) */
+    for (unsigned i = 0; i < 4; i++) CHECK(!strcmp(ui_theme_by_id(i)->name, by_id[i]));
+    CHECK(ui_theme_by_id(4) == &ui_themes[0] && ui_theme_by_id(255) == &ui_themes[0]);
     CHECK(made(t->hero, 'Q') && made(t->heading, 'a') && ink(t->hero, "Q") > 50);
     CHECK(row_named(&sh, "Theme") == 1 && row_named(&sh, "Font") == 1 && row_named(&sh, "Text size") == 1);
     CHECK(all == UI_SET_ROWS - 1);               /* (Power off: the owner has none) */

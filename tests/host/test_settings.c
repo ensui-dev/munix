@@ -57,6 +57,11 @@ int main(void)
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
     CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 &&
           s.v.text_size == 1 && !strcmp(s.v.theme_file, "Amber"));
+    for (unsigned id = 0; id < 256; id += 5) {   /* any theme's id is kept, a product's own too */
+        uint8_t v = (uint8_t)id;
+        CHECK(settings_put_key(&s, SET_K_THEME, &v, 1, 0) == 0 && s.v.theme == id);
+    }
+    s.v.theme = 1;
     /* a theme file's name by key: 15 characters at most, printable; empty is stored as absent */
     {
         char b[SET_VALUE_BYTES];

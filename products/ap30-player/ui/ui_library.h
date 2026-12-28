@@ -20,6 +20,7 @@ struct ul_mem {
     uint32_t letter[LIB_LETTERS_N];
 };
 struct ul_mem *ul_mem(void);
+void ui_chosen(void);                            /* (ui_app.c) a song was chosen: its file may turn out not to play */
 void ul_drop(void);
 
 /* the service is there: 1, and *o filled; 0: this image has none (the Library tile stays "soon") */

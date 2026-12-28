@@ -129,6 +129,7 @@ void ui_eq_from_block(const uint8_t *blk, unsigned len, struct ui_prefs *p);
 /* the defaults of a fresh store (D-025, D-026): dark, smooth, normal rows, cover left, volume only, 60 %, 30 s */
 void ui_prefs_defaults(struct ui_prefs *p);
 
+#define UI_LETTERS 38
 /* the library's lists (L-7), one opened from another; the owner keeps which (as the folder browser's) */
 struct ui_lib_ops {
     void *ctx;
@@ -138,12 +139,16 @@ struct ui_lib_ops {
     int (*open)(void *ctx, int i);               /* i < 0: "Try again" (msg's 2). 0 nothing, 1 entered a list, 2 started playing, 3 the same list with
                                                     other rows (the other storage) */
     int (*up)(void *ctx);                        /* 0 = at the first screen, else 1 + the row to select */
-    /* a list sorted by name: the row to go to from row i, a letter on (dir 1) or back (-1), and the letter there; < 0:
-       not sorted by name (a held key then moves by pages) */
-    int (*letter)(void *ctx, int i, int dir, unsigned *ch);
+    /* a list sorted by name: for each of UI_LETTERS letters (# for digits and signs, A to Z, the ten kana rows, everything
+       else) how many names come before it, then in *names how many there are, in *off the rows above the first of them, in
+       *unit what one is ("song"). NULL: not sorted by name (a held key then moves by pages) */
+    const uint32_t *(*letters)(void *ctx, int *names, int *off, const char **unit);
     const char *(*empty)(void *ctx);             /* what an empty list says */
     int (*msg)(void *ctx, const char *t[3]);     /* there are no lists, and why: a heading and two lines. 1: only
                                                     that, 2: A tries again, 3: only the way back; both with key hints */
+    /* may be NULL. 1: row i can't be opened, t says what and why in a few words each (t[1] may be 0). OK then shows
+       them until the next key, instead of open() */
+    int (*why)(void *ctx, int i, const char *t[2]);
 };
 /* what UI_TRK_FAV answers: -1 no favourites in this image, else UI_FAV_YES when the track is one, UI_FAV_NONE with no
    track to ask about, and why the last change was not made (or not kept) in UI_FAV_WHY: 1 the list is full, 2 busy,
@@ -214,8 +219,11 @@ struct ui_shell {
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
+    int az;                                      /* A-Z is open over a library list: the letter chosen (0..) + 1; 0: closed */
     unsigned letter;                             /* the letter overlay (L-7) shows this one until letter_until, 0: none */
     uint32_t letter_t, letter_until;             /* letter_t: the last jump */
+    const char *say, *say_why;                   /* the note a row that can't be opened answers with, until the next key */
+    int say_up;                                  /* rows the list moved up for it, so that it doesn't cover the row */
     const struct ui_theme *ext;                  /* the theme from a file (S-1) and its marks, the owner's; NULL: the
                                                     built-in one of p.theme */
     const struct ui_thm *thm;
@@ -249,7 +257,9 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
 /* arg: UI_EV_WHEEL its detents; UI_EV_UP / DOWN / LEFT / RIGHT 1 when the key repeats (held; Left and Right repeat
    only on Max volume), else 0. In a list a held key
    moves a row each repeat, then a page each repeat once held UI_HOLD_PAGE_MS, stopping at the ends; the wheel turned
-   fast moves 2 or 3 rows a detent (UI backlog B-2) */
+   fast moves 2 or 3 rows a detent (UI backlog B-2). In a library list sorted by name and longer than the screen Left
+   opens A-Z (L-7), where the look has it: every letter at once, the arrows go from one to the other and round the ends,
+   OK goes to the first name there, Back closes it. In no list does Left go back */
 /* the volume overlay (L-9) shows while the volume changes and this long after its last change (a working
    value: no source gives one; to judge on the device) */
 #define UI_VOL_OVERLAY_MS 1500u
