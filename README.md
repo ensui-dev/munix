@@ -54,6 +54,7 @@ products/ap30-player/workram/  16 KiB that the USB drive and the library use in 
 products/ap30-player/library_favs/  the favourites as a list of the library; comes with both
 services/usbdisk/   USB storage mode: the tasks around services/usb, as a part that can be left out
 services/apprun/    runs one app from the slot's store: read, checked, started, started again after a crash
+services/appfiles/  the apps on a card or the internal volume (MUNIX/APPS): listed with the reason for those that can't run, and read
 services/cardslot/  the memory card's slot as a block device: swaps, a card that stops answering, damaged places
 services/inflash/   the storage inside the device: firmware files, the user's volume, MUNIX's own area; what may be written
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
@@ -85,14 +86,14 @@ coreb/              core-B executive (runs on core B, own ELF) and the shared pr
                     munix/coreb_module.h; wav/, dsd/ and our own flac/, mp3/ and opus/ decoders); coreb/dsp/peq/: the EQ stage
 sdk/                MIT app SDK (M10): munix/sysno.h + sys.h (libsys), app.h (start block, display / input),
                     mapp.h (container), src/crt0.c + libc.c, app.ld, tools/mkapp.py (ELF -> .mapp)
-apps/               sample apps on the SDK (MIT): hello, crash, snake (M10b), corrupt (M11a); wasmvm, the WebAssembly
+apps/               sample apps on the SDK (MIT): hello, crash, snake (M10b), appmenu, a home screen (T29), corrupt (M11a); wasmvm, the WebAssembly
                     VM, our own interpreter (M11b); snake_vm and wasmtest: modules for the VM
 services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-place relocation and layout
 services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
                     EQ coefficients in fixed point (M12a)
 services/library/   tag readers (M12a): ID3v2 / ID3v1, FLAC Vorbis comments, WAV RIFF INFO (host-tested, fuzzed)
 services/library/index/  a card's music sorted by title, artist, album and genre, as a file (host-tested, power cuts; not on the device yet)
-services/appsrv/    the app server: player, folder browser, settings, system, fonts and themes for apps, one component each
+services/appsrv/    the app server: player, folder browser, settings, system, fonts, themes and apps from the card, one component each
 services/browser/   folder browser: a volume's folders sorted, up to 4096 entries
 services/eq/        the EQ's core-A half: bands and preamp into the core-B stage's coefficients
 services/image/     JPEG decoder for cover art (host-tested, fuzzed)
@@ -154,6 +155,7 @@ tests/images/t25/   T25: the first files written on a microSD card (a spare one)
 tests/images/t26/   T26: a service loaded on demand: start, work, stop, a crash, a hang, a hundred rounds
 tests/images/t27/   T27: the talk with the Bluetooth module, by hand: search, connect, keys, leave
 tests/images/t28/   T28: how long writes to the internal flash take, by size and order (MUNIX's own area only)
+tests/images/t29/   T29: apps from the card: a home app opens one, and comes back when it has ended
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

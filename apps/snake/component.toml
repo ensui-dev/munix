@@ -14,6 +14,6 @@ ldscript = "../../sdk/app.ld"
 file = "snake"
 name = "Snake"
 id = "org.munix.snake"
-version = "1.0.0"
+version = "1.0.1"
 perms = ["display", "input"]
 stack = 2048

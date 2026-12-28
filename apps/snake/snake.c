@@ -98,7 +98,7 @@ static void step(void)
     if ((ndx != -dx || ndy != -dy) && (ndx || ndy)) { dx = ndx; dy = ndy; }
     uint32_t h = head();
     int x = (int)(h % GW) + dx, y = (int)(h / GW) + dy;
-    if (x < 0 || x >= GW || y < 0 || y >= GH) { over = 1; status("GAME OVER - A"); return; }
+    if (x < 0 || x >= GW || y < 0 || y >= GH) { over = 1; status("GAME OVER - A  "); return; }
     uint32_t n = (uint32_t)(y * GW + x);
     int grow = n == apple;
     if (!grow) {                                /* the tail moves first, so the head may take its cell */
@@ -108,7 +108,7 @@ static void step(void)
         tail = (tail + 1u) % (GW * GH);
         len--;
     }
-    if (occupied[n]) { over = 1; status("GAME OVER - A"); return; }
+    if (occupied[n]) { over = 1; status("GAME OVER - A  "); return; }
     cell(h, BODY);
     body[(tail + len) % (GW * GH)] = (uint16_t)n;
     len++;

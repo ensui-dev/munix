@@ -35,12 +35,19 @@ void inapp_clear(struct inapp *a)
 {
     uint32_t k = port_crit_enter();
     a->head = a->tail = 0;
+    a->mute = a->down;
     port_crit_exit(k);
 }
 
 void inapp_push(struct inapp *a, uint8_t key, uint8_t type, int16_t detents, uint32_t t_ms)
 {
-    uint32_t k = port_crit_enter();
+    uint32_t bit = key < 32u ? 1u << key : 0u, k = port_crit_enter();
+    if (type == APP_IN_PRESS) { a->down |= bit; a->mute &= ~bit; }
+    if (type == APP_IN_RELEASE) a->down &= ~bit;
+    if (a->mute & bit) {
+        port_crit_exit(k);
+        return;
+    }
     if (a->head - a->tail < INAPP_Q) {
         a->q[a->head % INAPP_Q] = (struct inapp_ev){ key, type, detents, t_ms };
         a->head++;

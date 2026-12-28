@@ -16,9 +16,11 @@ struct inapp {
     struct appsrv *srv;
     struct inapp_ev q[INAPP_Q];
     volatile uint32_t head, tail, dropped;
+    uint32_t down, mute;                         /* a bit a key: held; held since before inapp_clear */
 };
 
 void inapp_init(struct inapp *a, struct appsrv *srv);
+/* for the next app: the queue is empty, and a key that is held now gives nothing until it is pressed again */
 void inapp_clear(struct inapp *a);
 /* an event for the front app (APP_KEY_*, APP_IN_*), which is woken (APP_EV_INPUT) */
 void inapp_push(struct inapp *a, uint8_t key, uint8_t type, int16_t detents, uint32_t t_ms);

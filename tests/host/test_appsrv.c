@@ -303,6 +303,29 @@ int main(int argc, char **argv)
     for (int i = 0; i < 40; i++) inapp_push(&inp, APP_KEY_A, APP_IN_PRESS, 0, 200);
     CHECK(inp.dropped == 8);
     inapp_clear(&inp);
+    /* A is still held when the next app starts: nothing of it reaches that app until it is pressed again */
+    inapp_push(&inp, APP_KEY_A, APP_IN_REPEAT, 0, 210);
+    inapp_push(&inp, APP_KEY_A, APP_IN_RELEASE, 0, 220);
+    CHECK(inapp_age(&inp, 1000) == 0);
+    inapp_push(&inp, APP_KEY_A, APP_IN_PRESS, 0, 230);
+    inapp_push(&inp, APP_KEY_A, APP_IN_RELEASE, 0, 240);
+    CHECK(inp.head - inp.tail == 2);
+    inapp_clear(&inp);                           /* nothing is held */
+    inapp_push(&inp, APP_KEY_A, APP_IN_LONG, 0, 250);
+    CHECK(inp.head - inp.tail == 1);
+    /* held at the change, let go unseen (no app ran): the next press counts; another key and the wheel always do */
+    inapp_push(&inp, APP_KEY_B, APP_IN_PRESS, 0, 260);
+    inapp_clear(&inp);
+    inapp_push(&inp, APP_KEY_B, APP_IN_LONG, 0, 270);
+    inapp_push(&inp, APP_KEY_WHEEL, APP_IN_TURN, 1, 280);
+    inapp_push(&inp, APP_KEY_UP, APP_IN_PRESS, 0, 290);
+    CHECK(inp.head - inp.tail == 2);
+    inapp_push(&inp, APP_KEY_B, APP_IN_PRESS, 0, 300);
+    inapp_push(&inp, APP_KEY_B, APP_IN_REPEAT, 0, 310);
+    CHECK(inp.head - inp.tail == 4);
+    inapp_push(&inp, APP_KEY_B, APP_IN_RELEASE, 0, 320);
+    inapp_push(&inp, APP_KEY_UP, APP_IN_RELEASE, 0, 320);
+    inapp_clear(&inp);
 
     /* browser: a session per app, opened at a volume's root */
     m = msg(BRS_READ, 0, 1, (uint32_t)(uintptr_t)region, 60, 0);

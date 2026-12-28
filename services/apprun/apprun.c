@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* One app at a time from the slot's store. See munix/apprun.h. */
+/* One app at a time from the slot's store or a file. See munix/apprun.h. */
 #include "munix/apprun.h"
 #include "munix/sysno.h"
 #include "munix/ksys.h"
@@ -25,6 +25,39 @@ static void hex(struct text *l, uint32_t v)
 }
 static int no(const struct apprun *r, const char *why) { r->conf->log(why); return -1; }
 
+/* what lies in the arena (got bytes): checked, laid out, started */
+static int go(struct apprun *r, k_time_t t0, uint32_t got, unsigned how, uint32_t allow, struct app_image *img)
+{
+    const struct apprun_conf *c = r->conf;
+    int e = app_place_ex(c->arena, c->arena_size, got, SYS_ABI_VERSION, img, how);
+    r->load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
+    struct text l = { .n = 0 };
+    if (e != APP_LOAD_OK) {
+        put(&l, "APP REFUSED: ");
+        put(&l, app_load_error(e));
+        return no(r, l.s);
+    }
+    if (img->h.perms & ~allow) return no(r, "APP REFUSED: ASKS FOR TOO MUCH");
+    put(&l, "APP "); dec(&l, got); put(&l, " B READ + PLACED IN "); dec(&l, r->load_us); put(&l, " US");
+    c->log(l.s);
+    img->start->win_w = c->w;
+    img->start->win_h = c->h;
+    img->start->perms = img->h.perms;
+    r->perms = img->h.perms;
+    const struct k_task_def td = { .name = "app", .entry = (void (*)(void *))img->entry, .arg = img->start,
+                                   .stack = img->stack, .stack_words = img->stack_words, .prio = c->prio };
+    const struct k_user_def u = { .region_base = img->region_base, .region_size = img->region_size, .owner = c->owner,
+                                  .owner_bits = c->owner_bits, .guard = c->guard };
+    if (c->clear) c->clear();
+    if (!k_task_create_user(&r->task, &td, &u)) return no(r, "APP: NO TASK");
+    uint32_t g = c->started(img, &r->task);
+    r->running = 1;
+    l.n = 0;
+    put(&l, "APP STARTED, GRANTED "); hex(&l, g);
+    c->log(l.s);
+    return 0;
+}
+
 int apprun_start(struct apprun *r)
 {
     const struct apprun_conf *c = r->conf;
@@ -42,39 +75,26 @@ int apprun_start(struct apprun *r)
         how = APP_PLACE_TRUSTED;                 /* these bytes are the ones hashed at this boot's first start */
     }
     struct app_image img;
-    int e = app_place_ex(c->arena, c->arena_size, (uint32_t)got, SYS_ABI_VERSION, &img, how);
-    r->load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
-    struct text l = { .n = 0 };
-    if (e != APP_LOAD_OK) {
-        put(&l, "APP REFUSED: ");
-        put(&l, app_load_error(e));
-        return no(r, l.s);
-    }
-    if (!how) {
+    img.start = 0;                               /* set when its bytes were found good */
+    int e = go(r, t0, (uint32_t)got, how, 0xFFFFFFFFu, &img);
+    if (!how && img.start) {
         r->seen.lba = b.lba;
         r->seen.size = b.size;
         r->seen.crc = b.crc;
         __builtin_memcpy(r->seen.sha, img.h.sha256, sizeof r->seen.sha);
         r->seen.ok = 1;
     }
-    put(&l, "APP "); dec(&l, (uint32_t)got); put(&l, " B READ + PLACED IN "); dec(&l, r->load_us); put(&l, " US");
-    c->log(l.s);
-    img.start->win_w = c->w;
-    img.start->win_h = c->h;
-    img.start->perms = img.h.perms;
-    r->perms = img.h.perms;
-    const struct k_task_def td = { .name = "app", .entry = (void (*)(void *))img.entry, .arg = img.start,
-                                   .stack = img.stack, .stack_words = img.stack_words, .prio = c->prio };
-    const struct k_user_def u = { .region_base = img.region_base, .region_size = img.region_size, .owner = c->owner,
-                                  .owner_bits = c->owner_bits, .guard = c->guard };
-    if (c->clear) c->clear();
-    if (!k_task_create_user(&r->task, &td, &u)) return no(r, "APP: NO TASK");
-    uint32_t g = c->started(&img, &r->task);
-    r->running = 1;
-    l.n = 0;
-    put(&l, "APP STARTED, GRANTED "); hex(&l, g);
-    c->log(l.s);
-    return 0;
+    return e;
+}
+
+int apprun_start_from(struct apprun *r, const struct apprun_src *s)
+{
+    k_time_t t0 = k_now();
+    struct app_image img;
+    if (r->running) return no(r, "APP: RUNS ALREADY");
+    int32_t got = s->load(s->ctx, r->conf->arena, r->conf->arena_size);
+    if (got < 0) return no(r, "APP: READ ERROR");
+    return go(r, t0, (uint32_t)got, 0, s->allow, &img);
 }
 
 const char *apprun_why(const struct apprun *r)
@@ -83,7 +103,7 @@ const char *apprun_why(const struct apprun *r)
     return r->task.death < sizeof n / sizeof n[0] ? n[r->task.death] : "?";
 }
 
-int apprun_ended(struct apprun *r, uint32_t t)
+void apprun_closed(struct apprun *r)
 {
     r->running = 0;
     k_cap_revoke_all(&r->task);
@@ -92,6 +112,11 @@ int apprun_ended(struct apprun *r, uint32_t t)
     put(&l, apprun_why(r));
     if (r->task.death == K_DEATH_FAULT) { put(&l, " PC "); hex(&l, (uint32_t)r->task.fault_pc); }
     r->conf->log(l.s);
+}
+
+int apprun_ended(struct apprun *r, uint32_t t)
+{
+    apprun_closed(r);
     r->ends[r->nends % 3u] = t;
     r->nends++;
     if (r->nends < 3u || t - r->ends[r->nends % 3u] >= 60000u) return APPRUN_AGAIN;

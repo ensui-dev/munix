@@ -74,7 +74,8 @@ struct pl_status {
     char title[32], artist[32], album[32];   /* UTF-8 from the tags, cut at a character; empty: none */
     char file[40];                      /* the file's name */
     char folder[48];                    /* the folder's name, cut at a character; empty at a volume's top */
-    uint32_t underruns, skipped;        /* since boot: for a diagnostics screen */
+    uint32_t underruns, skipped;        /* for a diagnostics screen: underruns since boot; skipped since the last folder or
+                                           list was opened */
     uint8_t dsp_off, card_swaps;        /* PL_DSPOFF_*; c_dsp moves with it and with dsp_on (size tells a reader) */
                                         /* card_swaps: a counter, +1 each time the card went (c_state moves with it):
                                            it may be back before the page shows PL_ST_CARD_OUT (M-057) */

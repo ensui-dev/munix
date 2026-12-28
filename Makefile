@@ -47,6 +47,10 @@ $(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(BUILD)/NOTICE.generated &: $
 	$(PYTHON) tools/gen.py $(PRODUCT) --out $(GEN) --notice $(BUILD)/NOTICE.generated
 
 -include $(GEN)/sources.mk
+# a generated file is made again when its command changes, not only when its inputs do
+ifneq ($(strip $(GEN_GENERATED)),)
+$(GEN_GENERATED): $(GEN)/sources.mk
+endif
 
 INCS  := -I$(GEN) -Iarch/armv7m/include $(addprefix -I,$(GEN_INCS))
 OBJS  := $(patsubst %,$(BUILD)/obj/%.o,$(GEN_SRCS))
@@ -83,7 +87,7 @@ $(COREB_DIR)/obj/%.S.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -DMUNIX_CORE_B $(COREB_INCS) -c $< -o $@
 
-$(COREB_ELF): $(COREB_OBJS) $(GEN_COREB_LD) tools/linkcheck.py
+$(COREB_ELF): $(COREB_OBJS) $(GEN_COREB_LD) $(GEN)/sources.mk tools/linkcheck.py
 	$(CC) $(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--no-warn-rwx-segments \
 		-Wl,-Map,$(COREB_DIR)/coreb_exec.map -T $(GEN_COREB_LD) $(COREB_OBJS) -o $@
 	$(PYTHON) tools/linkcheck.py --map $(COREB_DIR)/coreb_exec.map $(COREB_OBJS)
@@ -112,7 +116,7 @@ $(MOD_DIR)/$(1)/obj/%.c.o: %.c $(GEN)/config.h
 	@mkdir -p $$(dir $$@)
 	$$(CC) $$(CFLAGS) $$(MODFLAGS) -DMUNIX_CORE_B -DMUNIX_MODULE -I$(GEN) -Iarch/armv7m/include \
 		$$(addprefix -I,$$(GEN_MOD_$(1)_INCS)) -MMD -MP -c $$< -o $$@
-$(MOD_DIR)/$(1).elf: $$(MOD_$(1)_OBJS) $$(GEN_MOD_$(1)_LD) tools/linkcheck.py
+$(MOD_DIR)/$(1).elf: $$(MOD_$(1)_OBJS) $$(GEN_MOD_$(1)_LD) $(GEN)/sources.mk tools/linkcheck.py
 	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \
 		-Wl,--no-warn-rwx-segments -Wl,-Map,$(MOD_DIR)/$(1).map -T $$(GEN_MOD_$(1)_LD) $$(MOD_$(1)_OBJS) -o $$@
 	$$(PYTHON) tools/linkcheck.py --map $(MOD_DIR)/$(1).map $$(MOD_$(1)_OBJS)
@@ -138,7 +142,7 @@ APP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/obj/%.o,$$(GEN_APP_$(1)_SRCS))
 $(APP_DIR)/$(1)/obj/%.c.o: %.c
 	@mkdir -p $$(dir $$@)
 	$$(CC) $$(CFLAGS) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_APP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
-$(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) tools/linkcheck.py
+$(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) $(GEN)/sources.mk tools/linkcheck.py
 	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \
 		-Wl,--no-warn-rwx-segments -Wl,-Map,$(APP_DIR)/$(1).map -T $$(GEN_APP_$(1)_LD) $$(APP_$(1)_OBJS) -o $$@
 	$$(PYTHON) tools/linkcheck.py --map $(APP_DIR)/$(1).map $$(APP_$(1)_OBJS)
@@ -179,7 +183,8 @@ endif
 
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).
-$(ELF): $(OBJS) $(GEN)/image.ld tools/linkcheck.py
+# (sources.mk too: a part left out takes its objects off the list and may change no other file)
+$(ELF): $(OBJS) $(GEN)/image.ld $(GEN)/sources.mk tools/linkcheck.py
 	$(CC) $(LDFLAGS) -T $(GEN)/image.ld $(OBJS) $(LDLIBS) -o $@
 	$(PYTHON) tools/linkcheck.py --map $(BUILD)/$(NAME).map $(OBJS)
 	$(SIZE) $@

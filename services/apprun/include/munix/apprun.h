@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * One app at a time from the slot's resource store (munix/res.h), run as an unprivileged task: what a firmware whose screens
- * are an app needs. The firmware keeps what is its own: who serves the app (started), what is shown when it ends. All
+ * One app at a time from the slot's resource store (munix/res.h) or from a file, run as an unprivileged task: what a firmware
+ * whose screens are an app needs. The firmware keeps what is its own: who serves the app (started), what is shown when it ends. All
  * calls in the task that owns the app's end (conf.owner).
  *
  *   apprun_start(&r)                   read, checked, placed, created
@@ -48,9 +48,19 @@ struct apprun {
 /* 0 = it runs. -1: not there, unreadable, damaged, refused or no task; the reason is in the log */
 int apprun_start(struct apprun *r);
 
+/* the same for an app from anywhere else (munix/appfiles.h: a file on the card). It is hashed at every start: nothing
+   vouches for a file. An app that asks for more than allow is refused. -1 as above */
+struct apprun_src {
+    int32_t (*load)(void *ctx, void *dst, uint32_t max);          /* the whole container; its size, or < 0 */
+    void *ctx;
+    uint32_t allow;                              /* MAPP_P_* */
+};
+int apprun_start_from(struct apprun *r, const struct apprun_src *s);
+
 enum { APPRUN_AGAIN = 0,                         /* start it again */
        APPRUN_STOP };                            /* the third end within a minute: it would only go on failing */
 int apprun_ended(struct apprun *r, uint32_t t_ms);
+void apprun_closed(struct apprun *r);             /* the same for an end that was asked for: it counts for nothing */
 const char *apprun_why(const struct apprun *r);  /* the last end, one word */
 int apprun_kill(struct apprun *r);               /* K_OK: its end is signalled; no app: K_OK too, and nothing happens */
 

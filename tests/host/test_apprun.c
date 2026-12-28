@@ -34,10 +34,11 @@ int app_place_ex(void *a, uint32_t size, uint32_t len, uint32_t abi, struct app_
     (void)a; (void)size; (void)len; CHECK(abi == SYS_ABI_VERSION);
     placed++;
     trusted = how == APP_PLACE_TRUSTED;
+    if (place_e) return place_e;                 /* (as the real one: *img only when it is laid out) */
     memset(img, 0, sizeof *img);
     img->h = file;
     img->start = &start_info;
-    return place_e;
+    return 0;
 }
 const char *app_load_error(int e) { (void)e; return "HASH"; }
 k_time_t k_now(void) { static k_time_t t; return t += 1000u * K_TICKS_PER_US; }
@@ -50,9 +51,14 @@ struct k_task *k_task_create_user(struct k_task *t, const struct k_task_def *d, 
 int k_task_kill(struct k_task *t) { killed++; t->death = K_DEATH_KILLED; return K_OK; }
 void k_cap_revoke_all(struct k_task *t) { (void)t; revoked++; }
 static void clear(void) { cleared++; }
-static uint32_t on_started(const struct app_image *img, struct k_task *t) { CHECK(order == 1 && img->h.perms == 5 && t); started++; return 0xAB; }
+static uint32_t on_started(const struct app_image *img, struct k_task *t) { CHECK(order == 1 && img->h.perms == file.perms && t); started++; return 0xAB; }
 
 static uint32_t arena[2048], sect[128];
+static int file_e;
+static int32_t file_load(void *ctx, void *dst, uint32_t max)
+{
+    CHECK(ctx && dst == arena && max == sizeof arena); memcpy(dst, &file, sizeof file); return file_e ? file_e : 4096;
+}
 static struct res_store st;
 static struct k_task owner;
 static struct apprun_conf c = { .files = &st, .name = "ui.mapp", .arena = arena, .arena_size = sizeof arena, .guard = 64,
@@ -102,6 +108,24 @@ int main(void)
     /* two in the first minute after switching on are two, the third is one too many */
     static struct apprun n = { .conf = &c };
     CHECK(apprun_ended(&n, 2000) == APPRUN_AGAIN && apprun_ended(&n, 4000) == APPRUN_AGAIN && apprun_ended(&n, 6000) == APPRUN_STOP);
+    /* from a file: hashed every time, and only with what a file may ask for */
+    static struct apprun q = { .conf = &c };
+    static struct apprun_src src = { file_load, &src, 5 };
+    c.files = 0; verified = 0;
+    CHECK(apprun_start_from(&q, &src) == 0 && q.running && !trusted && q.perms == 5 && start_info.perms == 5); SAID("GRANTED");
+    CHECK(apprun_start_from(&q, &src) == -1); SAID("RUNS ALREADY");
+    q.task.death = K_DEATH_EXIT; CHECK(apprun_ended(&q, 1000) == APPRUN_AGAIN);
+    CHECK(apprun_start_from(&q, &src) == 0 && !trusted && !verified && !q.seen.ok); (void)apprun_ended(&q, 2000);
+    int n0 = created; src.allow = 4;
+    CHECK(apprun_start_from(&q, &src) == -1 && !q.running && created == n0); SAID("ASKS FOR TOO MUCH"); src.allow = 7;
+    file_e = -1; CHECK(apprun_start_from(&q, &src) == -1 && created == n0); SAID("READ ERROR"); file_e = 0;
+    place_e = -3; CHECK(apprun_start_from(&q, &src) == -1 && created == n0); SAID("REFUSED: HASH"); place_e = 0;
+    CHECK(apprun_start_from(&q, &src) == 0); (void)apprun_ended(&q, 3000);
+    /* the store's app isn't trusted because a file with its bytes ran */
+    c.files = &st; place_e = -3; CHECK(apprun_start(&q) == -1 && !q.seen.ok); place_e = 0;
+    file.perms = 0x25;                           /* the store's may ask for what a file may not */
+    CHECK(apprun_start(&q) == 0 && !trusted && q.seen.ok); (void)apprun_ended(&q, 100000);
+    CHECK(q.perms == 0x25); file.perms = 5;
     if (bad) return 1;
     printf("APPRUN OK\n");
     return 0;

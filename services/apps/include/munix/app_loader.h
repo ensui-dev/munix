@@ -51,4 +51,12 @@ int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, stru
 int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img, unsigned flags);
 const char *app_load_error(int e);
 
+/* the memory an app needs in all, for a list that says so before anything is loaded: with an arena of this size (a multiple
+   of 8) app_place has room for it, with 8 bytes less it hasn't */
+static inline uint64_t app_need(const struct mapp_header *h)
+{
+    uint64_t end = (sizeof *h + (uint64_t)h->code_size + h->data_size + h->bss_size + 7u) & ~(uint64_t)7u;
+    return (end + sizeof(struct app_start) + h->stack_size + 7u) & ~(uint64_t)7u;
+}
+
 #endif

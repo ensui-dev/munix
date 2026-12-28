@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Apps from files for apps (munix/svc_apps.h): the list, and the change-over between the home app and one of them.
+# Host-tested: tools/tests/test_appsapp_host.py.
+[component]
+name = "appsrv-apps"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+helper = true
+provides = ["appsrv-apps"]
+requires = ["appsrv", "appsrv-browser", "app-files", "app-run", "fs", "sdk-headers"]
+sources = ["apps_app.c"]
+include = ["include"]
+
+[about]
+title = "Apps from the card"
+text = "Starts apps and games from the memory card. Without it there are only the ones inside the firmware."

@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Apps that lie as files on the card or the internal storage (specs services.md § 12.1): lists them with the reason when
+# one can't run, and reads one for the app starter. Portable C (host-tested: tools/tests/test_appfiles_host.py).
+[component]
+name = "app-files"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["app-files"]
+requires = ["fs", "app-loader", "sdk-headers"]
+sources = ["appfiles.c"]
+include = ["include"]
+
+[about]
+title = "Apps from files"
+text = "Finds apps on the memory card. Comes with the parts that need it."

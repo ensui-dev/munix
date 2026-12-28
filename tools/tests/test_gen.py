@@ -524,5 +524,20 @@ class RealManifests(unittest.TestCase):
         self.assertIn("soc/rknanod/coreb/exec_blob.S", mk)
 
 
+
+class RelinkOnFewerSources(unittest.TestCase):
+    """A part left out may change nothing but the list of sources: every program must be linked again then (M-079)."""
+
+    def test_every_link_rule_needs_the_list(self):
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            rules = [line for line in f if line.rstrip().endswith("tools/linkcheck.py") and ":" in line]
+        self.assertEqual(len(rules), 4, rules)      # the firmware, core B, its modules, apps
+        for r in rules:
+            self.assertIn("$(GEN)/sources.mk", r)
+
+    def test_generated_files_need_the_list(self):
+        with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
+            self.assertIn("\n$(GEN_GENERATED): $(GEN)/sources.mk\n", f.read())     # their command may be all that changed
+
 if __name__ == "__main__":
     unittest.main()
