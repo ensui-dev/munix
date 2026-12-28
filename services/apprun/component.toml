@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Runs one app from the firmware slot's store (specs architecture.md § 5.2, 5.5): reads it into its arena, checks it,
+# starts it as a user task, and says after its end whether to start it again.
+[component]
+name = "app-run"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["app-run"]
+requires = ["kernel", "kernel-user", "app-loader", "res", "sdk-headers"]
+sources = ["apprun.c"]
+include = ["include"]
+
+[about]
+title = "App starter"
+text = "Starts the app that draws the screens and starts it again when it fails. Comes with the parts that need it."

@@ -1,0 +1,57 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * One app at a time from the slot's resource store (munix/res.h), run as an unprivileged task: what a firmware whose screens
+ * are an app needs. The firmware keeps what is its own: who serves the app (started), what is shown when it ends. All
+ * calls in the task that owns the app's end (conf.owner).
+ *
+ *   apprun_start(&r)                   read, checked, placed, created
+ *   k_wait(... conf.owner_bits ...)    it ended, by itself, by a fault or by apprun_kill()
+ *   apprun_ended(&r, now)              why (log), the capabilities taken back; APPRUN_AGAIN or APPRUN_STOP
+ */
+#ifndef MUNIX_APPRUN_H
+#define MUNIX_APPRUN_H
+
+#include <stdint.h>
+#include "munix/app_loader.h"
+#include "munix/kernel.h"
+#include "munix/res.h"
+
+struct apprun_conf {
+    const struct res_store *files;               /* the slot's, NULL: none could be read */
+    const char *name;                            /* the app's among them */
+    void *arena;                                 /* its code, data and stack; the guards around it are not in here */
+    uint32_t arena_size, guard;                  /* guard: k_user_def's */
+    void *sect;                                  /* 512 bytes, 4-byte aligned, while it starts */
+    uint16_t w, h;                               /* the window it is told */
+    uint8_t prio;
+    struct k_task *owner;                        /* signalled owner_bits at its end */
+    uint32_t owner_bits;
+    void (*log)(const char *text);
+    void (*clear)(void);                         /* before the task exists: what the last app left (may be NULL) */
+    /* the task exists and hasn't run yet: its grants, its place in front. The return value is logged */
+    uint32_t (*started)(const struct app_image *img, struct k_task *t);
+};
+
+struct apprun {
+    const struct apprun_conf *conf;
+    struct k_task task;                          /* the app's, also while none runs */
+    volatile uint8_t running;
+    uint32_t perms;                              /* the running or last app's MAPP_P_* */
+    uint32_t load_us;                            /* the last start's reading and checking */
+    /* the file whose SHA-256 was checked in this boot: started again, its bytes are checked against the store's CRC-32
+       instead, which still catches a bad read (design review K5) */
+    struct { uint32_t lba, size, crc; uint8_t sha[32]; uint8_t ok; } seen;
+    uint32_t ends[3], nends;                     /* when the last three ended (ms) */
+};
+
+/* 0 = it runs. -1: not there, unreadable, damaged, refused or no task; the reason is in the log */
+int apprun_start(struct apprun *r);
+
+enum { APPRUN_AGAIN = 0,                         /* start it again */
+       APPRUN_STOP };                            /* the third end within a minute: it would only go on failing */
+int apprun_ended(struct apprun *r, uint32_t t_ms);
+const char *apprun_why(const struct apprun *r);  /* the last end, one word */
+int apprun_kill(struct apprun *r);               /* K_OK: its end is signalled; no app: K_OK too, and nothing happens */
+
+#endif

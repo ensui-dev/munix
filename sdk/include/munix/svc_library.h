@@ -143,7 +143,8 @@ struct lib_status {                     /* 88 bytes */
     volatile uint32_t seq;              /* odd while the page is written */
     uint16_t size, version;
     uint16_t c_state;                   /* moves with everything below but `read` and `to_read` */
-    uint16_t c_favs;                    /* moves with every change of the favourites' list */
+    uint16_t c_favs;                    /* moves with every change of the favourites' list; 0: the list isn't served
+                                        (never 0 once it is) */
     uint16_t favs;                      /* favourites whose volume is there */
     uint8_t fav_problem, pad;           /* LIB_FP_* */
     struct lib_vol vol[2];

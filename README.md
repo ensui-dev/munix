@@ -50,6 +50,8 @@ services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX'
 services/powerloop/ the battery, Power held and the screen's idle time in one call of a firmware's main loop
 products/ap30-player/{usb,themes,fonts,eq,favs}/  parts of the player that start themselves and can be left out
 services/usbdisk/   USB storage mode: the tasks and memory around services/usb, as a part that can be left out
+services/apprun/    runs one app from the slot's store: read, checked, started, started again after a crash
+services/cardslot/  the memory card's slot as a block device: swaps, a card that stops answering, damaged places
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
 services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)

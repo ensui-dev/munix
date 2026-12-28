@@ -38,14 +38,14 @@
 #include "munix/console.h"
 #include "munix/input.h"
 #include "munix/rk_mshc.h"
-#include "munix/sdcard.h"
+#include "munix/cardslot.h"
 #include "munix/part.h"
 #include "munix/fs.h"
 #include "munix/pager.h"
 #include "munix/blk.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
-#include "munix/app_loader.h"
+#include "munix/apprun.h"
 #include "munix/rk_clk.h"
 #include "munix/rk_coreb.h"
 #include "munix/player.h"
@@ -87,7 +87,6 @@ struct line { char s[LINE_CH + 1]; int n; };
 static void l_init(struct line *l) { l->n = 0; l->s[0] = 0; }
 static void l_str(struct line *l, const char *s) { while (*s && l->n < LINE_CH) l->s[l->n++] = *s++; l->s[l->n] = 0; }
 static void l_dec(struct line *l, uint32_t v) { char b[12]; l_str(l, con_dec(b, v, 1)); }
-static void l_hex(struct line *l, uint32_t v) { char b[12]; l_str(l, con_hex(b, v, 8)); }
 #define LOG_N 24u
 static char logbuf[LOG_N][LINE_CH + 1];
 static volatile uint32_t log_head;
@@ -111,101 +110,22 @@ static void app_log(struct k_task *t, const char *text, uint32_t len)
 }
 
 /* ---- tasks -------------------------------------------------------------------------------------------------------- */
-static struct k_task t_srv, t_brs, t_base, t_app, t_player;
+static struct k_task t_srv, t_brs, t_base, t_player;
+static struct apprun app;                        /* the UI (munix/apprun.h); its task struct starts the panel first */
 
 /* ---- the card, the player ----------------------------------------------------------------------------------------- */
-static struct sd_card card, card_pio;           /* the same card: DMA into SYSRAM, PIO elsewhere */
 /* DMAC1 is known to reach SYSRAM (and HIGHRAM1's rings); HIGHRAM0 and PMU-SRAM are not established: PIO there */
 static int dma_dst(const void *dst) { uintptr_t a = (uintptr_t)dst; return a >= 0x03000000u && a < 0x03090000u; }
 static struct fs_vol bvol;                       /* the microSD's volume, shared (D-037): its FAT window belongs to the card's
                                                     block server */
-static struct deadspot card_dead;                /* where the card went silent twice (M-064): not read again */
 static uint32_t sect[128] __attribute__((aligned(8)));
 static struct blk_srv blk;
 static uint32_t s_blk[256] __attribute__((aligned(8)));
 static volatile uint32_t read_errs;
-/* Card swaps: every card access runs in the block server's task (browser, player, USB alike), so the card is
- * identified again there too, by a request of n = 0 at CARD_REINIT (card_reinit). While the card is out (or not
- * identified) reads fail at once instead of timing out in the driver. */
-#define CARD_REINIT 0xFFFFFFFFu
-static volatile uint8_t card_ok;                 /* identified, with a partition map */
-static struct part_sd0 card_map;
-/* design review S5: a card that stops answering (a read times out with the card still in the slot: a contact that
-   opened briefly, so the card restarted and needs a full init) counts as out, to the player and to the base each:
-   to each, the slot reads empty for 100 ms from its own first look after the timeout, whenever that look comes
-   (M-012: a window of 100 ms from the timeout itself could pass between two of the idle player's 50 ms polls, and
-   then nobody identified the card again). To the player and the base that is a short removal (design review S3):
-   playback holds, and when the card is back the player's card_attach (or the base's card_up) identifies and mounts
-   it again and the same file resumes at the same frame. A successful identify ends it for both; a card that is
-   dead fails that init and is not read again, so this does not repeat. */
-#define SEEN_PLAYER 1u                           /* the player's card_present() */
-#define SEEN_BASE 2u                             /* the base task's card_watch() */
-static volatile uint8_t card_silent;             /* SEEN_* still to be shown the silent card as out */
-static uint32_t silent_from[3];                  /* now_ms() of each one's first look since, 0 = not yet */
-/* a silent card that never left the slot has no contacts to settle: the player attaches it without its 0.5 s for an
-   insertion (card_present() 2), but only once the base has taken its old view from the browser and the parts */
-#define RESTART_SEEN 1u                          /* the card went silent (the block server's task) */
-#define RESTART_READY 2u                         /* the base has let go of it (card_watch) */
-static volatile uint8_t card_restart;
-static volatile uint8_t card_stayed;             /* went silent and was not seen leaving the slot since, however many
-                                                    identifications that takes (card_present() 2 or 3, M-064) */
 static int slot_has_card(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
-static int card_in_slot_for(unsigned who)
-{
-    if (card_silent & who) {
-        uint32_t now = now_ms() | 1u, c = port_crit_enter();
-        int out = 0;
-        if (card_silent & who) {                 /* (checked again inside: card_read may have set it again) */
-            if (!silent_from[who]) silent_from[who] = now;
-            if (now - silent_from[who] < 100u) out = 1;
-            else card_silent &= (uint8_t)~who;
-        }
-        port_crit_exit(c);
-        if (out) return 0;
-    }
-    return slot_has_card();
-}
-static int card_reinit(void)                     /* the block server's task only */
-{
-    card_ok = 0;
-    card_restart = 0;
-    if (!slot_has_card()) return -1;
-    int e = sd_identify(&card, MSHC_SDMMC);
-    if (!e && card.is_sd && sd_set_width4(&card) == 0) {
-        sd_set_clock(&card, 25000000u);
-        if (sd_set_high_speed(&card) == 0) sd_set_clock(&card, 50000000u);
-    }
-    card.dma = 1;
-    if (e) return -1;
-    card_pio = card;
-    card_pio.dma = 0;
-    if (sd_read(&card, 0, 1, sect) || !part_map_sd0(&card_map, (const uint8_t *)sect, card.sectors)) return -1;
-    card_ok = 1;
-    dead_back(&card_dead);
-    card_silent = 0;                             /* identified again: the silent card is over for everyone */
-    return 0;
-}
-_Static_assert(MSHC_ENODATA == BLK_ENODATA, "a card's unreadable place, as blk_read's callers know it");
-static int card_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
-{
-    (void)ctx;
-    if (lba == CARD_REINIT && !n) return card_reinit();
-    if (!card_ok || !slot_has_card()) return -1;
-    if (dead_check(&card_dead, lba, n)) return BLK_ENODATA;
-    int e = sd_read(dma_dst(dst) ? &card : &card_pio, lba, n, dst);
-    if (e == MSHC_ETIMEOUT && slot_has_card()) { /* S5: gone silent, still in the slot */
-        card_ok = 0;
-        dead_silent(&card_dead, lba, n);
-        uint32_t c = port_crit_enter();
-        silent_from[SEEN_PLAYER] = silent_from[SEEN_BASE] = 0;
-        card_silent = SEEN_PLAYER | SEEN_BASE;
-        card_restart = RESTART_SEEN;
-        card_stayed = 1;
-        port_crit_exit(c);
-        log_msg("MICROSD SILENT: INIT AGAIN");
-    }
-    return e;
-}
+static const struct cardslot_conf slot_conf = { .host = MSHC_SDMMC, .in_slot = slot_has_card, .dma_ok = dma_dst, .ms = now_ms, .log = log_msg,
+                                .sect = sect };
+static struct cardslot slot;
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
@@ -213,7 +133,7 @@ static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     return 0;
 }
 static int vol_step(void *b, int (*step)(void *), void *arg) { return blk_run((struct blk_srv *)b, step, arg); }
-static const struct fs_share card_share = { vol_step, &blk, card_read, 0 };
+static const struct fs_share card_share = { vol_step, &blk, cardslot_read, &slot };
 static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
 static void pphase(uint32_t p) { system_phase(0x40u + p); }
@@ -235,7 +155,7 @@ _Static_assert(CFG_BUF_AP30_PLAYER_RUNS_SIZE >= 256u * sizeof(struct fs_extent),
 _Static_assert(STAGE_SECT * 512u >= 128u * sizeof(struct pg_slot), "a page of slots in the stage buffer");
 _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
-    .read = player_read, .vol = { &bvol, 0 }, .dead = &card_dead,
+    .read = player_read, .vol = { &bvol, 0 }, .dead = &slot.dead,
     .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
     .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 0, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
     .phase = pphase, .start_idle = 1,
@@ -252,24 +172,14 @@ static const struct k_task_def player_def = { "player", player_task, &pcfg, s_pl
 
 static void resume_lookup(int card);
 static int card_attach(void);
-/* 0 out, 1 in, 2 in again without having left the slot, 3 the same but not ready to be attached at once: the base still
-   has its old view of the card, or an identification has failed since */
-static int card_present(void)
-{
-    if (!slot_has_card()) {                      /* it did leave: an insertion, with its settling time */
-        card_restart = card_stayed = 0;
-        dead_forget(&card_dead);
-    }
-    if (!card_in_slot_for(SEEN_PLAYER)) return 0;
-    return card_restart == RESTART_READY ? 2 : card_stayed ? 3 : 1;
-}
+static int card_present(void) { return cardslot_reader(&slot); }
 static volatile uint8_t player_up;
 /* the card at boot, or one put in while the player does not read it (base task): identified and mounted */
 static int card_up(void)
 {
     if (!slot_has_card()) { log_msg("NO MICROSD CARD"); return -1; }
-    if (blk_read(&blk, CARD_REINIT, 0, sect)) { log_msg("SD: NO VOLUME"); return -1; }
-    if (fs_mount_shared(&bvol, &card_share, dev_read, 0, card_map.start, card_map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
+    if (cardslot_identify(&blk)) { log_msg("SD: NO VOLUME"); return -1; }
+    if (fs_mount_shared(&bvol, &card_share, dev_read, 0, slot.map.start, slot.map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
     return 0;
 }
 /* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot, never written here */
@@ -535,7 +445,7 @@ static int browser_remount(void)
 {
     brapp_volume(&bra, 0, 0);
     while (brapp_busy(&bra)) k_sleep(5u * MS);
-    if (!card_ok || fs_mount_shared(&bvol, &card_share, dev_read, 0, card_map.start, card_map.sectors)) return -1;
+    if (!slot.ok || fs_mount_shared(&bvol, &card_share, dev_read, 0, slot.map.start, slot.map.sectors)) return -1;
     return 0;
 }
 /* the playing folder's path walked again on the volume (bvol, not yet the browser's again): the player's folder */
@@ -565,9 +475,9 @@ static void folder_again(void)
    folder again, tell USB; then the player rescans on the shared volume */
 static int card_attach(void)
 {
-    int e = blk_read(&blk, CARD_REINIT, 0, sect) || browser_remount();
+    int e = cardslot_identify(&blk) || browser_remount();
     if (!e) folder_again();
-    if (card_ok && !e) { brapp_volume(&bra, 0, &bvol); hooks_card(1); }   /* (after folder_again: the
+    if (slot.ok && !e) { brapp_volume(&bra, 0, &bvol); hooks_card(1); }   /* (after folder_again: the
                                                     directory buffer is free again) */
     card_changes++;
     log_msg(e ? "MICROSD IN: NO VOLUME" : "MICROSD IN");
@@ -578,18 +488,17 @@ static int card_attach(void)
 static void card_watch(uint32_t t)
 {
     static uint32_t since;
-    int in = card_in_slot_for(SEEN_BASE);
+    int in = cardslot_in(&slot, CARDSLOT_SYSTEM);
     if (in != card_seen) {
         card_seen = in;
         since = t;
         if (!in) {
-            card_ok = 0;
+            cardslot_gone(&slot);
             brapp_volume(&bra, 0, 0);
             hooks_card(0);                       /* the optional parts */
             fs_unmount_shared(&bvol);            /* (what is open on it: FS_ESTALE) */
-            if (!slot_has_card()) dead_forget(&card_dead);
             card_changes++;
-            if (card_restart == RESTART_SEEN) card_restart = RESTART_READY;
+            cardslot_released(&slot);
             log_msg("MICROSD OUT");
         }
         return;
@@ -602,7 +511,7 @@ static void card_watch(uint32_t t)
             brapp_volume(&bra, 0, 0);
             while (brapp_busy(&bra)) k_sleep(5u * MS);
         }
-        if (card_up() == 0) {                    /* (card_ok set by the identify) */
+        if (card_up() == 0) {                    /* (slot.ok set by the identify) */
             if (!player_up) player_start(1);
             else if (player_st.vol && !player_count()) player_to_card();
             brapp_volume(&bra, 0, &bvol);
@@ -658,7 +567,6 @@ static int playing_pic(void *ctx, struct brapp_pic *p)
     return 0;
 }
 
-static uint32_t app_perms;                       /* the running app's */
 
 static struct power power;
 static void set_changed(void *ctx, uint16_t key)
@@ -742,6 +650,7 @@ static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t 
     return ifl_read(0, mod_lba[i] + offset / 512u, n / 512u, dst);
 }
 
+static struct apprun_conf app_conf;
 static void iflash_up(void)
 {
     struct line l;
@@ -765,6 +674,7 @@ static void iflash_up(void)
     uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
     slot_lba = mark == PMU_MARK_FW2 ? ip->fw2 : ip->fw1;
     res_ok = res_open(&store_r, ifl_read, 0, slot_lba, sect);
+    app_conf.files = res_ok ? 0 : &store_r;
     for (unsigned i = 0; !res_ok && i < NMODS; i++) {
         struct res_blob b;
         if (res_find(&store_r, mod_res[i], &b, sect)) { log_msg("CODEC MODULE NOT IN THE SLOT"); continue; }
@@ -776,71 +686,21 @@ static void iflash_up(void)
     else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }
     log_line(&l);
 }
-static volatile int app_running;
-static uint32_t ends[3];                         /* the last three ends (ms), for the recovery rule */
-static uint32_t nends, starts;
-static volatile uint32_t load_us;
-
-static const char *death_name(uint8_t d)
+static void app_clear(void) { inapp_clear(&ina); }
+static uint32_t app_started(const struct app_image *img, struct k_task *t)
 {
-    static const char *const n[] = { "-", "EXIT", "FAULT", "STACK", "KILLED", "SYSCALL" };
-    return d < 6u ? n[d] : "?";
-}
-
-/* design review K5 (decided 2026-12-24: once a boot): the first start of a boot checks the UI app's SHA-256; a later
-   start (a restart) of the same store entry with the same header hash checks its bytes against the entry's CRC-32
-   instead, which still catches a bad read: ~0.4 M cycles for the 35 KB app against ~3.2 M (ap30emu) */
-static struct { uint32_t lba, size, crc; uint8_t sha[32]; uint8_t ok; } app_seen;
-static int sha_same(const uint8_t *a) { for (int i = 0; i < 32; i++) if (a[i] != app_seen.sha[i]) return 0; return 1; }
-static int start_app(void)
-{
-    k_time_t t0 = k_now();
-    struct res_blob b;
-    if (res_ok || res_find(&store_r, "ui.mapp", &b, sect)) { log_msg("UI APP: NOT IN THE SLOT"); return -1; }
-    int32_t got = res_load(&store_r, &b, ARENA, ARENA_SIZE);   /* straight into the arena: no other copy */
-    if (got < 0) { log_msg(got == RES_ESIZE ? "UI APP TOO BIG" : "UI APP: READ ERROR"); return -1; }
-    uint32_t len = (uint32_t)got;
-    const struct mapp_header *hd = (const struct mapp_header *)ARENA;
-    unsigned fl = 0;
-    if (app_seen.ok && app_seen.lba == b.lba && app_seen.size == b.size && app_seen.crc == b.crc &&
-        len >= sizeof *hd && sha_same(hd->sha256)) {
-        if (res_verify(&b, ARENA)) { log_msg("UI APP: CRC MISMATCH"); return -1; }
-        fl = APP_PLACE_TRUSTED;                  /* these bytes are the ones hashed at this boot's first start */
-    }
-    struct app_image img;
-    int e = app_place_ex(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img, fl);
-    if (e == APP_LOAD_OK && !fl) {
-        app_seen.lba = b.lba; app_seen.size = b.size; app_seen.crc = b.crc;
-        for (int i = 0; i < 32; i++) app_seen.sha[i] = img.h.sha256[i];
-        app_seen.ok = 1;
-    }
-    load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
-    struct line l; l_init(&l);
-    l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B READ + PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");
-    log_line(&l);
-    if (e != APP_LOAD_OK) { l_init(&l); l_str(&l, "UI APP REFUSED: "); l_str(&l, app_load_error(e)); log_line(&l); return -1; }
-    img.start->win_w = DISP_W;
-    img.start->win_h = DISP_H;
-    img.start->perms = img.h.perms;
-    app_perms = img.h.perms;
-    struct k_task_def td = { .name = "app", .entry = (void (*)(void *))img.entry, .arg = img.start,
-                             .stack = img.stack, .stack_words = img.stack_words, .prio = 5 };
-    struct k_user_def u = { .region_base = img.region_base, .region_size = img.region_size, .owner = &t_base,
-                            .owner_bits = BIT_APP_END, .guard = GUARD };
-    inapp_clear(&ina);
-    if (!k_task_create_user(&t_app, &td, &u)) { log_msg("UI TASK CREATE FAILED"); return -1; }
-    uint32_t g = appsrv_grant(&srv, &t_app, img.h.perms) | appsrv_grant(&srv_brs, &t_app, img.h.perms);   /* (the
-                                                    fonts are on srv_brs) */
-    appsrv_set_front(&srv, &t_app);
-    appsrv_set_front(&srv_brs, &t_app);
-    dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
+    uint32_t g = appsrv_grant(&srv, t, img->h.perms) | appsrv_grant(&srv_brs, t, img->h.perms);  /* (the fonts are on
+                                                    srv_brs) */
+    appsrv_set_front(&srv, t);
+    appsrv_set_front(&srv_brs, t);
+    dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img->h.flags & MAPP_F_FULLSCREEN) ? t : 0);
     brapp_reset(&bra);
-    sysapp_app(&sysa, img.h.id, MAPP_ID_LEN);
-    l_init(&l); l_str(&l, "UI APP STARTED, GRANTED "); l_hex(&l, g); log_line(&l);
-    app_running = 1;
-    starts++;
-    return 0;
+    sysapp_app(&sysa, img->h.id, MAPP_ID_LEN);
+    return g;
 }
+static struct apprun_conf app_conf = { .name = "ui.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect,
+    .w = DISP_W, .h = DISP_H, .prio = 5, .owner = &t_base, .owner_bits = BIT_APP_END, .log = log_msg,
+    .clear = app_clear, .started = app_started };        /* .files: once the slot is read (iflash_up) */
 
 /* the system's own screens (the lease is gone): the console font over the frame buffer */
 static void base_screen(const char *title, const char *why)
@@ -888,27 +748,15 @@ static void recovery_screen(void)
 
 static void app_ended(void)
 {
-    app_running = 0;
-    k_cap_revoke_all(&t_app);
+    int go = apprun_ended(&app, now_ms());
     appsrv_set_front(&srv, 0);
     appsrv_set_front(&srv_brs, 0);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, 0);
     brapp_reset(&bra);
-    struct line l; l_init(&l);
-    l_str(&l, "UI APP END: "); l_str(&l, death_name(t_app.death));
-    if (t_app.death == K_DEATH_FAULT) { l_str(&l, " PC "); l_hex(&l, t_app.fault_pc); }
-    log_line(&l);
-    uint32_t t = now_ms();
-    ends[nends % 3u] = t;
-    nends++;
-    if (nends >= 3u && t - ends[nends % 3u] < 60000u) {     /* 3 ends within 60 s: stop trying */
-        log_msg("UI APP: 3 ENDS IN 60 S, RECOVERY");
-        recovery_screen();
-        return;
-    }
-    base_screen("UI RESTARTED", death_name(t_app.death));
+    if (go == APPRUN_STOP) { recovery_screen(); return; }
+    base_screen("UI RESTARTED", apprun_why(&app));
     k_sleep(600u * MS);
-    (void)start_app();
+    (void)apprun_start(&app);
 }
 
 /* an app asked (svc_system.h): the base task does it (power_off), the app waits for a reply that never comes */
@@ -1024,7 +872,7 @@ static void battery_off(const char *why) __attribute__((noreturn));
 static void battery_off(const char *why)
 {
     log_msg(why);
-    if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
+    if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     player_cmd(PLAYER_MUTE, 1);
     if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
     keep_all();
@@ -1039,7 +887,7 @@ static void power_off(void) __attribute__((noreturn));
 static void power_off(void)
 {
     log_msg("POWER OFF");
-    if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
+    if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     player_cmd(PLAYER_MUTE, 1);
     if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
     keep_all();
@@ -1072,7 +920,7 @@ static void key_while_off(uint8_t key, uint8_t type)
 /* ---- what the optional parts of this player ask of it (ap30_player.h) ------------------------------------------- */
 uint32_t ap30_vol_blocks(unsigned v)
 {
-    if (v) return card_ok ? card.sectors : 0u;
+    if (v) return slot.ok ? slot.card.sectors : 0u;
     return ipm.valid && ipm.user_end > ipm.user ? ipm.user_end - ipm.user : 0u;
 }
 int ap30_vol_read(unsigned v, uint32_t lba, uint32_t n, void *buf)
@@ -1105,7 +953,7 @@ struct fs_vol *ap30_internal(fsw_write_fn *write)
 }
 const struct part_int0 *ap30_map(void) { return &ipm; }
 struct plapp *ap30_player_app(void) { return &pla; }
-int ap30_may_change(const struct k_task *t) { return t != &t_app || (app_perms & MAPP_P_PLAYER); }
+int ap30_may_change(const struct k_task *t) { return t != &app.task || (app.perms & MAPP_P_PLAYER); }
 int ap30_keys_in_use(void) { return keys_in_use(now_ms()); }
 int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, struct fs_vol **v, uint16_t *c_track)
 {
@@ -1122,7 +970,7 @@ int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, s
     port_crit_exit(k);
     return ok;
 }
-int ap30_card_read(void) { return card_ok; }
+int ap30_card_read(void) { return slot.ok; }
 struct fs_dir *ap30_dir(void) { return (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE; }
 const struct res_store *ap30_slot(void) { return res_ok ? 0 : &store_r; }
 const struct pl_status *ap30_status(void) { return &pla.page; }
@@ -1160,7 +1008,7 @@ void ap30_usb_state(int up, int computer)
 void ap30_before_loader(int dark)
 {
     if (dark) { bl_set(0); return; }
-    if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
+    if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     player_cmd(PLAYER_MUTE, 1);
 }
 
@@ -1188,11 +1036,12 @@ static void base_entry(void *arg)
 {
     (void)arg;
     k_wd_register(k_self(), 2000u * MS);
-    k_task_create(&t_app, &panel_def);
+    k_task_create(&app.task, &panel_def);
     rk_dmac1_init();
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
     mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
     mshc_sleep_while_waiting(1);
+    slot.conf = &slot_conf;
     mshc_set_presence(MSHC_SDMMC, slot_has_card);   /* a card pulled during a read: known in ms, not at its limit */
     iflash_up();                                 /* first: the flash store (option flash_settings) needs it */
 #if CFG_AP30_PLAYER_FLASH_SETTINGS
@@ -1200,12 +1049,12 @@ static void base_entry(void *arg)
 #endif
     backlight_pct = set.v.backlight;
     system_phase(0x10);
-    if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
+    if (blk_srv_start(&blk, s_blk, 256, 12, cardslot_read, &slot)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     ivol_up();
     uint32_t got_panel = 0;
     while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
-    while (t_app.state != K_EXITED) k_sleep(1u * MS);
+    while (app.task.state != K_EXITED) k_sleep(1u * MS);
     disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
     int cell_ok = power_start(&power, &pm_ops, &pm_policy_default);
     pm_policy_from_settings();
@@ -1213,6 +1062,7 @@ static void base_entry(void *arg)
         bl_set(1);
         battery_off("BATTERY TOO LOW TO START");
     }
+    app.conf = &app_conf;
     parts_start(PART_EARLY);
     card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
     uint32_t card_t = now_ms();
@@ -1229,7 +1079,7 @@ static void base_entry(void *arg)
     bl_set(1);                                   /* the stored Backlight setting, on a finished picture */
     system_page(now_ms(), 0);                    /* before the UI starts: it draws nothing until it reads "screen on" */
     plapp_update(&pla);                          /* and its first picture has the volume and the track */
-    (void)start_app();
+    (void)apprun_start(&app);
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
     struct plug plug = { 0 };
     unsigned resume_in = 0;
@@ -1260,7 +1110,7 @@ static void base_entry(void *arg)
             if (was_off) { key_while_off(e.key, e.type); continue; }
             off_down = 0;
             uint8_t k = app_key(e.key);
-            if (app_running && k && !input_power_down())     /* the chord (Power + B) stays with the system */
+            if (app.running && k && !input_power_down())     /* the chord (Power + B) stays with the system */
                 inapp_push(&ina, k, app_type(e.type), 0, e.t_ms);
         }
         set.lock(set.lock_ctx);
@@ -1269,15 +1119,15 @@ static void base_entry(void *arg)
         int32_t w = input_wheel_take();
         if (w) key_t = t;
         if (w && pm_wheel(&power.pm, w, t) == PM_PASS) {
-            if (wheel_mode && app_running && !pm_is_off(&power.pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
+            if (wheel_mode && app.running && !pm_is_off(&power.pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
             else player_cmd(PLAYER_VOLUME, (int)w);  /* volume mode: the system turns it, UI or not (§ 4) */
         }
-        if (app_running) {                          /* the kill chord: Power + B held 1 s (§ 5.5) */
+        if (app.running) {                          /* the kill chord: Power + B held 1 s (§ 5.5) */
             if (input_power_down() && input_key_down() == KEY_B) {
                 if (!chord_t0) chord_t0 = t ? t : 1u;
                 if (t - chord_t0 >= 1000u) {
                     dispapp_revoke(&dispa);
-                    int r = k_task_kill(&t_app);
+                    int r = apprun_kill(&app);
                     struct line l; l_init(&l); l_str(&l, "KILL CHORD: "); l_str(&l, r == K_OK ? "STOPPED" : "REFUSED");
                     log_line(&l);
                     chord_t0 = 0;

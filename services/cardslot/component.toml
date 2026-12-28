@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# A memory card that may be pulled, put in and go silent at any time, as a block server's device (specs storage.md).
+[component]
+name = "cardslot"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["cardslot"]
+requires = ["kernel", "blk", "part", "sdcard"]
+sources = ["cardslot.c"]
+include = ["include"]
+
+[about]
+title = "Memory card slot"
+text = "Notices when the memory card is taken out, put in or stops answering. Comes with the parts that need it."
