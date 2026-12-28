@@ -14,7 +14,7 @@ include = []
 
 [about]
 title = "Favourites"
-text = "Lets you mark tracks as favourites and find them again. Without it there is no favourites list."
+text = "Lets you mark tracks as favourites. The marks stay when the device is switched off."
 
 # the favourites' store (F-001): its changes and two sectors
 [[buffer]]

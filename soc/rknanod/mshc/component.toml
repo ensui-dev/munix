@@ -24,6 +24,11 @@ type = "bool"
 default = false
 doc = "Compile in the block-write path (mshc_write / sd_write: CMD24 / CMD25, PIO). Every write also needs the controller's write guard (mshc_set_write_guard) to allow its sectors. Off: the image has no write code (decision D-017)."
 
+[options.write_max]
+type = "int"
+default = 8
+doc = "Sectors per mshc_write / sd_write at most, 1 to 256 (with writes). More than 8 is for measuring (T28): the sleep between looks (mshc_sleep_while_waiting) would slow a longer transfer down."
+
 [about]
 title = "Card connection"
 text = "Talks to the memory card and the internal storage."

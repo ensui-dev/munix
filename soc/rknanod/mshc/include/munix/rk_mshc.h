@@ -96,7 +96,12 @@ void mshc_set_presence(unsigned id, int (*present)(void));
 #endif
 
 #if MSHC_WRITES
-#define MSHC_WRITE_MAX 8u                        /* sectors per mshc_write */
+#ifdef CFG_SOC_RKNANOD_MSHC_WRITE_MAX
+#define MSHC_WRITE_MAX ((uint32_t)CFG_SOC_RKNANOD_MSHC_WRITE_MAX)   /* sectors per mshc_write */
+#else
+#define MSHC_WRITE_MAX 8u
+#endif
+_Static_assert(MSHC_WRITE_MAX >= 1u && MSHC_WRITE_MAX <= 256u, "write_max");
 /* allow(ctx, lba, n): nonzero = sectors lba .. lba + n - 1 may be written. NULL removes the guard (no writes). */
 void mshc_set_write_guard(unsigned id, int (*allow)(void *ctx, uint32_t lba, uint32_t n), void *ctx);
 /* n (1..MSHC_WRITE_MAX) sectors from buf (4-byte aligned) to card sector lba: CMD24 or CMD25 + CMD12, then the
