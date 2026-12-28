@@ -146,9 +146,10 @@ tests/images/t15/   T15: the power manager (screen off, pocket control)
 tests/images/t16/   T16: cover art
 products/ap30-player/  the "AP30 player" preset: the base, the UI app, the codec modules, the EQ, the power manager
                     (the alpha's image; docs/ap30-player.md)
+products/stopwatch/ a small complete firmware that is not a player: where to start (docs/new-firmware.md)
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)
 tools/blinkdecode.py decodes a test image's backlight blink code from a phone video
-docs/               building.md, releases.md, bugs.md, owners.md, ap30-player.md, ui_backlog.md; a page per test image (m*.md, t*.md);
+docs/               building.md, new-firmware.md (writing your own), releases.md, bugs.md, owners.md, ap30-player.md, ui_backlog.md; a page per test image (m*.md, t*.md);
                     device_queue.md: every run that waits for the device, in order, with the shared flash / restore routine
                     design_review.md: every choice once taken from the stock firmware, its alternatives, the verdict and the experiments
 ```

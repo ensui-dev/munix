@@ -1,0 +1,115 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+#include <stdint.h>
+#include "armv7m.h"
+#include "config.h"
+#include "rknanod/memmap.h"
+#include "rknanod/entry.h"
+#include "rknanod/pmu.h"
+#include "munix/kernel.h"
+#include "munix/port.h"
+#include "munix/rk_kport.h"
+#include "munix/rk_clk.h"
+#include "munix/board.h"
+#include "munix/system.h"
+
+#define MS K_TICKS_PER_MS
+#define MAGIC 0x5359534Du                        /* "MSYS" */
+struct record { uint32_t magic, boots, code, phase; };
+static volatile struct record *const rec = (volatile struct record *)CFG_BUF_SYSTEM_RECORD_BASE;
+_Static_assert(CFG_BUF_SYSTEM_RECORD_SIZE >= sizeof(struct record), "record");
+static struct system_last last;
+
+static void note(uint32_t code) { rec->magic = MAGIC; rec->code = code; cpu_dsb(); }
+void system_phase(uint32_t phase) { rec->phase = phase; cpu_dsb(); }
+const struct system_last *system_last(void) { return &last; }
+
+static void corrupt(uint32_t what, uintptr_t where)   /* the kernel found its own state changed: nothing here is safe */
+{
+    system_phase((uint32_t)where);
+    note(SYS_END_CORRUPT | what);
+    cpu_system_reset();
+}
+
+void rk_irq8_handler(void)
+{
+    note(SYS_END_WATCHDOG);
+    REG32(NVIC_ICER(0)) = 1u << 8;
+}
+
+void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
+{
+    (void)frame; (void)exc_return;
+    note(SYS_END_FAULT | (ipsr & 15u));
+    cpu_system_reset();
+}
+
+void irq_unexpected(uint32_t ipsr)
+{
+    note(SYS_END_IRQ | ((ipsr - 16u) & 15u));
+    cpu_system_reset();
+}
+
+/* something always checks in, so the watchdog also covers a firmware that registers no task */
+static struct k_task t_beat;
+static uint32_t s_beat[128] __attribute__((aligned(8)));
+static void beat_entry(void *arg)
+{
+    (void)arg;
+    k_wd_register(k_self(), 200u * MS);
+    for (;;) { k_sleep(100u * MS); k_wd_checkin(); }
+}
+static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 128, 20 };
+
+void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
+{
+    (void)st;
+    REG32(SYST_CSR) = 0;
+    REG32(SCB_SHCSR) = 0;
+    for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
+        REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
+        REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
+    }
+    cpu_dsb();
+    cpu_isb();
+    board_early_init();
+    if (rec->magic == MAGIC) {
+        last.code = rec->code;
+        last.phase = rec->phase;
+        last.boots = ++rec->boots;
+    } else {
+        last.boots = rec->boots = 1;
+    }
+    rec->magic = MAGIC;
+    rec->code = rec->phase = 0;
+    rk_kport_time_init();
+    static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
+                                            .apb_log2 = 3 };
+    (void)rk_clk_set(&c200, 0);
+    k_init();
+    k_corrupt_hook = corrupt;
+    k_task_create(&t_beat, &beat_def);
+    firmware_start(rk_clk_sys_hz());
+    REG8(NVIC_IPR_BYTE(8)) = 0x00u;
+    REG32(NVIC_ICPR(0)) = 1u << 8;
+    REG32(NVIC_ISER(0)) = 1u << 8;
+    rk_kport_wd_start(9u);
+    k_wd_kick_interval(500u * MS);
+    k_start();
+}
+
+void system_power_off(int (*down)(void), void (*before_restart)(void))
+{
+    board_backlight(0);
+    board_power_drop();
+    for (int up = 0;;) {
+        k_sleep(50u * MS);
+        k_wd_checkin();                          /* (the caller may be registered) */
+        int d = down();
+        if (up && d) {
+            if (before_restart) before_restart();
+            rk_reboot(0);
+        }
+        up |= !d;
+    }
+}

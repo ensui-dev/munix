@@ -74,6 +74,8 @@
 #include "munix/appsrv_settings.h"
 #include "munix/appsrv_system.h"
 #include "munix/pm.h"
+#include "munix/system.h"
+#include "munix/board.h"
 #include "munix/deadspot.h"
 #include "munix/eq.h"
 #include "munix/rk_usbd.h"
@@ -88,21 +90,6 @@
 #define DISP_DMA_CH 0u
 static uint32_t sys_hz = 48000000u;
 static uint32_t now_ms(void) { return (uint32_t)(k_now() / MS); }
-
-/* ---- PMU-SRAM record -------------------------------------------------------------------------------------------- */
-#define PERSIST_MAGIC 0x50335041u                /* "AP3P" */
-struct persist { uint32_t magic, boots, code, phase; };
-static volatile struct persist *const persist = (volatile struct persist *)CFG_BUF_AP30_PLAYER_PERSIST_BASE;
-static uint32_t prev_code, prev_phase, boots;
-static void record(uint32_t code) { persist->magic = PERSIST_MAGIC; persist->code = code; cpu_dsb(); }
-static void phase(uint32_t p) { persist->phase = p; cpu_dsb(); }
-/* the kernel found its own state changed, or a task of the base below its stack: nothing here can be trusted */
-static void corrupt(uint32_t what, uintptr_t where)
-{
-    phase((uint32_t)where);
-    record(0x40u | what);
-    cpu_system_reset();
-}
 
 /* ---- the log (the app's SYS_LOG lines and the base's own) ------------------------------------------------------- */
 #define LINE_CH 49
@@ -134,13 +121,7 @@ static void app_log(struct k_task *t, const char *text, uint32_t len)
 }
 
 /* ---- tasks -------------------------------------------------------------------------------------------------------- */
-static struct k_task t_beat, t_srv, t_brs, t_base, t_app, t_player;
-static void beat_entry(void *arg)
-{
-    (void)arg;
-    k_wd_register(k_self(), 200u * MS);
-    for (;;) { k_sleep(100u * MS); k_wd_checkin(); }   /* half its 200 ms period (design review K7) */
-}
+static struct k_task t_srv, t_brs, t_base, t_app, t_player;
 
 /* ---- the card, the player ----------------------------------------------------------------------------------------- */
 static struct sd_card card, card_pio;           /* the same card: DMA into SYSRAM, PIO elsewhere */
@@ -245,7 +226,7 @@ static int vol_step(void *b, int (*step)(void *), void *arg) { return blk_run((s
 static const struct fs_share card_share = { vol_step, &blk, card_read, 0 };
 static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
-static void pphase(uint32_t p) { phase(0x40u + p); }
+static void pphase(uint32_t p) { system_phase(0x40u + p); }
 /* the codec modules are not linked in: they live in the slot's resource store and are read on demand into the core-B
    code slot they go to (sizes and places filled in by iflash_up, before the player starts) */
 #define NMODS 5
@@ -1167,7 +1148,7 @@ static uint8_t app_type(uint8_t t)
 
 /* ---- power: the screen, the clock, the battery (services/power) -------------------------------------------------- */
 static struct bat bat;
-static int usb_present(void) { return (GRF_REG(GRF_SOC_USB_STATUS) >> 1) & 1u; }
+static int usb_present(void) { return board_usb_power(); }
 static unsigned clk_level;
 static void set_clock(unsigned level)            /* T14's switch: core A's divider and APB, the PLL untouched */
 {
@@ -1190,15 +1171,7 @@ static int bl_lit;
 static void bl_set(int on)
 {
     bl_lit = on;
-    uint32_t pct = backlight_pct < 5u ? 5u : backlight_pct > 100u ? 100u : backlight_pct;
-    uint32_t off_pm = on ? 1000u - (100u + (pct - 5u) * 900u / 95u) : 1000u;
-    if (on && off_pm && rk_pwm_start(0, 0, rk_clk_pclk_hz(), 15000u, off_pm, 0)) {
-        GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0300u, 0x0100u);   /* GPIO2_A4 = pwm0_out (after the start) */
-        return;
-    }
-    gpio_write(BOARD_PIN_BACKLIGHT, on ? BOARD_BACKLIGHT_ACTIVE_HIGH : !BOARD_BACKLIGHT_ACTIVE_HIGH);
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0300u, 0x0000u);       /* the pin as a GPIO again */
-    rk_pwm_stop(0, 0);
+    board_backlight(on ? (backlight_pct ? backlight_pct : 1u) : 0);
 }
 static void h_backlight(int on) { bl_set(on); }
 static void h_panel_sleep(int on) { disp_wait(); panel_sleep(on); }
@@ -1224,21 +1197,12 @@ static void pm_policy_from_settings(void)
 /* the last step of both power-offs: dark, the hold released. USB power or a held Power key can keep the supply up:
    then it stays dark until Power is pressed anew, which starts it again */
 static void drop_power(void) __attribute__((noreturn));
+static void usb_stop(void) { if (usb_on) rk_usbd_stop(); }
 static void drop_power(void)
 {
     bl_set(0);
     panel_sleep(1);
-    gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH);
-    for (int up = 0;;) {
-        k_sleep(50u * MS);
-        k_wd_checkin();                          /* (else the watchdog restarts it after 2 s) */
-        int down = input_power_down();
-        if (up && down) {
-            if (usb_on) rk_usbd_stop();
-            rk_reboot(0);
-        }
-        up |= !down;
-    }
+    system_power_off(input_power_down, usb_stop);
 }
 
 /* before the power goes: the volume, the settings and the place kept, as paused: a player switched on never starts the
@@ -1499,7 +1463,7 @@ static void base_entry(void *arg)
     pm_policy_from_settings();
     backlight_pct = set.v.backlight;
     eq_apply();
-    phase(0x10);
+    system_phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     ivol_up();
@@ -1541,7 +1505,7 @@ static void base_entry(void *arg)
 #endif
     favs_up();
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
-    phase(0x11);
+    system_phase(0x11);
     while (now_ms() - card_t < PANEL_SHOWN_MS) k_sleep(1u * MS);
     bl_set(1);                                   /* the stored Backlight setting, on a finished picture */
     (void)bat_sample(&bat, input_battery_mv(), usb_present(), now_ms());
@@ -1634,73 +1598,22 @@ static void base_entry(void *arg)
 }
 
 /* ---- start ----------------------------------------------------------------------------------------------------- */
-static uint32_t s_beat[128] __attribute__((aligned(8)));
 /* srv: 1.5 KiB (2.5 KiB until 2026-12-25). ap30emu, the deepest use seen: 468 bytes (browsing, a card swap, MP3 and
    FLAC playback; k_stack_unused); the 1 KiB freed is the data region's headroom (design review D2) */
 static uint32_t s_srv[384] __attribute__((aligned(8)));
 static uint32_t s_brs[768] __attribute__((aligned(8)));
 static uint32_t s_base[1024] __attribute__((aligned(8)));
-static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 128, 20 };
 static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, s_srv, sizeof s_srv / 4u, 14 };
 static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, 11 };
 static const struct k_task_def base_def = { "base", base_entry, 0, s_base, 1024, 10 };
 
-void rk_irq8_handler(void)
+void firmware_start(uint32_t core_hz)
 {
-    record(0x10);
-    REG32(NVIC_ICER(0)) = 1u << 8;
-}
-
-void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
-{
-    (void)st;
-    REG32(SYST_CSR) = 0;
-    REG32(SCB_SHCSR) = 0;
-    for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
-        REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
-        REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
-    }
-    cpu_dsb();
-    cpu_isb();
-    cru_gate(CLK_PCLK_GPIO0, 0);
-    cru_gate(CLK_PCLK_GPIO1, 0);
-    cru_gate(CLK_PCLK_GPIO2, 0);
-    cru_reset(RST_GPIO0, 0);
-    cru_reset(RST_GPIO1, 0);
-    gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
-    gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
-    gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
-    GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
-    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
     gpio_set_input(BOARD_PIN_CARD_DETECT);
     GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0C03u, 0u);
-    GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
-    GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;
-    GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
-
-    if (persist->magic == PERSIST_MAGIC) {
-        prev_code = persist->code;
-        prev_phase = persist->phase;
-        boots = ++persist->boots;
-    } else {
-        prev_code = prev_phase = 0;
-        boots = persist->boots = 1;
-    }
-    persist->magic = PERSIST_MAGIC;
-    persist->code = 0;
-    persist->phase = 0;
-
-    rk_kport_time_init();
-    static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
-                                            .apb_log2 = 3 };
-    (void)rk_clk_set(&c200, 0);
-    sys_hz = rk_clk_sys_hz();
+    sys_hz = core_hz;
     port_user_init();
-    k_init();
     k_sys_log = app_log;
-    k_corrupt_hook = corrupt;
 
 #if !CFG_AP30_PLAYER_FLASH_SETTINGS
     settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);   /* PMU-SRAM keeps it through a reset */
@@ -1717,30 +1630,9 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     sysa.stay_paused = sys_stay_paused;
     sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);
 
-    k_task_create(&t_beat, &beat_def);
     k_task_create(&t_srv, &srv_def);
     k_task_create(&t_brs, &brs_def);
     k_task_create(&t_base, &base_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     input_init(sys_hz, 24, &tm, &t_base, BIT_INPUT);
-    REG8(NVIC_IPR_BYTE(8)) = 0x00u;
-    REG32(NVIC_ICPR(0)) = 1u << 8;
-    REG32(NVIC_ISER(0)) = 1u << 8;
-    rk_kport_wd_start(9u);
-    k_wd_kick_interval(500u * MS);
-    k_start();
-}
-
-/* a fault that is not a user task's own: record and reset */
-void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
-{
-    (void)frame; (void)exc_return;
-    record(0x20u | (ipsr & 15u));
-    cpu_system_reset();
-}
-
-void irq_unexpected(uint32_t ipsr)
-{
-    record(0x30u | ((ipsr - 16u) & 15u));
-    cpu_system_reset();
 }

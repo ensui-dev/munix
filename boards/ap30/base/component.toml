@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# What every firmware on this board needs before anything else: its supply kept on, its pins in a safe state, the
+# backlight, whether USB power is there, switching off (munix/board.h; platform.md, display_input.md).
+[component]
+name = "board-ap30-base"
+layer = "board"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["board"]
+requires = ["startup", "pwm", "clk"]
+sources = ["board.c"]
+include = ["include"]
+uses = ["powerhold", "backlight", "bt_power"]

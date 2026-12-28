@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The start of a firmware (munix/system.h): interrupts and clocks from the loader's state, the board's base, the kernel,
+# the watchdog and the record of why the last run ended. A firmware supplies firmware_start() and nothing else.
+[component]
+name = "soc-rknanod-system"
+layer = "soc-driver"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["system"]
+requires = ["startup", "vectors", "kernel", "port-soc", "clk", "board"]
+sources = ["system.c"]
+include = ["include"]
+
+# the watchdog's warning: recorded, then its second timeout resets
+[[irq]]
+line = 8
+
+[[buffer]]
+name = "system_record"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100

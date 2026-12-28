@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# A stopwatch: a complete small firmware that is not a music player. It shows what a firmware on MUNIX has to write
+# itself, and keeps the parts honest: no storage, no sound, no USB, no apps.
+[component]
+name = "stopwatch"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["system", "board", "kernel", "port-cpu", "vop", "panel", "dmac", "disp", "input", "power-manager", "ui-core"]
+sources = ["main.c"]
+include = ["."]
+
+[[buffer]]
+name = "stopwatch_fb"
+region = "SYSRAM0"
+base = 0x0302D500
+size = 0x22B00

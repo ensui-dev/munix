@@ -27,5 +27,5 @@ sections, keep the edit small):
 Test images by area today: the base keeps the M and T test images it built (kernel, drivers, storage, USB, power,
 input, display, apps, app loader); `t16` (pictures), `m8a`, `m8b`, `m12a` (playback, EQ) go to media; `t17`-`t19`, `t21`, `t23`
 (fonts, screens, shell, scene, the UI as an app) go to UI; `t20` (the Bluetooth module, listen only), `t22` (emulator
-calibration) and `t24` (USB power) are the base's. The AP30 player product (`products/ap30-player/`) is the
-base's; its UI app and its player configuration are asked of UI and media.
+calibration) and `t24` (USB power) are the base's. The products (`products/ap30-player/`, `products/stopwatch/`) are the
+base's; the player's UI app and its player configuration are asked of UI and media.
