@@ -12,5 +12,13 @@ image = "STOPWTCH.IMG"
 mkimage_flags = "--forbid-storage"
 ui_tokens = "ui/theme/tokens.toml"
 
+# what of the themes and fonts it needs: one theme, one style, and only the figures in the largest size
+[ui]
+name = "Stopwatch"
+themes = ["dark"]
+styles = ["smooth"]
+large_text = false
+chars = { hero = "0123456789:.", heading = "" }
+
 [image]
 data_limit = 0x03010000

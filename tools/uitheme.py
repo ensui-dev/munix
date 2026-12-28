@@ -6,7 +6,7 @@ theme's colours already in RGB565 and its text roles resolved to the generated f
 modern icons rendered from ui/fonts/munix-icons.strokes and the retro sprites from ui/theme/sprites.txt, both in the
 board's frame-buffer order. Pure Python; the build runs it (ui/core component.toml).
 
-  uitheme.py --tokens T --board B --out-c C --out-h H"""
+  uitheme.py --tokens T --board B [--ui P] --out-c C --out-h H"""
 import argparse
 import os
 import sys
@@ -18,7 +18,7 @@ from gen import display_insets as gen_insets  # noqa: E402  (the same corner ins
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICONS = "FNPSGLVM"                                # = enum ui_icon order; the sprites add C (cursor) last
-ROLES = ["caption", "body", "label", "title", "heading", "hero"]
+ROLES = strokefont.ROLES
 COLOURS = ["bg", "surface", "window", "select", "text", "text_dim", "accent", "on_accent", "divider", "border_out",
            "border_in", "shadow", "cursor"]
 
@@ -47,8 +47,8 @@ def sprites(path):
     return out
 
 
-def gen(tokens, board):
-    t = tomllib.load(open(tokens, "rb"))
+def gen(tokens, board, ui=None):
+    t = strokefont.ui_tokens(tokens, ui)
     columns = strokefont.board_fb_columns(board)
     sp, ty, bars, lst, cont, cov, prg, rad = (t[k] for k in ("space", "type", "bars", "list", "content", "cover",
                                                             "progress", "radius"))
@@ -133,7 +133,9 @@ def gen(tokens, board):
                                                                             ty[r])[style]),
                                                                bool(ty[r]["bold"]) or allb)
                                     for r in ROLES) + " }"
-        styles = ("pixel", "pixel") if retro else ("smooth", "pixel")
+        have = t["ui"]["styles"]                 # a style the product leaves out: the one it has
+        styles = ("pixel", "pixel") if retro else ("smooth" if "smooth" in have else "pixel",
+                                                   "pixel" if "pixel" in have else "smooth")
         spc = th.get("sprite", {})
         sprite_cols = [rgb565(spc[k]) if k in spc else col["text"] for k in ("folder", "note", "play", "play", "gear",
                                                                              "lib")] + [col["text"], col["text"],
@@ -185,11 +187,19 @@ def gen(tokens, board):
     # the shared tables (ui.h struct ui_tables): what an app reaches through the display page
     disp = tomllib.load(open(board, "rb")).get("board", {}).get("display", {})
     ins = gen_insets(disp)
+    name, have = t["ui"]["name"], t["ui"]["styles"]
+    f = strokefont.Font(os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"))
+    for (style, size, bold), using in strokefont.role_fonts(t).items():
+        room = int(disp.get("w", 0)) - 2 * int(cont["margin"])
+        if "hero" in using and room > 0 and sum(f.glyph(ch, size, style, bold)[0] for ch in name) > room:
+            raise SystemExit(f"{ui}: [ui] name: {name!r} is wider than the screen at the hero size ({style} {size} px)")
+    lacks = ("smooth" not in have) | ("pixel" not in have) << 1 | (not t["ui"]["large"]) << 2
+    cname = name.replace("\\", "\\\\").replace('"', '\\"')
     if ins:
         c.append(f"\nstatic const uint8_t ui_inset[{len(ins)}] = {{ {', '.join(str(v) for v in ins)} }};\n")
     c.append(f"\nconst struct ui_tables ui_tables_board = {{ UI_TABLES_MAGIC, UI_TABLES_VERSION, sizeof(struct ui_tables), "
-             f"{int(disp.get('w', 0))}, {int(disp.get('h', 0))}, {1 if columns else 0}, UI_THEMES, {len(ins)}, 0, &ui_m, "
-             f"ui_themes, {'ui_inset' if ins else '0'} }};\n")
+             f"{int(disp.get('w', 0))}, {int(disp.get('h', 0))}, {1 if columns else 0}, UI_THEMES, {len(ins)}, {lacks}, &ui_m, "
+             f"ui_themes, {'ui_inset' if ins else '0'}, \"{cname}\" }};\n")
     for n, lut in luts:
         c_head.append(f"\n/* {n}: cover dither table, index r3 << 6 | g3 << 3 | b3 -> the nearest palette colour */\n")
         c_head.append(f"static const uint16_t ui_dither_{n}[512] = {{\n")
@@ -204,8 +214,9 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="uitheme.py")
     for a in ("--tokens", "--board", "--out-c", "--out-h"):
         ap.add_argument(a, required=True)
+    ap.add_argument("--ui", help="the product's manifest: its [ui] section")
     a = ap.parse_args(argv)
-    h, c = gen(a.tokens, a.board)
+    h, c = gen(a.tokens, a.board, a.ui)
     for path, text in ((a.out_h, h), (a.out_c, c)):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         if not os.path.exists(path) or open(path).read() != text:

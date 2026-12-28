@@ -62,22 +62,28 @@ struct ui_theme {                                /* colour roles in RGB565 (ui.m
  * copy through the display page (struct app_display_page.tables) and names them the same way: in an app build
  * (MUNIX_APP) ui_m and ui_themes reach the tables through ui_shared, set by ui_tables_use. */
 #define UI_TABLES_MAGIC   0x42544955u            /* "UITB" */
-#define UI_TABLES_VERSION 6u                     /* = the display page's tables_id; bumped with this struct
+#define UI_TABLES_VERSION 7u                     /* = the display page's tables_id; bumped with this struct
                                                     (2: struct ui_theme's icons_big, UI backlog L-4;
                                                     3: the volume and mute icons, L-9;
                                                     4: the Large text tables and a fourth row height, F-5;
                                                     5: a theme's own parts, S-4 and S-5;
-                                                    6: on_nowbar, the now bar's own ink, S-5) */
+                                                    6: on_nowbar, the now bar's own ink, S-5;
+                                                    7: the product's name, and what it leaves out) */
 struct ui_tables {
     uint32_t magic;
     uint16_t version, size;                      /* UI_TABLES_VERSION, sizeof (struct ui_tables) */
     uint16_t w, h;                               /* the panel they were made for */
     uint8_t columns_rtl;                         /* the fonts' bit order: 1 = the columns-rtl frame buffer, 0 = rows */
-    uint8_t nthemes, inset_rows, pad;
+    uint8_t nthemes, inset_rows, lacks;          /* lacks: UI_LACKS_* */
     const struct ui_metrics *m;
     const struct ui_theme *themes;               /* nthemes */
     const uint8_t *inset;                        /* the panel's corner insets (inset_rows), or NULL */
+    const char *name;                            /* the product's name on screen (its manifest's [ui] name) */
 };
+/* what the product's [ui] section leaves out: a style (its text roles are the other's), Large text (Normal's sizes) */
+#define UI_LACKS_SMOOTH 1u
+#define UI_LACKS_PIXEL 2u
+#define UI_LACKS_LARGE 4u
 #if defined(MUNIX_APP)
 /* the metrics are copied into the app (read as directly as the base reads its own: the widgets use them all the
    time); the themes, fonts and icons stay the base's, one pointer away */
@@ -108,9 +114,7 @@ struct ui {
     int inset_rows;
     int under;                                   /* the scene: the background under this paint is painted already */
     int batt_pct;                                /* the battery percentage beside its icon (UI backlog L-10) */
-    unsigned resume_s;                           /* the status bar: the pause at a plug-in ends in so many seconds, shown
-                                                    beside the pause icon (while no popup says it); 0: none (L-15) */
-    const char *stay_key;                        /* the name of the key that ends it, paused; NULL: "B" */
+    char bar_note[8];                            /* the status bar: a short text beside the pause icon ("3 s"), "": none */
     int library;                                 /* the main menu's Library can be opened (L-7), else it says "soon" */
     const struct ui_thm *thm;                    /* the theme file's marks (S-2, S-3; munix/ui_themefile.h), or NULL */
 };
@@ -156,24 +160,21 @@ char *ui_fmt_time(char *b, unsigned secs);
 #define UI_VOL_LIMIT(m) ((unsigned)(m) << 24)        /* the highest level allowed (1..100), marked on the overlay's meter;
                                                         0: not marked */
 #define UI_VOL_REFUSED 0x800u                        /* the wheel was turned past the limit: the overlay says so */
-#define UI_VOL_RESUME(n, key) (0x2000u | (unsigned)(n) | (unsigned)(key) << 16)   /* (for the overlay only) no volume:
-                                                        playback goes on in n seconds; key: struct ui stay_key's number,
-                                                        so that another key is another picture */
 #define UI_VOL_PCT 0x1000u                           /* the level with a percent sign */
 /* the volume's text: the level ("64", "64%"), or with UI_VOL_DB the dB ("-38.5", "Off"); returns its length */
 unsigned ui_vol_text(char b[8], unsigned vol);
 void ui_status_bar(struct ui *u, const char *title, int playing, unsigned battery_pct, unsigned vol);
-/* the volume overlay while the wheel turns (L-9): the level at the hero size above the segmented meter, in a panel
-   centred in the content band; its box */
-void ui_volume_overlay(struct ui *u, unsigned vol);
-struct ui_box ui_volume_overlay_box(struct ui *u, unsigned vol);   /* (the plug-in countdown's is taller) */
 /* a key's name in a cap, which stands for the button, its top left corner at (x, y) on bg; returns the x after it */
 int ui_key_cap(struct ui *u, int x, int y, const char *name);
+/* a popup over the middle of a screen: what happens, a line more about it (NULL: none), and the one key that does
+   something about it with what it does (key NULL: none). Its box; the drawing */
+struct ui_popup { const char *title, *note, *key, *act; };
+struct ui_box ui_popup_box(const struct ui *u, const struct ui_popup *p);
+void ui_popup(struct ui *u, const struct ui_popup *p);
 /* the letter a held Up / Down has reached (L-7), at the hero size in a panel at the list's right, where it hides the
    least of the names; ch = its code point; its box */
 void ui_letter_overlay(struct ui *u, unsigned ch);
 struct ui_box ui_letter_overlay_box(struct ui *u);
-void ui_now_bar(struct ui *u, int playing, const char *title, const char *artist, unsigned elapsed, unsigned length);
 /* a retro window: frame, returns the inner box (a modern theme: the box unchanged, nothing drawn) */
 struct ui_box ui_window(struct ui *u, struct ui_box b);
 /* a list of rows of height row_h from y0, inside box (NULL: the panel's content spans); first / total: the visible
@@ -182,26 +183,6 @@ void ui_list(struct ui *u, const struct ui_item *it, int n, int sel, int y0, int
              int first, int total);
 /* the parts of the bars and lists, for a renderer that paints them one by one (ui/scene): each draws exactly what
    the whole component draws in that place */
-struct ui_nbgeom { int y, band, l, r, py, pl, pr; };   /* the now-playing bar: text band, progress line */
-void ui_now_bar_geom(const struct ui *u, struct ui_nbgeom *g);
-void ui_now_bar_surface(struct ui *u);
-/* the now bar's fill, and its ink: col, unless the theme has one ink for its bars (S-5) */
-static inline uint16_t ui_nb_fill(const struct ui_theme *t) { return t->nb2_on ? t->nowbar2 : t->surface; }
-static inline uint16_t ui_nb_ink(const struct ui_theme *t, uint16_t col)
-{
-    return !t->bars_on ? col : t->nb2_on ? t->on_nowbar : t->on_surface;
-}
-/* the quiet number on Now playing with the cover left (S-3): from the theme file, at the foot of the info column, its right
-   edge on the content's (r), its foot on the cover's (the row above foot). 1 and its box, 0 when the theme has none. The
-   lines beside it end before it (ui_scr_now_a) */
-int ui_quiet_box(const struct ui *u, int r, int foot, struct ui_box *b);
-void ui_quiet(struct ui *u, const struct ui_box *b);
-void ui_now_bar_time(const struct ui *u, unsigned elapsed, unsigned length, char tm[32]);
-void ui_now_bar_title(const struct ui *u, const char *title, const char *artist, char out[128]);
-/* the progress line's state in pixels (retro: lit segments; modern: the end x): it changes far less often than the
-   seconds do */
-int ui_now_bar_pos(const struct ui *u, const struct ui_nbgeom *g, unsigned elapsed, unsigned length);
-void ui_now_bar_line(struct ui *u, const struct ui_nbgeom *g, int pos);
 /* one row of a list, its whole band cleared (the scrollbar's column too), without the scrollbar; the scrollbar with
    its column cleared, painted after the rows */
 struct ui_lgeom { int la, ra, scroll; };           /* a list's text span, and whether it has a scrollbar */
@@ -212,34 +193,8 @@ void ui_list_scrollbar(struct ui *u, int n, int y0, int rh, const struct ui_box 
                        const struct ui_lgeom *g);
 struct ui_box ui_list_row_box(const struct ui *u, int i, int y0, int rh, const struct ui_box *box);
 int ui_list_scrollbar_box(const struct ui_lgeom *g, int n, int y0, int rh, struct ui_box *b);
-struct ui_pgeom { int y, l, r0, r, nseg, ty; };    /* Now playing's progress: bar row, ends, segments, times row */
-void ui_progress_geom(const struct ui *u, int y, struct ui_pgeom *g);
-int ui_progress_pos(const struct ui *u, const struct ui_pgeom *g, unsigned elapsed, unsigned length);
-void ui_progress_bar(struct ui *u, const struct ui_pgeom *g, int pos);
-/* a segmented modern progress's handle (S-4): its centre's x for pos lit segments */
-int ui_progress_handle_x(const struct ui_pgeom *g, int pos);
-/* a length of 0 is not known yet: no remaining time (b empty), and the now-playing bar shows the elapsed time alone */
-void ui_progress_times(const struct ui *u, unsigned elapsed, unsigned length, char a[16], char b[20]);
-/* Now playing's progress and times at row y (their band cleared first, so it can be redrawn alone); returns the row
-   below the times. playing < 0: nothing loaded, the band stays empty (UI backlog L-6) */
-int ui_progress(struct ui *u, int y, int playing, unsigned elapsed, unsigned length);
-void ui_info_line(struct ui *u, int y, const char *left, const char *right);
-void ui_eq_sprite(struct ui *u, int x, int y, const uint8_t h[4]);
 /* the retro word mark (role hero, a colour per letter, shadow) centred at row y; returns its height */
 int ui_word_mark(struct ui *u, int y, const char *word);
-/* a cover in the box (x, y, s x s), ui.md § Components: cover. ui_cover_frame draws the frame / shadow and the empty
-   box; ui_cover_start centres a picture of w x h (<= s) in it; ui_cover_row is a jpeg_row_fn (munix/jpeg.h): each
-   decoded RGB565 row goes straight to the canvas, the corners masked (modern) or ordered-dithered to the theme's
-   palette (retro), with no picture buffer. ui_cover_placeholder: the empty box's note icon. */
-struct ui_cover {
-    struct ui *u;
-    int x, y, s, ox, oy, w, h;
-};
-void ui_cover_frame(struct ui *u, int x, int y, int s);
-void ui_cover_placeholder(struct ui *u, int x, int y, int s);
-void ui_cover_start(struct ui *u, struct ui_cover *cv, int x, int y, int s, int w, int h);
-int ui_cover_row(void *cover, uint32_t y, const uint16_t *px, uint32_t w);
-
 /* the screen template's content area: rows between the bars */
 void ui_content_area(const struct ui *u, int *y0, int *y1);
 

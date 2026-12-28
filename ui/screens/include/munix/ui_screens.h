@@ -8,7 +8,7 @@
 #ifndef MUNIX_UI_SCREENS_H
 #define MUNIX_UI_SCREENS_H
 
-#include "munix/ui.h"
+#include "munix/ui_player.h"
 
 struct ui_now {                                  /* what the bars and Now playing show */
     const char *title, *artist, *album;

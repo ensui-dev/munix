@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Calls into a firmware's main loop for services that need a regular look, so that the loop names none of them
+# (munix/hooks.h). Hardware-free; host-tested: tools/tests/test_hooks_host.py.
+[component]
+name = "service-hooks"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["hooks"]
+sources = ["hooks.c"]
+include = ["include"]

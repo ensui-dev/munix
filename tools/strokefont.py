@@ -4,7 +4,7 @@
 smooth (anti-aliased, 8x8 supersampled, 4-bit coverage) or pixel (1-bit, strokes snapped to the pixel grid).
   strokefont.py preview SRC OUT.png       a review sheet: every glyph and sample UI text at the UI's sizes
   strokefont.py pixsheet SRC OUT.png      every glyph at the small pixel sizes, magnified, for hand fixes
-  strokefont.py cgen --tokens T --board B [--stored] --out-c C --out-h H
+  strokefont.py cgen --tokens T --board B [--stored] [--ui P] --out-c C --out-h H
                                           ui/core's C font tables for the sizes a product's themes use, in its
                                           board's frame-buffer order (the build runs it: ui/core component.toml)
 Hand fixes: SRC with .pixfix instead of .strokes holds hand-drawn pixel glyphs for single sizes.
@@ -341,52 +341,91 @@ CHARS = [chr(c) for c in range(0x20, 0x7F)] + [chr(c) for c in EXTRAS]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+ROLES = ("caption", "body", "label", "title", "heading", "hero")
+NAME = "MUNIX"                                   # the name on screen of a product that gives none
+
+
+def ui_tokens(tokens, ui=None):
+    """The product's tokens: the file's, less what its manifest's [ui] section (ui: the manifest's path) leaves out
+    (docs/new-firmware.md). Beside the file's own tables: "ui" = {"name", "styles", "chars": {role: characters}}."""
+    import tomllib
+    with open(tokens, "rb") as fh:
+        t = tomllib.load(fh)
+    sec = {}
+    if ui:
+        with open(ui, "rb") as fh:
+            sec = tomllib.load(fh).get("ui", {})
+
+    def known(what, given, have):
+        for x in given:
+            if x not in have:
+                raise SystemExit(f"{ui}: [ui] {what}: no {x!r} here (there are: {', '.join(have)})")
+        if not given:
+            raise SystemExit(f"{ui}: [ui] {what}: at least one")
+        return [x for x in have if x in given]   # (in the tokens' order)
+    themes = known("themes", sec.get("themes", list(t["theme"])), list(t["theme"]))
+    styles = known("styles", sec.get("styles", ["smooth", "pixel"]), ["smooth", "pixel"])
+    chars = sec.get("chars", {})
+    if chars:
+        known("chars", list(chars), list(ROLES))
+    for n in themes:
+        th = t["theme"][n]
+        if th["style"] == "retro" and th["font"] not in styles:
+            raise SystemExit(f"{ui}: [ui] styles: the theme {n!r} needs {th['font']!r}")
+        if th["font"] not in styles:
+            th["font"] = styles[0]
+    t["theme"] = {n: t["theme"][n] for n in themes}
+    if not sec.get("large_text", True):
+        for r in ROLES:
+            t["type"][r].pop("large", None)
+    name = sec.get("name", NAME)
+    for ch in name:
+        if ch not in CHARS:
+            raise SystemExit(f"{ui}: [ui] name: the font has no {ch!r}")
+    for sizes in t["type"].get("stored", {}).values():
+        for k in sizes:
+            sizes[k] = sizes[k].replace("{name}", name)
+    chars = {r: c + (name if r == "hero" else "") for r, c in chars.items()}
+    t["ui"] = {"name": name, "styles": styles, "large": sec.get("large_text", True), "chars": chars}
+    return t
+
+
 def roles(t):
     return [(k, v) for k, v in t["type"].items() if k != "stored"]
 
 
-def fonts_from_tokens(tokens):
-    """every (style, size, bold) the themes' text roles use"""
-    import tomllib
-    t = tomllib.load(open(tokens, "rb"))
-    out = set()
+def role_fonts(t, large=False):
+    """every (style, size, bold) the themes' text roles use (large: at Large, a role's `large` sizes, else its own:
+    F-5), with the roles that use it"""
+    out = {}
     for th in t["theme"].values():
         # a modern theme follows the user's font-style setting (D-027): both styles; a retro theme keeps its own
-        styles = {"smooth", "pixel"} if th["style"] == "modern" else {th["font"]}
-        for st in styles:
+        for st in t["ui"]["styles"] if th["style"] == "modern" else [th["font"]]:
             for role, spec in roles(t):
-                out.add((st, int(spec[st]), bool(spec["bold"]) or th.get("weight") == "bold"))
-    return sorted(out)
+                size = (spec.get("large", spec) if large else spec)[st]
+                out.setdefault((st, int(size), bool(spec["bold"]) or th.get("weight") == "bold"), set()).add(role)
+    return out
 
 
-def large_fonts_from_tokens(tokens):
-    """every (style, size, bold) the text roles use at Large (a role's `large` sizes, else its own: F-5)"""
-    import tomllib
-    t = tomllib.load(open(tokens, "rb"))
-    out = set()
-    for th in t["theme"].values():
-        styles = {"smooth", "pixel"} if th["style"] == "modern" else {th["font"]}
-        for st in styles:
-            for role, spec in roles(t):
-                size = spec.get("large", spec)[st]
-                out.add((st, int(size), bool(spec["bold"]) or th.get("weight") == "bold"))
-    return sorted(out)
-
-
-def stored_named(tokens):
+def stored_named(t):
     """{(style, size, bold): the characters that stay in the code}, as the tokens' type.stored has them"""
-    import tomllib
-    named = tomllib.load(open(tokens, "rb"))["type"].get("stored", {})
+    named = t["type"].get("stored", {})
     return {(st, int(s.rstrip("b")), s.endswith("b")): keep for st, l in named.items() for s, keep in l.items()}
 
 
-def stored_fonts(tokens, stored=False):
+def stored_fonts(t, stored=False):
     """every (style, size, bold) the image keeps in its font file, with metrics only in its code: the Large sizes no
     normal role has (D-039) and, with stored (an image that carries the file), those the tokens name"""
-    named = set(stored_named(tokens)) if stored else set()
-    built = set(fonts_from_tokens(tokens))
-    return sorted((set(large_fonts_from_tokens(tokens)) - built) | (named & (built | set(
-        large_fonts_from_tokens(tokens)))))
+    named = set(stored_named(t)) if stored else set()
+    built, large = set(role_fonts(t)), set(role_fonts(t, True))
+    return sorted((large - built) | (named & (built | large)))
+
+
+def made_chars(t, using):
+    """the characters a size is made for, by the roles that use it ([ui] chars): None = all"""
+    if any(r not in t["ui"]["chars"] for r in using):
+        return None
+    return "".join(sorted(set("".join(t["ui"]["chars"][r] for r in using))))
 
 
 def font_name(style, size, bold):
@@ -445,7 +484,7 @@ def ink_box(g, bpp, columns):
 
 
 def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=None, metrics_only=False,
-           bold=False, keep=""):
+           bold=False, keep="", only=None):
     """one ui_font in C from rendered glyphs: entries = [(label, adv, Gray)], images with the pen at column 1 and the
     baseline at row `base`. Returns (header line, C text). The formats are chosen for the draw loop on a Cortex-M3
     (D-030), per glyph, along the board's major axis (columns when the frame buffer keeps screen columns contiguous):
@@ -453,7 +492,8 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
      - 4 bpp: per line one byte for the first inked pixel, one for the inked length, then that span's coverage, two
        pixels a byte (high nibble first), each line starting on a byte.
     metrics_only: the glyph records without their lines (bits NULL): a Large size the image draws from its font file
-    (D-039), measured here without a fetch."""
+    (D-039), measured here without a fetch. only: the characters made ([ui] chars), None all; another one keeps its
+    metrics and draws the empty box."""
     glyphs, data = [], bytearray()
     kept = metrics_only and bool(keep)           # some lines stay: the others' offset says they are stored
     minor_max = 0
@@ -477,7 +517,7 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
             off = len(data) // mask_bytes
         else:
             off = len(data)
-        if kept and lab_cp(lab) not in keep:
+        if (kept and lab_cp(lab) not in keep) or (only is not None and lab_cp(lab) not in only):
             off = 0xFFFF
         else:
             data += glyph_lines(g, bb, bpp, columns, mask_bytes)
@@ -490,6 +530,8 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
         c[0] = (f"\n/* {name}: {label}; the lines of {keep!r}; the others come from the image's font file */\n"
                 if kept else
                 f"\n/* {name}: {label}; metrics only: its lines come from the image's font file (D-039) */\n")
+    if only is not None:
+        c[0] = f"\n/* {name}: {label}; made for {only!r} alone (the product's [ui] chars) */\n"
     if metrics_only and not kept:
         pass
     elif bpp == 1:
@@ -518,8 +560,9 @@ def font_c(name, entries, bpp, columns, size, base, desc, hgt, label, ascent=Non
     return f"extern const struct ui_font {name};    /* {label}, {what} */\n", "".join(c)
 
 
-def cgen(src, tokens, columns=0, stored=False):
+def cgen(src, tokens, columns=0, stored=False, ui=None):
     """the text fonts' C tables for the sizes a product's themes use; columns = 1 stores glyph lines as columns"""
+    t = ui_tokens(tokens, ui)
     f = Font(src)
     hdr = ("/* SPDX-License-Identifier: MIT */\n/* Copyright (c) the MUNIX contributors */\n"
            "/* GENERATED by tools/strokefont.py cgen from ui/fonts/munix-sans.strokes (+ .pixfix), for the sizes the\n"
@@ -527,8 +570,9 @@ def cgen(src, tokens, columns=0, stored=False):
            "order). Do not edit. */\n")
     h = [hdr, "#ifndef MUNIX_UI_FONTS_GEN_H\n#define MUNIX_UI_FONTS_GEN_H\n\n#include \"munix/ui_font.h\"\n\n"]
     c = [hdr, "#include <stdint.h>\n#include \"munix/ui_fonts_gen.h\"\n"]
-    large_only, named = stored_fonts(tokens, stored), stored_named(tokens) if stored else {}
-    built = [f for f in fonts_from_tokens(tokens) if f not in large_only]
+    large_only, named = stored_fonts(t, stored), stored_named(t) if stored else {}
+    using = role_fonts(t)
+    built = [f for f in sorted(using) if f not in large_only]
     for style, size, bold in built + large_only:
         name = font_name(style, size, bold)
         s, base, hgt = f.metrics(size)
@@ -541,7 +585,8 @@ def cgen(src, tokens, columns=0, stored=False):
         hl, cl = font_c(name, entries, 4 if style == "smooth" else 1, columns, size, gbase, round(f.descent * s), hgt,
                         f"{style} {size} px{' bold' if bold else ''}", ascent=base, bold=bold,
                         metrics_only=(style, size, bold) in large_only,
-                        keep=named.get((style, size, bold), ""))
+                        keep=named.get((style, size, bold), ""),
+                        only=None if (style, size, bold) in large_only else made_chars(t, using[(style, size, bold)]))
         h.append(hl)
         c.append(cl)
     h.append("\n#endif\n")
@@ -557,10 +602,11 @@ def cgen_main(argv):
     ap.add_argument("--board", required=True)
     ap.add_argument("--stored", action="store_true", help="the image carries its font file (tools/fontfile.py "
                     "--stored): the sizes of the tokens' type.stored without their lines")
+    ap.add_argument("--ui", help="the product's manifest: its [ui] section chooses themes, styles and characters")
     ap.add_argument("--out-c", required=True)
     ap.add_argument("--out-h", required=True)
     a = ap.parse_args(argv)
-    h, c = cgen(a.src, a.tokens, board_fb_columns(a.board), a.stored)
+    h, c = cgen(a.src, a.tokens, board_fb_columns(a.board), a.stored, a.ui)
     for path, text in ((a.out_h, h), (a.out_c, c)):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         if not os.path.exists(path) or open(path).read() != text:

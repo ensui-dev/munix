@@ -50,7 +50,7 @@ class UiScreensHost(unittest.TestCase):
             exe = os.path.join(tmp, "t")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iui/core/include",
                     "-Iui/screens/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_screens.c",
-                    "ui/core/text.c", "ui/core/widgets.c", "ui/screens/screens.c", os.path.join(gen, "fonts_gen.c"),
+                    "ui/core/text.c", "ui/core/widgets.c", "ui/screens/screens.c", "ui/screens/player.c", os.path.join(gen, "fonts_gen.c"),
                     os.path.join(gen, "theme_gen.c"), "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],
                                cwd=ROOT, capture_output=True, text=True)

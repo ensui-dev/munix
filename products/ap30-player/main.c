@@ -81,6 +81,7 @@
 #include "munix/rk_usbd.h"
 #include "munix/usbmsc.h"
 #include "munix/lend.h"
+#include "munix/hooks.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -1073,7 +1074,7 @@ static void card_screen(enum ui_card kind)
     ui_canvas_rows(&c, disp_fb(), DISP_W, DISP_H, DISP_W);
 #endif
     disp_wait();
-    ui_card(&c, &ui_themes[at], file, kind, "MUNIX", -1);
+    ui_card(&c, &ui_themes[at], file, kind, ui_tab->name, -1);
     disp_touch(0, DISP_W - 1);
     disp_flush();
 }
@@ -1210,6 +1211,7 @@ static void drop_power(void)
 static void keep_all(void)
 {
     uint32_t t = now_ms();
+    hooks_stopping();                            /* the services start no new writes */
     volume_track(t);                             /* a turn of the wheel since the last look */
     resume_track(t);
     if (set.v.res_flags & SET_RESUME_PLAYING) {
@@ -1221,6 +1223,7 @@ static void keep_all(void)
         for (int i = 0; fava.taken && i < 200; i++) k_sleep(1u * MS);   /* (a lookup under way) */
         if (!favapp_flush(&fava)) log_msg("FAVOURITES: NOT SAVED");
     }
+    for (int i = 0; hooks_busy() && i < 300; i++) k_sleep(1u * MS);   /* the one under way ends */
 }
 
 /* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
@@ -1571,7 +1574,9 @@ static void base_entry(void *arg)
                 }
             } else chord_t0 = 0;
         }
+        hooks_run(t);
         if (t - last_page >= 100u) {                /* the player's status page, at most every 100 ms */
+            hooks_status();
             plapp_update(&pla);
             volume_track(t);
             favs_track(t, keys_in_use(t));

@@ -33,6 +33,25 @@ the watchdog are started. A crash restarts the device. So does a hang of a task 
 | `system_power_off(...)` | switching off, also with a cable in ([munix/system.h](../soc/rknanod/system/include/munix/system.h)) |
 | `system_phase(n)` | a note in the crash record |
 
+## Take only what you show
+Without a word about it, an image has every theme, both lettering styles and every size. `[ui]` in `image.toml` says
+what your firmware needs:
+```toml
+[ui]
+name = "Stopwatch"            # the name on screen
+themes = ["dark"]
+styles = ["smooth"]           # smooth, pixel
+large_text = false            # the sizes for Settings > Text size
+chars = { hero = "0123456789:.", heading = "" }   # per text role: only these characters; "" = none
+```
+The roles are caption, body, label, title, heading and hero; one that isn't named has every character. A character that
+isn't there shows as an empty box. For the stopwatch this section is worth 37 of its 81 KB: 43 KB are left.
+
+## Services that need a regular look
+A service with work in your main loop adds a `struct svc_hook` ([munix/hooks.h](../services/hooks/include/munix/hooks.h));
+your loop calls `hooks_run()`, and before switching off `hooks_stopping()` and `hooks_busy()`. The loop names no service,
+so one that you leave out leaves nothing behind.
+
 ## Build it
 ```
 make PRODUCT=products/stopwatch/image.toml
@@ -42,8 +61,6 @@ doesn't fit ([building.md](building.md)).
 
 ## Not good enough yet
 Found by writing the stopwatch; each is work on MUNIX, not something a firmware should have to live with.
-* **Fonts and themes come as one set.** 53 of the stopwatch's 81 KB are letters, for sizes and themes it never shows.
-* The largest size has only the characters the AP30 player needs: no colon.
 * Starting the panel, the order of the first picture and the light, and the battery and power handling are still a
   dozen lines that every firmware repeats.
 * `main.c` includes headers of the chip's display and DMA drivers only to start them.

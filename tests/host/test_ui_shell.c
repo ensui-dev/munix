@@ -230,7 +230,7 @@ int main(void)
                 (void)step();
                 ev(UI_EV_BACK, 0);
                 CHECK(stays == 1 && !ui_shell_popup(&sh) && sh.scr == s0 && sh.sel[sh.scr] == sel0 && plays == pl0);
-                CHECK(step() >= 1 && (sh.u.resume_s == 0) == (can == 1));
+                CHECK(step() >= 1 && (sh.u.bar_note[0] == 0) == (can == 1));
                 for (int n = 4; n > 0; n--) {
                     sh.resume_s = (uint8_t)n;
                     ev(UI_EV_STATE, 0);

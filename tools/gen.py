@@ -668,12 +668,45 @@ def display_insets(disp: dict) -> list:
     return out
 
 
+UI_ROLES = ("caption", "body", "label", "title", "heading", "hero")
+
+
+def check_ui(ui) -> list:
+    """The product's [ui] section (docs/new-firmware.md): key names and types. The generators that read it (ui_tokens'
+    themes and fonts) check the values against the tokens."""
+    if not isinstance(ui, dict):
+        return ["product: [ui] must be a table"]
+    errors = []
+    kinds = {"name": (str, "a string"), "themes": (list, "a list of names"), "styles": (list, "a list of names"),
+             "large_text": (bool, "true or false"), "chars": (dict, "a table: text role = characters")}
+    for k, v in ui.items():
+        if k not in kinds:
+            errors.append(f"product: unknown ui key {k!r} (known: {', '.join(kinds)})")
+            continue
+        typ, what = kinds[k]
+        if not isinstance(v, typ):
+            errors.append(f"product: ui.{k} must be {what}")
+        elif typ is list and (not v or not all(isinstance(x, str) and x for x in v) or len(set(v)) != len(v)):
+            errors.append(f"product: ui.{k} must be {what}, at least one, none twice")
+        elif k == "name" and not (v.strip() and v.isprintable()):
+            errors.append("product: ui.name must be a name that can be shown")
+        elif typ is dict:
+            for role, chars in v.items():
+                if role not in UI_ROLES:
+                    errors.append(f"product: ui.chars: unknown text role {role!r} (known: {', '.join(UI_ROLES)})")
+                elif not isinstance(chars, str):
+                    errors.append(f"product: ui.chars.{role} must be a string of characters")
+    return errors
+
+
 def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
     errors: list[str] = []
     s = soc.get("soc", {})
     irq_lines = int(s.get("irq_lines", 0))
     nbanks = int(s.get("gpio_banks", 0))
     memories = {m["name"]: m for m in soc.get("memory", [])}
+    if "ui" in product:
+        errors += check_ui(product["ui"])
     loader = soc.get("loader_owned", [])
     forbidden = soc.get("forbidden", [])
 
@@ -1126,7 +1159,7 @@ def _mk_path(p):
 
 
 def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | None = None,
-                    gen_out: str | None = None) -> str:
+                    gen_out: str | None = None, product_path: str | None = None) -> str:
     """Sources and include dirs for make. Third-party sources and include dirs
     are compiled from vendor_out/<name>/, a copy of the vendored tree with its
     patch series applied (rules emitted here), never from third_party/."""
@@ -1216,10 +1249,12 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             subst = {"out": gdir, "board": prod["board"], "tokens": prod.get("ui_tokens", "ui/theme/tokens.toml"),
                      # an image with its own font file keeps some sizes only there: both commands know it
                      "stored": "--stored" if any(r.get("generated") == "res:large.mfnt"
-                                                 for r in cfg.product.get("resource", [])) else ""}
+                                                 for r in cfg.product.get("resource", [])) else "",
+                     # the product's own choice of themes and fonts: only then do its generators read the manifest
+                     "ui": f"--ui {product_path}" if "ui" in cfg.product and product_path else ""}
             outs = [os.path.join(gdir, f) for f in g["files"]]
             deps = [os.path.relpath(os.path.join(root, x), root) for x in g.get("deps", [])] + \
-                   [subst["board"], subst["tokens"]]
+                   [subst["board"], subst["tokens"]] + ([product_path] if "{ui}" in g["command"] and subst["ui"] else [])
             rules.append(f"{' '.join(outs)} &: {' '.join(_mk_path(x) for x in deps)}\n"
                          f"\t$(PYTHON) {g['command'].format(**subst)}\n")
             generated += outs
@@ -1438,7 +1473,8 @@ def main(argv=None):
     write_if_changed(os.path.join(args.out, "config.h"), emit_config_h(cfg))
     write_if_changed(os.path.join(args.out, "image.ld"), emit_linker(cfg, sections))
     write_if_changed(os.path.join(args.out, "sources.mk"),
-                     emit_sources_mk(cfg, dirs, args.root, vendor_out, args.out))
+                     emit_sources_mk(cfg, dirs, args.root, vendor_out, args.out,
+                                     os.path.relpath(args.product, args.root)))
     write_if_changed(os.path.join(args.out, "memory.txt"), emit_memory_report(cfg))
     write_if_changed(os.path.join(args.out, "licences.txt"), emit_licences(cfg))
     write_if_changed(args.notice or os.path.join(args.out, "NOTICE.generated"),

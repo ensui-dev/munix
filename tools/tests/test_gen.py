@@ -65,6 +65,33 @@ class GenChecks(unittest.TestCase):
         self.assertTrue(any(needle in e for e in cm.exception.errors),
                         f"{needle!r} not in {cm.exception.errors}")
 
+    def test_ui_section(self):
+        ok = {"name": "Stopwatch", "themes": ["dark"], "styles": ["smooth"], "large_text": False,
+              "chars": {"hero": "0123456789:.", "heading": ""}}
+        self.resolve([], product={**PRODUCT, "ui": ok})
+        self.resolve([], product={**PRODUCT, "ui": {}})
+        for bad, needle in (({"theme": ["dark"]}, "unknown ui key 'theme'"), ({"themes": "dark"}, "ui.themes must be"),
+                            ({"themes": []}, "at least one"), ({"styles": ["smooth", "smooth"]}, "none twice"),
+                            ({"themes": [1]}, "ui.themes must be"), ({"large_text": 1}, "ui.large_text must be"),
+                            ({"name": " "}, "can be shown"), ({"name": "a\nb"}, "can be shown"), ({"name": 3}, "ui.name must be"),
+                            ({"chars": {"big": "1"}}, "unknown text role 'big'"), ({"chars": {"hero": 1}}, "ui.chars.hero"),
+                            ({"chars": "12"}, "ui.chars must be"), ([], "must be a table")):
+            self.assertGenError([], needle, product={**PRODUCT, "ui": bad})
+
+    def test_ui_reaches_only_generators_that_ask(self):
+        def rules(ui, command):
+            c = comp("u", generated=[{"files": ["a.c"], "command": command, "deps": ["tools/t.py"]}])
+            p = {**PRODUCT, **({"ui": ui} if ui is not None else {})}
+            mk = gen.emit_sources_mk(self.resolve([c], product=p), ["u"], "/r", gen_out="/r/b/gen", product_path="p/image.toml")
+            return mk[mk.index("&:") if "&:" in mk else 0:].split("\n")[:2]
+        asks, plain = "tools/t.py {tokens} {ui}", "tools/t.py {tokens}"
+        dep, cmd = rules({"themes": ["dark"]}, asks)
+        self.assertIn("p/image.toml", dep)
+        self.assertTrue(cmd.endswith("--ui p/image.toml"), cmd)
+        for ui, command in ((None, asks), ({"themes": ["dark"]}, plain), (None, plain)):
+            dep, cmd = rules(ui, command)
+            self.assertNotIn("image.toml", dep + cmd)
+
     def test_clean_config_resolves(self):
         cfg = self.resolve([comp("a", uses=["backlight"], pin=[{"pin": "GPIO2_8", "role": "x"}],
                                  irq=[{"line": 19}], dma=[{"controller": "dmac1", "channel": 0, "request": 2}],

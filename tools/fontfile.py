@@ -214,7 +214,7 @@ def build(args):
         f = strokefont.Font(args.stroke)
         if not args.tokens:
             raise SystemExit("--stroke needs --tokens (the sizes come from the type tokens)")
-        need = strokefont.stored_fonts(args.tokens, args.stored)
+        need = strokefont.stored_fonts(strokefont.ui_tokens(args.tokens, args.ui), args.stored)
         for style, size, bold in need:
             s, base, hgt = f.metrics(size)
             glyphs, gbase = {}, base
@@ -255,6 +255,7 @@ def main(argv=None):
     b.add_argument("--stroke")
     b.add_argument("--stored", action="store_true", help="with --stroke: the sizes of the tokens' type.stored too")
     b.add_argument("--tokens")
+    b.add_argument("--ui", help="with --stroke: the product's manifest (its [ui] section)")
     a = ap.parse_args(argv)
     if a.cmd == "build":
         build(a)

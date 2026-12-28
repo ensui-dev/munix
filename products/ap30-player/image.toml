@@ -16,7 +16,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "coreb/dsp/peq", "services/player", "services/eq",
               "services/library", "boards/ap30/panel", "ui/console", "services/input", "services/storage",
               "services/apps", "services/res", "services/display", "services/browser", "services/settings",
-              "services/cfgstore", "services/power", "ui/core",
+              "services/cfgstore", "services/power", "services/hooks", "services/lend", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/appsrv/browser", "services/appsrv/favs", "services/appsrv/font", "services/appsrv/theme", "services/appsrv/settings", "services/appsrv/system",
               "soc/rknanod/usb", "services/usb", "apps/ui", "products/ap30-player"]

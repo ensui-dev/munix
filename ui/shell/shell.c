@@ -204,6 +204,27 @@ static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 
 int ui_shell_settings_rows(void) { return NSET; }
 
+/* a row with something to choose: a product may have one theme, one font style or no Large text (its [ui] section) */
+static int set_has(const struct ui_shell *sh, int id)
+{
+    const struct ui_shell_ops *o = sh->ops;
+    switch (id) {
+    case UI_SET_THEME: return ui_tab->nthemes > 1 || (o && o->theme_item);
+    case UI_SET_FONT: return !(ui_tab->lacks & (UI_LACKS_SMOOTH | UI_LACKS_PIXEL));
+    case UI_SET_TEXT: return !(ui_tab->lacks & UI_LACKS_LARGE);
+    case UI_SET_POWER: return o && o->power_off;
+    default: return 1;
+    }
+}
+static int set_id(const struct ui_shell *sh, int row)    /* the row-th that is there: UI_SET_*, -1 past the last */
+{
+    for (int id = 0; id < NSET; id++) if (set_has(sh, id) && row-- == 0) return id;
+    return -1;
+}
+int ui_shell_setting_at(const struct ui_shell *sh, int row) { return set_id(sh, row); }
+static int set_rows(const struct ui_shell *sh) { int n = 0; while (set_id(sh, n) >= 0) n++; return n; }
+static int set_sel(const struct ui_shell *sh) { return set_id(sh, sh->sel[UI_SCR_SETTINGS]); }
+
 void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned n)
 {
     const struct ui_prefs *v = vals(sh);
@@ -260,7 +281,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
                           (v->vol_show == 2 ? UI_VOL_PCT : 0u));
         s = num;
         break;
-    default: s = "MUNIX"; break;
+    default: s = ui_tab->name; break;
     }
     unsigned k = 0;
     while (s[k] && k + 1 < n) { b[k] = s[k]; k++; }
@@ -310,9 +331,11 @@ static void eqb_step(struct ui_shell *sh, int k, int dir)
 
 /* the keys' sub-lists, Keys and Long press (B-7): a row per key, then the reset; a row's value is its action. Up and
    Down have no long press */
-static const char *const key_labels[UI_KEYS + 1] = { "Up", "Down", "Left", "Right", "A", "B", "Function", "Play",
-                                                     "Reset to default" };
-const char *ui_key_label(int lng, int k) { return key_labels[k + (lng ? 2 : 0)]; }
+const char *ui_key_label(int lng, int k)
+{
+    k += lng ? 2 : 0;
+    return k < UI_KEYS ? ui_key_name((unsigned)k + 1u) : "Reset to default";
+}
 #define LONG_KEY0 ((unsigned)UI_KEY_LEFT)        /* the first key with a long press */
 /* the actions in the order a row steps through them; a long press takes those from OK on (a held key does not move) */
 static const struct { uint8_t act; const char *name; } key_acts[] = {
@@ -587,7 +610,7 @@ static int list_total(struct ui_shell *sh)
     if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_THEME) return theme_rows(sh);
     if (sh->scr == UI_SCR_SETTINGS)
         return sh->sub == UI_SUB_EQB ? UI_EQ_NB : sh->sub == UI_SUB_KEYS || sh->sub == UI_SUB_LONG ? UI_KEY_ROWS(sh->sub == UI_SUB_LONG)
-               : NSET - !(sh->ops && sh->ops->power_off);
+               : set_rows(sh);
     return sh->ops && sh->ops->folder_count ? sh->ops->folder_count(sh->ops->ctx) : 0;
 }
 
@@ -614,6 +637,7 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
             ui_shell_key_value(sh, lng, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, 1, ui_key_label(lng, k), val[i][0] ? val[i] : 0, { 0, 0 } };
         } else if (sh->scr == UI_SCR_SETTINGS) {
+            k = set_id(sh, k);
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
             it[i] = (struct ui_item){ UI_ICON_NONE, (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro),
                                       k == UI_SET_VLIMIT && sh->asked == k ? "Hearing risk" : ui_set_labels[k],
@@ -713,11 +737,13 @@ static unsigned overlay(const struct ui_shell *sh)
     return UI_VOL_RESUME(sh->resume_s, back_key(sh));
 }
 int ui_shell_popup(const struct ui_shell *sh) { return overlay(sh) != 0u; }
-/* what the draw takes from the countdown: the key's name, and the seconds in the status bar while no popup has them */
+/* the countdown's seconds in the status bar while no popup has them */
 static void resume_draw(struct ui_shell *sh)
 {
-    sh->u.stay_key = key_labels[back_key(sh) - 1u];
-    sh->u.resume_s = sh->resume_hid == 2u || (overlay(sh) & UI_VOL_RESUME(0, 0)) ? 0u : sh->resume_s;
+    int show = sh->resume_s && sh->resume_hid != 2u && !(overlay(sh) & UI_VOL_RESUME(0, 0));
+    static const char sec[] = " s";
+    sh->u.bar_note[0] = show ? (char)('0' + sh->resume_s % 10u) : 0;
+    for (unsigned i = 0; i < sizeof sec; i++) sh->u.bar_note[1u + i] = show ? sec[i] : 0;
 }
 
 /* the volume overlay (L-9): the level large while it turns */
@@ -794,7 +820,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         sh->dirty = UI_DIRTY_ALL;
     }
     if (arg && (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) &&
-        !(s == UI_SCR_SETTINGS && !sh->sub && sh->sel[s] == UI_SET_VLIMIT))
+        !(s == UI_SCR_SETTINGS && !sh->sub && set_sel(sh) == UI_SET_VLIMIT))
         return;                                  /* held: only Max volume's hundred levels repeat */
     if (ev == UI_EV_BACK && (overlay(sh) & UI_VOL_RESUME(0, 0))) {
         /* the music stays paused (L-15); nothing else goes back. A system that can't: the countdown goes on */
@@ -910,7 +936,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             list_move(sh, 0, 1);                 /* (in view: a theme chosen here can have other rows) */
         }
     } else if (s == UI_SCR_SETTINGS) {
-        if (ev == UI_EV_OK && sh->sel[s] == UI_SET_THEME) {      /* the list of themes, at the one in use (S-6) */
+        if (ev == UI_EV_OK && set_sel(sh) == UI_SET_THEME) {      /* the list of themes, at the one in use (S-6) */
             sh->sub = UI_SUB_THEME;
             sh->theme_bad = -1;
             sh->sub_sel = sh->sel[s];
@@ -918,28 +944,28 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->first[s] = 0;
             sh->sel[s] = theme_current(sh);
             list_move(sh, 0, 1);
-        } else if (sh->sel[s] == UI_SET_POWER && (ev == UI_EV_OK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
+        } else if (set_sel(sh) == UI_SET_POWER && (ev == UI_EV_OK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
             if (ev == UI_EV_OK && ask) o->power_off(o->ctx);
             else sh->asked = ev == UI_EV_OK ? UI_SET_POWER : 0;   /* (Up from the first row lands here: one press is not enough) */
             sh->dirty = UI_DIRTY_ALL;
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
-            (sh->sel[s] == ROW_EQB || sh->sel[s] == ROW_KEYS || sh->sel[s] == UI_SET_LONG ||
-             (sh->sel[s] == ROW_ABOUT && sh->ops && sh->ops->about))) {
-            sh->sub = sh->sel[s] == ROW_EQB ? UI_SUB_EQB : sh->sel[s] == ROW_KEYS ? UI_SUB_KEYS :
-                      sh->sel[s] == UI_SET_LONG ? UI_SUB_LONG : UI_SUB_ABOUT;
+            (set_sel(sh) == ROW_EQB || set_sel(sh) == ROW_KEYS || set_sel(sh) == UI_SET_LONG ||
+             (set_sel(sh) == ROW_ABOUT && sh->ops && sh->ops->about))) {
+            sh->sub = set_sel(sh) == ROW_EQB ? UI_SUB_EQB : set_sel(sh) == ROW_KEYS ? UI_SUB_KEYS :
+                      set_sel(sh) == UI_SET_LONG ? UI_SUB_LONG : UI_SUB_ABOUT;
             sh->sub_sel = sh->sel[s];
             sh->sub_first = sh->first[s];
             sh->sel[s] = sh->first[s] = 0;
             sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
-        } else if (sh->sel[s] == UI_SET_VLIMIT && (ev == UI_EV_RIGHT || ev == UI_EV_OK) &&
+        } else if (set_sel(sh) == UI_SET_VLIMIT && (ev == UI_EV_RIGHT || ev == UI_EV_OK) &&
                    sh->p.vol_limit == UI_VOL_LIMIT_ASK && !(ev == UI_EV_OK && ask)) {
             sh->asked = UI_SET_VLIMIT;           /* louder than the player starts with: only OK answers, so a held Right
                                                     stops here (L-14) */
             sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
-            if (setting_step(sh, sh->sel[s], ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
+            if (setting_step(sh, set_sel(sh), ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
                 sh->first[s] = 0;
                 if (sh->sel[s] >= ui_scr_list_rows_visible(&sh->u, row_size(sh)))
                     sh->first[s] = sh->sel[s] - ui_scr_list_rows_visible(&sh->u, row_size(sh)) + 1;
@@ -1020,7 +1046,7 @@ void ui_shell_key(struct ui_shell *sh, unsigned key, unsigned type, uint32_t now
     const struct ui_prefs *v = vals(sh);
     unsigned a = ui_key_action(v, key), l = ui_key_long(v, key);
     int side = a == UI_KEY_LEFT || a == UI_KEY_RIGHT, updown = a == UI_KEY_UP || a == UI_KEY_DOWN;
-    if (updown || (side && sh->scr == UI_SCR_SETTINGS && !sh->sub && sh->sel[UI_SCR_SETTINGS] == UI_SET_VLIMIT)) l = 0;
+    if (updown || (side && sh->scr == UI_SCR_SETTINGS && !sh->sub && set_sel(sh) == UI_SET_VLIMIT)) l = 0;
     int waited = sh->key_wait == key;
     if (type != 3u) sh->key_wait = 0;
     if (type == 1u && l) sh->key_wait = (uint8_t)key;
@@ -1040,7 +1066,7 @@ static const char *title_of(struct ui_shell *sh)
     case UI_SCR_LIB: return sh->ops && sh->ops->lib ? sh->ops->lib->title(sh->ops->lib->ctx) : "Library";
     case UI_SCR_NOW: return "Now playing";
     case UI_SCR_TRACK: return "Track menu";       /* (the now-playing bar names the track) */
-    default: return "MUNIX";
+    default: return ui_tab->name;
     }
 }
 

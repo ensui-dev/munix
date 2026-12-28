@@ -11,7 +11,7 @@ licence = "GPL-2.0-only"
 requires = ["system", "board", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "vop", "pwm", "panel",
             "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
             "coreb-ctl", "player", "mod-wav", "mod-flac", "mod-mp3", "mod-dsd", "dsp-peq", "eq", "disp", "browser", "settings", "cfgstore",
-            "power-manager", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser", "appsrv-favs", "appsrv-font", "appsrv-theme",
+            "power-manager", "hooks", "lend", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser", "appsrv-favs", "appsrv-font", "appsrv-theme",
             "appsrv-settings", "appsrv-system", "res", "usbd", "usb-msc"]
 sources = ["main.c"]
 include = ["."]

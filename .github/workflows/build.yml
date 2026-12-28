@@ -30,9 +30,9 @@ jobs:
       - run: arm-none-eabi-gcc --version | head -1 && clang --version | head -1 && wasm-ld --version
       - name: Host tests
         run: make test
-      - name: All test images
+      - name: All images
         run: |
-          for p in tests/images/*/image.toml; do
+          for p in tests/images/*/image.toml products/ap30-player/image.toml products/stopwatch/image.toml; do
             echo "::group::$p"
             make PRODUCT="$p"
             echo "::endgroup::"

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""services/usb/lend.c (a piece of RAM with an owner and a borrower) on the host, under ASan + UBSan: every order of
+"""services/lend/lend.c (a piece of RAM with an owner and a borrower) on the host, under ASan + UBSan: every order of
 eight calls, and the USB class waiting for its lent transfer buffers (tests/host/test_lend.c)."""
 import os
 import shutil
@@ -18,8 +18,8 @@ class LendHost(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "test_lend")
             subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g",
-                            "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Iservices/usb/include",
-                            "-Ikernel/include", "-Itests/host", "tests/host/test_lend.c", "services/usb/lend.c",
+                            "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Iservices/usb/include", "-Iservices/lend/include",
+                            "-Ikernel/include", "-Itests/host", "tests/host/test_lend.c", "services/lend/lend.c",
                             "services/usb/msc.c", "-o", exe], cwd=ROOT, check=True)
             r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

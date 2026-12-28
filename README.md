@@ -47,6 +47,7 @@ soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or D
 services/bt/        the Bluetooth module's protocol, hardware-free (host-tested, T27)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
+services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
 services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)
 soc/rknanod/i2c/    I2C0-2 masters, polled, pin routes A/B/C (M7)
@@ -62,7 +63,8 @@ ui/core/            UI core: MUNIX Sans text and the design system's components 
                     in the board's memory order, inside the panel's shape; fonts and themes generated per product and board
 ui/scene/           a screen as nodes: only what changed is drawn again (MIT)
 ui/scenes/          the screens built from the scene's nodes
-ui/screens/         the player's screens (main menu, lists, Now playing) from ui/core's components
+ui/screens/         a music player's screens (main menu, lists, Now playing) and its own components (now-playing bar, volume, cover),
+                    on ui/core
 ui/shell/           the UI shell: navigation from input events, settings through the settings service, partial redraws
 ui/theme/           UI design-system tokens (draft): spacing, type roles, bars, lists, colour roles per theme (specs ui.md)
 ui/fonts/           MUNIX Sans, our own UI font as strokes (D-027); tools/strokefont.py renders it smooth or pixel at any size

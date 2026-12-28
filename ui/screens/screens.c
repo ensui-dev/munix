@@ -36,7 +36,7 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
         int wh = 4 * big + 8 + 2 * ui_m.s, wy = bot - wh - ui_m.s;
         struct ui_box b = { 48, wy, u->c->w - 49, wy + wh - 1 };
         bg_around(u, b);
-        ui_word_mark(u, top + ui_m.s, "MUNIX");
+        ui_word_mark(u, top + ui_m.s, ui_tab->name);
         struct ui_box in = ui_window(u, b);
         ui_list(u, items, 4, sel, in.y0 + ui_m.s, big, &in, 0, 4);
     } else {                                     /* four tiles (UI backlog L-4) */
@@ -44,7 +44,7 @@ void ui_scr_menu(struct ui *u, int sel, const struct ui_now *now)
         for (int i = 0; i < 4; i++)
             ui_menu_tile(u, ui_menu_tile_box(u, i), &items[i], i == sel, u->t->bg);
     }
-    bars(u, "MUNIX", now, 1);
+    bars(u, ui_tab->name, now, 1);
 }
 
 /* a list screen's geometry: the first row's top, the visible rows, the window (retro) or NULL */

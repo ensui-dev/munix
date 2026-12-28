@@ -50,7 +50,7 @@ class UiShellHost(unittest.TestCase):
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-Iui/core/include",
                     "-Iui/screens/include", "-Iui/scene/include", "-Iui/scenes/include", "-Iui/shell/include", "-Iservices/settings/include",
                     "-Iservices/cfgstore/include", "-Isoc/rknanod/include", "-Isdk/include", "-I" + os.path.join(gen, "include"), "tests/host/test_ui_shell.c",
-                    "ui/core/text.c", "ui/core/widgets.c", "ui/screens/screens.c", "ui/scene/scene.c", "ui/scenes/scenes.c", "ui/shell/shell.c", "services/settings/settings.c",
+                    "ui/core/text.c", "ui/core/widgets.c", "ui/screens/screens.c", "ui/screens/player.c", "ui/scene/scene.c", "ui/scenes/scenes.c", "ui/shell/shell.c", "services/settings/settings.c",
                     "services/cfgstore/cfgstore.c", "soc/rknanod/src/crc32.c", os.path.join(gen, "fonts_gen.c"),
                     os.path.join(gen, "theme_gen.c"), "-o", exe]
             r = subprocess.run(base[:7] + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + base[7:],

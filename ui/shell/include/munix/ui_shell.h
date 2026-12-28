@@ -77,9 +77,8 @@ enum ui_set_row {
 /* a list row's value, bytes with its NUL: the EQ row with its note (L-13), "Loudness \u00b7 off (DSD)", with room for a
    longer format name */
 #define UI_VAL_MAX 40
-/* the keys a UI can remap (the app key codes, munix/app.h APP_KEY_*): the D-pad, A, B, Function, Play; never Power
-   (the power and kill-chord key) nor the wheel (its own setting) */
-enum { UI_KEY_UP = 1, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B, UI_KEY_FN, UI_KEY_PLAY, UI_KEYS = 8 };
+/* the keys a UI can remap: UI_KEY_* (munix/ui_player.h); never Power (the power and kill-chord key) nor the wheel (its
+   own setting) */
 /* an action that is no key's own: the key does nothing. A code past the key codes, within the 1-31 the settings
    service takes */
 #define UI_ACT_NONE 16u
@@ -299,6 +298,8 @@ struct ui_scene;
 int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc);
 /* the settings screen's rows (exposed for tests) */
 int ui_shell_settings_rows(void);
+/* the setting on the list's row (UI_SET_*), -1 past the last: a row without a choice in this product is left out */
+int ui_shell_setting_at(const struct ui_shell *sh, int row);
 extern const char *const ui_set_labels[UI_SET_ROWS];   /* the settings rows' names */
 /* Settings > Keys (lng 0: a row per key, then the reset) and Settings > Long press (lng 1: the same from Left on): row
    k's label and its action's name */

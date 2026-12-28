@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# A piece of RAM with two users that never need it at once (munix/lend.h). Hardware-free; host-tested.
+[component]
+name = "service-lend"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["lend"]
+sources = ["lend.c"]
+include = ["include"]

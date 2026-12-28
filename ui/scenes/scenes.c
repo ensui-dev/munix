@@ -47,13 +47,13 @@ static void n_fill(struct ui_scene *s, uint16_t key, struct ui_box b, uint16_t c
     f->col = col;
 }
 
-struct a_status { int playing, pct_on; unsigned pct, vol, resume_s; };
+struct a_status { int playing, pct_on; unsigned pct, vol; char note[8]; };
 static void p_status(struct ui *u, const void *a)
 {
     const struct a_status *t = a;
     struct ui v = *u;                            /* (the paint from its arguments only: the setting is one) */
     v.batt_pct = t->pct_on;
-    v.resume_s = t->resume_s;
+    for (unsigned i = 0; i < sizeof v.bar_note; i++) v.bar_note[i] = t->note[i];
     ui_status_bar(&v, ui_scene_str(a, sizeof *t, 0), t->playing, t->pct, t->vol);
 }
 static void n_status(struct ui_scene *s, struct ui *u, const char *title, const struct ui_now *now)
@@ -64,7 +64,7 @@ static void n_status(struct ui_scene *s, struct ui *u, const char *title, const 
     t->pct = now->battery;
     t->pct_on = u->batt_pct;
     t->vol = now->volume;
-    t->resume_s = u->resume_s;
+    for (unsigned i = 0, on = 1; i < sizeof t->note; i++) t->note[i] = on && u->bar_note[i] ? u->bar_note[i] : (char)(on = 0);
 }
 
 /* the volume overlay (L-9), in two nodes, so that a detent repaints the overlay alone and never what is under it
@@ -280,7 +280,7 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
     if (u->t->retro) {
         int wh = 4 * big + 8 + 2 * ui_m.s, wy = bot - wh - ui_m.s;
         struct ui_box b = { 48, wy, u->c->w - 49, wy + wh - 1 };
-        const char *word = "MUNIX";
+        const char *word = ui_tab->name;
         int y = top + ui_m.s;
         struct a_word *w = ui_scene_add(s, K_WORD, bx(0, y, u->c->w - 1, y + TEXT_H(u->ty->hero) + 2), 0, p_word, 0,
                                         sizeof *w, &word, 1);
@@ -301,7 +301,7 @@ void ui_sc_menu(struct ui_scene *s, struct ui *u, int sel, const struct ui_now *
             }
         }
     }
-    n_status(s, u, "MUNIX", now);
+    n_status(s, u, ui_tab->name, now);
     n_nowbar(s, u, now);
 }
 
