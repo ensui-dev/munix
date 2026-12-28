@@ -54,11 +54,11 @@ struct part_sd0 {
     uint8_t type;                                /* MBR type, or 0 for a superfloppy */
     uint32_t start, sectors;
 };
-/* sector 0 of the card */
 /* write stage 1, MUNIX's own files: its area, or inside the volume um (part_map_sd0 of the user area's first sector) that lies
    in the user area, but never that volume's boot sector nor the partition table before it */
 int part_write_allowed_files(const struct part_int0 *m, const struct part_sd0 *um, uint32_t lba, uint32_t n);
 
+/* s0: sector 0 of the card (or of the user area) */
 int part_map_sd0(struct part_sd0 *m, const uint8_t s0[512], uint32_t card_sectors);
 
 #endif

@@ -15,8 +15,8 @@
  *   Settings: on the internal flash in MUNIX's own area (option flash_settings; without it in RAM only).
  *
  * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle; a part's own.
- * Written: the internal flash inside MUNIX's own area (with the option internal_files: files on its volume too), checked
- * by guard_munix; the microSD never. Never touched: GPIO0_14,
+ * Written: the internal flash inside MUNIX's own area (with the option inflash.files: files on its volume too), checked
+ * by services/inflash; the microSD never. Never touched: GPIO0_14,
  * GPIO1_0 as GPIO.
  */
 #include <stdint.h>
@@ -39,6 +39,7 @@
 #include "munix/input.h"
 #include "munix/rk_mshc.h"
 #include "munix/cardslot.h"
+#include "munix/inflash.h"
 #include "munix/part.h"
 #include "munix/fs.h"
 #include "munix/pager.h"
@@ -126,6 +127,10 @@ static int slot_has_card(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
 static const struct cardslot_conf slot_conf = { .host = MSHC_SDMMC, .in_slot = slot_has_card, .dma_ok = dma_dst, .ms = now_ms, .log = log_msg,
                                 .sect = sect };
 static struct cardslot slot;
+/* the internal flash: the firmware's files, the user's volume, MUNIX's own area (services/inflash) */
+static const struct inflash_conf infl_conf = { .host = MSHC_EMMC, .dma_ok = dma_dst, .log = log_msg, .sect = sect };
+static struct inflash infl;
+static int settings_flash;                       /* the settings are kept there: the own area may be written */
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
@@ -182,10 +187,10 @@ static int card_up(void)
     if (fs_mount_shared(&bvol, &card_share, dev_read, 0, slot.map.start, slot.map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
     return 0;
 }
-/* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot, never written here */
+/* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot */
 #define ivol (*(struct fs_vol *)CFG_BUF_AP30_PLAYER_IVOL_BASE)
 _Static_assert(CFG_BUF_AP30_PLAYER_IVOL_SIZE >= sizeof(struct fs_vol), "internal volume");
-static int ivol_ok;
+#define ivol_ok (infl.user.valid)
 static int iread2(uint32_t lba, uint32_t n, void *dst);
 static void ivol_up(void);
 /* the player, once a volume is there: on the resume point's volume if it has one, else the card, else internal */
@@ -245,37 +250,12 @@ static void settings_setup(int fresh, int on_flash)
 #if !MSHC_WRITES
 #error "flash_settings needs the mshc option writes"
 #endif
-#if CFG_AP30_PLAYER_INTERNAL_FILES && !CFG_AP30_PLAYER_FLASH_SETTINGS
-#error "internal_files needs flash_settings"
-#endif
-static struct sd_card iflash;
-static struct blk_srv iblk;
-static struct part_int0 ipm;
-#if CFG_AP30_PLAYER_INTERNAL_FILES
-static struct part_sd0 iuser;                    /* the volume in the user area; not valid until it is mounted (ivol_up) */
-#endif
-static int guard_munix(void *ctx, uint32_t lba, uint32_t n)
-{
-#if CFG_AP30_PLAYER_INTERNAL_FILES
-    return part_write_allowed_files((const struct part_int0 *)ctx, &iuser, lba, n) == PART_ALLOW;
-#else
-    return part_write_allowed_munix((const struct part_int0 *)ctx, lba, n) == PART_ALLOW;
-#endif
-}
-static int ifl_wr(void *ctx, uint32_t lba, uint32_t n, const void *src) { (void)ctx; return sd_write(&iflash, lba, n, src); }
-static int frd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; return blk_read(&iblk, lba, n, b); }
-static int fwr(void *c, uint32_t lba, uint32_t n, const void *b) { (void)c; return blk_write(&iblk, lba, n, b); }
-static const struct cfg_io fio = { 0, frd, fwr };
 /* after iflash_up: the store on the flash, or the RAM store when the map is invalid or the flash cannot be opened */
-static int settings_flash;                       /* the store is on the flash: MUNIX's area may be written */
 static void settings_open_flash(void)
 {
-    int rc = -1;
-    if (ipm.valid) {
-        mshc_set_write_guard(MSHC_EMMC, guard_munix, &ipm);
-        blk_srv_writer(&iblk, ifl_wr);
-        rc = cfg_open(&store, &fio, part_munix_base(&ipm), PART_CFG_SLOTS, PART_CFG_SLOT_SECT);
-    }
+    struct cfg_io own;
+    uint32_t lba;
+    int rc = inflash_own(&infl, &own, &lba) ? cfg_open(&store, &own, lba, PART_CFG_SLOTS, PART_CFG_SLOT_SECT) : -1;
     if (rc == CFG_OK || rc == CFG_FRESH) {
         settings_setup(rc == CFG_FRESH, 1);
         settings_flash = 1;
@@ -522,7 +502,6 @@ static void card_watch(uint32_t t)
     }
 }
 
-static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst);
 /* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
 static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
 {
@@ -583,62 +562,19 @@ static void set_changed(void *ctx, uint16_t key)
 #define ARENA_SIZE (CFG_BUF_AP30_PLAYER_ARENA_SIZE - 2u * GUARD)
 /* the internal flash: the UI app is read from the resource store of the slot the loader booted (services/res) */
 #define IFLASH_DMA_CH 2u
-static struct sd_card iflash, iflash_pio;       /* the same card: DMA into SYSRAM, PIO elsewhere */
-static struct part_int0 ipm;                     /* the internal flash's slots and volumes */
-static struct res_store store_r;
-static int res_ok = RES_ENONE;
-static uint32_t slot_lba;
-static volatile uint32_t ifl_errs;
-/* the internal flash's only reader is its block server: the app's loads (base task) and the modules' (player task)
-   never overlap in the driver. DMAC1's reach into HIGHRAM0 is not established, so reads there go by PIO */
-static struct blk_srv iblk;
 static uint32_t s_iblk[256] __attribute__((aligned(8)));
-static int ifl_dev(void *ctx, uint32_t lba, uint32_t n, void *dst)
-{
-    (void)ctx;
-    struct sd_card *c = dma_dst(dst) ? &iflash : &iflash_pio;
-    return sd_read(c, lba, n, dst);
-}
-static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
-{
-    (void)ctx;
-    if (blk_read(&iblk, lba, n, dst)) { ifl_errs++; return -1; }
-    return 0;
-}
-static int iread2(uint32_t lba, uint32_t n, void *dst) { return ifl_read(0, lba, n, dst); }
-static const struct fs_share int_share = { vol_step, &iblk, ifl_dev, 0 };
-#if CFG_AP30_PLAYER_INTERNAL_FILES
-/* the only writes to a volume (fsw.c, volwr.c), a step of the block server's task. The driver's guard asks once more */
-static int ifl_put(void *ctx, uint32_t lba, uint32_t n, const void *src)
-{
-    (void)ctx;
-    return sd_write(dma_dst(src) ? &iflash : &iflash_pio, lba, n, src);
-}
-static struct volwr files = { .raw = ifl_put };
-static int files_write(void *ctx, uint32_t lba, uint32_t n, const void *src) { (void)ctx; return volwr_write(&files, lba, n, src); }
-static void files_stopping(void *ctx) { (void)ctx; files.shut = 1; }
-static int files_busy(void *ctx) { (void)ctx; return files.busy; }
+static int iread2(uint32_t lba, uint32_t n, void *dst) { return inflash_read(&infl, lba, n, dst); }
+#if INFLASH_FILES
+static void files_stopping(void *ctx) { (void)ctx; infl.vol.shut = 1; }
+static int files_busy(void *ctx) { (void)ctx; return infl.vol.busy; }
 static struct svc_hook files_hook = { .stopping = files_stopping, .busy = files_busy };
 #endif
 static void ivol_up(void)
 {
-    if (!ipm.valid || ipm.user_end <= ipm.user) return;
-    /* the user area holds an MBR with the FAT32 volume at +0x40 (storage.md), or a volume boot record itself */
-    struct part_sd0 um;
-    uint32_t n = ipm.user_end - ipm.user;
-    __builtin_memset(&ivol, 0, sizeof ivol);     /* PMU-SRAM is not zeroed at boot */
-    if (ifl_read(0, ipm.user, 1, sect) || !part_map_sd0(&um, (const uint8_t *)sect, n) ||
-        fs_mount_shared(&ivol, &int_share, ifl_read, 0, ipm.user + um.start, um.sectors)) {
-        log_msg("INTERNAL: NO VOLUME");
-        return;
-    }
-#if CFG_AP30_PLAYER_INTERNAL_FILES
-    iuser = um;
-    files.start = ipm.user + um.start;
-    files.sectors = um.sectors;
+    if (inflash_mount(&infl, &ivol)) return;
+#if INFLASH_FILES
     hooks_add(&files_hook);
 #endif
-    ivol_ok = 1;
     pcfg.read2 = iread2;
     pcfg.vol[1] = &ivol;
     log_msg("INTERNAL VOLUME");
@@ -647,43 +583,28 @@ static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t 
 {
     (void)ctx;
     if (i >= NMODS || !mod_lba[i] || (offset | n) & 511u) return -1;
-    return ifl_read(0, mod_lba[i] + offset / 512u, n / 512u, dst);
+    return inflash_read(&infl, mod_lba[i] + offset / 512u, n / 512u, dst);
 }
 
 static struct apprun_conf app_conf;
 static void iflash_up(void)
 {
     struct line l;
-    if (sd_identify(&iflash, MSHC_EMMC)) { log_msg("INTERNAL FLASH: IDENTIFY FAILED"); return; }
-    if (sd_set_width4(&iflash) == 0) {
-        sd_set_clock(&iflash, 25000000u);
-        if (sd_set_high_speed(&iflash) == 0) sd_set_clock(&iflash, 50000000u);
-    }
-    iflash.dma = 1;
-    struct part_int0 *ip = &ipm;
-    static uint32_t idb[256] __attribute__((aligned(8)));     /* IDB copy 0's first two sectors */
-    if (sd_read(&iflash, 64, 2, idb) || !part_map_int0(ip, (const uint8_t *)idb, (const uint8_t *)idb + 512,
-                                                        iflash.sectors)) {
-        log_msg("INTERNAL FLASH: NO SLOT MAP");
-        return;
-    }
-    iflash_pio = iflash;
-    iflash_pio.dma = 0;
-    if (blk_srv_start(&iblk, s_iblk, 256, 12, ifl_dev, 0)) { log_msg("INTERNAL FLASH: NO BLOCK SERVER"); return; }
+    infl.conf = &infl_conf;                      /* (set here: as an initialiser it would put the struct into .data) */
+    if (inflash_up(&infl, s_iblk, 256, 12)) return;
     /* the slot the loader booted: PMU_SYS_REG3's low half (platform.md § Boot handoff) */
     uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
-    slot_lba = mark == PMU_MARK_FW2 ? ip->fw2 : ip->fw1;
-    res_ok = res_open(&store_r, ifl_read, 0, slot_lba, sect);
-    app_conf.files = res_ok ? 0 : &store_r;
-    for (unsigned i = 0; !res_ok && i < NMODS; i++) {
+    int err = inflash_slot(&infl, mark == PMU_MARK_FW2);
+    app_conf.files = err ? 0 : &infl.files;
+    for (unsigned i = 0; !err && i < NMODS; i++) {
         struct res_blob b;
-        if (res_find(&store_r, mod_res[i], &b, sect)) { log_msg("CODEC MODULE NOT IN THE SLOT"); continue; }
+        if (res_find(&infl.files, mod_res[i], &b, sect)) { log_msg("CODEC MODULE NOT IN THE SLOT"); continue; }
         mods[i].size = b.size;
         mod_lba[i] = b.lba;
     }
     l_init(&l); l_str(&l, mark == PMU_MARK_FW2 ? "BOOTED FW2" : mark == PMU_MARK_FW1 ? "BOOTED FW1" : "BOOT MARK ?");
-    l_str(&l, ", STORE "); if (res_ok) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-res_ok); }
-    else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }
+    l_str(&l, ", STORE "); if (err) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-err); }
+    else { l_dec(&l, infl.files.count); l_str(&l, " BLOBS"); }
     log_line(&l);
 }
 static void app_clear(void) { inapp_clear(&ina); }
@@ -921,37 +842,29 @@ static void key_while_off(uint8_t key, uint8_t type)
 uint32_t ap30_vol_blocks(unsigned v)
 {
     if (v) return slot.ok ? slot.card.sectors : 0u;
-    return ipm.valid && ipm.user_end > ipm.user ? ipm.user_end - ipm.user : 0u;
+    return infl.up && infl.map.user_end > infl.map.user ? infl.map.user_end - infl.map.user : 0u;
 }
 int ap30_vol_read(unsigned v, uint32_t lba, uint32_t n, void *buf)
 {
     if (v) return blk_read(&blk, lba, n, buf);
     uint32_t end = ap30_vol_blocks(0);
-    return lba > end || n > end - lba ? -1 : ifl_read(0, ipm.user + lba, n, buf);
+    return lba > end || n > end - lba ? -1 : inflash_read(&infl, infl.map.user + lba, n, buf);
 }
 uint32_t ap30_card_changes(void) { return card_changes; }
-const uint32_t *ap30_flash_cid(void) { return iflash.cid; }
+const uint32_t *ap30_flash_cid(void) { return infl.card.cid; }
 struct brapp *ap30_browser(void) { return &bra; }
 struct settings *ap30_settings(void) { return &set; }
 int ap30_own_area(struct cfg_io *io, uint32_t *lba)
 {
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-    if (settings_flash) { *io = fio; *lba = part_munix_base(&ipm); return 1; }
-#endif
-    (void)io; (void)lba;
-    return 0;
+    return settings_flash && inflash_own(&infl, io, lba);
 }
 struct fs_vol *ap30_card(void) { return &bvol; }
 struct fs_vol *ap30_internal(fsw_write_fn *write)
 {
-#if CFG_AP30_PLAYER_INTERNAL_FILES
-    if (write) *write = files_write;
-#else
-    if (write) *write = 0;
-#endif
+    if (write) *write = inflash_writer(&infl);
     return ivol_ok ? &ivol : 0;
 }
-const struct part_int0 *ap30_map(void) { return &ipm; }
+const struct part_int0 *ap30_map(void) { return &infl.map; }
 struct plapp *ap30_player_app(void) { return &pla; }
 int ap30_may_change(const struct k_task *t) { return t != &app.task || (app.perms & MAPP_P_PLAYER); }
 int ap30_keys_in_use(void) { return keys_in_use(now_ms()); }
@@ -972,7 +885,7 @@ int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, s
 }
 int ap30_card_read(void) { return slot.ok; }
 struct fs_dir *ap30_dir(void) { return (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE; }
-const struct res_store *ap30_slot(void) { return res_ok ? 0 : &store_r; }
+const struct res_store *ap30_slot(void) { return infl.files_err ? 0 : &infl.files; }
 const struct pl_status *ap30_status(void) { return &pla.page; }
 int ap30_computer(void) { return usb_pc; }
 void ap30_playing_folder(const uint32_t *path, unsigned depth, uint32_t id)
@@ -1018,7 +931,7 @@ static void system_page(uint32_t t, unsigned resume_in)
 {
     struct sysapp_now n = { (uint16_t)power.bat.mv, power.bat.level, power.bat.charging, power.bat.warned,
                             (uint8_t)(usb_pc ? SYSI_USB_PC : usb_present() ? SYSI_USB_CHARGER : SYSI_USB_NONE),
-                            (uint8_t)!pm_is_off(&power.pm), t / 1000u, read_errs + ifl_errs, (uint8_t)resume_in };
+                            (uint8_t)!pm_is_off(&power.pm), t / 1000u, read_errs + infl.errors, (uint8_t)resume_in };
     sysapp_update(&sysa, &n);
 }
 

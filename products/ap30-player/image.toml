@@ -15,7 +15,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "coreb/modules/opus", "third_party/rfc6716-celt-tables",
               "coreb/dsp/peq", "services/player", "services/eq",
               "services/library", "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/storage",
-              "services/apps", "services/apprun", "services/cardslot", "services/res", "services/display", "services/browser", "services/settings",
+              "services/apps", "services/apprun", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
               "services/cfgstore", "services/power", "services/powerloop", "services/hooks", "services/lend", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/library/index", "services/appsrv/library", "services/appsrv/library_task", "services/appsrv/library_play",

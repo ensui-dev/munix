@@ -10,7 +10,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["ap30-player"]
 requires = ["system", "board", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "pwm", "screen",
-            "console", "input", "clk", "dmac", "mshc", "sdcard", "cardslot", "part", "fs", "blk", "sdk-headers", "app-run",
+            "console", "input", "clk", "dmac", "mshc", "sdcard", "cardslot", "inflash", "part", "fs", "blk", "sdk-headers", "app-run",
             "coreb-ctl", "player", "disp", "browser", "settings", "cfgstore",
             "power", "hooks", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
             "appsrv-settings", "appsrv-system", "res"]
@@ -177,8 +177,3 @@ doc = "Keep the settings on the internal flash (MUNIX's area, the last 1 MiB of 
 [about]
 title = "Music player base"
 text = "The program that ties this music player together. It can't be left out."
-
-[options.internal_files]
-type = "bool"
-default = false
-doc = "Let the write guard through to the user volume on the internal flash too, for MUNIX's own files there (the library's index; design D-017 stage 1); needs flash_settings. Off until the first files written there have been checked on the device."

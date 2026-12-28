@@ -52,6 +52,7 @@ products/ap30-player/{usb,themes,fonts,eq,favs}/  parts of the player that start
 services/usbdisk/   USB storage mode: the tasks and memory around services/usb, as a part that can be left out
 services/apprun/    runs one app from the slot's store: read, checked, started, started again after a crash
 services/cardslot/  the memory card's slot as a block device: swaps, a card that stops answering, damaged places
+services/inflash/   the storage inside the device: firmware files, the user's volume, MUNIX's own area; what may be written
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
 services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)

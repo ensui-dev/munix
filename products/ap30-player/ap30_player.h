@@ -27,7 +27,7 @@ void ap30_card_theme(const struct ui_thm *(*fn)(void *buf));
 int ap30_dsp_add(const struct player_dsp *stage);        /* PART_EARLY only: a sound stage, after those before it */
 struct fs_vol *ap30_card(void);                  /* the microSD's; only read */
 /* the internal volume, NULL: none (from PART_READY on). *write: how files get written there, in the volume's own task;
-   NULL: not in this image (the option internal_files) */
+   NULL: not in this image (the option inflash.files) */
 struct fs_vol *ap30_internal(fsw_write_fn *write);
 const struct part_int0 *ap30_map(void);          /* the internal flash as it was read (valid: only when it was) */
 struct plapp *ap30_player_app(void);             /* the player's service: its page as the apps see it, plapp_fav() */

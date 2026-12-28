@@ -22,7 +22,7 @@ For developers who know the recovery path. Interfaces may still change; each cha
 | # | Gate | State |
 |---|---|---|
 | X-1 | A second firmware made of the same parts, with nothing copied from the player, and a guide for writing one | **built**: the [stopwatch](new-firmware.md), 57 KB of code; not run on the device |
-| X-2 | What both firmwares do lives in components: the screen's start, the power loop, the watchdog, the settings, simple screens (`ui/pages`) | **in work**: these are, and the app's start and the card's slot; the services' tasks are still in the player's `main.c` |
+| X-2 | What both firmwares do lives in components: the screen's start, the power loop, the watchdog, the settings, simple screens (`ui/pages`) | **in work**: these are, and the app's start, the card's slot and the internal storage; the services' tasks and switching off are still in the player's `main.c` |
 | X-3 | Everything optional can be left out without a trace: no code, no memory, no menu entry | **in work**: USB drive, equaliser, font files, theme files, favourites and each codec module; next the library |
 | X-4 | The builder's core and command line: choose parts by what they do, see code size, memory and limits with every choice, get an image that was checked | **in work**: the first version of both is there ([builder.md](builder.md)) |
 | X-5 | The builder as an app with its own screens, for people who don't program (D-033) | **open** (after X-4) |

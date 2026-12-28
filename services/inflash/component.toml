@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The storage chip inside the device: its firmware slots and their files, the user's volume, and MUNIX's own area, the
+# only place it lets anybody write unless the option below is set (specs storage.md § Writes and the settings store).
+[component]
+name = "inflash"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["inflash"]
+requires = ["kernel", "blk", "part", "fs", "sdcard", "mshc", "res", "cfgstore"]
+sources = ["inflash.c"]
+include = ["include"]
+
+[options.files]
+type = "bool"
+default = false
+doc = "Let the write guard through to the user's volume too, for MUNIX's own files there (design D-017 stage 1). Off: MUNIX's own area only. Needs soc-rknanod-mshc.writes. Off in every product until the first files written there have been checked on the device."
+
+[about]
+title = "Internal storage"
+text = "Reads the storage inside the device: the firmware's own files and the user's music. Comes with the parts that need it."
