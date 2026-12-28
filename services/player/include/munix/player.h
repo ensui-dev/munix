@@ -36,7 +36,8 @@ struct player_track {
     uint32_t pic_off, pic_len;                  /* where it is in the file, for a cover */
 };
 
-/* a codec module: embedded (start / end), or start NULL and size bytes read on demand through player_cfg.mod_read */
+/* a codec module: embedded (start / end), or start NULL and size bytes read on demand through player_cfg.mod_read;
+   size 0: not in this image, its formats can't be played */
 struct player_mod { const uint8_t *start, *end; uint32_t size; };
 
 /* A DSP stage on core B (module ABI 1.4; specs services.md § 10): its container and its core-A half, which turns the

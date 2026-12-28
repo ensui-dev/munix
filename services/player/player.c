@@ -343,6 +343,7 @@ static int load_modules(void)
         } else {                                /* not embedded: its header from the first sector (start-up: the
                                                    stage buffer is not streaming yet) */
             cat[i].size = cfg->mods[i].size;
+            if (!cat[i].size) { cat[i].fmt[0] = cat[i].fmt[1] = 0; continue; }   /* not in this image: left out */
             if (!cfg->mod_read || cat[i].size < 64u || cfg->mod_read(cfg->mod_ctx, (unsigned)i, 0, cfg->stage, 512))
                 return -40 - i;
             h = cfg->stage;
@@ -358,6 +359,7 @@ static int load_modules(void)
     int e = -1;
     unsigned slot = 0;
     for (int k = 0; k < ncat && slot < 2u; k++) {
+        if (!cat[k].fmt[0]) continue;
         e = place_in(slot, k);
         if (!e) slot++;
         else if (!mod_refused(e)) return e;
