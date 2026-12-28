@@ -64,6 +64,20 @@ int fsw_create(struct fsw *w, const struct fs_entry *dir, const char *name, uint
    (another size: FSW_EPARAM) */
 int fsw_find(struct fsw *w, const struct fs_entry *dir, const char *name, struct fsw_file *f);
 int fsw_delete(struct fsw *w, const struct fs_entry *dir, const char *name);
+/*
+ * The same in steps, so that a power cut costs little, however large the file: at every moment an entry names all of its
+ * clusters but one step's (FAT32: 128 clusters at most; exFAT: FSW_STEP bytes, or one cluster if that is more). The price
+ * is that the file is seen while it is not complete, with a smaller size. So: created under a name of its own, then
+ * renamed; renamed, then deleted; and whoever finds that name after a start deletes it before anything new is made.
+ * (A disk that writes a sector by half can leave a mix of the two names.)
+ * fsw_delete_steps frees only what the entry's size speaks of. FS_EFORMAT: a chain that ends early, holds a free or bad
+ * cluster or runs in a circle; nothing was changed. FSW_EPARAM: a folder, or an exFAT entry that lies in two sectors or
+ * has other parts than ours (fsw_delete takes those that are files).
+ */
+#define FSW_STEP     0x100000u
+int fsw_create_steps(struct fsw *w, const struct fs_entry *dir, const char *name, uint32_t sectors, struct fsw_file *f);
+int fsw_delete_steps(struct fsw *w, const struct fs_entry *dir, const char *name);
+int fsw_rename(struct fsw *w, const struct fs_entry *dir, const char *name, const char *to);     /* in one write */
 /* n sectors at sector s of the file */
 int fsw_over(struct fsw *w, const struct fsw_file *f, uint32_t s, uint32_t n, const void *buf);
 

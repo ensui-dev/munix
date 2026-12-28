@@ -5,10 +5,12 @@
  *  - ID3v2.2 / 2.3 / 2.4 (in front of MP3 files, also of FLAC files and as an "id3 " chunk inside WAV), with the
  *    ISO-8859-1, UTF-16 (BOM), UTF-16BE and UTF-8 text encodings and unsynchronisation; ID3v1 at the end as fallback;
  *  - FLAC Vorbis comments (VORBIS_COMMENT block; keys case-insensitive);
- *  - WAV RIFF LIST/INFO (INAM, IART, IPRD, ITRK / IPRT, ICRD).
+ *  - WAV RIFF LIST/INFO (INAM, IART, IPRD, ITRK / IPRT, ICRD, IGNR);
+ *  - Opus comment headers (keys as FLAC's), and the ID3v2 tag a DSF file's header points to.
  * Written from the public format descriptions: the ID3 v2.2.0 / v2.3.0 / v2.4.0 informal standards and the ID3v1
  * layout (id3.org), the Vorbis comment specification and RFC 9639 (Xiph.Org, IETF), the RIFF INFO list of the
- * Multimedia Programming Interface and Data Specifications 1.0 (IBM / Microsoft, 1991).
+ * Multimedia Programming Interface and Data Specifications 1.0 (IBM / Microsoft, 1991), RFC 3533 (Ogg pages), RFC 7845
+ * (Opus in Ogg), the DSF file format specification 1.01 (Sony, 2005).
  *
  * Also where the embedded cover picture is (ID3v2 APIC / PIC, FLAC PICTURE; the front cover when there are
  * several): its byte range in the file and its kind, for services/image to decode in place. A picture inside
@@ -50,6 +52,23 @@ typedef int (*tags_read_fn)(void *ctx, uint32_t off, void *dst, uint32_t n);
 /* the container is recognised from the content (ID3v2 / fLaC / RIFF WAVE; ID3v1 at the end of anything). Returns
    the TAGS_* bits found (0 = no tags; the fields are then empty). */
 int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t);
+
+/* the same, and what only the music library asks for: longer texts, the album artist, the genre (ID3's numbers as their
+   names; a file with several: the first) and the disc's number (0: none). A text too long for its field ends with
+   U+2026, inside the size. work: the caller's, for one text (tags_read has it on its stack: 0.5 KB). */
+#define TAGS_LIB_TEXT 64u
+#define TAGS_WORK 512u
+struct tags_lib {
+    char title[TAGS_LIB_TEXT], artist[TAGS_LIB_TEXT], album[TAGS_LIB_TEXT], album_artist[TAGS_LIB_TEXT];
+    char genre[TAGS_LIB_TEXT];
+    uint8_t disc;
+};
+int tags_read_lib(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t, struct tags_lib *l,
+                  uint8_t work[TAGS_WORK]);
+/* between the two files. genre: g's ID3 genre text becomes a name; number >= 0: that genre's name */
+typedef void (*tags_genre_fn)(char *g, int number);
+int tags_read_more(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t, struct tags_lib *l, tags_genre_fn genre,
+                   uint8_t work[TAGS_WORK]);
 
 /* what the file's header says about its sound, for a track not decoded yet (M-060). rate: the output's (DSD: the PCM
    made of it); 0 = not known. frames at that rate; 0 = not known. An MP3's length is Xing's count, else estimated from

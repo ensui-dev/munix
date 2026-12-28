@@ -4,7 +4,8 @@
  * Host harness for the tag readers (services/library/tags.c), driven by tools/tests/test_tags_host.py:
  *   test_tags FILE...      one line per file: found bits | title | artist | album | track | year | the
  *                          picture's kind | type | offset | length | the skipped parts (offset+length ...) |
- *                          rate | frames | channels | bits
+ *                          rate | frames | channels | bits | title, artist, album, album artist and genre as the
+ *                          library gets them | disc
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,7 +54,20 @@ int main(int argc, char **argv)
         }
         struct tags_format q;                   /* | rate | frames | channels | bits (tags_format) */
         if (tags_format(rd, &b, (uint32_t)n, &q) != (q.rate != 0) || (!q.rate && (q.frames || q.ch || q.bits))) return 4;
-        printf("|%u|%u|%u|%u\n", (unsigned)q.rate, (unsigned)q.frames, q.ch, q.bits);
+        printf("|%u|%u|%u|%u", (unsigned)q.rate, (unsigned)q.frames, q.ch, q.bits);
+        struct tags t2;                         /* the library's reader: the same, and its own fields */
+        struct tags_lib l;
+        unsigned char work[TAGS_WORK];
+        memset(&l, 0xA5, sizeof l);
+        if (tags_read_lib(rd, &b, (uint32_t)n, &t2, &l, work) != r) return 5;
+        if (strcmp(clean(t2.title), t.title) || strcmp(clean(t2.artist), t.artist) || strcmp(clean(t2.album), t.album) ||
+            t2.track != t.track || t2.year != t.year || t2.pic_off != t.pic_off || t2.nskip != t.nskip) return 6;
+        char *lf[5] = { l.title, l.artist, l.album, l.album_artist, l.genre };
+        for (unsigned j = 0; j < 5; j++) {
+            if (!memchr(lf[j], 0, TAGS_LIB_TEXT)) return 7;
+            printf("|%s", clean(lf[j]));
+        }
+        printf("|%u\n", l.disc);
         free(p);
     }
     return 0;

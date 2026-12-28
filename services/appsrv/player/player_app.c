@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "munix/appsrv_player.h"
 #include "munix/player.h"
+#include "munix/svc_library.h"
 #include "munix/fs.h"
 
 _Static_assert((int)PL_C_NEXT == (int)PLAYER_NEXT && (int)PL_C_VOLUME == (int)PLAYER_VOLUME, "the app's commands are the player's");
@@ -63,6 +64,8 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         m->w[2] = vol;
         return APP_OK;
     }
+    case LIB_PLAY:
+        return p->library ? p->library(c, m) : SYS_EINVAL;
     default:
         return SYS_EINVAL;
     }

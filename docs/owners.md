@@ -9,7 +9,7 @@ of that area. Since 2026-12-24.
 |---|---|
 | **Base** | `kernel/`, `arch/`, `soc/`, `boards/`, `drivers/`, `coreb/exec/`, `coreb/include/` (the core-B runtime), `sdk/` (the app and module ABI headers), `products/`, `tools/` (except the UI's generators below), `Makefile`, `.github/`, `services/storage/`, `services/usb/`, `services/usbdisk/`, `services/lend/`, `services/hooks/`, `services/power/`, `services/powerloop/`, `services/input/`, `services/display/`, `services/appsrv/` (except the media services below), `services/apps/`, `services/cfgstore/`, `services/settings/`, `services/svcmod/`, `apps/` (except `apps/ui/`); docs `releases.md`, `device_queue.md`, `design_review.md`, `building.md`, `new-firmware.md`, `ap30-player.md`, `bugs.md` (the file; each area writes its own entries), `owners.md`, `README.md`, `CONTRIBUTING.md` |
 | **UI** | `ui/` (core, scene, scenes, screens, shell, theme, fonts, console), `apps/ui/`, `services/res/`, the generators `tools/strokefont.py`, `tools/uitheme.py`, `tools/fontfile.py`, `tools/themefile.py`, `docs/ui_backlog.md`; text drawing and the font files (feature F-006) |
-| **Media** | `services/player/`, `services/library/` (the tag readers, the folder pager, the library index, the favourites' store), `services/appsrv/favs/`, `services/browser/`, `services/image/`, `services/eq/`, `coreb/dsp/`, `coreb/modules/` (decoders and DSP stages); large folders and the library index (F-005), the Opus decoder (F-007), the picture decoder |
+| **Media** | `services/player/`, `services/library/` (the tag readers, the folder pager, the library index), `services/favs/`, `services/appsrv/favs/`, `services/appsrv/library*/`, `services/browser/`, `services/image/`, `services/eq/`, `coreb/dsp/`, `coreb/modules/` (decoders and DSP stages); large folders and the library index (F-005), the Opus decoder (F-007), the picture decoder |
 | **Builder** | `builder/`, `docs/builder.md` |
 
 **Interfaces stay with the base:** `sdk/include/` (the app ABI and the service requests), the service structs
@@ -30,4 +30,4 @@ input, display, apps, app loader); `t16` (pictures), `m8a`, `m8b`, `m12a` (playb
 (fonts, screens, shell, scene, the UI as an app) go to UI; `t20` (the Bluetooth module, listen only), `t22` (emulator
 calibration) and `t24` (USB power) are the base's. The products (`products/ap30-player/`, `products/stopwatch/`) are the
 base's; the player's UI app and its player configuration are asked of UI and media. Its optional
-parts (`products/ap30-player/<part>/`) are the base's too.
+parts (`products/ap30-player/<part>/`) are the base's too, except `library/`, which is media's.

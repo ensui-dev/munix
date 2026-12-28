@@ -9,9 +9,9 @@ name = "library"
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
-provides = ["tags", "pager", "favs"]
+provides = ["tags", "pager"]
 requires = ["fs"]
-sources = ["tags.c", "pager.c", "favs.c"]
+sources = ["tags.c", "pager.c"]
 include = ["include"]
 
 [about]

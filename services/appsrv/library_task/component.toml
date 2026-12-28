@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The music library's task, memory and requests in a firmware, set up by one struct (munix/library_task.h). A firmware that
+# doesn't name it has nothing of the library.
+[component]
+name = "library-task"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["library-task"]
+requires = ["kernel", "appsrv", "appsrv-library", "lend", "sdk-headers"]
+sources = ["library_task.c"]
+include = ["include"]
+
+# the task's stack, then what describes the index (its working memory is borrowed: munix/lend.h). CPU only
+[[buffer]]
+name = "library_ram"
+region = "PMUSRAM"
+base = 0x03094400
+size = 0x900

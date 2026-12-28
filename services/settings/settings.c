@@ -38,7 +38,7 @@ static int band_ok(const struct set_band *b)
 static const uint16_t keys[] = { SET_K_VOL_LEVEL, SET_K_VOL_LIMIT, SET_K_VOL_SHOW, SET_K_THEME, SET_K_WHEEL,
                                  SET_K_BACKLIGHT, SET_K_NP_LAYOUT, SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT,
                                  SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
-                                 SET_K_THEME_FILE };
+                                 SET_K_RES_SRC, SET_K_THEME_FILE };
 
 /* a single-byte field and its range */
 static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint32_t *hi)
@@ -99,6 +99,9 @@ static int field_encode(const struct set_values *cv, uint16_t key, uint8_t *b)
         for (unsigned i = 0; i < n; i++) wr32(b + 1 + 4u * i, v->res_path[i]);
         return (int)(1u + 4u * n);
     }
+    case SET_K_RES_SRC:
+        for (unsigned i = 0; i < SET_SRC_WORDS; i++) wr32(b + 4u * i, v->res_src[i]);
+        return v->res_src[0] & 0xFFu ? (int)(4u * SET_SRC_WORDS) : 0;
     case SET_K_THEME_FILE: {
         int n = 0;
         for (; n < (int)SET_THEME_NAMEC - 1 && v->theme_file[n]; n++) b[n] = (uint8_t)v->theme_file[n];
@@ -163,6 +166,10 @@ static int field_decode(struct set_values *v, uint16_t key, const uint8_t *b, in
         if (n < 1 || b[0] > SET_RES_DEPTH || n != 1 + 4 * (int)b[0]) return -1;
         v->res_depth = b[0];
         for (unsigned i = 0; i < b[0]; i++) v->res_path[i] = rd32(b + 1 + 4u * i);
+        return 1;
+    case SET_K_RES_SRC:
+        if (n && (n != (int)(4u * SET_SRC_WORDS) || !b[0])) return -1;
+        for (unsigned i = 0; i < SET_SRC_WORDS; i++) v->res_src[i] = n ? rd32(b + 4u * i) : 0u;
         return 1;
     case SET_K_THEME_FILE:
         if (n < 0 || n >= (int)SET_THEME_NAMEC) return -1;
@@ -245,7 +252,7 @@ int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned
 
 int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms)
 {
-    if (key == SET_K_RESUME || key == SET_K_RES_PATH || key == SET_K_VOL_LEVEL) return SET_EKEY;   /* the player's */
+    if (key == SET_K_RESUME || key == SET_K_RES_PATH || key == SET_K_RES_SRC || key == SET_K_VOL_LEVEL) return SET_EKEY;   /* the player's */
     if (len > EQ_MAX_BYTES) return SET_EINVAL;
     lock(s);
     struct set_values t = s->v;
@@ -319,6 +326,19 @@ void settings_resume_path(struct settings *s, uint32_t now_ms, const uint32_t *p
     s->resume_due = 1;                           /* another folder: as a track change */
     v->res_depth = (uint8_t)n;
     for (unsigned i = 0; i < n; i++) v->res_path[i] = path[i];
+}
+void settings_resume_src(struct settings *s, uint32_t now_ms, const uint32_t w[SET_SRC_WORDS])
+{
+    int same = 1;
+    for (unsigned i = 0; i < SET_SRC_WORDS; i++) {
+        uint32_t x = w ? w[i] : 0u;
+        if (s->v.res_src[i] != x) same = 0;
+        s->v.res_src[i] = x;
+    }
+    if (same) return;
+    if (!s->resume_dirty) s->resume_saved_at = now_ms;
+    s->resume_dirty = 1;
+    s->resume_due = 1;
 }
 
 int settings_poll(struct settings *s, uint32_t now_ms, int busy)

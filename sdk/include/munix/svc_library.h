@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The music library for apps: DRAFT 3 (2026-12-27), no service behind it yet. Lists by artist, album, genre and
- * title, the favourites and the playlists of a volume. What the library holds and what it is doing is on its status
- * page, read without a call (app_page_read); a list's rows are copied a page at a time.
- * Not part of app ABI 1.3: numbers and structs may change until the service exists; only the UI app uses it.
+ * The music library for apps: DRAFT 4 (2026-12-28); services/appsrv/library serves it, except for the favourites and the
+ * playlists (not yet). Lists by artist, album, genre and title, the favourites and the playlists of a volume. What the
+ * library holds and what it is doing is on its status page, read without a call (app_page_read); a list's rows are copied
+ * a page at a time.
+ * Not part of app ABI 1.3: numbers and structs may still change while it is a draft; only the UI app uses it.
  *
  * LIB_PLAY goes to the player (APP_CAP_PLAYER), all others to the folder browser's service (APP_CAP_MUSIC). No
  * session: a request names its list whole. An image without a library answers SYS_EINVAL to LIB_STATUS.
@@ -36,7 +37,7 @@ enum {
     /* w1 = struct lib_list, w2 = the identity (uint32_t[2]), w3 = the row it last had (a hint: right, it costs
        nothing) -> w1 = its row, or LIB_NOROW */
     LIB_FIND = 50,
-    /* w1 = struct lib_list, w2 = uint16_t[LIB_LETTERS_N], w3 = its size -> w1 = LIB_LETTERS_N, or 0: this list isn't
+    /* w1 = struct lib_list, w2 = uint32_t[LIB_LETTERS_N], w3 = its size -> w1 = LIB_LETTERS_N, or 0: this list isn't
        sorted by name. Entry i is the first row at letter i or after it: a letter without rows has the next one's row
        (the list's length after the last), so the letter of a row is the last i whose entry is not above it */
     LIB_LETTERS = 51,
@@ -64,7 +65,8 @@ enum {
     LIB_L_PLAYLISTS,
     LIB_L_ARTIST_ALBUMS,    /* a = artist: by year, then name */
     LIB_L_ARTIST_SONGS,     /* a = artist: all songs, album by album in that order */
-    LIB_L_ALBUM_SONGS,      /* a = album: by disc and number; always the whole album, whatever it was opened from */
+    LIB_L_ALBUM_SONGS,      /* a = album: by disc and number; always the whole album, whatever it was opened from. A row
+                               LIB_F_UNKNOWN in an artist's albums: that artist's songs without an album */
     LIB_L_GENRE_ARTISTS,    /* a = genre: by name */
     LIB_L_GENRE_SONGS,      /* a = genre: artist by artist */
     LIB_L_GENRE_ALBUMS,     /* a = genre, b = artist: the albums with a song of that genre, by year */
@@ -73,21 +75,21 @@ enum {
 struct lib_list {
     uint8_t list, volume;               /* LIB_L_*; 0 the microSD, 1 the internal volume (as BRS_ROOT) */
     uint16_t gen;                       /* lib_vol.c_lists of that volume; LIB_L_FAVS: lib_status.c_favs */
-    uint16_t a, b;
+    uint32_t a, b;
 };
 
 enum { LIB_R_SONG = 0, LIB_R_ARTIST, LIB_R_ALBUM, LIB_R_GENRE, LIB_R_PLAYLIST };
 #define LIB_F_FAV      0x01u            /* a song that is a favourite */
-#define LIB_F_PLAYING  0x02u            /* the song playing, or the row that holds it (read again when pl_status
+#define LIB_F_PLAYING  0x02u            /* the song playing, in any list of songs (read again when pl_status
                                            c_track moves) */
 #define LIB_F_MISSING  0x04u            /* a favourite whose file isn't found: it can be removed, not played */
 #define LIB_F_UNKNOWN  0x08u            /* the row of songs without this tag, always last: `text` is empty, the UI has
                                            the word for it */
 #define LIB_F_VARIOUS  0x10u            /* the artist "Various artists" that the library made up: likewise */
-struct lib_row {                        /* 120 bytes */
+struct lib_row {                        /* 124 bytes */
     uint32_t id[2];                     /* the identity, low word first */
-    uint16_t num;                       /* for lib_list.a and .b */
-    uint16_t songs;                     /* songs in it (not a song: 0) */
+    uint32_t num;                       /* for lib_list.a and .b */
+    uint32_t songs;                     /* songs in it (not a song: 0) */
     uint16_t len_s;                     /* a song's length in seconds, 0 unknown */
     uint16_t year;                      /* a song's or an album's, 0 unknown */
     uint16_t track;                     /* a song's number on its disc, 0 unknown */
@@ -117,18 +119,27 @@ enum {
     LIB_P_WRITE,        /* failed while the index was written */
     LIB_P_LEFT_OUT,     /* more songs than fit: `left_out` of them are only in Folders */
     LIB_P_FOLDER,       /* the index's folder has no free entry */
+    LIB_P_HOME,         /* the player's internal storage, where the lists are kept, can't be used */
 };
 enum { LIB_FP_NONE = 0, LIB_FP_FULL, LIB_FP_NOT_KEPT };    /* LIB_FP_NOT_KEPT stays until the change is kept */
-struct lib_vol {                        /* 24 bytes */
+/* lib_vol.busy, with LIB_ST_FIRST or LIB_ST_READY */
+enum {
+    LIB_B_NO = 0,
+    LIB_B_WORKING,      /* songs are being looked for or read */
+    LIB_B_PAUSE,        /* waiting for the music to pause or stop: writing to the card could make gaps in it. `read`
+                           stands still meanwhile */
+};
+struct lib_vol {                        /* 36 bytes */
     uint16_t c_lists;                   /* moves when the lists change: at an update's end, with a card swap */
     uint8_t state, problem;             /* LIB_ST_*, LIB_P_*; a problem can come with LIB_ST_READY (old lists) */
-    uint8_t busy, need_mb;
-    uint16_t read, to_read;             /* songs read, songs to read (0: not known yet) */
-    uint16_t songs, artists, albums, genres, playlists;
-    uint16_t left_out, pad;
+    uint8_t busy, pad;                  /* LIB_B_* */
+    uint32_t read, to_read;             /* songs read, songs to read (0: not known yet); the same: the lists are being sorted */
+    uint32_t songs, left_out;
+    uint16_t artists, albums, genres, playlists;
+    uint16_t need_mb, pad2;             /* LIB_P_ROOM, LIB_P_PIECES: the size of the index's file */
 };
-#define LIB_STATUS_VERSION 1u
-struct lib_status {                     /* 64 bytes */
+#define LIB_STATUS_VERSION 2u
+struct lib_status {                     /* 88 bytes */
     volatile uint32_t seq;              /* odd while the page is written */
     uint16_t size, version;
     uint16_t c_state;                   /* moves with everything below but `read` and `to_read` */
@@ -137,8 +148,8 @@ struct lib_status {                     /* 64 bytes */
     uint8_t fav_problem, pad;           /* LIB_FP_* */
     struct lib_vol vol[2];
 };
-_Static_assert(sizeof(struct lib_list) == 8 && sizeof(struct lib_row) == 120 && sizeof(struct lib_vol) == 24 &&
-               sizeof(struct lib_status) == 64, "the library's structs, as apps read them");
+_Static_assert(sizeof(struct lib_list) == 12 && sizeof(struct lib_row) == 124 && sizeof(struct lib_vol) == 36 &&
+               sizeof(struct lib_status) == 88, "the library's structs, as apps read them");
 
 #if !defined(__wasm__)
 static inline const volatile struct lib_status *lib_status_page(void)
@@ -164,9 +175,9 @@ static inline int32_t lib_find(const struct lib_list *l, const uint32_t id[2], u
     return e;
 }
 /* LIB_LETTERS_N, 0 = not sorted by name, < 0 = error */
-static inline int32_t lib_letters(const struct lib_list *l, uint16_t first[LIB_LETTERS_N])
+static inline int32_t lib_letters(const struct lib_list *l, uint32_t first[LIB_LETTERS_N])
 {
-    sys_msg m = { { LIB_LETTERS, (uint32_t)(uintptr_t)l, (uint32_t)(uintptr_t)first, 2u * LIB_LETTERS_N, 0, 0 } };
+    sys_msg m = { { LIB_LETTERS, (uint32_t)(uintptr_t)l, (uint32_t)(uintptr_t)first, 4u * LIB_LETTERS_N, 0, 0 } };
     int32_t e = app_req(APP_CAP_MUSIC, &m);
     return e != APP_OK ? e : (int32_t)m.w[1];
 }

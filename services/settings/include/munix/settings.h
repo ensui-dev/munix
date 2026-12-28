@@ -42,6 +42,8 @@
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
                                                     level (the product's own folder hash), n <= SET_RES_DEPTH */
+#define SET_K_RES_SRC     0x0122u                /* the library's list the resume point's song plays from (SET_SRC_WORDS u32: the
+                                                    library's own form, its first byte the kind of list); empty: none */
 #define SET_K_SCREEN_OFF  0x0130u                /* u16: seconds until the screen goes off, 0 = never */
 #define SET_K_BACKLIGHT   0x0131u                /* u8: percent, SET_BL_MIN..100 */
 
@@ -54,6 +56,7 @@
 #define SET_BL_MIN        5u
 #define SET_ACCENTS       6u
 #define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
+#define SET_SRC_WORDS     7u
 #define SET_RES_DEPTH     8u                     /* = the browser's BR_DEPTH */
 
 struct set_band {                                /* = struct eq_band's fields (munix/eqcoef.h) */
@@ -77,6 +80,7 @@ struct set_values {
     uint32_t res_folder, res_name, res_frame;    /* player_name_hash of folder and file; 0 = none */
     uint8_t res_depth;                           /* the resume folder's levels below the root (0: res_folder only) */
     uint32_t res_path[SET_RES_DEPTH];
+    uint32_t res_src[SET_SRC_WORDS];
     char theme_file[SET_THEME_NAMEC];            /* "": none (theme alone) */
 };
 
@@ -112,6 +116,8 @@ void settings_resume(struct settings *s, uint32_t now_ms, uint8_t volume, uint32
 /* the resume folder's path from the root (n hashes, n <= SET_RES_DEPTH; 0 = only res_folder); written with the next
    resume write */
 void settings_resume_path(struct settings *s, uint32_t now_ms, const uint32_t *path, unsigned n);
+/* the list it plays from; NULL: a folder */
+void settings_resume_src(struct settings *s, uint32_t now_ms, const uint32_t w[SET_SRC_WORDS]);
 /* call every few hundred ms; busy = a track transition is in progress. 1 = it wrote */
 int settings_poll(struct settings *s, uint32_t now_ms, int busy);
 /* power-off / low battery: write anything pending now. Returns the store's result (CFG_OK when nothing pending) */

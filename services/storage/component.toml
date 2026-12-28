@@ -2,7 +2,7 @@
 # Copyright (c) the MUNIX contributors
 #
 # Storage service: partition maps with the write guard, FAT32 + exFAT reader with cluster runs (M6), block server (M10b:
-# one task owns a device), the first writes on both formats (fsw.c; linked only into images that call it). Portable C
+# one task owns a device), the first writes on both formats (fsw.c, through volwr.c's bounds; linked only into images that call it). Portable C
 # (host-tested: tools/tests/test_storage_host.py, test_fsw_host.py). MUNIX specs storage.md § Interfaces.
 [component]
 name = "storage"
@@ -11,7 +11,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["part", "fs", "blk"]
 requires = ["kernel"]
-sources = ["part.c", "area.c", "fs.c", "blk.c", "deadspot.c", "fsw.c"]
+sources = ["part.c", "area.c", "fs.c", "blk.c", "deadspot.c", "fsw.c", "volwr.c"]
 include = ["include"]
 
 [options.fat_window]

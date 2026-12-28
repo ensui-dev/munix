@@ -44,7 +44,7 @@ class FswHost(unittest.TestCase):
                     g.seek(start * 512)
                     shutil.copyfileobj(f, g)
                 os.remove(out)
-                env = {k: x for k, x in os.environ.items() if k not in ("FSW_SHARED", "FSW_WIN")} | dict(env_)
+                env = {k: x for k, x in os.environ.items() if k not in ("FSW_SHARED", "FSW_WIN", "FSW_STEPS")} | dict(env_)
                 r = subprocess.run([exe, img, str(start), out, *args], capture_output=True, text=True, env=env)
                 c = subprocess.run([fsck, "-n", out], capture_output=True, text=True) if r.returncode == 0 else None
                 for p in (img, out):
@@ -63,6 +63,11 @@ class FswHost(unittest.TestCase):
     def test_plan_with_cuts_shared(self):
         """the volume shared (the writes as steps of the device's task), one sector at a time for free space"""
         self.judge("tests/host/test_fsw.c", PLAN, 0, "2", FSW_SHARED="1")
+
+    def test_steps_with_cuts(self):
+        """created, renamed and deleted in steps"""
+        self.judge("tests/host/test_fsw.c", PLAN, 0, "3", FSW_STEPS="1", FSW_WIN="8")
+        self.judge("tests/host/test_fsw.c", PLAN, 0, "4", FSW_STEPS="1", FSW_SHARED="1")
 
     def test_limits(self):
         self.judge("tests/host/test_fsw_edge.c", EDGE, 2048)

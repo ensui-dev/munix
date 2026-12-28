@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The favourites' store in an area of the internal flash (munix/favs.h). Needs no library and no player. Host-tested:
+# tools/tests/test_favs_host.py.
+[component]
+name = "favs"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["favs"]
+requires = ["part"]
+sources = ["favs.c"]
+include = ["include"]

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's music library: its card's music in lists, kept as an index on the internal volume (services/appsrv/
+# library_task, library_play). Off the product's list: no library code, no fixed memory for it.
+[component]
+name = "ap30-player-library"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "library-task", "library-play", "lend", "hooks"]
+sources = ["library.c"]
+include = []
+
+[about]
+title = "Music library"
+text = "Shows your music by artist, album, song and genre. Without it you choose music by folder."

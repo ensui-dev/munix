@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The music library's index: built from a volume's folders, kept in a file, read as sorted lists. The services that offer
+# it to apps are services/appsrv/library and library_task. A firmware that only reads tags or lists folders takes
+# services/library alone.
+[component]
+name = "library-index"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["libbuild", "libread", "libwalk", "libfile"]
+requires = ["fs", "tags", "pager", "sdk-headers"]
+sources = ["collate.c", "extsort.c", "names.c", "librec.c", "idxfile.c", "libbuild.c", "libread.c", "libwalk.c", "libfile.c", "tagslib.c"]
+include = ["include"]
+
+[about]
+title = "Library index"
+text = "Sorts a card's music by title, artist, album and genre. It belongs to the music library."

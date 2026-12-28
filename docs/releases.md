@@ -9,8 +9,8 @@ Two projects are released from this repository, each with its own goals and its 
   will get a name of its own.
 
 What a second firmware could use belongs to MUNIX; what only this player needs stays in `products/ap30-player/`.
-The milestones (M0-M14) are engineering steps and are counted separately. The definitions are in the specification
-(architecture.md § 11.1).
+The milestones (M0-M14) are engineering steps and are counted separately. What alpha, beta and v1 mean for the
+player is defined in the specification (architecture.md § 11.1); for MUNIX, the lists below say it.
 
 Status: 2026-12-28. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **in work**,
 **open** (not started), **waits** (blocked on a decision in the last section).
@@ -60,11 +60,11 @@ longer use, then the freeze of the interfaces.
 | A-6 | The settings store (volume, EQ, last position, theme, wheel behaviour), surviving power cuts (D-017 stage 1, D-018): a ring of checksummed slots in MUNIX's own area, the last 1 MiB of part 1 | **done**: [M12b](m12b.md) passed on the device 2026-12-27, and the AP30 player's user confirms the same day that theme, key actions and settings stay |
 | A-7 | A tagged release with published hashes and an install / recovery guide for the few testers (D-019) | **open** |
 | A-8 | Loader mode from the computer, without buttons, with a tool that needs no administrator rights | **built**: the reboot is A-5's; the tool needs root today |
-| A-9 | The music library: artists, albums, genres, search by letter, playlists; its index built once and kept, never a rebuild after a power cut | **in work**: runs in ap30emu with 20,000 songs, its index on the internal storage for now; not in the player yet; writing there is tried on the device first |
+| A-9 | The music library: artists, albums, genres, search by letter, playlists; its index built once and kept, never a rebuild after a power cut | **in work**: runs in ap30emu with 20,000 songs, without playlists and the list of favourites yet; its index on the internal storage for now; a part of the player, switched off until writing there has been tried on the device |
 | A-10 | Favourites that survive a card swap (F-001), and the actions menu for a track (UI backlog B-8) | **in work**: the menu, and marking the playing track as a favourite; the list of favourites comes with the library (A-9) |
 | A-11 | Writes to the card and the user volume: MUNIX's own files first (D-017 stage 1), FAT32 and exFAT | **in work**: creates, overwrites and deletes its own files in ap30emu; T25 on the device with a spare card; not in the player yet |
 | A-12 | Copying music over USB: the computer writes the card and the user volume (D-017 stage 2) | **open**: the USB class is read-only today |
-| A-13 | The updater (D-010, D-017 stage 3): FW2 = the last good version, header-last writes, trial boot, return to it by itself; the official firmware always accepted | **open**: designed (architecture.md § 8.3); a tool on the computer installs with a saved way back |
+| A-13 | The updater (D-010, D-017 stage 3): the new version goes to FW2, is tried there and then copied over FW1; header-last writes, return to the old version by itself; the official firmware always accepted | **open**: designed (architecture.md § 8.3); a tool on the computer installs with a saved way back |
 | A-14 | AAC, our own decoder, AAC-LC first (D-021) | **open** |
 | A-15 | Bluetooth: MUNIX powers and drives the JieLi module (D-022), as a service loaded only when it is switched on (D-041) | **open**: loading a service on demand works in ap30emu ([T26](t26.md)); the module's commands are known from the stock firmware (peripherals.md § 3); the protocol and the serial line are written and run against ap30emu's model of the module ([T27](t27.md), 2026-12-27); [T20](t20.md) listens to the real one first. Open: the remembered devices, the volume while connected, the UI, the player's part |
 | A-16 | USB DAC mode: the audio path handed to the Realtek chip (D-022), loaded on demand in the same way (D-041) | **open**: the switch order is known from the stock firmware, some pins' roles are not |

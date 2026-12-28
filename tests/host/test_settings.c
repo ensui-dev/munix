@@ -177,6 +177,38 @@ int main(void)
     reopen();
     CHECK(s.v.vol_level == 33 && s.v.res_name == 3 && s.v.res_frame == 7);
 
+    /* the list the song plays from: the same again changes nothing, another is due at once, none is an empty value */
+    {
+        const uint32_t src[SET_SRC_WORDS] = { 8u | 77u << 16, 1, 2, 3, 4, 0xDDDD0005u, 0xEEEE0006u };
+        uint32_t other[SET_SRC_WORDS];
+        settings_resume_src(&s, 550000, 0);
+        CHECK(!s.resume_dirty);
+        settings_resume_src(&s, 550000, src);
+        CHECK(s.resume_dirty && s.resume_due && settings_poll(&s, 550000, 0) == 1);
+        reopen();
+        CHECK(memcmp(s.v.res_src, src, sizeof src) == 0 && s.v.res_name == 3 && s.fixed == 0);
+        uint32_t w = nwrites;
+        settings_resume_src(&s, 560000, src);
+        CHECK(!s.resume_dirty && settings_poll(&s, 560000, 0) == 0 && nwrites == w);
+        memcpy(other, src, sizeof other);
+        other[0] += 1u << 16;                    /* the next song of the list */
+        settings_resume_src(&s, 570000, other);
+        CHECK(s.resume_dirty && s.resume_due && settings_flush(&s, 570000) == CFG_OK);
+        uint8_t raw[29] = { 8 };                 /* a wrong length, or no kind of list: none, and the other keys stay */
+        for (int i = 0; i < 3; i++) {
+            if (i == 2) raw[0] = 0;
+            CHECK(cfg_set(&st, SET_K_RES_SRC, raw, i == 0 ? 27 : i == 1 ? 29 : 28) == CFG_OK && cfg_commit(&st) == CFG_OK);
+            reopen();
+            CHECK(!s.v.res_src[0] && !s.v.res_src[6] && s.v.res_name == 3 && s.v.vol_level == 33);
+        }
+        settings_resume_src(&s, 580000, src);
+        CHECK(settings_flush(&s, 580000) == CFG_OK);
+        settings_resume_src(&s, 580100, 0);
+        CHECK(s.resume_dirty && settings_flush(&s, 580100) == CFG_OK);
+        reopen();
+        CHECK(!s.v.res_src[0] && !s.v.res_src[6] && s.v.res_name == 3);
+    }
+
     /* the resume folder's path: written with the resume point, read back; the same path again changes nothing */
     {
         const uint32_t path[3] = { 0xAAAA0001u, 0xBBBB0002u, 0xCCCC0003u };
@@ -230,6 +262,7 @@ int main(void)
     CHECK(settings_get_key(&s, SET_K_TEXT_SIZE, kb, sizeof kb) == 1 && kb[0] == 1);
     CHECK(settings_put_key(&s, SET_K_RESUME, kb, 14, 800000) == SET_EKEY);   /* the player's */
     CHECK(settings_put_key(&s, SET_K_RES_PATH, kb, 1, 800000) == SET_EKEY);
+    CHECK(settings_put_key(&s, SET_K_RES_SRC, kb, 28, 800000) == SET_EKEY);
     uint8_t eq[4 + 9] = { 1, 1, 0xF6, 0xFF, 0, 0xE8, 0x03, 0, 0, 0x1E, 0, 0x46, 0 };   /* on, 1 band, -1.0 dB */
     CHECK(settings_put_key(&s, SET_K_EQ, eq, sizeof eq, 800000) == 0 && s.v.eq_n == 1 && s.v.eq[0].f0 == 1000u &&
           s.v.eq[0].gain_db10 == 30 && s.v.eq_preamp_db10 == -10);

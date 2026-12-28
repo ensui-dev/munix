@@ -21,6 +21,8 @@ struct plapp {
        NULL: refused */
     int (*folder)(void *ctx, const struct k_task *t, struct fs_entry *dir);
     void *folder_ctx;
+    /* LIB_PLAY (munix/svc_library.h): the image's library, 0: none */
+    int32_t (*library)(const struct appsrv_caller *c, const k_msg_t *m);
     /* PL_WHERE: the open track's folder: its levels' name hashes into path[PL_PATH_MAX], its volume; -> the levels */
     int (*where)(void *ctx, uint32_t *path, unsigned *vol);
     void *where_ctx;

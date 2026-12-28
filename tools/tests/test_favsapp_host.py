@@ -15,10 +15,10 @@ import fsimage  # noqa: E402
 
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
 INC = ["services/appsrv/include", "services/appsrv/browser/include", "services/appsrv/favs/include", "sdk/include",
-       "kernel/include", "kernel/user/include", "services/browser/include", "services/library/include",
+       "kernel/include", "kernel/user/include", "services/browser/include", "services/library/include", "services/favs/include",
        "services/storage/include", "soc/rknanod/include"]
 SRC = ["tests/host/test_favsapp.c", "services/appsrv/favs/favs_app.c", "services/appsrv/browser/browser_app.c",
-       "services/browser/browser.c", "services/library/pager.c", "services/library/favs.c", "services/storage/fs.c",
+       "services/browser/browser.c", "services/library/pager.c", "services/favs/favs.c", "services/storage/fs.c",
        "soc/rknanod/src/crc32.c"]
 
 

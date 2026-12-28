@@ -27,7 +27,7 @@ void ap30_card_theme(const struct ui_thm *(*fn)(void *buf));
 int ap30_dsp_add(const struct player_dsp *stage);        /* PART_EARLY only: a sound stage, after those before it */
 struct fs_vol *ap30_card(void);                  /* the microSD's; only read */
 /* the internal volume, NULL: none (from PART_READY on). *write: how files get written there, in the volume's own task;
-   NULL: not in this image */
+   NULL: not in this image (the option internal_files) */
 struct fs_vol *ap30_internal(fsw_write_fn *write);
 const struct part_int0 *ap30_map(void);          /* the internal flash as it was read (valid: only when it was) */
 struct plapp *ap30_player_app(void);             /* the player's service: its page as the apps see it, plapp_fav() */
@@ -41,6 +41,18 @@ struct fs_dir *ap30_dir(void);                   /* room for one open folder: in
 struct res_store;
 const struct res_store *ap30_slot(void);         /* the files in the firmware slot that was started, NULL: none readable */
 void ap30_can(uint32_t bits);                    /* SYSI_CAN_*: the part is there, for the apps; before the first app */
+const struct pl_status *ap30_status(void);       /* the player's page as the apps see it */
+int ap30_computer(void);                         /* a computer uses the volumes */
+/* the way to the folder that plays: its levels' name hashes, *depth of them; own: room for one. Main loop */
+const uint32_t *ap30_playing_where(uint32_t *own, unsigned *depth);
+void ap30_playing_folder(const uint32_t *path, unsigned depth, uint32_t id);      /* the playing song's, from a list */
+struct ap30_lists {                              /* playing from lists (munix/player.h, munix/library_play.h) */
+    int (*open)(const struct player_src *s, uint32_t *row, uint32_t *total);
+    int (*rows)(uint32_t first, unsigned n, struct pg_slot *out);
+    int32_t (*request)(const struct appsrv_caller *c, const k_msg_t *m);
+    int (*kept)(const uint32_t **w);
+};
+void ap30_play_lists(const struct ap30_lists *l);        /* PART_READY or PART_LATE; copied */
 void ap30_log(const char *text);
 void ap30_usb_state(int up, int computer);       /* for the clock and the apps' system page */
 void ap30_before_loader(int dark);               /* a reboot into loader mode follows: 0 apps and sound end, 1 dark */

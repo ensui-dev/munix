@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * services/library/favs.c on the host (tools/tests/test_favs_host.py): what is the same song; adding, removing, the
+ * services/favs/favs.c on the host (tools/tests/test_favs_host.py): what is the same song; adding, removing, the
  * list; a power cut at every sector written, the sector left old, new, mixed or unreadable; a half lost after a move,
  * then more changes (its old log must not come back); a full list; a failing or newer area; random runs of all of it.
  * After every restart the list must be one that existed: no older than the last one kept.

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The music library as a service (LIB_* of APP_CAP_MUSIC; specs library.md): a background task keeps a card's index up to
+# date, the browser's task answers with its lists. Host-tested: tools/tests/test_libapp_host.py.
+[component]
+name = "appsrv-library"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appsrv-library"]
+requires = ["appsrv", "libbuild", "libread", "libwalk", "libfile", "sdk-headers"]
+sources = ["library_app.c"]
+include = ["include"]

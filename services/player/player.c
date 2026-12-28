@@ -419,6 +419,14 @@ static volatile uint32_t det_seq, det_clock;    /* det_seq odd while the player 
  * still being fed, with that track in it (early_chunk), so the next one follows without a gap. Where that cannot be
  * done (round the folder's end, a stage buffer too small), it is loaded once the track has played out: a short gap. */
 static struct pager ppg;
+/* A list of songs (player_cfg.list_open) instead of a folder: the same chunks, but its rows come by their position, so
+ * no pager and no samples; a file's name says nothing about its place (several may have the same) */
+#define LIST_CHUNK 32u                          /* a row costs up to a card read of its own: fewer than a folder's */
+#define LIST_BACK 8u                            /* rows before the one asked for: Previous without a read */
+static struct player_src src;
+static uint8_t listing;
+static uint32_t list_total;
+static uint32_t total(void) { return listing ? list_total : ppg.total; }
 static struct pg_key psamp_def[2];               /* without player_cfg.page_keys: two samples */
 static uint16_t pcount_def[3];
 static uint16_t pheap[PLAYER_CHUNK];             /* the pager's heap: the player's own (the browser has its own) */
@@ -670,9 +678,9 @@ static int take_chunk(const struct pg_slot *sl, int c, uint32_t first, uint32_t 
     ntrk = n;
     wbase = first;
     player_st.wbase = wbase;
-    early_ok = (uint32_t)c > EARLY_BACK && first + (uint32_t)c < ppg.total;
+    early_ok = (uint32_t)c > EARLY_BACK && first + (uint32_t)c < total();
     if (early_ok) {
-        early_key = sl[(uint32_t)c - EARLY_BACK - 1u].key;
+        if (!listing) early_key = sl[(uint32_t)c - EARLY_BACK - 1u].key;
         early_pos = first + (uint32_t)c - EARLY_BACK - 1u;
     }
     return n;
@@ -687,7 +695,11 @@ static int read_chunk(uint32_t pos, uint32_t hash)
     unsigned room = cfg->stage_sect * 512u / (unsigned)sizeof(struct pg_slot);
     if (room < pl_page) return -1;               /* (the stage buffer holds a chunk of slots) */
     uint32_t first = 0;
-    int c = hash ? pg_chunk_of(&ppg, hash, sl, &first, &dir, &ent) : pg_chunk(&ppg, pos, sl, &first, &dir, &ent);
+    int c;
+    if (listing) {
+        first = pos > LIST_BACK ? pos - LIST_BACK : 0u;
+        c = cfg->list_rows(first, LIST_CHUNK, sl);
+    } else c = hash ? pg_chunk_of(&ppg, hash, sl, &first, &dir, &ent) : pg_chunk(&ppg, pos, sl, &first, &dir, &ent);
     tcache_grp = 0xFFFFFFFFu;                    /* the stage buffer held slots */
     if (c < 0 || (hash && !c)) return c;
     if (hash) pos = first;
@@ -721,6 +733,7 @@ static void scan_dir(const struct fs_entry *d, const char *label, uint32_t h)
     for (unsigned k = 0; k < nl; k++) player_st.folder_name[k] = label[k];
     player_st.folder_name[nl] = 0;
     player_st.folder_id = pg_folder_id(cur_vol, d->cluster);
+    listing = 0;
     page_cnt = 0;
     page_move = 0;
     read_fail_t = -1;
@@ -741,6 +754,34 @@ static void scan_dir(const struct fs_entry *d, const char *label, uint32_t h)
         return;                                  /* (a folder without tracks is no failure) */
 unread:
     player_st.open_fail = PLAYER_OPEN_FOLDER;
+}
+
+/* the list src from row (PLAYER_SRC_FIND: the song it names): that row's index in tk[], -1 = nothing to play */
+static int scan_list(uint32_t row)
+{
+    static const char label[] = "/LIBRARY";
+    for (unsigned i = 0; i < sizeof label; i++) player_st.folder[i] = label[i];
+    player_st.folder_name[0] = 0;
+    player_st.folder_id = 0;
+    ntrk = 0;
+    listing = 1;
+    list_total = 0;
+    page_cnt = 0;
+    page_move = 0;
+    read_fail_t = -1;
+    player_st.left_out = player_st.bad_tracks = 0;
+    player_st.wtotal = 0;
+    player_st.open_fail = PLAYER_OPEN_OK;
+    if (cfg->list_open(&src, &row, &list_total)) { list_total = 0; player_st.open_fail = PLAYER_OPEN_FOLDER; return -1; }
+    player_st.wtotal = list_total;
+    page_cnt = list_total > LIST_CHUNK ? 2u : list_total ? 1u : 0u;
+    if (!page_cnt) return -1;
+    if (load_chunk(page_cnt > 1 ? row : 0u) <= 0 || row < wbase || row - wbase >= (uint32_t)ntrk) {
+        ntrk = 0;
+        player_st.open_fail = PLAYER_OPEN_FOLDER;
+        return -1;
+    }
+    return (int)(row - wbase);
 }
 
 static void scan(uint32_t h)                    /* (h: as scan_dir) */
@@ -770,7 +811,7 @@ uint32_t player_name_hash(const char *name)
     return h ? h : 1u;                          /* 0 means "no resume point" */
 }
 
-int player_count(void) { return page_cnt > 1 ? (int)ppg.total : ntrk; }
+int player_count(void) { return page_cnt > 1 ? (int)total() : ntrk; }
 int player_base(void) { return page_cnt > 1 ? (int)wbase : 0; }
 
 int player_track(int i, struct player_track *o)
@@ -890,7 +931,7 @@ static int step_track(int t, int dir_)
 {
     int n = next_from(t, dir_);
     for (unsigned tries = 0; (n == NEXT_PAGE || n == PREV_PAGE) && tries < 64u; tries++) {
-        if (load_chunk(chunkwalk_edge(&cw, dir_, ppg.total)) <= 0) return -1;
+        if (load_chunk(chunkwalk_edge(&cw, dir_, total())) <= 0) return -1;
         n = next_from(chunkwalk_from(&cw, dir_), dir_);
     }
     return n < 0 ? -1 : n;
@@ -934,7 +975,7 @@ static int open_feed(int t)
    chunk's, so a run of bad tracks longer than a chunk is passed too. */
 static int open_from(int nt, int now)
 {
-    int limit = page_cnt > 1 ? (int)ppg.total : ntrk;
+    int limit = page_cnt > 1 ? (int)total() : ntrk;
     for (int k = 0; nt >= 0 && k <= limit; k++) {
         if (!open_feed(nt)) return 0;
         if (!tk_bad(nt)) return -1;
@@ -1663,12 +1704,16 @@ static uint32_t seek_ms;                         /* when cmd_seek's first press 
 static struct vol_turn cmd_vol;
 static volatile int cmd_open;
 static struct fs_entry open_dir;
+static struct player_src open_src, adopt_src;
+static volatile uint8_t adopt;                   /* adopt_src waits */
+static uint32_t pause_ms;                        /* when cmd_pause came */
 static volatile uint32_t open_hash;
 static volatile unsigned open_vol;
 static uint32_t open_frame;                      /* player_open_at's: where in the track, */
 static uint8_t open_how;                         /* and OPEN_* */
 #define OPEN_AT 1u                               /* as at start-up: a missing track leaves it paused */
 #define OPEN_PAUSED 2u
+#define OPEN_LIST 8u                             /* open_src */
 #define OPEN_CFG 4u                              /* the configured folder, not open_dir */
 
 void player_open(const struct fs_entry *d, uint32_t name_hash) { player_open_on(cur_vol, d, name_hash); }
@@ -1690,12 +1735,38 @@ static void open_post(unsigned vol, const struct fs_entry *d, uint32_t name_hash
     open_hash = name_hash;
     open_frame = frame;
     open_how = (uint8_t)(how | (d ? 0u : OPEN_CFG));
+    cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;      /* (those were for the song before; what comes from now on is
+                                                            for the one asked for) */
     cmd_open = 1;
     port_crit_exit(k);
     if (me) k_signal(me, EV_CMD);
 }
 
 void player_open_on(unsigned vol, const struct fs_entry *d, uint32_t name_hash) { open_post(vol, d, name_hash, 0, 0); }
+
+void player_open_list(unsigned vol, const struct player_src *s)
+{
+    if (!cfg || !cfg->list_open) return;
+    uint32_t k = port_crit_enter();              /* (the two together) */
+    open_src = *s;
+    open_post(vol, 0, 0, 0, OPEN_LIST);
+    port_crit_exit(k);
+}
+void player_adopt_list(const struct player_src *s)
+{
+    if (!cfg || !cfg->list_open || adopt) return;
+    adopt_src = *s;
+    __asm volatile("" ::: "memory");
+    adopt = 1;
+    if (me) k_signal(me, EV_CMD);
+}
+int player_adopting(void) { return adopt; }
+int player_turn(void) { return vol_turn(); }
+int player_listing(void) { return listing; }
+void player_song_folder(int place, uint32_t folder_id)
+{
+    if (listing && place >= 0) player_st.folder_id = folder_id;
+}
 
 void player_open_at(unsigned vol, const struct fs_entry *d, uint32_t name_hash, uint32_t frame, int paused)
 {
@@ -1712,7 +1783,7 @@ void player_cmd(enum player_cmd c, int arg)
         if (!cmd_seek) seek_ms = now_ms();
         if (arg > 0 ? cmd_seek < 60 : cmd_seek > -60) cmd_seek += arg > 0 ? 1 : -1;
         break;
-    case PLAYER_PAUSE: cmd_pause = 1; break;
+    case PLAYER_PAUSE: if (!cmd_pause) pause_ms = now_ms(); cmd_pause = 1; break;
     case PLAYER_REPEAT: cmd_repeat = 1; break;
     case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
     case PLAYER_VOLUME: vol_turned(&cmd_vol, arg, now_ms()); break;
@@ -1833,6 +1904,7 @@ static void open_folder(void)
     struct fs_entry d = open_dir;
     uint32_t h = open_hash;
     unsigned v = open_vol, how = open_how;
+    struct player_src from = open_src;
     uint32_t f = open_frame;
     cmd_open = 0;
     port_crit_exit(k);
@@ -1854,18 +1926,20 @@ static void open_folder(void)
         if (v) { s->card_out = 0; card_lost = 0; }   /* the card's state is not this volume's */
     }
     k_time_t ts0 = k_now();
-    if (how & OPEN_CFG) scan(h);
+    int t = -1;
+    if (how & OPEN_LIST) { src = from; t = scan_list(PLAYER_SRC_FIND); }
+    else if (how & OPEN_CFG) scan(h);
     else scan_dir(&d, d.name, h);
     s->scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
-    int t = find_hash(h);
-    if (t < 0) {
+    if (!(how & OPEN_LIST)) t = find_hash(h);
+    if (how & OPEN_LIST) { }
+    else if (t < 0) {
         t = ntrk ? 0 : -1;
         f = 0;
         if (how & OPEN_AT) how |= OPEN_PAUSED;
     } else if (how & OPEN_AT) {
         s->resumed = 1;
     }
-    cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_str(&l, s->folder); l_str(&l, ": ");
     l_dec(&l, (uint32_t)ntrk); l_str(&l, " FILES");
     if (t >= 0) { l_str(&l, ", FROM "); l_up(&l, tk_name(t), 16); }
@@ -1914,6 +1988,50 @@ static int early_service(void)
     return 0;
 }
 
+/* c slots into tk[] while tracks of the old chunk play, wait or are paused: those keep their streams, details and place on
+   the screen under their new numbers. 0 = one of them is not among the slots: nothing changed. in_order: both chunks
+   have the same order (a list taken up in place of a folder has not) */
+static int renumber(struct pg_slot *sl, int c, uint32_t first, uint32_t pos, int in_order)
+{
+    /* where each track went: moved[old] = its new number + 1 (chunkwalk.h) */
+    uint8_t moved[PLAYER_CHUNK];
+    int kept = 0, o = 0;
+    uint32_t room = 0;
+    for (int i = 0; i < ntrk; i++) moved[i] = 0;
+    for (int i = 0; i < c; i++) {
+        unsigned j = 0;
+        while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
+        sl[i].pad[0] = sl[i].pad[1] = 0;
+        int k = in_order ? o : 0;
+        while (k < ntrk && !(tk[k].cluster == sl[i].cluster && tk[k].hash == sl[i].key.hash)) k++;
+        int fits = room + j + 1u <= pool_max && kept < (int)tk_max;   /* (as take_chunk) */
+        if (k < ntrk) {
+            o = k + 1;
+            sl[i].pad[0] = tk[k].flags & TK_BAD;
+            sl[i].pad[1] = tk[k].fw >> 3;
+            if (fits) moved[k] = (uint8_t)(kept + 1);
+        }
+        if (fits) { room += j + 1u; kept++; }
+    }
+    int ht; uint32_t hf;
+    if (read_fail_t >= 0 || card_lost || !player_st.coreb_ok) return 0;   /* (the main loop's: they name a track) */
+    if ((fd.active && (fd.t >= ntrk || !moved[fd.t])) || (player_head(&ht, &hf) && (ht < 0 || ht >= ntrk || !moved[ht]))) return 0;
+    if (player_st.paused && (pause_t < 0 || pause_t >= ntrk || !moved[pause_t])) return 0;
+#define MOVED(t) ((t) >= 0 && (t) < was ? (int)moved[t] - 1 : -1)
+    int was = ntrk;
+    (void)take_chunk(sl, c, first, pos);
+    fd.t = MOVED(fd.t);
+    pause_t = MOVED(pause_t);
+    for (int i = 0; i < 16; i++) id_track[i] = MOVED(id_track[i]);
+    for (int i = 0; i < nseg; i++) seg[i].t = MOVED(seg[i].t);
+    det_begin();
+    for (int i = 0; i < NDETAIL; i++) det[i].t1 = MOVED(det[i].t1 - 1) + 1;
+    det_end();
+    numbers_settled();
+#undef MOVED
+    return 1;
+}
+
 /* The next chunk, loaded while the last track of the one in tk[] still plays (its stream is fd, core B has started it),
  * so the track after it is opened right behind it as everywhere else in the folder: gapless across the chunks of a large
  * folder. The chunk begins EARLY_BACK entries before the end of the old one: the tracks still in flight are in it and
@@ -1939,7 +2057,11 @@ static void early_chunk(void)
     io_sect = cfg->stage_sect - used;
     ppg.per_page = (uint16_t)n;
     early_on = 1;
-    int c = pg_chunk_near(&ppg, &early_key, early_pos, 1, sl, &first, &dir, &ent);
+    int c;
+    if (listing) {
+        first = early_pos + 1u;
+        c = cfg->list_rows(first, n < LIST_CHUNK ? n : LIST_CHUNK, sl);
+    } else c = pg_chunk_near(&ppg, &early_key, early_pos, 1, sl, &first, &dir, &ent);
     early_on = 0;
     ppg.per_page = per;
     io = cfg->stage;
@@ -1949,49 +2071,57 @@ static void early_chunk(void)
         if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause) early_id = fd.id - 1u;
         return;
     }
-    /* where each track went: moved[old] = its new number + 1 (chunkwalk.h) */
-    uint8_t moved[PLAYER_CHUNK];
-    int kept = 0, o = 0;
-    uint32_t room = 0;
-    for (int i = 0; i < ntrk; i++) moved[i] = 0;
-    for (int i = 0; i < c; i++) {
-        unsigned j = 0;
-        while (sl[i].name[j] && j < PLAYER_NAMEC - 1) j++;
-        sl[i].pad[0] = sl[i].pad[1] = 0;
-        int k = o;
-        while (k < ntrk && !(tk[k].cluster == sl[i].cluster && tk[k].hash == sl[i].key.hash)) k++;
-        int fits = room + j + 1u <= pool_max && kept < (int)tk_max;   /* (as take_chunk) */
-        if (k < ntrk) {
-            o = k + 1;
-            sl[i].pad[0] = tk[k].flags & TK_BAD;
-            sl[i].pad[1] = tk[k].fw >> 3;
-            if (fits) moved[k] = (uint8_t)(kept + 1);
-        }
-        if (fits) { room += j + 1u; kept++; }
-    }
-    int ht; uint32_t hf;
-    if (read_fail_t >= 0 || card_lost || !player_st.coreb_ok) return;   /* (the main loop's: they name a track) */
-    if (fd.t >= ntrk || !moved[fd.t] || (player_head(&ht, &hf) && (ht < 0 || ht >= ntrk || !moved[ht]))) return;
-#define MOVED(t) ((t) >= 0 && (t) < was ? (int)moved[t] - 1 : -1)
-    int was = ntrk;
-    (void)take_chunk(sl, c, first, first + (uint32_t)c - 1u);
-    fd.t = MOVED(fd.t);
-    for (int i = 0; i < 16; i++) id_track[i] = MOVED(id_track[i]);
-    for (int i = 0; i < nseg; i++) seg[i].t = MOVED(seg[i].t);
-    det_begin();
-    for (int i = 0; i < NDETAIL; i++) det[i].t1 = MOVED(det[i].t1 - 1) + 1;
-    det_end();
-    numbers_settled();
-#undef MOVED
+    if (!renumber(sl, c, first, first + (uint32_t)c - 1u, 1)) return;
     struct line l; l_init(&l); l_str(&l, "NEXT PART FROM "); l_dec(&l, first + 1u); l_str(&l, ", ");
     l_dec(&l, (uint32_t)c); l_str(&l, " FILES"); log_line(&l);
+}
+
+/* the folder's song goes on as a list's (after a restart: the library is ready later than the music). Only when the list
+   has this very song; tried until nothing is in the way */
+static int take_list(void)                       /* 1: later again */
+{
+    int t; uint32_t f, row = PLAYER_SRC_FIND, n = 0;
+    if (listing || !ntrk) return 0;
+    if (opens_ahead || fmt_wait || unmute_at_seg || unmute_armed || pending_seek_frame || read_fail_t >= 0 || page_move ||
+        cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause) return 1;
+    if (player_st.paused) t = pause_t;
+    else if (!player_st.out_on || !fd.active || !player_head(&t, &f)) return 1;
+    if (t < 0 || t >= ntrk) return 0;
+    uint32_t used = (LIST_CHUNK * (unsigned)sizeof(struct pg_slot) + 511u) / 512u;
+    struct player_src s = adopt_src;
+    if (used + EARLY_IO > cfg->stage_sect || cfg->list_open(&s, &row, &n) || !n) return 0;
+    struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
+    uint32_t first = row > LIST_BACK ? row - LIST_BACK : 0u;
+    io = cfg->stage + used * 512u;
+    io_sect = cfg->stage_sect - used;
+    early_on = !player_st.paused;
+    int c = cfg->list_rows(first, LIST_CHUNK, sl);
+    early_on = 0;
+    io = cfg->stage;
+    io_sect = cfg->stage_sect;
+    tcache_grp = 0xFFFFFFFFu;
+    if (c < 0 && (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause)) return 1;
+    if (c <= 0 || row - first >= (uint32_t)c || sl[row - first].cluster != tk[t].cluster ||
+        sl[row - first].key.hash != tk[t].hash) return 0;
+    uint32_t was = list_total;
+    listing = 1;
+    list_total = n;
+    if (!renumber(sl, c, first, row, 0)) { listing = 0; list_total = was; return 1; }
+    src = s;
+    page_cnt = n > LIST_CHUNK ? 2u : 1u;
+    player_st.wtotal = n;
+    log_msg("THE LIST GOES ON");
+    return 0;
 }
 
 static void commands(void)
 {
     int t; uint32_t f;
-    if (cmd_open)
+    if (cmd_open) {
+        adopt = 0;
         open_folder();
+    }
+    if (adopt && !take_list()) adopt = 0;
     if (cmd_next || cmd_prev || cmd_seek)
         (void)paused_move();                     /* while paused: consumes them */
     if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(step_track(t, 1), 0); }
@@ -2007,7 +2137,11 @@ static void commands(void)
             (void)take_seek();
         }
     }
-    if (cmd_pause) { cmd_pause = 0; do_pause(); }
+    /* pressed before the first sound of a song just opened: it waits for that, as a seek does */
+    if (cmd_pause && (player_st.out_on || player_st.paused || !fd.active || now_ms() - pause_ms >= SEEK_KEEP_MS)) {
+        cmd_pause = 0;
+        do_pause();
+    }
     if (cmd_repeat) {
         cmd_repeat = 0;
         player_st.repeat = !player_st.repeat;
@@ -2023,7 +2157,7 @@ static void commands(void)
 /* ---- card swaps ----------------------------------------------------------------------------------- */
 #define CARD_OUT_MS 50u                         /* absent this long (or a failed read with it absent): out */
 #define CARD_IN_MS 500u                         /* present this long after an insertion: settled, attach it */
-static uint32_t card_since, resume_hash_c, resume_frame_c;
+static uint32_t card_since, resume_hash_c, resume_row_c, resume_frame_c;
 static int card_was_playing, card_level = 1;
 
 /* the card went: hold playback where it is (as a pause) and remember the place by the file's name */
@@ -2060,6 +2194,7 @@ static void card_out(void)
     read_fail_t = -1;
     s->paused = 1;
     resume_hash_c = t >= 0 && t < ntrk ? tk[t].hash : 0u;
+    resume_row_c = t >= 0 ? wbase + (uint32_t)t : 0u;
     resume_frame_c = f;
     const struct detail *d = t >= 0 ? det_find(t) : 0;
     if (d && d->rate) {
@@ -2093,13 +2228,16 @@ static void card_in(void)
     numbers_change();                            /* the status page keeps the track's name until it is found again */
     ntrk = 0;
     tcache_grp = 0xFFFFFFFFu;
-    scan(resume_hash_c);
+    int t = -1;
+    if (listing) {                               /* (the library opens its lists again a moment after the card) */
+        for (int i = 0; i < 40 && (t = scan_list(resume_row_c)) < 0 && player_st.open_fail; i++) k_sleep(50u * MS);
+        if (t >= 0 && tk[t].hash != resume_hash_c) resume_frame_c = 0;       /* another song in that row */
+    } else scan(resume_hash_c);
     player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     for (int i = 0; i < ntrk; i++) tk[i].flags &= (uint8_t)~TK_BAD;   /* (the scan cleared bad_tracks) */
     s->card_out = 0;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;   /* presses while it was out are void */
-    int t = -1;
-    t = find_hash(resume_hash_c);
+    if (!listing) t = find_hash(resume_hash_c);
     uint32_t f = resume_frame_c;
     if (t < 0) { t = ntrk ? 0 : -1; f = 0; }
     else s->card_resumes++;

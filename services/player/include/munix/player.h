@@ -78,6 +78,9 @@ struct fs_extent;                                /* munix/fs.h */
 struct fs_vol;
 struct deadspot;
 #define PLAYER_TRACK_BYTES 16u                   /* one track's entry in player_cfg.tracks */
+#define PLAYER_SRC_FIND 0xFFFFFFFFu
+struct pg_slot;
+struct player_src { uint32_t w[8]; };           /* a list and a song in it, as the image's list_open reads them */
 #define PLAYER_CHUNK 128u                        /* the most tracks of a folder held at a time (a chunk) */
 struct player_cfg {
     int (*read)(uint32_t lba, uint32_t n, void *dst);   /* card sectors (DMA-capable dst); 0 = ok, blk.h's BLK_ENODATA:
@@ -143,6 +146,14 @@ struct player_cfg {
     uint32_t names_size;
     struct fs_extent *runs;
     unsigned nruns_max;
+    /* lists of songs from any folders (player_open_list; NULL: folders only). Both are called in the player's task and
+       read through the caller's own code; between two reads they call player_turn and give up when it says so.
+       list_open: s is what plays from now on; *total = its songs, *row = where to begin: found by the song s names when
+       *row is PLAYER_SRC_FIND, else kept inside the list. list_rows: rows first .. first + n - 1 into out, as the
+       pager's slots (key.hash = the file's name hash, name = what to show until its tags are read, kind = 1 + its
+       format's place in munix/player_fmt's order): how many. < 0: can't be read now */
+    int (*list_open)(const struct player_src *s, uint32_t *row, uint32_t *total);
+    int (*list_rows)(uint32_t first, unsigned n, struct pg_slot *out);
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME,
@@ -197,6 +208,17 @@ void player_open_on(unsigned vol, const struct fs_entry *dir, uint32_t name_hash
    paused = 1 it waits there for Play. dir NULL: the configured folder (folder_dir, folder, else the root). A track that
    is not there: the folder's first, from its start, paused. An empty folder is taken too, with nothing to play. */
 void player_open_at(unsigned vol, const struct fs_entry *dir, uint32_t name_hash, uint32_t frame, int paused);
+/* play a list from the song the source names, on volume vol. Next, Previous and the end of a song follow the list; a list
+   that can't be read: open_fail, and nothing plays */
+void player_open_list(unsigned vol, const struct player_src *s);
+/* the song playing (or paused) from its folder goes on as the one s names, if it is that very file: Next and Previous then
+   follow the list. For a start-up, where the music comes before the library */
+void player_adopt_list(const struct player_src *s);
+int player_adopting(void);                       /* it still waits for a moment to do so */
+/* the own folder of the song at `place` in the list, for player_stats.folder_id (0 until then); nothing if another plays */
+void player_song_folder(int place, uint32_t folder_id);
+int player_listing(void);                        /* a list plays, not a folder */
+int player_turn(void);                           /* for list_rows: keeps the playback going; not 0: stop */
 /* FNV-1a of a file name, case-folded: how a resume point names its track */
 uint32_t player_name_hash(const char *name);
 

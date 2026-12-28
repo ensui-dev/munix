@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
-"""The favourites' store (services/library/favs.c) on the host, under ASan + UBSan: tests/host/test_favs.c (what is the
+"""The favourites' store (services/favs/favs.c) on the host, under ASan + UBSan: tests/host/test_favs.c (what is the
 same song, a power cut at every sector written with the sector old, new, mixed or unreadable, a half lost after a
 move, a full list, refused writes, random runs). Skipped without a host C compiler."""
 import os
@@ -18,9 +18,9 @@ class FavsHost(unittest.TestCase):
     def test_favs(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = os.path.join(tmp, "test_favs")
-            flags = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-g", "-Iservices/library/include",
+            flags = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-g", "-Iservices/library/include", "-Iservices/favs/include",
                      "-Iservices/storage/include", "-Isoc/rknanod/include"]
-            srcs = ["tests/host/test_favs.c", "services/library/favs.c", "soc/rknanod/src/crc32.c", "-o", exe]
+            srcs = ["tests/host/test_favs.c", "services/favs/favs.c", "soc/rknanod/src/crc32.c", "-o", exe]
             r = subprocess.run(flags + ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] + srcs,
                                cwd=ROOT, capture_output=True, text=True)
             if r.returncode != 0:

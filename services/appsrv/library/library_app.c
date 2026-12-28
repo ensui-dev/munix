@@ -1,0 +1,559 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* The music library for apps. See munix/appsrv_library.h. */
+#include <stdint.h>
+#include "munix/appsrv_library.h"
+#include "munix/libwalk.h"
+#include "munix/port.h"
+#include "munix/pager.h"
+
+#ifndef LIBAPP_SONGS                              /* (a test makes files too small for its few songs) */
+#define LIBAPP_SONGS(n) LF_SONGS(n)
+#define LIBAPP_SIZE(s)  lf_size(s)
+#endif
+#define SLOW_MS   20u                            /* a write that took longer: the card is busy with itself */
+#define REST_MS   1000u                          /* then the player's buffers get this long to fill up again */
+#define IDLE_MS   250u
+
+#define WORK_SECTORS 10u
+struct work {
+    struct fsw w;
+    struct ix x;
+    struct ix_io io;
+    struct lb b;
+    struct lb_walk walk;
+    struct lw lw;
+    uint32_t buf[WORK_SECTORS * 128u];
+    uint32_t tag[];                              /* the rest: for tags */
+};
+#define TAG_SECTORS ((LIBAPP_WORK - sizeof(struct work)) / 512u)
+_Static_assert(sizeof(struct work) + 3u * 512u <= LIBAPP_WORK, "the builder and some sectors for tags fit");
+
+#define BARRIER() __asm volatile("" ::: "memory")       /* one core: the order of the writes is enough */
+
+static struct libapp *me;                        /* (the walk's turn has no argument) */
+static struct lb *running;                       /* at work: its progress is shown, and it is told to stop */
+
+static int take(struct libapp *la)
+{
+    uint32_t k = port_crit_enter();
+    int got = !la->taken;
+    la->taken = 1;
+    port_crit_exit(k);
+    return got;
+}
+static void lock(struct libapp *la) { while (!take(la)) la->ops->nap(1); }
+static void unlock(struct libapp *la) { la->taken = 0; }
+
+/* ---- the status page */
+static void page(struct libapp *la, const struct lib_vol *n)     /* the card's part */
+{
+    struct lib_vol *v = &la->st.vol[0];
+    uint32_t k = port_crit_enter();
+    int moved = v->c_lists != n->c_lists || v->state != n->state || v->problem != n->problem || v->busy != n->busy;
+    la->st.seq++;
+    BARRIER();
+    *v = *n;
+    la->st.c_state += (uint16_t)moved;
+    BARRIER();
+    la->st.seq++;
+    port_crit_exit(k);
+    if (moved) la->ops->changed();
+}
+static void say(struct libapp *la, unsigned state, unsigned problem, unsigned busy)
+{
+    struct lib_vol n = la->st.vol[0];
+    n.state = (uint8_t)state;
+    n.problem = (uint8_t)problem;
+    n.busy = (uint8_t)busy;
+    n.need_mb = problem == LIB_P_ROOM || problem == LIB_P_PIECES ? (uint16_t)(la->need / 2048u) : 0;
+    if (!busy) n.read = n.to_read = 0;
+    page(la, &n);
+}
+static void busy(struct libapp *la, unsigned b) { if (la->st.vol[0].busy != b) say(la, la->st.vol[0].state, la->st.vol[0].problem, b); }
+
+/* x as what the lists come from; NULL: no lists. The state follows */
+static void publish(struct libapp *la, const struct ix *x, unsigned busy_now)
+{
+    struct lib_vol n = { .c_lists = (uint16_t)(la->st.vol[0].c_lists + 1u), .state = LIB_ST_FIRST, .busy = (uint8_t)busy_now };
+    if (!x && la->view->x.cur < 0) return;
+    lock(la);
+    if (x) {
+        const struct li_meta *m = (const struct li_meta *)(const void *)x->meta;
+        la->view->x = *x;
+        la->view->x.io = &la->f.io;              /* (x's own lies in the borrowed RAM) */
+        n.state = m->songs ? LIB_ST_READY : LIB_ST_EMPTY;
+        n.songs = m->songs;
+        n.artists = (uint16_t)m->shown;
+        n.albums = (uint16_t)m->albums;
+        n.genres = (uint16_t)m->genres;
+        n.left_out = m->left_out;
+        if (m->left_out) n.problem = LIB_P_LEFT_OUT;
+    } else la->view->x.cur = -1;
+    for (unsigned i = 0; i < LQ_BUFS; i++) la->q.have[i] = 0;
+    page(la, &n);                                /* (inside the lock: a request sees the counter and the lists together) */
+    unlock(la);
+}
+
+/* ---- working */
+static int over(struct libapp *la)
+{
+    return la->stop || la->ops->computer() || la->card->gen != la->gen || fs_state(la->card) != FS_READY ||
+           la->f.v->gen != la->home_gen || fs_state(la->f.v) != FS_READY;
+}
+
+/* over(), and the builder knows: it keeps what is done then */
+static int ending(struct libapp *la)
+{
+    int e = over(la);
+    if (e && running) running->stop = 1;
+    return e;
+}
+static void count(struct libapp *la)             /* (moves without an event) */
+{
+    if (!running) return;
+    la->st.vol[0].read = running->read;
+    la->st.vol[0].to_read = running->to_read;
+}
+static int turn(void)                            /* before each read of the walk */
+{
+    count(me);
+    return ending(me);
+}
+/* between two entries of a folder: the one place in a build with room on the stack for more than a read */
+static int (*next_of)(void *ctx, struct lb_ent *e);
+static int next(void *ctx, struct lb_ent *e)
+{
+    if (me->ops->also) me->ops->also();
+    return next_of(ctx, e);
+}
+/* waits until writing disturbs nobody. 1: stop */
+static int gate(struct libapp *la, int create)
+{
+    unsigned was = la->st.vol[0].busy;
+    for (;;) {
+        if (ending(la)) return 1;
+        int may = la->ops->may_write(create);
+        if (may && la->slow_at && la->ops->playing() && la->ops->now_ms() - la->slow_at < REST_MS) {
+            la->ops->nap(20);                    /* (a short wait: not shown) */
+            continue;
+        }
+        if (may) break;
+        busy(la, LIB_B_PAUSE);
+        la->ops->nap(50);
+    }
+    busy(la, was == LIB_B_PAUSE ? LIB_B_WORKING : was);
+    return 0;
+}
+static int g_rd(void *c, uint32_t s, uint32_t n, void *d)
+{
+    struct libapp *la = (struct libapp *)c;
+    (void)ending(la);                            /* (this read is the last) */
+    count(la);                                   /* (the last song: the lists are sorted without the card) */
+    return la->f.io.rd(&la->f, s, n, d);
+}
+static int g_wr(void *c, uint32_t s, uint32_t n, const void *d)
+{
+    struct libapp *la = (struct libapp *)c;
+    if (gate(la, 0)) return -1;
+    uint32_t t = la->ops->now_ms();
+    int e = la->f.io.wr(&la->f, s, n, d);
+    uint32_t now = la->ops->now_ms();
+    la->slow_at = now - t <= SLOW_MS ? 0 : now ? now : ~0u;      /* (never later than now: the rest would be skipped) */
+    return e;
+}
+
+static unsigned problem_of(int e)
+{
+    switch (e) {
+    case FSW_ENOSPC: return LIB_P_ROOM;
+    case FSW_EPIECES: return LIB_P_PIECES;
+    case FSW_EDIRFULL: return LIB_P_FOLDER;
+    case FSW_EROFS: return LIB_P_READONLY;
+    case FSW_EDIRTY: case FS_EFORMAT: return LIB_P_EJECT;        /* (a computer can repair it) */
+    default: return LIB_P_WRITE;
+    }
+}
+/* nothing more can be done for this volume: the old lists stay if there are any */
+static void fail(struct libapp *la, unsigned problem)
+{
+    for (unsigned i = 0; i < 6u; i++) {          /* (a card just pulled out: the volume is taken away up to 0.1 s later) */
+        if (over(la)) return;
+        la->ops->nap(50);
+    }
+    if (over(la)) return;
+    la->done = 1;
+    la->again = 0;
+    unsigned s = la->st.vol[0].state;
+    say(la, s == LIB_ST_READY || s == LIB_ST_EMPTY ? s : LIB_ST_FAILED, problem, LIB_B_NO);
+}
+
+/* with the RAM: to the end, or until it is wanted back */
+static void run(struct libapp *la, struct work *k)
+{
+    int e, fresh, all;
+    if (!la->found) {
+        la->f.serial = la->card->serial;
+        la->f.vsectors = la->card->sectors;
+        e = lf_open(&la->f, &k->lw.dir, &k->lw.ent);
+        k->x.cur = -1;
+        if (!e) e = ix_open(&k->x, &la->f.io, la->f.copy, k->buf);
+        if (over(la)) return;
+        la->found = 1;
+        const struct li_meta *m = (const struct li_meta *)(const void *)k->x.meta;
+        if (!e && k->x.cur >= 0 && m->serial == la->f.serial && m->sectors == la->f.vsectors) publish(la, &k->x, LIB_B_WORKING);
+        else say(la, LIB_ST_FIRST, LIB_P_NONE, LIB_B_WORKING);
+    } else if (la->st.vol[0].state == LIB_ST_USB || la->st.vol[0].state == LIB_ST_FAILED)
+        say(la, LIB_ST_FIRST, LIB_P_NONE, LIB_B_WORKING);    /* (failed: asked for anew) */
+    else busy(la, LIB_B_WORKING);
+
+    k->io = (struct ix_io){ g_rd, g_wr, la };
+    k->lw.v = la->card;
+    k->lw.buf = k->tag;
+    k->lw.nbuf = TAG_SECTORS;
+    k->lw.turn = turn;
+    struct lb *b = &k->b;
+    all = la->again;
+    int have = la->view->x.cur >= 0, tight = 0;
+    uint32_t want = 0;                           /* a larger file */
+    for (unsigned tries = 0; tries < 4u; tries++) {
+        __builtin_memset(b, 0, sizeof *b);
+        lw_init(&k->lw, &k->walk);
+        next_of = k->walk.next;
+        k->walk.next = next;
+        b->x = &k->x;
+        b->walk = &k->walk;
+        b->buf = k->buf;
+        b->nbuf = WORK_SECTORS;
+        b->serial = la->f.serial;
+        b->sectors = la->f.vsectors;
+        if (have && !all && !tries) {
+            if (ix_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
+            running = b;
+            e = lb_same(b);
+            running = 0;
+            if (over(la)) return;
+            if (e == LB_SAME) {
+                la->done = 1;
+                say(la, la->st.vol[0].state, la->st.vol[0].problem, LIB_B_NO);
+                return;
+            }
+        }
+        /* a file that is there is made ready without writing (lf_make); a new one not while anything plays */
+        if ((!la->f.lba || want) && gate(la, 1)) return;
+        la->need = want ? want : LF_MIN;
+        __builtin_memset(&k->w, 0, sizeof k->w);
+        la->f.w = &k->w;
+        e = lf_make(&la->f, &k->lw.dir, &k->lw.ent, k->buf, 8, want, &fresh);
+        if (want && la->f.sectors < want) tight = 1;
+        want = 0;
+        if (over(la)) return;
+        if (e) { fail(la, problem_of(e)); return; }
+        if (ix_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
+        b->scratch = 2u * la->f.copy;
+        b->scratch_n = la->f.sectors - 1u - b->scratch;
+        b->most = tight ? 0 : LIBAPP_SONGS(la->f.sectors);
+        running = b;
+        e = lb_build(b, all);
+        running = 0;
+        if (e == LB_OK && !tight && tries < 3u && !over(la) && ((const struct li_meta *)(const void *)k->x.meta)->left_out) {
+            uint32_t more = la->f.sectors / 4096u * 6144u;   /* names take more room than lf_size counts on: half as much again */
+            if (more > LF_MAX) more = LF_MAX;
+            if (more > la->f.sectors && (more > la->f.asked || all)) e = LB_ESMALL, want = more;
+        }
+        if (e == LB_OK && la->card->gen == la->gen) {
+            la->done = 1;
+            if (all) la->again = 0;
+            publish(la, &k->x, LIB_B_NO);
+            return;
+        }
+        if (over(la)) return;                    /* (what is done is kept: munix/libbuild.h) */
+        if (e == LB_ESMALL) {                    /* a larger one, unless there was no room for it before (asked for anew: again) */
+            if (!want) want = LIBAPP_SIZE(b->total);
+            if (want <= la->f.sectors || (want <= la->f.asked && !all)) { want = 0; tight = 1; continue; }
+            publish(la, 0, LIB_B_WORKING);       /* (the old lists go with the file) */
+            la->f.lba = 0;
+            have = 0;
+            continue;
+        }
+        if (e == LB_EMOVED) continue;            /* files came or went meanwhile */
+        fail(la, e == LB_EROOM ? LIB_P_LEFT_OUT : LIB_P_WRITE);
+        return;
+    }
+    fail(la, LIB_P_WRITE);
+}
+
+uint32_t libapp_work(struct libapp *la)
+{
+    struct fs_vol *v = la->card, *home = la->f.v;
+    int there = fs_state(v) == FS_READY, at_home = home && fs_state(home) == FS_READY;
+    if (!there || v->gen != la->gen || (home && home->gen != la->home_gen)) {    /* gone, or another one */
+        la->found = la->done = la->again = 0;
+        la->slow_at = 0;
+        publish(la, 0, LIB_B_NO);
+        la->gen = v->gen;
+        if (home) la->home_gen = home->gen;
+        unsigned s = there ? LIB_ST_OPENING : LIB_ST_NONE;
+        if (la->st.vol[0].state != s) say(la, s, LIB_P_NONE, LIB_B_NO);
+        if (!there) return IDLE_MS;
+    }
+    if (la->ops->computer()) {                   /* (it only reads, as we do: an index there is stays in use) */
+        if (la->view->x.cur >= 0) busy(la, LIB_B_NO);
+        else if (la->st.vol[0].state != LIB_ST_FAILED && la->st.vol[0].state != LIB_ST_USB) say(la, LIB_ST_USB, LIB_P_NONE, LIB_B_NO);
+        return IDLE_MS;
+    }
+    if (!at_home) {
+        if (la->st.vol[0].problem != LIB_P_HOME) say(la, LIB_ST_FAILED, LIB_P_HOME, LIB_B_NO);
+        return IDLE_MS;
+    }
+    if (la->done && !la->again) return IDLE_MS;
+    struct work *k = (struct work *)la->ops->take(&la->stop);
+    if (!k) return IDLE_MS;
+    run(la, k);
+    la->f.f.sectors = 0;                         /* (its handle was in the borrowed RAM) */
+    la->f.w = 0;
+    la->ops->give();
+    return la->done ? IDLE_MS : 20u;
+}
+
+/* ---- the requests */
+static int32_t err(int e) { return e == LQ_EINVAL ? SYS_EINVAL : SYS_ESTATE; }       /* unreadable: as a list that is gone */
+
+static int32_t serve(struct libapp *la, const struct appsrv_caller *c, k_msg_t *m)
+{
+    struct lib_list l;
+    uint32_t op = m->w[0], n, len, row;
+    int e;
+    if (!appsrv_range(c, m->w[1], sizeof l) || (m->w[1] & 3u)) return SYS_EFAULT;
+    __builtin_memcpy(&l, (const void *)(uintptr_t)m->w[1], sizeof l);
+    if (l.volume > 1u) return SYS_EINVAL;
+    if (l.volume || la->view->x.cur < 0 || l.gen != la->st.vol[0].c_lists) return SYS_ESTATE;
+    if (op == LIB_LIST) {
+        n = m->w[4] / sizeof(struct lib_row);
+        if (n > LIB_ROWS) n = LIB_ROWS;
+        if (!appsrv_range(c, m->w[3], n * sizeof(struct lib_row)) || (m->w[3] & 3u)) return SYS_EFAULT;
+        e = lq_rows(&la->q, &l, m->w[2], &n, (struct lib_row *)(uintptr_t)m->w[3], &len);
+        if (e) return err(e);
+        for (uint32_t i = 0; i < n; i++) {
+            struct lib_row *r = (struct lib_row *)(uintptr_t)m->w[3] + i;
+            if (r->kind == LIB_R_SONG && r->id[0] == la->now[0] && r->id[1] == la->now[1]) r->flags |= LIB_F_PLAYING;
+        }
+        m->w[1] = n;
+        m->w[2] = len;
+        return APP_OK;
+    }
+    if (op == LIB_FIND) {
+        uint32_t id[2];
+        if (!appsrv_range(c, m->w[2], sizeof id) || (m->w[2] & 3u)) return SYS_EFAULT;
+        __builtin_memcpy(id, (const void *)(uintptr_t)m->w[2], sizeof id);
+        if ((e = lq_find(&la->q, &l, id, m->w[3], &row)) != 0) return err(e);
+        m->w[1] = row;
+        return APP_OK;
+    }
+    if (m->w[3] < 4u * LIB_LETTERS_N) return SYS_EINVAL;
+    if (!appsrv_range(c, m->w[2], 4u * LIB_LETTERS_N) || (m->w[2] & 3u)) return SYS_EFAULT;
+    if ((e = lq_letters(&la->q, &l, (uint32_t *)(uintptr_t)m->w[2])) < 0) return err(e);
+    m->w[1] = e ? LIB_LETTERS_N : 0u;
+    return APP_OK;
+}
+
+int32_t libapp_serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
+{
+    struct libapp *la = (struct libapp *)ctx;
+    int32_t r;
+    switch (m->w[0]) {
+    case LIB_STATUS:
+        m->w[1] = (uint32_t)(uintptr_t)&la->st;
+        m->w[2] = sizeof la->st;
+        m->w[3] = LIB_STATUS_VERSION;
+        return APP_OK;
+    case LIB_UPDATE:
+        if (m->w[1]) return m->w[1] > 1u ? SYS_EINVAL : SYS_ESTATE;
+        if (!la->ops->may_change(c->task)) return SYS_ENOSYS;
+        if (la->st.vol[0].state <= LIB_ST_USB) return SYS_ESTATE;
+        la->again = 1;
+        return APP_OK;
+    case LIB_LIST: case LIB_FIND: case LIB_LETTERS:
+        lock(la);
+        r = serve(la, c, m);
+        unlock(la);
+        return r;
+    default:
+        return SYS_EINVAL;
+    }
+}
+
+void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fsw_write_fn write, struct libapp_view *view, uint32_t *buf,
+                 const struct libapp_ops *ops)
+{
+    __builtin_memset(la, 0, sizeof *la);
+    __builtin_memset(view, 0, sizeof *view);
+    la->ops = ops;
+    la->card = card;
+    la->f.v = home;
+    la->f.write = write;
+    la->view = view;
+    view->x.cur = -1;
+    la->q.x = &view->x;
+    la->q.buf = buf;
+    la->gen = card->gen;
+    la->home_gen = home ? home->gen : 0;
+    la->st.size = sizeof la->st;
+    la->st.version = LIB_STATUS_VERSION;
+    la->st.vol[0].state = LIB_ST_OPENING;
+    me = la;
+}
+
+/* ---- a list that plays */
+/* the list the number a of l is a row of; 0: it has none */
+static unsigned above(unsigned list)
+{
+    return list == LIB_L_ARTIST_SONGS ? LIB_L_ARTISTS : list == LIB_L_ALBUM_SONGS ? LIB_L_ALBUMS : list == LIB_L_GENRE_SONGS ? LIB_L_GENRES : 0u;
+}
+static int usable(struct libapp *la, unsigned gen) { return la->view->x.cur >= 0 && gen == la->st.vol[0].c_lists; }
+
+int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg_t *m, struct libapp_src *s)
+{
+    struct lib_list l;
+    struct lib_row r;
+    uint32_t n = 1, len;
+    int e = 0;
+    if (!appsrv_range(c, m->w[1], sizeof l) || (m->w[1] & 3u)) return SYS_EFAULT;
+    __builtin_memcpy(&l, (const void *)(uintptr_t)m->w[1], sizeof l);
+    if (l.volume > 1u) return SYS_EINVAL;
+    lock(la);
+    int32_t er = SYS_ESTATE;
+    if (!l.volume && usable(la, l.gen)) {
+        *s = (struct libapp_src){ .list = l.list, .row = m->w[2] };
+        unsigned up = above(l.list);
+        if (up && (e = lq_id(&la->q, up, l.a, s->a)) == LQ_EINVAL && l.list == LIB_L_ALBUM_SONGS) {
+            s->raw = 1;                          /* one artist's songs without an album: no row of its own, so only while
+                                                    the lists stay as they are */
+            s->b[0] = l.gen;
+            s->b[1] = l.a;
+            e = 0;
+        }
+        if (!e) e = lq_rows(&la->q, &l, m->w[2], &n, &r, &len);
+        if (e) er = err(e);
+        else if (!n || r.kind != LIB_R_SONG) er = SYS_EINVAL;
+        else if (r.id[0] == m->w[3]) {           /* else: another song by now */
+            s->song[0] = r.id[0];
+            s->song[1] = r.id[1];
+            er = APP_OK;
+        }
+    }
+    unlock(la);
+    return er;
+}
+
+/* s by the numbers of the lists as they are now */
+static int32_t find_list(struct libapp *la, const struct libapp_src *s, struct lib_list *l)
+{
+    unsigned up = above(s->list);
+    uint32_t num = 0;
+    *l = (struct lib_list){ .list = s->list, .gen = la->st.vol[0].c_lists };
+    if (la->view->x.cur < 0) return SYS_ESTATE;
+    if (s->raw) {
+        l->a = s->b[1];
+        return s->b[0] == l->gen ? APP_OK : SYS_ESTATE;
+    }
+    if (!up) return s->list == LIB_L_SONGS ? APP_OK : SYS_EINVAL;
+    struct lib_list ul = { .list = (uint8_t)up };
+    struct lib_row r;
+    uint32_t n = 1, len;
+    int e = lq_find(&la->q, &ul, s->a, LIB_NOROW, &num);
+    if (!e && num == LIB_NOROW) return SYS_ESTATE;
+    if (!e) e = lq_rows(&la->q, &ul, num, &n, &r, &len);
+    if (e || !n) return SYS_ESTATE;
+    l->a = r.num;
+    return APP_OK;
+}
+
+int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total)
+{
+    struct lib_list l;
+    uint32_t at = *row;
+    lock(la);
+    la->playing.list = 0;
+    int32_t e = find_list(la, s, &l);
+    if (!e && lq_len(&la->q, &l, total)) e = SYS_ESTATE;
+    if (!e && *total && at == LIB_NOROW) {
+        if (lq_find(&la->q, &l, s->song, s->row, &at)) e = SYS_ESTATE;
+        else if (at == LIB_NOROW) at = s->row;   /* gone: what is there now */
+    }
+    if (!e) {
+        *row = *total && at >= *total ? *total - 1u : at;
+        la->src = *s;
+        la->playing = l;
+    }
+    unlock(la);
+    return e;
+}
+
+int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slot *out, int (*turn)(void))
+{
+    unsigned i = 0;
+    int e = 0;
+    lock(la);
+    if (!la->playing.list) e = SYS_ESTATE;
+    else if (!usable(la, la->playing.gen) && (e = find_list(la, &la->src, &la->playing)) != 0) la->playing.list = 0;
+    for (; !e && i < n; i++) {
+        struct lib_row r;
+        struct lib_rec rec;
+        struct lib_song song;
+        uint32_t one = 1, len, num;
+        if (turn()) { e = SYS_ESTATE; break; }
+        if (lq_rows(&la->q, &la->playing, first + i, &one, &r, &len)) { e = SYS_ESTATE; break; }
+        if (!one) break;                         /* (the list's end) */
+        if (turn() || lq_song(&la->q, &la->playing, first + i, &num, &rec)) { e = SYS_ESTATE; break; }
+        lr_unpack(&rec, &song);
+        struct pg_slot *o = &out[i];
+        o->key.hash = rec.name;
+        o->cluster = song.cluster;
+        o->size = rec.size;
+        o->contiguous = song.contiguous;
+        o->kind = song.format;                   /* (LW_*: the player's own order) */
+        unsigned k = fs_utf8_fit(r.text, sizeof o->name - 1u);
+        for (unsigned j = 0; j < k; j++) o->name[j] = r.text[j];
+        o->name[k] = 0;
+    }
+    unlock(la);
+    return e ? e : (int)i;
+}
+
+int libapp_src_folder(struct libapp *la, uint32_t row, uint32_t *path, uint32_t max, struct fs_entry *dir)
+{
+    struct lib_rec rec;
+    struct li_folder f;
+    uint32_t num, depth = 0;
+    int e = SYS_ESTATE;
+    lock(la);
+    if (la->playing.list && usable(la, la->playing.gen) && !lq_song(&la->q, &la->playing, row, &num, &rec) &&
+        !lq_folder(&la->q, rec.folder, &f, path, max, &depth)) {
+        dir->cluster = f.cluster;
+        dir->attr = FS_ATTR_DIR;
+        dir->contiguous = li_sectors(&f) != 0;
+        dir->size = (uint64_t)li_sectors(&f) * 512u;
+        e = (int)depth;
+    }
+    unlock(la);
+    return e;
+}
+
+int32_t libapp_src_at(struct libapp *la, uint32_t row, struct libapp_src *s)
+{
+    struct lib_row r;
+    uint32_t n = 1, len;
+    int32_t e = SYS_ESTATE;
+    lock(la);
+    if (la->playing.list && !la->src.raw && usable(la, la->playing.gen) &&
+        !lq_rows(&la->q, &la->playing, row, &n, &r, &len) && n) {
+        *s = la->src;
+        s->song[0] = r.id[0];
+        s->song[1] = r.id[1];
+        s->row = row;
+        e = APP_OK;
+    }
+    unlock(la);
+    return e;
+}

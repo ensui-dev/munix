@@ -9,8 +9,8 @@ struct level {
     struct lib_list l;
     uint32_t id[2];                              /* the identity it was opened from (none: a list of the first screen) */
     uint32_t len;
-    uint16_t row;                                /* the row it was opened from, in the list above */
-    uint16_t songs;                              /* the songs of what it was opened from: its "All songs" row */
+    uint32_t row;                                /* the row it was opened from, in the list above */
+    uint32_t songs;                              /* the songs of what it was opened from: its "All songs" row */
     char title[64];
 };
 static struct level lv[LEVELS];
@@ -99,12 +99,12 @@ static const char *text_of(const struct lib_row *r)
     return r->kind == LIB_R_ALBUM ? "Unknown album" : r->kind == LIB_R_GENRE ? "Unknown genre" : "Unknown artist";
 }
 
-static int enter(unsigned list, uint16_t a, uint16_t b, const uint32_t *id, uint32_t row, uint32_t songs, const char *title)
+static int enter(unsigned list, uint32_t a, uint32_t b, const uint32_t *id, uint32_t row, uint32_t songs, const char *title)
 {
     if (n_lv == LEVELS) return 0;
     struct level *v = &lv[n_lv];
     *v = (struct level){ .l = { (uint8_t)list, (uint8_t)(list == LIB_L_FAVS ? 0 : vol), gen_of(list, (unsigned)vol), a, b },
-                         .id = { id ? id[0] : 0, id ? id[1] : 0 }, .row = (uint16_t)row, .songs = (uint16_t)songs };
+                         .id = { id ? id[0] : 0, id ? id[1] : 0 }, .row = row, .songs = songs };
     cat(v->title, sizeof v->title, title);
     n_lv++;
     drop();
@@ -133,10 +133,12 @@ static int root_row(int i)                       /* the i-th row that is there: 
         if (root_has(r) && i-- == 0) return r;
     return -1;
 }
+/* every song is read, its place in the lists is being worked out: some time with many songs, and no count moves */
+#define SORTING(v) ((v)->to_read && (v)->read == (v)->to_read)
 static void root_item(int i, struct ui_item *it, char *l, unsigned ls, char *val, unsigned vs)
 {
     const struct lib_vol *v = &st.vol[vol];
-    const uint16_t n[R_STORAGE] = { st.favs, v->artists, v->albums, v->songs, v->genres, v->playlists };
+    const uint32_t n[R_STORAGE] = { st.favs, v->artists, v->albums, v->songs, v->genres, v->playlists };
     int r = root_row(i);
     if (r < 0) return;
     cat(l, ls, root_name[r]);
@@ -146,6 +148,8 @@ static void root_item(int i, struct ui_item *it, char *l, unsigned ls, char *val
         cat(val, vs, vol ? "Internal" : "microSD");
     } else {                                     /* (news, not lists: dimmed) */
         it->enabled = 0;
+        if (r == R_UPDATE && v->busy == LIB_B_PAUSE) { cat(val, vs, "When music pauses"); return; }
+        if (r == R_UPDATE && SORTING(v)) { cat(val, vs, "Sorting"); return; }
         cat_n(val, vs, r == R_LEFT ? v->left_out : v->read);
         if (r == R_UPDATE && v->to_read) { cat(val, vs, " of "); cat_n(val, vs, v->to_read); }
         cat(val, vs, " songs");
@@ -236,7 +240,7 @@ static int l_up(void *c)
 {
     (void)c;
     if (!n_lv) return 0;
-    int r = top()->row;
+    int r = (int)top()->row;
     n_lv--;
     drop();
     return 1 + r;
@@ -257,17 +261,17 @@ static int l_letter(void *c, int i, int dir, unsigned *ch)
     if (letters_n != (int)LIB_LETTERS_N || !top()->len) return -1;
     int all = has_all(top()), r = i - all, k = 0;
     if (r < 0) r = 0;
-#define AT(x) do { k = 0; for (int j = 1; j < (int)LIB_LETTERS_N; j++) if (mem->letter[j] <= (x)) k = j; } while (0)
+#define AT(x) do { k = 0; for (int j = 1; j < (int)LIB_LETTERS_N; j++) if ((int)mem->letter[j] <= (x)) k = j; } while (0)
     AT(r);
     if (dir > 0) {
         int j = k + 1;
-        while (j < (int)LIB_LETTERS_N && mem->letter[j] <= r) j++;
-        if (j < (int)LIB_LETTERS_N && mem->letter[j] < top()->len) r = mem->letter[j];
-    } else if (r > mem->letter[k]) {
-        r = mem->letter[k];
+        while (j < (int)LIB_LETTERS_N && (int)mem->letter[j] <= r) j++;
+        if (j < (int)LIB_LETTERS_N && (int)mem->letter[j] < (int)top()->len) r = (int)mem->letter[j];
+    } else if (r > (int)mem->letter[k]) {
+        r = (int)mem->letter[k];
     } else if (r) {
         AT(r - 1);
-        r = mem->letter[k];
+        r = (int)mem->letter[k];
     }
     AT(r);
 #undef AT
@@ -282,13 +286,16 @@ static const char *l_empty(void *c)
 }
 static int l_msg(void *c, const char *t[3])
 {
-    static const char *const why[][2] = {        /* LIB_P_* */
-        { "", "" }, { "", "Folders still works" },
-        { "The free space is in too many pieces", "Folders still works" },
-        { "The storage can't be written to", "Folders still works" },
-        { "The card wasn't ejected from a computer", "Eject or repair it there" },
-        { "Writing it failed", "Folders still works" }, { "", "" },
-        { "Its folder is full", "Folders still works" },
+    static const char *const why[][2] = {        /* LIB_P_*: about the internal storage, where the lists are kept */
+        [LIB_P_NONE] = { "", "Folders still works" },
+        [LIB_P_ROOM] = { "Internal storage is full", m2 },
+        [LIB_P_PIECES] = { "Free space is in small pieces", m2 },
+        [LIB_P_READONLY] = { "Internal storage is read-only", "Folders still works" },
+        [LIB_P_EJECT] = { "Internal storage not ejected", "Eject it on a computer" },
+        [LIB_P_WRITE] = { "Saving the lists failed", "Folders still works" },
+        [LIB_P_LEFT_OUT] = { "", "" },
+        [LIB_P_FOLDER] = { "The library's folder is full", "Folders still works" },
+        [LIB_P_HOME] = { "Internal storage failed", "Folders still works" },
     };
     (void)c;
     const struct lib_vol *v = &st.vol[vol];
@@ -298,11 +305,12 @@ static int l_msg(void *c, const char *t[3])
     switch (v->state) {
     case LIB_ST_READY: return 0;
     case LIB_ST_FIRST:
-        t[0] = "Reading your music";
+        t[0] = SORTING(v) ? "Sorting your music" : "Reading your music";
         cat_n(m1, sizeof m1, v->read);
-        if (v->to_read) { cat(m1, sizeof m1, " of "); cat_n(m1, sizeof m1, v->to_read); }
+        if (v->to_read && !SORTING(v)) { cat(m1, sizeof m1, " of "); cat_n(m1, sizeof m1, v->to_read); }
         cat(m1, sizeof m1, " songs");
-        t[2] = "You can play from Folders meanwhile";
+        /* (LIB_B_PAUSE: the count stands still, so why comes before what else can be done) */
+        t[2] = v->busy == LIB_B_PAUSE ? "Continues when the music pauses" : "You can play from Folders meanwhile";
         return 1;
     case LIB_ST_USB: t[0] = "Connected to a computer"; t[1] = "Eject the player there first"; return 1;
     case LIB_ST_NONE: t[0] = "No microSD card"; t[1] = "Put in a card with music"; return 1;
@@ -310,11 +318,9 @@ static int l_msg(void *c, const char *t[3])
     case LIB_ST_FAILED:
         t[0] = "Can't build the library";
         if (v->problem < sizeof why / sizeof why[0]) { t[1] = why[v->problem][0]; t[2] = why[v->problem][1]; }
-        if (v->problem == LIB_P_ROOM) {
-            cat_n(m1, sizeof m1, v->need_mb);
-            cat(m1, sizeof m1, " MB of free space needed");
-            t[1] = m1;
-        }
+        cat(m2, sizeof m2, "Needs ");            /* (the lists' whole file, not what is missing) */
+        cat_n(m2, sizeof m2, v->need_mb);
+        cat(m2, sizeof m2, v->problem == LIB_P_PIECES ? " MB in one piece" : " MB free");
         return 1;
     default: return 1;                           /* its index is being looked for: nothing yet */
     }
@@ -347,13 +353,13 @@ static int resync(int v0)
         if (is_all) { v->l.a = up->l.a; continue; }      /* (opened from the row "All songs") */
         struct lib_row one;
         uint32_t len;
-        if (lib_find(&up->l, v->id, (uint32_t)(v->row - has_all(up)), &row) != APP_OK || row == LIB_NOROW ||
+        if (lib_find(&up->l, v->id, v->row - (uint32_t)has_all(up), &row) != APP_OK || row == LIB_NOROW ||
             lib_rows(&up->l, row, 1, &one, &len) != 1) {
-            r = v->row;                          /* gone: the list it was in, where it was */
+            r = (int)v->row;                     /* gone: the list it was in, where it was */
             cut = 1;
             break;
         }
-        v->row = (uint16_t)(row + (uint32_t)has_all(up));
+        v->row = row + (uint32_t)has_all(up);
         v->songs = one.songs;
         if (v->l.list == LIB_L_GENRE_ALBUMS) { v->l.a = up->l.a; v->l.b = one.num; }
         else v->l.a = one.num;

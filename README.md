@@ -83,6 +83,7 @@ services/apps/      app loader (M10b): .mapp checks (SHA-256, ABI, sizes), in-pl
 services/player/    player service (M10b): the M8b engine as a task (core B, modules, feed, output, seek / skip / pause);
                     EQ coefficients in fixed point (M12a)
 services/library/   tag readers (M12a): ID3v2 / ID3v1, FLAC Vorbis comments, WAV RIFF INFO (host-tested, fuzzed)
+services/library/index/  a card's music sorted by title, artist, album and genre, as a file (host-tested, power cuts; not on the device yet)
 services/appsrv/    the app server: player, folder browser, settings, system, fonts and themes for apps, one component each
 services/browser/   folder browser: a volume's folders sorted, up to 4096 entries
 services/eq/        the EQ's core-A half: bands and preamp into the core-B stage's coefficients

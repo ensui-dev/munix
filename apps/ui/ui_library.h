@@ -17,7 +17,7 @@
    it from the library calls ul_drop() */
 struct ul_mem {
     struct lib_row row[LIB_ROWS];
-    uint16_t letter[LIB_LETTERS_N];
+    uint32_t letter[LIB_LETTERS_N];
 };
 struct ul_mem *ul_mem(void);
 void ul_drop(void);

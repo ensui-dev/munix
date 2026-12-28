@@ -20,7 +20,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     struct buf b = { data, (uint32_t)size };
     struct tags t;
+    struct tags_lib l;
+    uint8_t work[TAGS_WORK];
     (void)tags_read(rd, &b, (uint32_t)size, &t);
+    (void)tags_read_lib(rd, &b, (uint32_t)size, &t, &l, work);
     /* every field ends inside itself */
     if (strlen(t.title) >= TAGS_TEXT || strlen(t.artist) >= TAGS_TEXT || strlen(t.album) >= TAGS_TEXT)
         __builtin_trap();

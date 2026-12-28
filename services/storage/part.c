@@ -63,6 +63,17 @@ int part_write_allowed_munix(const struct part_int0 *m, uint32_t lba, uint32_t n
     return PART_ALLOW;
 }
 
+int part_write_allowed_files(const struct part_int0 *m, const struct part_sd0 *um, uint32_t lba, uint32_t n)
+{
+    if (part_write_allowed_munix(m, lba, n) == PART_ALLOW)
+        return PART_ALLOW;
+    if (part_write_allowed(m, lba, n, 0) != PART_ALLOW || !um->valid || m->user_end <= m->user ||
+        um->start >= m->user_end - m->user || um->sectors > m->user_end - m->user - um->start)
+        return PART_DENY;
+    uint32_t first = m->user + um->start;        /* (the boot sector, which nothing here ever changes) */
+    return lba > first && lba + n <= first + um->sectors ? PART_ALLOW : PART_DENY;
+}
+
 int part_map_sd0(struct part_sd0 *m, const uint8_t s0[512], uint32_t card_sectors)
 {
     *m = (struct part_sd0){ 0 };

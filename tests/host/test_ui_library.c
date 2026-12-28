@@ -15,6 +15,7 @@ static struct lib_status srv;                    /* the service's page */
 static int calls, gone, plays, have = 1;
 static struct { struct lib_list l; uint32_t row; } played;
 #define ARTISTS 300u
+static uint32_t big;                             /* the length of the lists of all albums and all songs, 0: 900 */
 static uint32_t shift;                           /* rows put before all others by a change */
 static uint32_t srv_len(const struct lib_list *l)
 {
@@ -27,7 +28,7 @@ static uint32_t srv_len(const struct lib_list *l)
     case LIB_L_ARTIST_ALBUMS: case LIB_L_GENRE_ALBUMS: return 3;
     case LIB_L_ALBUM_SONGS: return 14;
     case LIB_L_ARTIST_SONGS: return 42;
-    default: return 900;
+    default: return big ? big : 900;
     }
 }
 static int stale_gen(const struct lib_list *l) { return l->gen != (l->list == LIB_L_FAVS ? srv.c_favs : srv.vol[l->volume].c_lists); }
@@ -62,7 +63,7 @@ static void srv_row(const struct lib_list *l, uint32_t i, struct lib_row *r)
         snprintf(r->text, sizeof r->text, "Song %u", n);
         snprintf(r->text2, sizeof r->text2, "Artist %u", n);
     }
-    r->num = (uint16_t)(1000u + n);
+    r->num = 1000u + n;
     r->id[0] = 0x10000u * l->list + n + 1u;
     r->id[1] = 7;
 }
@@ -77,17 +78,18 @@ static int32_t t_rows(const struct lib_list *l, uint32_t f, uint32_t n, struct l
 }
 static int32_t t_find(const struct lib_list *l, const uint32_t id[2], uint32_t hint, uint32_t *row)
 {
-    (void)hint;
     if (stale_gen(l)) return SYS_ESTATE;
     *row = LIB_NOROW;
-    for (uint32_t i = 0; i < srv_len(l); i++) {
+    for (uint32_t k = 0; k <= srv_len(l); k++) {     /* (where it was first, then from the top) */
         struct lib_row r;
+        uint32_t i = k ? k - 1u : hint;
+        if (i >= srv_len(l)) continue;
         srv_row(l, i, &r);
-        if (r.id[0] == id[0] && r.id[1] == id[1]) *row = i;
+        if (r.id[0] == id[0] && r.id[1] == id[1]) { *row = i; break; }
     }
     return APP_OK;
 }
-static int32_t t_letters(const struct lib_list *l, uint16_t first[LIB_LETTERS_N])
+static int32_t t_letters(const struct lib_list *l, uint32_t first[LIB_LETTERS_N])
 {
     if (stale_gen(l)) return SYS_ESTATE;
     if (l->list != LIB_L_ARTISTS) return 0;
@@ -99,7 +101,7 @@ static int32_t t_letters(const struct lib_list *l, uint16_t first[LIB_LETTERS_N]
             unsigned at = r.flags & LIB_F_UNKNOWN ? 37u : (unsigned)(r.text[0] - 'A' + 1);
             if (at >= k) break;
         }
-        first[k] = (uint16_t)i;
+        first[k] = i;
     }
     return LIB_LETTERS_N;
 }
@@ -366,16 +368,84 @@ static void run(int theme)
     srv.vol[0].read = 1300;                      /* (without an event) */
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[1], "1,300 of 5,204 songs"));
+    CHECK(!strcmp(t[2], "You can play from Folders meanwhile"));
+    srv.vol[0].read = 5204;                      /* all read: what takes the time now is the sorting */
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[0], "Sorting your music") && !strcmp(t[1], "5,204 songs"));
+    srv.vol[0].read = 1300;
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[0], "Reading your music"));
+    srv.vol[0].busy = LIB_B_PAUSE; srv.c_state++;   /* the music plays on: the count stands still, and why */
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[1], "1,300 of 5,204 songs") && !strcmp(t[2], "Continues when the music pauses"));
+    srv.vol[0].busy = LIB_B_WORKING; srv.c_state++;
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[2], "You can play from Folders meanwhile"));
+    srv.vol[0].busy = LIB_B_NO;
     srv.vol[0].state = LIB_ST_FAILED; srv.vol[0].problem = LIB_P_ROOM; srv.vol[0].need_mb = 9; srv.c_state++;
     news();
-    CHECK(lops.msg(0, t) && !strcmp(t[1], "9 MB of free space needed"));
-    for (unsigned q = 0; q <= LIB_P_FOLDER; q++) { srv.vol[0].problem = (uint8_t)q; srv.c_state++; news(); }
+    CHECK(lops.msg(0, t) && !strcmp(t[1], "Internal storage is full") && !strcmp(t[2], "Needs 9 MB free"));
+    for (unsigned q = 0; q <= LIB_P_HOME; q++) {
+        srv.vol[0].problem = (uint8_t)q; srv.c_state++;
+        news();
+        const struct ui_font *f = sh.u.ty->body;
+        CHECK(lops.msg(0, t) && ui_text_width(f, t[1]) <= W - 2 * 24 && ui_text_width(f, t[2]) <= W - 2 * 24);
+        CHECK(q == LIB_P_LEFT_OUT || (t[2][0] && (q == LIB_P_NONE || t[1][0])));
+    }
     key(UI_KEY_B);
     CHECK(sh.scr == UI_SCR_MENU);
     srv.vol[0].state = LIB_ST_READY; srv.vol[0].problem = 0; srv.vol[0].c_lists++; srv.c_state++;
     news();
     key(UI_KEY_A);
     CHECK(sh.scr == UI_SCR_LIB && lops.count(0) == 6 && !lops.msg(0, t));
+    srv.vol[0].busy = LIB_B_WORKING; srv.vol[0].read = 3; srv.vol[0].to_read = 10; srv.c_state++;
+    news();
+    CHECK(lops.count(0) == 7);
+    row(6, &it, l, v);
+    CHECK(!strcmp(l, "Updating") && !strcmp(v, "3 of 10 songs") && !it.enabled);
+    srv.vol[0].read = 10;
+    news();
+    row(6, &it, l, v);
+    CHECK(!strcmp(l, "Updating") && !strcmp(v, "Sorting") && !it.enabled);
+    srv.vol[0].read = 3;
+    srv.vol[0].busy = LIB_B_PAUSE; srv.c_state++;
+    news();
+    CHECK(lops.count(0) == 7);
+    row(6, &it, l, v);
+    CHECK(!strcmp(l, "Updating") && !strcmp(v, "When music pauses") && !it.enabled && !lops.msg(0, t));
+    srv.vol[0].busy = LIB_B_NO; srv.c_state++;
+    news();
+    CHECK(lops.count(0) == 6);
+    /* more songs than 16 bits count: the numbers, a list opened from far down, the way back to its row, and after a change */
+    big = 470000;
+    srv.vol[0].songs = big; srv.vol[0].left_out = 70001; srv.vol[0].c_lists++; srv.c_state++;
+    news();
+    row(3, &it, l, v);
+    CHECK(!strcmp(l, "Songs") && !strcmp(v, "470,000"));
+    row(6, &it, l, v);
+    CHECK(!strcmp(l, "Only in Folders") && !strcmp(v, "70,001 songs"));
+    sh.sel[UI_SCR_LIB] = 2;
+    key(UI_KEY_A);
+    CHECK(!strcmp(lops.title(0), "Albums") && lops.count(0) == 470000);
+    ui_shell_lib_row(&sh, 400000);
+    draw();
+    row(400000, &it, l, v);
+    CHECK(!strcmp(l, "Album 400000 of 0"));
+    key(UI_KEY_A);
+    CHECK(!strcmp(lops.title(0), "Album 400000 of 0") && lops.count(0) == 14);
+    plays = 0;
+    key(UI_KEY_A);
+    CHECK(plays == 1 && played.l.a == 401000u);
+    sh.scr = UI_SCR_LIB; sh.dirty = UI_DIRTY_ALL;   /* (it went to Now playing) */
+    srv.vol[0].c_lists++; srv.c_state++;
+    news();
+    CHECK(!strcmp(lops.title(0), "Album 400000 of 0"));
+    key(UI_KEY_B);
+    CHECK(SEL() == 400000);
+    key(UI_KEY_B);
+    big = 0;
+    srv.vol[0].songs = 900; srv.vol[0].left_out = 0; srv.vol[0].c_lists++; srv.c_state++;
+    news();
     key(UI_KEY_B);
     sops.lib = 0;                                /* an image without the library: the tile leads nowhere */
     ui_shell_set_prefs(&sh, &p);

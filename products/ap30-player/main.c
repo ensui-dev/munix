@@ -15,7 +15,8 @@
  *   Settings: on the internal flash in MUNIX's own area (option flash_settings; without it in RAM only).
  *
  * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle; a part's own.
- * Written: the internal flash inside MUNIX's own area only (guard_munix), the microSD never. Never touched: GPIO0_14,
+ * Written: the internal flash inside MUNIX's own area (with the option internal_files: files on its volume too), checked
+ * by guard_munix; the microSD never. Never touched: GPIO0_14,
  * GPIO1_0 as GPIO.
  */
 #include <stdint.h>
@@ -68,6 +69,7 @@
 #include "munix/board.h"
 #include "munix/deadspot.h"
 #include "munix/hooks.h"
+#include "munix/volwr.h"
 #include "ap30_player.h"
 
 #define MS K_TICKS_PER_MS
@@ -333,12 +335,22 @@ static void settings_setup(int fresh, int on_flash)
 #if !MSHC_WRITES
 #error "flash_settings needs the mshc option writes"
 #endif
+#if CFG_AP30_PLAYER_INTERNAL_FILES && !CFG_AP30_PLAYER_FLASH_SETTINGS
+#error "internal_files needs flash_settings"
+#endif
 static struct sd_card iflash;
 static struct blk_srv iblk;
 static struct part_int0 ipm;
+#if CFG_AP30_PLAYER_INTERNAL_FILES
+static struct part_sd0 iuser;                    /* the volume in the user area; not valid until it is mounted (ivol_up) */
+#endif
 static int guard_munix(void *ctx, uint32_t lba, uint32_t n)
 {
+#if CFG_AP30_PLAYER_INTERNAL_FILES
+    return part_write_allowed_files((const struct part_int0 *)ctx, &iuser, lba, n) == PART_ALLOW;
+#else
     return part_write_allowed_munix((const struct part_int0 *)ctx, lba, n) == PART_ALLOW;
+#endif
 }
 static int ifl_wr(void *ctx, uint32_t lba, uint32_t n, const void *src) { (void)ctx; return sd_write(&iflash, lba, n, src); }
 static int frd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; return blk_read(&iblk, lba, n, b); }
@@ -448,6 +460,16 @@ static void volume_track(uint32_t t)
     }
     if (set.user_dirty) (void)settings_poll(&set, t, keys_in_use(t));
 }
+static struct ap30_lists lists;                  /* a part's: playing from lists (ap30_player.h); zeroed: none */
+/* the way to the folder that plays */
+const uint32_t *ap30_playing_where(uint32_t *own, unsigned *depth)
+{
+    *depth = play_depth;
+    if (play_known) return play_path;
+    *own = player_name_hash(player_st.folder_name);      /* the default folder, found by the player: in the root, or the root */
+    *depth = player_st.folder_name[0] != 0;
+    return own;
+}
 /* every half second, while something is (or was) playing: the place and the state */
 static void resume_track(uint32_t t)
 {
@@ -459,15 +481,12 @@ static void resume_track(uint32_t t)
     int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
     last_t = tr;
     last_paused = player_st.paused;
-    uint32_t own;                                /* the default folder, found by the player: in the root, or the root */
-    const uint32_t *path = play_path;
-    unsigned depth = play_depth;
-    if (!play_known) {
-        own = player_name_hash(player_st.folder_name);
-        path = &own;
-        depth = player_st.folder_name[0] != 0;
-    }
+    uint32_t own;
+    unsigned depth;
+    const uint32_t *path = ap30_playing_where(&own, &depth);
     settings_resume_path(&set, t, path, depth);
+    const uint32_t *list = 0;                    /* (without the part: none, and an old one is forgotten) */
+    if (!lists.kept || lists.kept(&list)) settings_resume_src(&set, t, list);
     settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
                     depth ? path[depth - 1] : player_name_hash(""), x.hash, f, !player_st.paused, event);
 }
@@ -680,6 +699,19 @@ static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 }
 static int iread2(uint32_t lba, uint32_t n, void *dst) { return ifl_read(0, lba, n, dst); }
 static const struct fs_share int_share = { vol_step, &iblk, ifl_dev, 0 };
+#if CFG_AP30_PLAYER_INTERNAL_FILES
+/* the only writes to a volume (fsw.c, volwr.c), a step of the block server's task. The driver's guard asks once more */
+static int ifl_put(void *ctx, uint32_t lba, uint32_t n, const void *src)
+{
+    (void)ctx;
+    return sd_write(dma_dst(src) ? &iflash : &iflash_pio, lba, n, src);
+}
+static struct volwr files = { .raw = ifl_put };
+static int files_write(void *ctx, uint32_t lba, uint32_t n, const void *src) { (void)ctx; return volwr_write(&files, lba, n, src); }
+static void files_stopping(void *ctx) { (void)ctx; files.shut = 1; }
+static int files_busy(void *ctx) { (void)ctx; return files.busy; }
+static struct svc_hook files_hook = { .stopping = files_stopping, .busy = files_busy };
+#endif
 static void ivol_up(void)
 {
     if (!ipm.valid || ipm.user_end <= ipm.user) return;
@@ -692,6 +724,12 @@ static void ivol_up(void)
         log_msg("INTERNAL: NO VOLUME");
         return;
     }
+#if CFG_AP30_PLAYER_INTERNAL_FILES
+    iuser = um;
+    files.start = ipm.user + um.start;
+    files.sectors = um.sectors;
+    hooks_add(&files_hook);
+#endif
     ivol_ok = 1;
     pcfg.read2 = iread2;
     pcfg.vol[1] = &ivol;
@@ -1058,7 +1096,11 @@ int ap30_own_area(struct cfg_io *io, uint32_t *lba)
 struct fs_vol *ap30_card(void) { return &bvol; }
 struct fs_vol *ap30_internal(fsw_write_fn *write)
 {
-    if (write) *write = 0;                       /* (nothing is written there yet) */
+#if CFG_AP30_PLAYER_INTERNAL_FILES
+    if (write) *write = files_write;
+#else
+    if (write) *write = 0;
+#endif
     return ivol_ok ? &ivol : 0;
 }
 const struct part_int0 *ap30_map(void) { return &ipm; }
@@ -1083,6 +1125,24 @@ int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, s
 int ap30_card_read(void) { return card_ok; }
 struct fs_dir *ap30_dir(void) { return (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE; }
 const struct res_store *ap30_slot(void) { return res_ok ? 0 : &store_r; }
+const struct pl_status *ap30_status(void) { return &pla.page; }
+int ap30_computer(void) { return usb_pc; }
+void ap30_playing_folder(const uint32_t *path, unsigned depth, uint32_t id)
+{
+    uint32_t k = port_crit_enter();
+    for (unsigned i = 0; i < depth && i < SET_RES_DEPTH; i++) play_path[i] = path[i];
+    play_depth = depth < SET_RES_DEPTH ? depth : SET_RES_DEPTH;
+    play_known = 1;
+    play_folder = id;
+    port_crit_exit(k);
+}
+void ap30_play_lists(const struct ap30_lists *l)
+{
+    lists = *l;
+    pcfg.list_rows = l->rows;
+    pcfg.list_open = l->open;                    /* last: what the player looks at */
+    pla.library = l->request;
+}
 int ap30_dsp_add(const struct player_dsp *stage)
 {
     if (player_up || pcfg.ndsp >= COREB_DSP_STAGES) return -1;

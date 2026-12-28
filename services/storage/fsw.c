@@ -532,6 +532,165 @@ int fsw_delete(struct fsw *w, const struct fs_entry *dir, const char *name)
     return e;
 }
 
+/* ---- in steps: at every moment an entry names all but one step's clusters -------------------------------------- */
+/* where an entry lies and what it says; its records are in one sector, else FSW_EPARAM. Never inlined, as there() */
+struct place { uint32_t lba, slot, recs, c, bytes; int nofat; };
+static __attribute__((noinline)) int locate(struct fsw *w, const struct fs_entry *dir, const char *name, struct place *p)
+{
+    struct found f;
+    int e = find(w, dir, name, &f);
+    if (e) return e;
+    *p = (struct place){ walk_lba(w, &f.at), f.slot, f.recs, f.e.cluster, (uint32_t)f.e.size, f.e.contiguous };
+    if ((f.e.attr & FS_ATTR_DIR) || f.e.size >> 32 || f.slot + f.recs > SLOTS) return FSW_EPARAM;
+    /* (find leaves the entry's sector in w->buf) */
+    return w->v->type == FS_EXFAT && (f.recs < 3u || ((const uint8_t *)w->buf)[32u * (f.slot + 1u)] != 0xC0u) ? FSW_EPARAM : 0;
+}
+/* an exFAT entry's checksum, after a change */
+static void seal(uint8_t *r, uint32_t recs)
+{
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < 32u * recs; i++)
+        if (i != 2u && i != 3u) k = ((k << 15 | k >> 1) + r[i]) & 0xFFFFu;
+    s16(r + 2, k);
+}
+/* the entry names `bytes` bytes from cluster c on: one write */
+static int say(struct fsw *w, const struct place *p, uint32_t c, uint32_t bytes)
+{
+    uint8_t *r = (uint8_t *)w->buf + 32u * p->slot;
+    int e = rd(w, p->lba, 1, w->buf);
+    if (e) return e;
+    if (w->v->type == FS_FAT32) {
+        s16(r + 20, c >> 16);
+        s16(r + 26, c);
+        s32(r + 28, bytes);
+    } else {
+        s32(r + 40, bytes); s32(r + 44, 0);
+        s32(r + 52, c);
+        s32(r + 56, bytes); s32(r + 60, 0);
+        seal(r, p->recs);
+    }
+    return put(w, p->lba);
+}
+/* how many of n clusters from c on one step takes: what one sector of the FAT tells about, or FSW_STEP bytes and at
+   most one sector of the bitmap */
+static uint32_t piece(const struct fs_vol *v, uint32_t c, uint32_t n)
+{
+    uint32_t k = 128u - c % 128u;
+    if (v->type == FS_EXFAT) {
+        uint32_t edge = 4096u - (c - 2u) % 4096u;
+        k = v->spc < FSW_STEP / 512u ? FSW_STEP / 512u / v->spc : 1u;
+        if (k > edge) k = edge;
+    }
+    return k < n ? k : n;
+}
+/* FAT32: cluster c's chain goes on at `to`. The first FAT last, as in mark() */
+static int chain(struct fsw *w, uint32_t c, uint32_t to)
+{
+    struct fs_vol *v = w->v;
+    int e = 0;
+    for (uint32_t k = w->nfats; !e && k--;) {
+        uint32_t lba = v->fat_lba + k * v->fat_sectors + c / 128u;
+        if ((e = rd(w, lba, 1, w->buf))) break;
+        w->buf[c % 128u] = (w->buf[c % 128u] & 0xF0000000u) | to;
+        e = put(w, lba);
+    }
+    return e;
+}
+
+int fsw_create_steps(struct fsw *w, const struct fs_entry *dir, const char *name, uint32_t sectors, struct fsw_file *o)
+{
+    struct fs_vol *v = w->v;
+    struct place p;
+    uint32_t c, n, k;
+    if (!v) return FSW_ESTALE;
+    if (!sectors || sectors >= 0x800000u) return FSW_EPARAM;
+    int e = there(w, dir, name);
+    if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
+    n = (sectors + v->spc - 1u) / v->spc;
+    if ((e = find_run(w, n, &c))) return e;
+    k = piece(v, c, n);
+    if ((e = mark(w, c, k, 1)) || (e = add(w, dir, name, 0x20u, c, k, (k < n ? k * v->spc : sectors) * 512u))) return e;
+    if (k < n && (e = locate(w, dir, name, &p))) return e;
+    for (uint32_t done = k; done < n; done += k) {
+        k = piece(v, c + done, n - done);        /* marked, then linked, then said */
+        if ((e = mark(w, c + done, k, 1)) || (v->type == FS_FAT32 && (e = chain(w, c + done - 1u, c + done)))) return e;
+        if ((e = say(w, &p, c, (done + k < n ? (done + k) * v->spc : sectors) * 512u))) return e;
+        info(w, k, 0);
+    }
+    *o = (struct fsw_file){ clus_lba(v, c), sectors, w->gen };
+    return 0;
+}
+
+int fsw_rename(struct fsw *w, const struct fs_entry *dir, const char *name, const char *to)
+{
+    struct place p;
+    uint8_t rec[96], *r = (uint8_t *)w->buf;
+    if (!w->v) return FSW_ESTALE;
+    int e = there(w, dir, to);
+    if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
+    if ((e = locate(w, dir, name, &p)) || (e = rd(w, p.lba, 1, w->buf))) return e;
+    r += 32u * p.slot;
+    (void)make_rec(w->v, rec, to, 0, 0, 0);
+    if (w->v->type == FS_FAT32) {
+        for (unsigned i = 0; i < 11u; i++) r[i] = rec[i];
+        r[12] = 0;                               /* (how a computer shows a short name's letters) */
+    } else {
+        if (p.recs != 3u || r[64] != 0xC1u) return FSW_EPARAM;
+        r[35] = rec[35];
+        r[36] = rec[36]; r[37] = rec[37];
+        for (unsigned i = 64; i < 96u; i++) r[i] = rec[i];
+        seal(r, 3);
+    }
+    return put(w, p.lba);
+}
+
+/* the n clusters an entry's size speaks of are there, one after the other: no end, free or bad one among them. And the
+   chain ends there, or at most one step later (a cut between the link and the size): one that runs in a circle never does */
+static int sound(struct fsw *w, uint32_t c, uint32_t n)
+{
+    if (!clus_ok(w->v, c) || n > w->v->clusters) return FS_EFORMAT;
+    for (uint32_t i = 1; i <= n + 128u; i++) {
+        int e = fs_next_cluster(w->v, c, &c);
+        if (e && e != FS_ERANGE) return e;
+        if (e) return i <= n ? FS_EFORMAT : 0;   /* (what comes behind the size isn't touched) */
+        if (c == EOC) return i < n ? FS_EFORMAT : 0;
+    }
+    return FS_EFORMAT;
+}
+
+int fsw_delete_steps(struct fsw *w, const struct fs_entry *dir, const char *name)
+{
+    struct fs_vol *v = w->v;
+    struct place p;
+    if (!v) return FSW_ESTALE;
+    int e = locate(w, dir, name, &p);
+    if (e) return e;
+    uint32_t n = (p.bytes + (v->spc * 512u - 1u)) / (v->spc * 512u), c = p.c, bytes = p.bytes;
+    if (!c || !n) return fsw_delete(w, dir, name);
+    if (p.nofat ? !clus_ok(v, c) || n > v->clusters + 2u - c : (e = sound(w, c, n)) != 0) return e ? e : FS_EFORMAT;
+    while (n) {
+        uint32_t k = 1, most = piece(v, c, n), nx = c + 1u;
+        if (p.nofat) { k = most; nx = c + k; }
+        else for (; k < n; k++) {
+            if ((e = fs_next_cluster(v, c + k - 1u, &nx))) return e;
+            if (nx != c + k || k == most) break;
+        }
+        if (k < n) e = say(w, &p, nx, bytes -= k * v->spc * 512u);           /* the entry goes on behind them, */
+        else if (!(e = rd(w, p.lba, 1, w->buf))) {                           /* or goes, */
+            for (uint32_t i = 0; i < p.recs; i++) {
+                uint8_t *r = (uint8_t *)w->buf + 32u * (p.slot + i);
+                *r = v->type == FS_EXFAT ? *r & 0x7Fu : 0xE5u;
+            }
+            e = put(w, p.lba);
+        }
+        if (e || (e = mark(w, c, k, 0))) return e;                           /* and then they are free */
+        if (v->type == FS_FAT32) info(w, 0, k);
+        n -= k;
+        c = nx;
+    }
+    return 0;
+}
+
 int fsw_over(struct fsw *w, const struct fsw_file *f, uint32_t s, uint32_t n, const void *buf)
 {
     if (!w->v || f->gen != w->gen) return FSW_ESTALE;

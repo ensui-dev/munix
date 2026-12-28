@@ -87,7 +87,7 @@ class TagsHost(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="munix-tags-")
         cls.exe = os.path.join(cls.tmp, "test_tags")
         subprocess.run([HOSTCC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-                        "-fno-sanitize-recover=all", "-Iservices/library/include", "services/library/tags.c",
+                        "-fno-sanitize-recover=all", "-Iservices/library/include", "-Iservices/library/index/include", "services/library/tags.c", "services/library/index/tagslib.c",
                         "tests/host/test_tags.c", "-o", cls.exe], cwd=ROOT, check=True)
 
     @classmethod
@@ -139,7 +139,7 @@ class TagsHost(unittest.TestCase):
             f.write(blob)
         r = subprocess.run([self.exe, p], capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
-        return tuple(int(x) for x in r.stdout.decode("utf-8", errors="replace").rstrip("\n").split("|")[-4:])
+        return tuple(int(x) for x in r.stdout.decode("utf-8", errors="replace").rstrip("\n").split("|")[11:15])
 
     def test_format_made_by_hand(self):
         def dsf(fs, count, ch=2):
@@ -194,6 +194,94 @@ class TagsHost(unittest.TestCase):
         uns = raw.replace(b"\xff", b"\xff\0")
         g = self.read(id3(3, [frame(3, "TIT2", uns)], flags=0x80) + MP3_BODY)[0]
         self.assertEqual(g[1], "\u00ffun\u00ffsync")
+
+    def lib(self, *blobs):
+        """title, artist, album, album artist, genre, disc as the library gets them"""
+        paths = []
+        for i, b in enumerate(blobs):
+            p = os.path.join(self.tmp, f"l{i}.bin")
+            with open(p, "wb") as f:
+                f.write(b)
+            paths.append(p)
+        r = subprocess.run([self.exe, *paths], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        rows = [x.split("|") for x in r.stdout.decode("utf-8").split("\n")[:-1]]
+        return [(*x[-6:-1], int(x[-1])) for x in rows]
+
+    def test_library_fields(self):
+        v23 = id3(3, [frame(3, "TIT2", text(0, "T")), frame(3, "TPE1", text(0, "A")), frame(3, "TALB", text(0, "B")),
+                      frame(3, "TPE2", text(1, "合唱団")), frame(3, "TCON", text(0, "(17)")), frame(3, "TPOS", text(0, "2/3"))])
+        v22 = id3(2, [frame(2, "TT2", text(0, "T")), frame(2, "TP2", text(0, "AA")), frame(2, "TCO", text(0, "Shoegaze")),
+                      frame(2, "TPA", text(0, "1"))])
+        fl = flac(["TITLE=T", "ARTIST=First", "ARTIST=Second", "ALBUMARTIST=AA", "genre=Dub", "GENRE=Pop", "DISCNUMBER=4"])
+        fl2 = flac(["TITLE=T", "Album Artist=Spaced", "DISCNUMBER=1/2"])
+        wav = riff(info=[("INAM", "T"), ("IGNR", "Folk"), ("IPRT", "5")])
+        v1 = MP3_BODY + id3v1("T", "A", "B", "1990", 3)[:-1] + bytes([79])
+        got = self.lib(v23 + MP3_BODY, v22 + MP3_BODY, fl, fl2, wav, v1)
+        self.assertEqual(got, [("T", "A", "B", "合唱団", "Rock", 2), ("T", "", "", "AA", "Shoegaze", 1),
+                               ("T", "First", "", "AA", "Dub", 4), ("T", "", "", "Spaced", "", 1),
+                               ("T", "", "", "", "Folk", 0), ("T", "A", "B", "", "Hard Rock", 0)])
+
+    def test_genre_forms(self):
+        want = {"17": "Rock", "(0)": "Blues", "(17)Rock": "Rock", "(4)Eurodisco": "Eurodisco", "(51)(39)": "Techno-Industrial",
+                "((Foo)": "(Foo)", "(RX)(8)": "Jazz", "(200)": "", "255": "", "99999": "99999", "80s": "80s", "(80s)": "(80s)",
+                "(": "(", "()": "()", "": "", "Rock": "Rock", "(79)": "Hard Rock"}
+        got = self.lib(*[id3(3, [frame(3, "TIT2", text(0, "T")), frame(3, "TCON", text(0, g))]) + MP3_BODY for g in want])
+        self.assertEqual([g[4] for g in got], list(want.values()))
+        # several genres in v2.4, apart by a zero: the first
+        self.assertEqual(self.lib(id3(4, [frame(4, "TCON", text(3, "Dub\0Pop"))]) + MP3_BODY)[0][4], "Dub")
+
+    def test_library_text_ends_with_an_ellipsis(self):
+        cases = {"x" * 63: "x" * 63, "x" * 64: "x" * 60 + "…", "x" * 63 + "   ": "x" * 63, "日" * 21: "日" * 21,
+                 "日" * 22: "日" * 20 + "…", "𝄞" * 16: "𝄞" * 15 + "…", "x" * 58 + "  " + "y" * 9: "x" * 58 + "…",
+                 "é" * 600: "é" * 30 + "…"}
+        for enc in (1, 2, 3):
+            ver = 3 if enc == 1 else 4
+            got = self.lib(*[id3(ver, [frame(ver, "TIT2", text(enc, k))]) + MP3_BODY for k in cases])
+            self.assertEqual([g[0] for g in got], list(cases.values()))
+        self.assertEqual(self.read(id3(4, [frame(4, "TIT2", text(3, "日" * 22))]) + MP3_BODY)[0][1], "日" * 15)
+
+    def test_opus(self):
+        def page(serial, seq, data, flags=0, more=False):
+            """data as one packet's bytes; more: it goes on in the next page (whole segments of 255 only)"""
+            assert not more or len(data) % 255 == 0
+            seg = bytes([255] * (len(data) // 255)) + (b"" if more else bytes([len(data) % 255]))
+            return b"OggS\0" + bytes([flags]) + b"\0" * 8 + struct.pack("<III", serial, seq, 0) + bytes([len(seg)]) + seg + data
+        head = page(7, 0, b"OpusHead" + bytes([1, 2]) + b"\0" * 9, 2)
+
+        def opus(comments, split=0, other=b""):
+            body = b"OpusTags" + struct.pack("<I", 4) + b"test" + struct.pack("<I", len(comments))
+            for c in comments:
+                body += struct.pack("<I", len(c.encode())) + c.encode()
+            if not split:
+                return head + other + page(7, 1, body) + page(7, 2, b"\0" * 99)
+            out, k = head, 1
+            while len(body) >= split:
+                out += page(7, k, body[:split], k > 1, True) + other
+                body, k = body[split:], k + 1
+            return out + page(7, k, body, 1) + page(7, k + 1, b"\0" * 99)
+        tags = ["TITLE=" + "日本" * 3, "x=" + "p" * 1500, "ARTIST=A", "ALBUM=B", "ALBUMARTIST=C", "GENRE=D", "DISCNUMBER=2",
+                "TRACKNUMBER=9", "DATE=2020-02-02"]
+        blobs = [opus(tags), opus(tags, 255), opus(tags, 510), opus(tags, 255, page(9, 0, b"other"))]
+        for g in self.read(*blobs):
+            self.assertEqual(g, (4, "日本" * 3, "A", "B", 9, 2020))
+        for g in self.lib(*blobs):
+            self.assertEqual(g, ("日本" * 3, "A", "B", "C", "D", 2))
+        # the packet ends: nothing behind it is taken for a comment
+        short = head + page(7, 1, b"OpusTags" + struct.pack("<II", 0, 5) + struct.pack("<I", 7) + b"TITLE=T")
+        self.assertEqual(self.read(short + page(7, 2, struct.pack("<I", 8) + b"ARTIST=X"))[0][:3], (4, "T", ""))
+        self.assertEqual(self.read(head + page(8, 1, b"OpusTags" + b"\0" * 8))[0][0], 0)       # not this stream's
+
+    def test_dsf(self):
+        def dsf(tag, at=None):
+            body = b"fmt " + struct.pack("<QIIIIIIQII", 52, 1, 0, 2, 2, 2822400, 1, 2822400, 4096, 0) + \
+                b"data" + struct.pack("<Q", 12 + 8192) + b"\x69" * 8192
+            at = 28 + len(body) if at is None else at
+            return b"DSD " + struct.pack("<QQQ", 28, 28 + len(body) + len(tag), at) + body + tag
+        tag = id3(3, [frame(3, "TIT2", text(0, "D")), frame(3, "TPE2", text(0, "E"))])
+        self.assertEqual(self.read(dsf(tag), dsf(b"", 0), dsf(tag, 1 << 33), dsf(tag, 0xFFFFFFF0)),
+                         [(1, "D", "", "", 0, 0)] + [(0, "", "", "", 0, 0)] * 3)
+        self.assertEqual(self.lib(dsf(tag))[0][3], "E")
 
     def test_id3v1_and_fallback(self):
         v1 = id3v1("V1 Title", "V1 Artist", "V1 Album", "1987", 5)
@@ -408,6 +496,11 @@ class TagsHost(unittest.TestCase):
             flac(["TITLE=Seed", "ARTIST=B"]),
             riff(info=[("INAM", "Seed")], id3chunk=id3(2, [frame(2, "TT2", text(0, "C"))])),
             id3(3, [frame(3, "APIC", b"\0image/png\0\3\0" + bytes(20000)), frame(3, "PRIV", bytes(17000))])[:200] + bytes(40000),
+            id3(3, [frame(3, "TCON", text(0, "(17)(4)Seed")), frame(3, "TPE2", text(1, "D" * 90)), frame(3, "TPOS", text(0, "1/2"))]),
+            b"DSD " + struct.pack("<QQQ", 28, 200, 28) + id3(3, [frame(3, "TIT2", text(0, "Seed"))]),
+            b"OggS\0\2" + bytes(8) + struct.pack("<III", 7, 0, 0) + b"\1\x13OpusHead" + bytes(11) +
+            b"OggS\0\0" + bytes(8) + struct.pack("<III", 7, 1, 0) + b"\1\xff" + b"OpusTags" + struct.pack("<IIII", 0, 2, 240, 0x3D58) +
+            bytes(231) + b"OggS\0\1" + bytes(8) + struct.pack("<III", 7, 2, 0) + b"\1\x20" + bytes(32),
         ]
         rnd = random.Random(3)
         blobs = []

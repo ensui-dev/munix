@@ -4,7 +4,8 @@
  * services/storage/fsw.c on a volume image (test_fsw IMAGE START RESULT SEED): folders and files are made, overwritten
  * and deleted by a seeded plan; after each step, and after a power cut at each write of a step (the sector old, new,
  * mixed or unreadable), every file made before is still there with its contents, shares no cluster with another one
- * and has all its clusters marked used. The image after the whole plan goes to RESULT for fsck.
+ * and has all its clusters marked used. The image after the whole plan goes to RESULT for fsck. FSW_STEPS=1: created in
+ * steps, renamed and deleted in steps.
  */
 #include <setjmp.h>
 #include <stdio.h>
@@ -108,6 +109,8 @@ static int folder(int d, struct fs_entry *e)
 }
 static void pattern(uint32_t *b, uint32_t tag, uint32_t s) { for (int i = 0; i < 128; i++) b[i] = tag * 2654435761u + s * 131u + (uint32_t)i; }
 
+#define GONE "GONE.TMP"                          /* with FSW_STEPS: a file that is being deleted */
+static int steps;
 static int act, ai;                              /* the step: 0 mkdir ai, 1 create + fill ai, 2 delete ai, 3 overwrite ai */
 static uint32_t asz, atag;
 /* the whole volume against what is known; loose = file index a cut step was working on (-1: none) */
@@ -149,7 +152,8 @@ static void verify(int loose, int torn)
             if (e.attr & FS_ATTR_DIR) continue;
             int i = 0;
             while (i < NF && (fl[i].dir != d || strcmp(fl[i].name, e.name))) i++;
-            CHECK(i < NF);
+            if (i == NF && steps && act == 2 && loose >= 0 && fl[loose].dir == d && !strcmp(e.name, GONE)) i = loose;
+            CHECK(i < NF || (steps && act == 2 && mode == 2 && loose >= 0));     /* (a name written by half) */
             if (i == NF) continue;
             CHECK(fl[i].there || i == loose);
             CHECK(!seen[i]);
@@ -157,7 +161,8 @@ static void verify(int loose, int torn)
             uint32_t n, tot;
             int q = fs_extents(&v, &e, x, 8, &n, &tot);
             if (q == FS_EIO && torn) continue;   /* the first FAT's sector is unreadable */
-            CHECK(q == 0 && e.size == (uint64_t)(i == loose ? asz : fl[i].sectors) * 512u);
+            CHECK(q == 0 && (e.size == (uint64_t)(i == loose ? asz : fl[i].sectors) * 512u ||
+                             (steps && i == loose && e.size && e.size < (uint64_t)asz * 512u && e.size % (v.spc * 512u) == 0)));
             if (q) continue;
             CHECK(n == 1);
             uint32_t c0 = (x[0].lba - v.data_lba) / v.spc + 2u;
@@ -186,8 +191,18 @@ static int run(void)
     if (act == 0) return fsw_mkdir(&w, 0, dr[ai].name, 0);
     if (folder(fl[ai].dir, &de) != 1) return FS_EIO;
     const struct fs_entry *in = fl[ai].dir ? &de : 0;
+    if (act == 2 && steps) {
+        int q = fsw_delete_steps(&w, in, GONE);  /* left by a cut */
+        if (q != FSW_ENOENT) return q;
+        CHECK(fsw_rename(&w, in, "NOT.TMP", GONE) == FSW_ENOENT);
+        q = fsw_rename(&w, in, fl[ai].name, fl[ai].name);
+        CHECK(q == FSW_EEXIST || q == FSW_ENOENT);
+        if ((q = fsw_rename(&w, in, fl[ai].name, GONE))) return q;
+        CHECK(fsw_find(&w, in, fl[ai].name, &f) == FSW_ENOENT && fsw_find(&w, in, GONE, &f) == 0 && f.sectors == asz);
+        return fsw_delete_steps(&w, in, GONE);
+    }
     if (act == 2) return fsw_delete(&w, in, fl[ai].name);
-    int e = act == 1 ? fsw_create(&w, in, fl[ai].name, asz, &f) : fsw_find(&w, in, fl[ai].name, &f);
+    int e = act == 1 ? (steps ? fsw_create_steps : fsw_create)(&w, in, fl[ai].name, asz, &f) : fsw_find(&w, in, fl[ai].name, &f);
     if (e) return e;
     CHECK(f.sectors == asz);
     CHECK(fsw_over(&w, &f, asz, 1, b) == FSW_EPARAM && fsw_over(&w, &f, asz - 1u, 2, b) == FSW_EPARAM);
@@ -206,6 +221,7 @@ int main(int argc, char **argv)
     if (fread(img, 512, total, fp) != total) return 2;
     fclose(fp);
     rnd_s = (uint32_t)atoi(argv[4]);
+    steps = getenv("FSW_STEPS") != 0;
     start = (uint32_t)atoi(argv[2]);
     if (mount()) { printf("FAIL mount\n"); return 1; }
     used = malloc(v.clusters + 2u);
@@ -271,6 +287,30 @@ int main(int argc, char **argv)
         CHECK(fsw_over(&w, &f0, 0, 1, b) == FSW_ESTALE);
         CHECK(open_w(d_write) == 0 && fsw_over(&w, &f0, 0, 1, b) == FSW_ESTALE);
         break;
+    }
+    /* a chain that isn't as the entry says: nothing is changed */
+    if (v.type == FS_FAT32) {
+        const uint32_t n = 300u * v.spc;
+        CHECK(fsw_create_steps(&w, 0, "ODD", n, &f0) == 0 && fsw_create_steps(&w, 0, "ODD", n, &f0) == FSW_EEXIST);
+        CHECK(fsw_create(&w, 0, "ODD2", 1, &f0) == 0 && fsw_rename(&w, 0, "ODD2", "ODD") == FSW_EEXIST && fsw_find(&w, 0, "ODD2", &f0) == 0);
+        CHECK(fsw_rename(&w, 0, "ODD2", "odd") == FSW_EPARAM && fsw_delete_steps(&w, 0, "ODD2") == 0 && fsw_find(&w, 0, "ODD", &f0) == 0);
+        const uint32_t c = (f0.lba - v.data_lba) / v.spc + 2u, at = c + 150u, to[] = { 0, 1, 0x0FFFFFF7u, 0x0FFFFFFFu, c, c + 149u, at, v.clusters + 2u };
+        uint32_t *e = (uint32_t *)(void *)(img + (size_t)v.fat_lba * 512u) + at, good = *e;
+        for (unsigned i = 0; i < sizeof to / sizeof *to; i++) {
+            *e = to[i];
+            CHECK(mount() == 0 && open_w(d_write) == 0);
+            writes = 0;
+            CHECK(fsw_delete_steps(&w, 0, "ODD") == FS_EFORMAT && !writes);
+        }
+        *e = good;
+        e += 149; good = *e;                     /* the last one is free */
+        *e = 0;
+        CHECK(mount() == 0 && open_w(d_write) == 0);
+        writes = 0;
+        CHECK(fsw_delete_steps(&w, 0, "ODD") == FS_EFORMAT && !writes);
+        *e = good;
+        CHECK(mount() == 0 && open_w(d_write) == 0 && fsw_delete_steps(&w, 0, "ODD") == 0 && fsw_find(&w, 0, "ODD", &f0) == FSW_ENOENT);
+        CHECK(in_use(c) == 0 && in_use(c + 299u) == 0);
     }
     CHECK(fsw_create(&w, 0, "HUGE", 0x7FFFFFu, &f0) == FSW_ENOSPC && fsw_find(&w, 0, "HUGE", &f0) == FSW_ENOENT);
     CHECK(fsw_delete(&w, 0, "HUGE") == FSW_ENOENT && fsw_delete(&w, 0, "DIR1") == FSW_EPARAM);

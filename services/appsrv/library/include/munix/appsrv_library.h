@@ -1,0 +1,81 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/*
+ * The music library for apps (munix/svc_library.h; specs library.md). Two tasks:
+ *
+ *   the library's own (libapp_work in a loop, below everything that plays or draws) finds the card's index, looks for
+ *   changes and builds a new one. All it needs for that is a piece of RAM it borrows (LIBAPP_WORK bytes), and it gives
+ *   that back soon after its stop byte is set;
+ *   the browser's (libapp_serve) answers with the lists of the index published last.
+ *
+ * They meet in struct libapp_view: a copy of what describes the index, changed only while no request is served. The copy
+ * in the file it describes is overwritten by the next build at the earliest, and that publishes first.
+ */
+#ifndef MUNIX_APPSRV_LIBRARY_H
+#define MUNIX_APPSRV_LIBRARY_H
+
+#include "munix/appsrv.h"
+#include "munix/libfile.h"
+#include "munix/libread.h"
+#include "munix/svc_library.h"
+
+#ifndef LIBAPP_WORK
+#define LIBAPP_WORK 16384u                       /* bytes, 8-byte aligned (more on a host with 64-bit pointers) */
+#endif
+
+struct libapp_ops {
+    void *(*take)(volatile uint8_t *stop);       /* the work's RAM or NULL; *stop: cleared now, set when it is wanted back */
+    void (*give)(void);
+    void (*nap)(uint32_t ms);
+    uint32_t (*now_ms)(void);
+    int (*computer)(void);                       /* a computer reads the card: nothing is written then; the lists stay */
+    int (*may_write)(int create);                /* nothing would suffer: create: from making a file, else from a sector */
+    int (*playing)(void);
+    int (*may_change)(const struct k_task *t);   /* t has the player's permission (MAPP_P_PLAYER) */
+    void (*changed)(void);                       /* APP_EV_LIBRARY */
+    void (*also)(void);                          /* from libapp_work between two files, but not while the lists are
+                                                    sorted; about 700 bytes of stack are free for it. May be 0 */
+};
+
+struct libapp_view { struct ix x; };             /* x.cur < 0: no lists */
+
+/* a list that plays, by identities (raw: see library_app.c) */
+struct libapp_src { uint8_t list, zero; uint16_t raw; uint32_t a[2], b[2], song[2], row; };
+struct libapp {
+    const struct libapp_ops *ops;
+    struct fs_vol *card;                         /* what the lists are about: only read */
+    struct lf f;                                 /* where they are kept; f.v (NULL: nowhere), f.write given by libapp_init */
+    struct libapp_view *view;
+    struct lib_reader q;
+    struct lib_list playing;                     /* libapp_src_open's; list 0: none, or the lists have changed since */
+    struct libapp_src src;
+    volatile uint8_t taken, stop, again;         /* again: read every file's tags (LIB_UPDATE) */
+    uint32_t now[2];                             /* the identity of the card's song that plays, 0 0: none (the product's) */
+    uint8_t done, found;                         /* of the volume of `gen`: looked at to the end; its file looked for */
+    uint32_t home_gen, gen, slow_at;                       /* slow_at: when a write took long, 0: not lately */
+    uint32_t need;                               /* sectors of the file that was asked for */
+    struct lib_status st;
+};
+
+/* buf: LQ_BUFS sectors for the reader. la may lie in memory that is not zeroed */
+void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fsw_write_fn write, struct libapp_view *view, uint32_t *buf,
+                 const struct libapp_ops *ops);
+/* what there is to do now; returns the time to sleep until the next call, in ms */
+uint32_t libapp_work(struct libapp *la);
+/* A list that plays (munix/player.h's player_src): by identities, so it is found again after an update, and the row as a
+   hint. Any task; each waits while another reads the index. 0 = ok, else a SYS_* */
+struct pg_slot;
+struct fs_entry;
+int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg_t *m, struct libapp_src *s);     /* LIB_PLAY */
+/* the list of s for the next calls; *row 0xFFFFFFFF: the song's, else kept inside the list */
+int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total);
+/* songs first .. first + n - 1; turn: between two of them, not 0 = stop. How many, or a SYS_* */
+int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slot *out, int (*turn)(void));
+/* s for the song in `row` now, to keep over a restart: 0; a SYS_* when this list can't be kept */
+int32_t libapp_src_at(struct libapp *la, uint32_t row, struct libapp_src *s);
+/* a song's own folder: the way to it (at most max hashes; the depth is returned) and its place */
+int libapp_src_folder(struct libapp *la, uint32_t row, uint32_t *path, uint32_t max, struct fs_entry *dir);
+/* LIB_* but LIB_PLAY, in the browser's task */
+int32_t libapp_serve(void *la, const struct appsrv_caller *c, k_msg_t *m);
+
+#endif

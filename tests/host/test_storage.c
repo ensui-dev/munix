@@ -182,6 +182,33 @@ static int part_selftest(void)
     CHECK(part_write_allowed_munix(&m, 0x20000u, 1) == PART_DENY);   /* stock's settings block */
     CHECK(part_write_allowed_munix(&m, 0x2000u, 1) == PART_DENY && part_write_allowed_munix(&m, 0, 1) == PART_DENY);
     CHECK(part_write_allowed_munix(&m, 0xFFFFFFFFu, 2) == PART_DENY);
+    /* MUNIX's files: its area or inside the volume, whole; never the partition table, the boot sector, the rest */
+    {
+        struct part_sd0 um = { .valid = 1, .type = 0x0C, .start = 0x40, .sectors = m.user_end - m.user - 0x40u }, none = { 0 }, big = um;
+        uint32_t first = m.user + 0x40u, end = m.user_end;
+        big.sectors++;
+        static const uint32_t ns[] = { 1, 2, 8, 128 };
+        for (unsigned k = 0; k < sizeof ns / sizeof *ns; k++) {
+            uint32_t n = ns[k], at[] = { 0, 0x40, 0x2000u - n, 0x2000, 0x20000, m.sys_end - n, 0x837FFu, 0x83800u, 0x84000u - n, 0x84001u - n, 0x84000u,
+                                         first - n, first, first + 1u, end - n, end - n + 1u, end, 0xFFFFFFFFu };
+            for (unsigned i = 0; i < sizeof at / sizeof *at; i++) {
+                uint64_t a = at[i], z = a + n;
+                int area = a >= 0x83800u && z <= 0x84000u, vol = a > first && z <= end;
+                CHECK(part_write_allowed_files(&m, &um, at[i], n) == (area || vol ? PART_ALLOW : PART_DENY));
+                CHECK(part_write_allowed_files(&m, &none, at[i], n) == (area ? PART_ALLOW : PART_DENY));
+                CHECK(part_write_allowed_files(&m, &big, at[i], n) == (area ? PART_ALLOW : PART_DENY));   /* a table that lies */
+            }
+        }
+        struct part_sd0 small = um, off = um;                    /* a volume that ends before the area does; one not valid */
+        small.sectors = 1000;
+        off.valid = 0;
+        CHECK(part_write_allowed_files(&m, &small, first + 992u, 8) == PART_ALLOW);
+        CHECK(part_write_allowed_files(&m, &small, first + 993u, 8) == PART_DENY && part_write_allowed_files(&m, &small, first + 1000u, 1) == PART_DENY);
+        CHECK(part_write_allowed_files(&m, &off, first + 1u, 1) == PART_DENY);
+        struct part_int0 bad = m;
+        bad.valid = 0;
+        CHECK(part_write_allowed_files(&bad, &um, first + 1u, 1) == PART_DENY);
+    }
     CHECK(part_write_allowed(&m, 983040u - 1u, 2, 0) == PART_DENY);       /* beyond the card */
     CHECK(part_write_allowed(&m, 0xFFFFFFF0u, 0x20, 1) == PART_DENY);     /* wrap */
     CHECK(part_write_allowed(&m, 0x84000, 0, 0) == PART_DENY);
