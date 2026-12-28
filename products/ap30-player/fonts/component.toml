@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's font files: the image's own (large.mfnt, the resource of that name in image.toml) and one on a volume, in
+# MUNIX/FONTS. Off the product's list, the apps have the letters built into them, in Normal size.
+[component]
+name = "ap30-player-fonts"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "appsrv-font", "hooks", "fs", "res"]
+sources = ["fonts.c"]
+include = []
+
+[about]
+title = "Extra characters"
+text = "Shows characters the built-in letters don't have, from a font file, and the Large text size. Without it such characters are empty boxes and text stays at its normal size."
+
+# the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
+[[buffer]]
+name = "ap30_fonts_file"
+region = "PMUSRAM"
+base = 0x03094D00
+size = 0xC00
+
+# the image's own font file's reader and sector cache (D-039): in the boot loader's data area, free once the image
+# runs (NOLOAD only)
+[[buffer]]
+name = "ap30_fonts_image"
+region = "SYSRAM1"
+base = 0x03088000
+size = 0x900
+
+[without]                       # nothing reads the font file then, so the sizes the screens need are built in instead
+stored = ["large.mfnt"]
+ui = { large_text = false }

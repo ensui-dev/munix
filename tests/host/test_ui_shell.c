@@ -1068,6 +1068,49 @@ int main(void)
         sh.eq_note = 0;
         sh.p.eq = eq0;
     }
+    {   /* parts the image doesn't have: no row for them, though an EQ and Large text are stored; every row that is left
+           does what its name says */
+        struct ui_prefs r;
+        ui_prefs_defaults(&r);
+        r.eq = 1; r.text_size = 1;
+        now.volume = 0;
+        ui_shell_init(&sh, &ca, inset, 62, &r, &ops, &now);
+        ui_scene_init(&scene, &cost);
+        int all = 0, left = 0, trk[2];
+        while (ui_shell_setting_at(&sh, all) >= 0) all++;
+        sh.scr = UI_SCR_SETTINGS;
+        for (int i = 0; ui_shell_setting_at(&sh, i) >= 0; i++)
+            if (ui_shell_setting_at(&sh, i) == UI_SET_KEYS) sh.sel[UI_SCR_SETTINGS] = i;
+        ui_shell_lacks(&sh, UI_SHELL_NO_EQ | UI_SHELL_NO_LARGE);
+        CHECK(step() == 2 && ui_shell_setting_at(&sh, sh.sel[UI_SCR_SETTINGS]) == UI_SET_KEYS);   /* the same row stays */
+        for (; ui_shell_setting_at(&sh, left) >= 0; left++) {
+            int id = ui_shell_setting_at(&sh, left);
+            CHECK(id != UI_SET_EQ && id != UI_SET_EQB && id != UI_SET_TEXT);
+        }
+        CHECK(left == all - 3);
+        for (int k = 0; k < 2 * left; k++) {     /* round the list: never on a row that isn't there */
+            ev(UI_EV_DOWN, 0); step();
+            CHECK(sh.sel[UI_SCR_SETTINGS] >= 0 && sh.sel[UI_SCR_SETTINGS] < left);
+        }
+        CHECK(sh.p.eq == 1 && sh.p.text_size == 1);   /* kept for an image that has them */
+        for (int no = 0; no < 2; no++) {         /* the track menu: its last row stays Show in Folders */
+            ui_shell_lacks(&sh, no ? UI_SHELL_NO_EQ : 0u);
+            sh.scr = UI_SCR_TRACK; sh.sel[UI_SCR_TRACK] = sh.first[UI_SCR_TRACK] = 0;
+            sh.dirty = UI_DIRTY_ALL;
+            step();
+            int n = 1, eq1 = sh.p.eq;
+            for (ev(UI_EV_DOWN, 0); sh.sel[UI_SCR_TRACK] && n < 9; n++) ev(UI_EV_DOWN, 0);
+            trk[no] = n;
+            for (int i = 0; i < n; i++) {        /* Right on each row: only an EQ row steps the EQ */
+                ev(UI_EV_RIGHT, 0);
+                if (sh.scr != UI_SCR_TRACK) { sh.scr = UI_SCR_TRACK; sh.sel[UI_SCR_TRACK] = i; }
+                ev(UI_EV_DOWN, 0);
+            }
+            CHECK((sh.p.eq != eq1) == !no);
+            step();
+        }
+        CHECK(trk[1] == trk[0] - 1);
+    }
     fprintf(stderr, "%s %d checks, %d failed\n", fails ? "FAIL" : "ok", checks, fails);
     return fails ? 1 : 0;
 }

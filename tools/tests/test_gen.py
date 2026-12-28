@@ -73,6 +73,12 @@ class GenChecks(unittest.TestCase):
         c["component"]["helper"] = "yes"
         self.assertGenError([c], "helper must be true or false")
 
+    def test_without_section(self):
+        self.resolve([comp("a", without={"stored": ["large.mfnt"], "ui": {"large_text": False}})])
+        for bad, needle in (({"stored": "x"}, "without.stored must be"), ({"ui": {"large_text": 1}}, "a: without: ui.large_text"),
+                            ({"options": {}}, "unknown without key 'options'"), ("x", "[without] must be a table")):
+            self.assertGenError([comp("a", without=bad)], needle)
+
     def test_about_section(self):
         self.resolve([comp("a", about={"title": "Card", "text": "Reads files from the card."})])
         for bad, needle in (({"title": "Card"}, "about.text must be"), ({"title": " ", "text": "x"}, "about.title must be"),
@@ -99,7 +105,7 @@ class GenChecks(unittest.TestCase):
 
     def test_ui_reaches_only_generators_that_ask(self):
         def rules(ui, command):
-            c = comp("u", generated=[{"files": ["a.c"], "command": command, "deps": ["tools/t.py"]}])
+            c = comp("u", generated=[{"files": ["a.c"], "command": command, "deps": ["tools/t.py"], "compile": ["a.c"]}])
             p = {**PRODUCT, **({"ui": ui} if ui is not None else {})}
             mk = gen.emit_sources_mk(self.resolve([c], product=p), ["u"], "/r", gen_out="/r/b/gen", product_path="p/image.toml")
             return mk[mk.index("&:") if "&:" in mk else 0:].split("\n")[:2]
@@ -251,6 +257,12 @@ class GenChecks(unittest.TestCase):
         p["resource"] = [{"name": "large.mfnt", "generated": "res:large.mfnt"}]
         mk = gen.emit_sources_mk(self.resolve([res], product=p), ["services/res"], "/r", gen_out="/r/build/p/gen")
         self.assertIn("GEN_RES_GENS := large.mfnt:build/p/gen/res/large.mfnt\n", mk)
+        self.assertIn("GEN_GENERATED := build/p/gen/res/large.mfnt\n", mk)
+        # an image that doesn't store it doesn't make it; what is compiled is always made
+        res["generated"].append({"files": ["t.c"], "command": "true {out}", "compile": ["t.c"]})
+        mk = gen.emit_sources_mk(self.resolve([res]), ["services/res"], "/r", gen_out="/r/build/p/gen")
+        self.assertIn("GEN_GENERATED := build/p/gen/res/t.c\n", mk)
+        self.assertNotIn("large.mfnt", mk)
         for bad, needle in (("nope:large.mfnt", "no component 'nope'"), ("res:other.mfnt", "generates no 'other.mfnt'")):
             p["resource"] = [{"name": "large.mfnt", "generated": bad}]
             self.assertGenError([res], needle, product=p)

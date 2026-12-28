@@ -211,7 +211,8 @@ static int set_has(const struct ui_shell *sh, int id)
     switch (id) {
     case UI_SET_THEME: return ui_tab->nthemes > 1 || (o && o->theme_item);
     case UI_SET_FONT: return !(ui_tab->lacks & (UI_LACKS_SMOOTH | UI_LACKS_PIXEL));
-    case UI_SET_TEXT: return !(ui_tab->lacks & UI_LACKS_LARGE);
+    case UI_SET_TEXT: return !(ui_tab->lacks & UI_LACKS_LARGE) && !(sh->lacks & UI_SHELL_NO_LARGE);
+    case UI_SET_EQ: case UI_SET_EQB: return !(sh->lacks & UI_SHELL_NO_EQ);
     case UI_SET_POWER: return o && o->power_off;
     default: return 1;
     }
@@ -579,8 +580,12 @@ static int track_op(const struct ui_shell *sh, int row, int go)
     return sh->ops && sh->ops->track ? sh->ops->track(sh->ops->ctx, row, go) : 0;
 }
 static int has_fav(const struct ui_shell *sh) { return sh->ops && sh->ops->track && track_op(sh, UI_TRK_FAV, 0) >= 0; }
-/* the menu's row k: the first is Favourite, where there are favourites */
-static int track_id(const struct ui_shell *sh, int k) { return k + !has_fav(sh); }
+/* the menu's row k: the first is Favourite, where there are favourites; no EQ where there is none */
+static int track_id(const struct ui_shell *sh, int k)
+{
+    k += !has_fav(sh);
+    return k + (k >= UI_TRK_EQ && sh->lacks & UI_SHELL_NO_EQ);
+}
 static void track_row(struct ui_shell *sh, int k, struct ui_item *it, char *val)
 {
     static const char *const labs[UI_TRK_ROWS] = { "Favourite", "Repeat track", "EQ", "Show in Folders" };
@@ -600,7 +605,7 @@ static void track_row(struct ui_shell *sh, int k, struct ui_item *it, char *val)
 }
 static int list_total(struct ui_shell *sh)
 {
-    if (sh->scr == UI_SCR_TRACK) return UI_TRK_ROWS - !has_fav(sh);
+    if (sh->scr == UI_SCR_TRACK) return UI_TRK_ROWS - !has_fav(sh) - (sh->lacks & UI_SHELL_NO_EQ ? 1 : 0);
     if (sh->scr == UI_SCR_LIB) return sh->ops && sh->ops->lib ? sh->ops->lib->count(sh->ops->lib->ctx) : 0;
     if (sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT) {   /* the owner's rows, as many as it has */
         int n = 0;
@@ -705,6 +710,18 @@ static void key_move(struct ui_shell *sh, enum ui_ev ev, int repeat, uint32_t no
         sh->letter = 0;
         list_move(sh, d, 0);
     }
+}
+
+void ui_shell_lacks(struct ui_shell *sh, unsigned lacks)
+{
+    int *sel = &sh->sel[UI_SCR_SETTINGS], id;
+    if (sh->lacks == lacks) return;
+    if (sh->sub) sel = &sh->sub_sel;             /* (the row Settings goes back to) */
+    id = set_id(sh, *sel);
+    sh->lacks = (uint8_t)lacks;
+    for (int i = 0; i < set_rows(sh); i++) if (set_id(sh, i) == id) *sel = i;    /* the same setting stays selected */
+    if (is_list(sh->scr)) list_move(sh, 0, 1);
+    sh->dirty = UI_DIRTY_ALL;
 }
 
 static void go(struct ui_shell *sh, int scr)

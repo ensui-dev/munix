@@ -10,7 +10,7 @@ helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["hooks"]
-sources = ["hooks.c"]
+sources = ["hooks.c", "parts.c"]
 include = ["include"]
 
 [about]

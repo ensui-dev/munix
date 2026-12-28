@@ -15,6 +15,9 @@ SECTIONS
         *(.text .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
+        __parts_start = .;          /* the parts that start themselves (munix/hooks.h SVC_PART) */
+        KEEP(*(SORT_BY_NAME(.munix_part.*)))
+        __parts_end = .;
         __text_end = .;             /* code and read-only data: never written after boot (kernel/guard checks it) */
     } > CODE
 

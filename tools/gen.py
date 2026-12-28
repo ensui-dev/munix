@@ -724,6 +724,19 @@ def check_about(about, cname: str) -> list:
     return errors
 
 
+def check_without(without, cname: str) -> list:
+    """A component's optional [without] section: what a product changes besides its component list when it leaves this
+    component out (docs/builder.md): files of the image's store that nobody would read then, and [ui] keys. The build
+    itself doesn't apply it: a product says what it has."""
+    if not isinstance(without, dict):
+        return [f"{cname}: [without] must be a table"]
+    errors = [f"{cname}: unknown without key {k!r} (known: stored, ui)" for k in without if k not in ("stored", "ui")]
+    stored = without.get("stored", [])
+    if not isinstance(stored, list) or not all(isinstance(x, str) and x for x in stored):
+        errors.append(f"{cname}: without.stored must be a list of file names")
+    return errors + [e.replace("product: ", f"{cname}: without: ", 1) for e in check_ui(without.get("ui", {}))]
+
+
 def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
     errors: list[str] = []
     s = soc.get("soc", {})
@@ -873,6 +886,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"{cname}: helper must be true or false")     # no part that is left requires it
         if "about" in c:
             errors.extend(check_about(c["about"], cname))
+        if "without" in c:
+            errors.extend(check_without(c["without"], cname))
         if not meta.get("licence"):
             errors.append(f"{cname}: no SPDX licence")
         errors.extend(check_manifest_provenance(meta))
@@ -1281,6 +1296,11 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                                                  for r in cfg.product.get("resource", [])) else "",
                      # the product's own choice of themes and fonts: only then do its generators read the manifest
                      "ui": f"--ui {product_path}" if "ui" in cfg.product and product_path else ""}
+            # nothing compiles it and the image doesn't store it: not made
+            if not g.get("compile") and not g.get("include") and \
+                    not any(r.get("generated") == f"{meta['name']}:{f}" for r in cfg.product.get("resource", [])
+                            for f in g["files"]):
+                continue
             outs = [os.path.join(gdir, f) for f in g["files"]]
             deps = [os.path.relpath(os.path.join(root, x), root) for x in g.get("deps", [])] + \
                    [subst["board"], subst["tokens"]] + ([product_path] if "{ui}" in g["command"] and subst["ui"] else [])

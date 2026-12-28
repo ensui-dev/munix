@@ -1,24 +1,22 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The "AP30 player" preset (specs architecture.md § 6.6, step 4; D-031 to D-033): the base on the AP30 with the
- * bundled UI app, the codec modules, the EQ stage and the power manager. Grown from T23 (the UI as an app), which
- * stays the test of the app path. The base owns the hardware and the services; the UI app (apps/ui) is read from the
- * booted slot's resource store and runs as an unprivileged task with six capabilities (services/appsrv).
- *   EQ: the stage `PEQB` on core B (coreb/dsp/peq) with its core-A half (services/eq); the stored EQ setting is applied
- *     at boot and whenever the settings key changes, so a UI only stores it (or sets it live with PL_DSP_SET).
- *   Power (services/power): Power's short press switches the screen off and on, the screen goes off after the
+ * The AP30 player (specs architecture.md § 6.6, step 4; D-031 to D-033): the firmware's main program. It owns the
+ * hardware and the services; the UI app (apps/ui) is read from the booted slot's resource store and runs as an
+ * unprivileged task with six capabilities (services/appsrv).
+ *   Optional parts (USB drive, theme and font files, equaliser, favourites, ...): products/ap30-player/<part>/. They
+ *     start themselves (munix/hooks.h) and use ap30_player.h; nothing here names one.
+ *   Power (services/powerloop): Power's short press switches the screen off and on, the screen goes off after the
  *     screen-off setting; while off the policy's keys reach the player directly (pocket control: play / pause,
  *     previous / next, the wheel), the panel sleeps, core A drops to 50 MHz, the app draws nothing and its flushes
  *     are held. The battery: the level on the status page, power-off when the cell is empty.
- * Volumes: the microSD (volume 0) and the internal user volume (volume 1, read-only), both for the player and the
- *   browser; card swaps are the player's while it plays from the card, the base's otherwise.
- * Not yet: USB writes; the settings store on the internal flash is built and off (option flash_settings: on once M12b
- * passes on the device; a RAM-only store by default, nothing written to the flash).
+ *   Volumes: the microSD (volume 0) and the internal user volume (volume 1), both for the player and the browser; card
+ *     swaps are the player's while it plays from the card, the base's otherwise.
+ *   Settings: on the internal flash in MUNIX's own area (option flash_settings; without it in RAM only).
  *
- * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle.
- * Listening: headphones on the plug, NOT on the head; the level starts at -40 dB.
- * Never touched: any flash write (read-only storage driver), GPIO0_14, GPIO1_0 as GPIO.
+ * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle; a part's own.
+ * Written: the internal flash inside MUNIX's own area only (guard_munix), the microSD never. Never touched: GPIO0_14,
+ * GPIO1_0 as GPIO.
  */
 #include <stdint.h>
 #include "armv7m.h"
@@ -43,9 +41,6 @@
 #include "munix/part.h"
 #include "munix/fs.h"
 #include "munix/pager.h"
-#include "munix/appsrv_font.h"
-#include "munix/fontfile.h"
-#include "munix/crc32.h"
 #include "munix/blk.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
@@ -65,21 +60,15 @@
 #include "munix/appsrv_input.h"
 #include "munix/appsrv_player.h"
 #include "munix/appsrv_browser.h"
-#include "munix/appsrv_theme.h"
-#include "munix/appsrv_favs.h"
-#include "munix/area.h"
-#include "munix/libid.h"
+#include "munix/ui_themefile.h"
 #include "munix/appsrv_settings.h"
 #include "munix/appsrv_system.h"
 #include "munix/power.h"
 #include "munix/system.h"
 #include "munix/board.h"
 #include "munix/deadspot.h"
-#include "munix/eq.h"
-#include "munix/rk_usbd.h"
-#include "munix/usbmsc.h"
-#include "munix/lend.h"
 #include "munix/hooks.h"
+#include "ap30_player.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -152,7 +141,7 @@ static struct part_sd0 card_map;
 static volatile uint8_t card_silent;             /* SEEN_* still to be shown the silent card as out */
 static uint32_t silent_from[3];                  /* now_ms() of each one's first look since, 0 = not yet */
 /* a silent card that never left the slot has no contacts to settle: the player attaches it without its 0.5 s for an
-   insertion (card_present() 2), but only once the base has taken its old view from the browser and the font service */
+   insertion (card_present() 2), but only once the base has taken its old view from the browser and the parts */
 #define RESTART_SEEN 1u                          /* the card went silent (the block server's task) */
 #define RESTART_READY 2u                         /* the base has let go of it (card_watch) */
 static volatile uint8_t card_restart;
@@ -233,7 +222,7 @@ static const char *const mod_res[NMODS] = { "wav.mmod", "flac.mmod", "mp3.mmod",
 static struct player_mod mods[NMODS];
 static uint32_t mod_lba[NMODS];
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
-static const struct player_dsp *const dsp[1] = { &eq_stage };
+static const struct player_dsp *dsp[COREB_DSP_STAGES];       /* the parts' (ap30_dsp_add), before the player starts */
 #define STAGE_SECT 32u                           /* a feed step, the tag cache, or a folder page's slots */
 #define PAGE_KEYS 48u                            /* the player's pager samples (4096 tracks: chunks of about 85) */
 _Static_assert(CFG_BUF_AP30_PLAYER_PAGEKEYS_SIZE >= PAGE_KEYS * sizeof(struct pg_key) + (PAGE_KEYS + 1u) * 2u,
@@ -246,7 +235,7 @@ _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector bu
 static struct player_cfg pcfg = {
     .read = player_read, .vol = { &bvol, 0 }, .dead = &card_dead,
     .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
-    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 1, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
+    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 0, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
     .phase = pphase, .start_idle = 1,
     .page_keys = (struct pg_key *)CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE,
     .page_counts = (uint16_t *)(CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE + PAGE_KEYS * sizeof(struct pg_key)),
@@ -497,15 +486,11 @@ static void player_to_card(void)
 }
 /* ---- the servers ---------------------------------------------------------------------------------------------- */
 static struct appsrv srv, srv_brs;
-static struct fontapp fnta;                      /* on srv_brs: its reads stay in the browser's task */
-static void font_card_out(void);
 static struct dispapp dispa;
 static struct inapp ina;
 static struct plapp pla;
 #define bra (*(struct brapp *)CFG_BUF_AP30_PLAYER_BRAPP_BASE)   /* in LOADER_DATA (NOLOAD: brapp_init clears it) */
 _Static_assert(CFG_BUF_AP30_PLAYER_BRAPP_SIZE >= sizeof(struct brapp), "browser");
-static struct thmapp thma;                       /* theme files: requests of the browser's service (its volumes, its task) */
-_Static_assert(CFG_BUF_AP30_PLAYER_THEMES_SIZE >= THM_MAX * sizeof(struct thmapp_ref), "theme list");
 _Static_assert(CFG_BUF_AP30_PLAYER_BRCHUNK_SIZE >= sizeof(struct br_chunk), "the browser's second chunk");
 static struct setapp seta;
 static struct sysapp sysa;
@@ -524,7 +509,7 @@ static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
     policy_dirty = 1;
 }
 /* ---- card swaps: the browser, the player and USB follow the card ---------------------------------------------- */
-static volatile uint8_t card_changed;            /* to the USB task: the microSD LUN changed */
+static volatile uint32_t card_changes;           /* the card came or went: for whoever shows it elsewhere (USB) */
 static int card_seen;                            /* the slot as the base task last saw it */
 /* the browser's volume on the card now (or gone): taken from the browser, its requests drained, remounted */
 static int browser_remount(void)
@@ -563,9 +548,9 @@ static int card_attach(void)
 {
     int e = blk_read(&blk, CARD_REINIT, 0, sect) || browser_remount();
     if (!e) folder_again();
-    if (card_ok && !e) { brapp_volume(&bra, 0, &bvol); fontapp_rescan(&fnta); }   /* (after folder_again: the
+    if (card_ok && !e) { brapp_volume(&bra, 0, &bvol); hooks_card(1); }   /* (after folder_again: the
                                                     directory buffer is free again) */
-    card_changed = 1;
+    card_changes++;
     log_msg(e ? "MICROSD IN: NO VOLUME" : "MICROSD IN");
     return e ? -1 : 0;
 }
@@ -581,10 +566,10 @@ static void card_watch(uint32_t t)
         if (!in) {
             card_ok = 0;
             brapp_volume(&bra, 0, 0);
-            font_card_out();
+            hooks_card(0);                       /* the optional parts */
             fs_unmount_shared(&bvol);            /* (what is open on it: FS_ESTALE) */
             if (!slot_has_card()) dead_forget(&card_dead);
-            card_changed = 1;
+            card_changes++;
             if (card_restart == RESTART_SEEN) card_restart = RESTART_READY;
             log_msg("MICROSD OUT");
         }
@@ -602,105 +587,14 @@ static void card_watch(uint32_t t)
             if (!player_up) player_start(1);
             else if (player_st.vol && !player_count()) player_to_card();
             brapp_volume(&bra, 0, &bvol);
-            fontapp_rescan(&fnta);               /* a font file on the card: looked for in the browser's task */
-            card_changed = 1;
+            hooks_card(1);
+            card_changes++;
             log_msg("MICROSD IN");
         }
     }
 }
 
-/* ---- the font file (F-006): a .mfnt in MUNIX/FONTS, the internal user volume first, then the microSD ----------- */
-#define FONT_EXT 16u
-#define FONT_CACHE 4u
-struct font_buf {
-    struct fontfile ff;
-    struct fs_extent ext[FONT_EXT];
-    struct ff_sector cache[FONT_CACHE];
-};
-#define fbuf (*(struct font_buf *)CFG_BUF_AP30_PLAYER_FONT_BASE)
-_Static_assert(CFG_BUF_AP30_PLAYER_FONT_SIZE >= sizeof(struct font_buf), "font buffer");
-static uint32_t font_next;                       /* extents used */
-static volatile int font_vol = -1;               /* the volume it is on: 0 the microSD, 1 internal, -1 none */
-static volatile uint32_t font_card_gen;          /* + 1 at each card-out: a lookup on the card that saw an older value
-                                                    does not hand its file over (a pull during the lookup) */
-/* sector n of the file: through its extents, read by its volume's block server */
 static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst);
-static int font_read(void *ctx, uint32_t n, uint8_t *buf)
-{
-    (void)ctx;
-    for (uint32_t i = 0; i < font_next; i++) {
-        if (n < fbuf.ext[i].sectors)
-            return font_vol == 1 ? ifl_read(0, fbuf.ext[i].lba + n, 1, buf) : dev_read(0, fbuf.ext[i].lba + n, 1, buf);
-        n -= fbuf.ext[i].sectors;
-    }
-    return -1;
-}
-static int name_is(const char *a, const char *b)  /* without case (ASCII) */
-{
-    for (; *a && *b; a++, b++)
-        if ((*a | 0x20) != (*b | 0x20)) return 0;
-    return !*a && !*b;
-}
-/* the first .mfnt in /MUNIX/FONTS of volume v: opened and given to the font service (1), else 0 */
-static int font_try(struct fs_vol *fv, int v)
-{
-    uint32_t gen = font_card_gen;
-    struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* (only before the browser serves, or
-                                                                                 in its task) */
-    static struct fs_entry e;
-    struct fs_entry at = { .cluster = 0 };
-    static const char *const path[2] = { "MUNIX", "FONTS" };
-    for (unsigned k = 0; k < 2; k++) {
-        int found = 0;
-        if (fs_opendir(fv, dp, &at)) return 0;
-        while (!found && fs_readdir(dp, &e) > 0)
-            found = (e.attr & FS_ATTR_DIR) && name_is(e.name, path[k]);
-        if (!found) return 0;
-        at = e;
-    }
-    if (fs_opendir(fv, dp, &at)) return 0;
-    while (fs_readdir(dp, &e) > 0) {
-        unsigned n = 0;
-        while (e.name[n]) n++;
-        if ((e.attr & FS_ATTR_DIR) || n < 6 || !name_is(e.name + n - 5, ".mfnt")) continue;
-        uint32_t total = 0;
-        if (fs_extents(fv, &e, fbuf.ext, FONT_EXT, &font_next, &total) || !font_next) continue;
-        font_vol = v;
-        if (ff_open(&fbuf.ff, font_read, 0, (uint32_t)((e.size + 511u) / 512u), fbuf.cache, FONT_CACHE)) {
-            font_vol = -1;
-            continue;
-        }
-        /* handed over only if the card is the one looked at: either this runs before font_card_out's critical
-           section (which then takes it back) or it sees the new generation and gives up */
-        uint32_t k = port_crit_enter();
-        int ok = v == 1 || (card_ok && font_card_gen == gen);
-        if (ok) fontapp_set(&fnta, &fbuf.ff);
-        else font_vol = -1;
-        port_crit_exit(k);
-        if (!ok) return 0;
-        log_msg(v ? "FONTS: INTERNAL" : "FONTS: MICROSD");
-        return 1;
-    }
-    return 0;
-}
-/* the font service's finder (called in the browser's task after fontapp_rescan): the card's file, if none is open */
-static void font_find(void *ctx)
-{
-    (void)ctx;
-    if (font_vol < 0 && card_ok && bra.vol[0]) (void)font_try(bra.vol[0], 0);
-}
-/* the card is gone: its font file with it (the service no longer reading it) */
-static void font_card_out(void)
-{
-    uint32_t k = port_crit_enter();
-    font_card_gen++;                             /* a lookup on the card still running gives up */
-    int was_card = font_vol == 0;
-    if (was_card) fontapp_set(&fnta, 0);
-    port_crit_exit(k);
-    while (fontapp_busy(&fnta)) k_sleep(5u * MS);   /* (a request or a lookup in the browser's task) */
-    if (was_card) font_vol = -1;
-}
-
 /* PL_OPEN of the app's browser folder: its entry for the player, and its path for the resume point */
 static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir)
 {
@@ -745,110 +639,13 @@ static int playing_pic(void *ctx, struct brapp_pic *p)
     return 0;
 }
 
-/* ---- favourites (F-001) ---------------------------------------------------------------------------------------- */
-#define fava (*(struct favapp *)CFG_BUF_AP30_PLAYER_FAVS_BASE)
-_Static_assert(sizeof(struct favapp) <= CFG_BUF_AP30_PLAYER_FAVS_SIZE, "the favourites' store");
-static uint8_t fav_up;
-/* the playing song, once the page shows it (what a UI saw), and while its folder's path is the one kept here */
-static int playing_song(void *ctx, struct favapp_song *s)
-{
-    (void)ctx;
-    static struct player_track x;                /* off the browser task's stack */
-    uint32_t path[SET_RES_DEPTH], f = 0;
-    unsigned vol = 0;
-    int t = -1;
-    if (player_now(&t, &f, &x) <= 0) return 0;
-    int d = where_playing(0, path, &vol);
-    struct fs_vol *v = vol ? (ivol_ok ? &ivol : 0) : bra.vol[0];
-    uint32_t k = port_crit_enter();
-    int ok = v && pla.page.file_hash == x.hash && pla.page.folder_id == player_st.folder_id &&
-             (!play_known || play_folder == player_st.folder_id);
-    s->c_track = pla.page.c_track;
-    port_crit_exit(k);
-    if (!ok) return 0;
-    uint64_t id = LIB_ROOT_ID;
-    for (int i = 0; i < d; i++) id = lib_folder_id(id, path[i]);
-    s->rec = (struct fav_rec){ .id = lib_song_id(id, x.hash), .name = x.hash, .size = x.size, .vol = v->serial };
-    return 1;
-}
 static uint32_t app_perms;                       /* the running app's */
-static int fav_may(void *ctx, const struct k_task *t) { (void)ctx; return t != &t_app || (app_perms & MAPP_P_PLAYER); }
-static void fav_nap(void *ctx) { (void)ctx; k_sleep(1u * MS); }
-static const struct favapp_ops fav_ops = { playing_song, fav_may, fav_nap, 0 };
-_Static_assert(FAVAPP_YES == PL_FAV_YES && FAVAPP_WAITS == PL_FAV_WAITS && FAVAPP_NEVER == PL_FAV_UNKEPT &&
-               FAVAPP_UNKNOWN == PL_FAV_UNKNOWN, "the page's bits are the store's");
-static uint8_t fav_page(void *ctx, uint16_t c_track, uint8_t *changes) { return favapp_state(ctx, c_track, changes); }
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-/* only the base task writes; moving the whole list before switching off is about 150 slow writes in one go */
-static int fav_wr(void *c, uint32_t lba, uint32_t n, const void *b) { k_wd_checkin(); return fwr(c, lba, n, b); }
-#endif
-/* base task, before the browser serves */
-static void favs_up(void)
-{
-    static struct area ar;
-    static struct area_flash fl = { .first = AREA_FAV_SECTOR, .count = AREA_FAV_COUNT };
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-    fl.io_read = frd;
-    fl.io_write = fav_wr;
-    fl.map = settings_flash ? &ipm : 0;          /* (no area: favourites last until switching off) */
-#endif
-    area_open(&ar, &fl);
-    favapp_init(&fava, &bra, &ar, &fav_ops);
-    plapp_fav(&pla, fav_page, &fava);
-    fav_up = 1;
-    struct line l; l_init(&l); l_str(&l, "FAVOURITES: "); l_dec(&l, fava.st.total);
-    if (fava.st.rdonly) l_str(&l, " NOT KEPT");
-    log_line(&l);
-}
-/* every 100 ms: one step of writing in a pause of the keys, as the settings; a step of moving the whole list not while
-   the internal volume plays more than 48 kHz: its buffers don't last through a slow write (M-061). Except for a change
-   that finds the log full: it is only safe once the list has moved, and that goes before the sound (M-068). Without
-   any move the log fills up, and switching off then takes the whole list's time */
-static void favs_track(uint32_t t, int keys)
-{
-    static uint32_t hold;                        /* after a refusal: not before */
-    static uint8_t tidy = 1;                     /* a move may wait */
-    if (!fav_up || keys || (hold && (int32_t)(t - hold) < 0)) return;
-    hold = 0;
-    if (!fav_unkept(&fava.st) && (!tidy || (player_st.vol && !player_st.paused && pla.page.rate > 48000u))) return;
-    int r = favapp_work(&fava);
-    if (r == FAV_RETRY) hold = (t + 1000u) | 1u;
-    tidy = r != FAV_IDLE && r != FAV_NEVER;
-}
 
-/* the stored EQ (settings key 0x0110) to the EQ service: at boot and after every change of the key */
-static void eq_apply(void)
-{
-    uint8_t blk[SET_VALUE_BYTES];
-    int n = settings_get_key(&set, SET_K_EQ, blk, sizeof blk);
-    (void)eq_set_block(blk, n > 0 ? (uint32_t)n : 0u);
-}
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-/* the chosen theme's file, copied to MUNIX's area behind the settings (UI backlog S-9): its start-up and power-off
-   screens need no card. The copying runs in the browser's task, whose volumes and buffers it uses */
-_Static_assert(PART_THEME_SECTOR >= PART_CFG_SLOTS * PART_CFG_SLOT_SECT &&
-               PART_THEME_SECTOR + THMAPP_KEEP_SECTORS <= PART_MUNIX_SECTORS, "behind the settings, in the area");
-_Static_assert(SET_THEME_NAMEC == THM_NAME, "the setting's name is a theme file's");
-static void theme_chosen(char name[THM_NAME])
-{
-    set.lock(set.lock_ctx);
-    __builtin_memcpy(name, set.v.theme_file, THM_NAME);
-    set.unlock(set.lock_ctx);
-}
-static struct thmapp_keep theme_copy = { .chosen = theme_chosen,
-                                         .buf = (uint32_t *)CFG_BUF_AP30_PLAYER_THEMEKEEP_BASE };
-#endif
 static struct power power;
 static void set_changed(void *ctx, uint16_t key)
 {
     (void)ctx;
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-    if (key == SET_K_THEME_FILE && settings_flash) {     /* the server's task, while the app waits for its reply */
-        k_msg_t m = { { (APP_CAP_MUSIC + 1u) << 24 | THMAPP_KEEP, 0, 0, 0, 0, 0 } };
-        (void)k_call(&srv_brs.ep, &m, &m);
-    }
-#endif
-    if (key == SET_K_EQ) eq_apply();
+    hooks_setting(key);                          /* the optional parts */
     if (key == SET_K_VOL_LIMIT) player_cmd(PLAYER_VOL_LIMIT, set.v.vol_limit);   /* a louder volume comes down now */
     if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT || key == SET_K_KEYMAP) policy_dirty = 1;
 }
@@ -907,35 +704,6 @@ static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t 
     return ifl_read(0, mod_lba[i] + offset / 512u, n / 512u, dst);
 }
 
-/* ---- the image's own font file (D-039, UI backlog F-5): large.mfnt in the slot's store, the Large text sizes as
-   complete strikes; checked against its CRC once, then read a sector at a time through the internal flash's block
-   server on the font service's task, like the card's file. Missing or damaged: none (Large falls back to Normal) */
-#define IFONT_CACHE 4u
-struct ifont_buf {
-    struct fontfile ff;
-    struct ff_sector cache[IFONT_CACHE];
-};
-#define ifbuf (*(struct ifont_buf *)CFG_BUF_AP30_PLAYER_IFONT_BASE)
-_Static_assert(CFG_BUF_AP30_PLAYER_IFONT_SIZE >= sizeof(struct ifont_buf), "image font buffer");
-static uint32_t ifont_lba;
-static int ifont_read(void *ctx, uint32_t n, uint8_t *buf) { (void)ctx; return ifl_read(0, ifont_lba + n, 1, buf); }
-static void ifont_up(void)
-{
-    struct res_blob b;
-    if (res_find(&store_r, "large.mfnt", &b, sect)) { log_msg("IMAGE FONT: NOT IN THE SLOT"); return; }
-    uint32_t n = (b.size + 511u) / 512u, crc = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (ifl_read(0, b.lba + i, 1, sect)) { log_msg("IMAGE FONT: READ ERROR"); return; }
-        crc = munix_crc32(crc, sect, i + 1u < n ? 512u : b.size - 512u * i);
-    }
-    if (crc != b.crc) { log_msg("IMAGE FONT: CRC MISMATCH"); return; }
-    ifont_lba = b.lba;
-    if (ff_open(&ifbuf.ff, ifont_read, 0, n, ifbuf.cache, IFONT_CACHE)) { log_msg("IMAGE FONT: NOT A FONT FILE"); return; }
-    fontapp_set_image(&fnta, &ifbuf.ff);
-    struct line l;
-    l_init(&l); l_str(&l, "IMAGE FONT: "); l_dec(&l, ifbuf.ff.nstrikes); l_str(&l, " STRIKES"); log_line(&l);
-}
-
 static void iflash_up(void)
 {
     struct line l;
@@ -969,7 +737,6 @@ static void iflash_up(void)
     l_str(&l, ", STORE "); if (res_ok) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-res_ok); }
     else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }
     log_line(&l);
-    if (!res_ok) ifont_up();
 }
 static volatile int app_running;
 static uint32_t ends[3];                         /* the last three ends (ms), for the recovery rule */
@@ -1025,7 +792,7 @@ static int start_app(void)
     inapp_clear(&ina);
     if (!k_task_create_user(&t_app, &td, &u)) { log_msg("UI TASK CREATE FAILED"); return -1; }
     uint32_t g = appsrv_grant(&srv, &t_app, img.h.perms) | appsrv_grant(&srv_brs, &t_app, img.h.perms);   /* (the
-                                                    font service is on srv_brs) */
+                                                    fonts are on srv_brs) */
     appsrv_set_front(&srv, &t_app);
     appsrv_set_front(&srv_brs, &t_app);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
@@ -1048,23 +815,17 @@ static void base_screen(const char *title, const char *why)
     disp_wait();
 }
 
-/* the start-up and the power-off screen (munix/ui_card.h): the chosen theme file's from its copy, else the built-in
-   theme's. Only while no app runs: the copy is read into the app's arena */
+static const struct ui_thm *(*card_theme)(void *buf);        /* a part's: the chosen theme's file, or NULL */
+void ap30_card_theme(const struct ui_thm *(*fn)(void *buf)) { card_theme = fn; }
+/* the start-up and the power-off screen (munix/ui_card.h): the chosen theme file's, else the built-in theme's. Only while no app runs: the copy is read into the app's arena */
 static void card_screen(enum ui_card kind)
 {
     const struct ui_thm *file = 0;
     int at = set.v.theme < UI_THEMES ? set.v.theme : 0;
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-    static struct ui_thm th;
     _Static_assert(CFG_BUF_AP30_PLAYER_ARENA_SIZE >= UI_THM_MAX, "a theme file in the arena");
-    char name[THM_NAME];
-    theme_chosen(name);
-    if (settings_flash && thmapp_keep_load(&fio, part_munix_base(&ipm) + PART_THEME_SECTOR, name,
-                                           BOARD_DISPLAY_FB_COLUMNS_RTL, (void *)CFG_BUF_AP30_PLAYER_ARENA_BASE, &th) == 0) {
-        int b = ui_thm_base(&th, ui_themes, UI_THEMES);
-        if (b >= 0) { at = b; file = &th; }
-    }
-#endif
+    if (card_theme) file = card_theme((void *)CFG_BUF_AP30_PLAYER_ARENA_BASE);
+    int b = file ? ui_thm_base(file, ui_themes, UI_THEMES) : -1;
+    if (b >= 0) at = b; else file = 0;
     struct ui_canvas c;
 #if BOARD_DISPLAY_FB_COLUMNS_RTL
     ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
@@ -1175,6 +936,7 @@ static void h_backlight(int on) { bl_set(on); }
 static void h_panel_sleep(int on) { disp_wait(); board_screen_sleep(on); }
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
 static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
+static volatile int usb_pc;                     /* a computer configured it */
 static void h_clock_low(int low)
 {
     set_clock(low && !usb_on ? 2u : 0u);
@@ -1195,12 +957,11 @@ static void pm_policy_from_settings(void)
 /* the last step of both power-offs: dark, the hold released. USB power or a held Power key can keep the supply up:
    then it stays dark until Power is pressed anew, which starts it again */
 static void drop_power(void) __attribute__((noreturn));
-static void usb_stop(void) { if (usb_on) rk_usbd_stop(); }
 static void drop_power(void)
 {
     bl_set(0);
     board_screen_sleep(1);
-    system_power_off(input_power_down, usb_stop);
+    system_power_off(input_power_down, hooks_off);
 }
 
 /* before the power goes: the volume, the settings and the place kept, as paused: a player switched on never starts the
@@ -1216,10 +977,7 @@ static void keep_all(void)
         set.resume_dirty = 1;
     }
     if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
-    if (fav_up) {
-        for (int i = 0; fava.taken && i < 200; i++) k_sleep(1u * MS);   /* (a lookup under way) */
-        if (!favapp_flush(&fava)) log_msg("FAVOURITES: NOT SAVED");
-    }
+    hooks_keep();                                /* the optional parts' */
     for (int i = 0; hooks_busy() && i < 300; i++) k_sleep(1u * MS);   /* the one under way ends */
 }
 
@@ -1273,151 +1031,78 @@ static void key_while_off(uint8_t key, uint8_t type)
     }
 }
 
-/* ---- USB storage mode (phase 2; M13a's driver and class): the two volumes read-only, the music plays on --------- */
-/* With USB power the device starts; a computer then sees LUN 0, the internal user volume, and LUN 1, the microSD, as
-   read-only disks (writes fail as write-protected). The player and the browser read the same media meanwhile: two
-   readers, no writer, so nothing has to stop. The class state (two 8 KiB transfer buffers) and the two tasks' stacks
-   live in PMU-SRAM; reads into them go by PIO (dma_dst). The Rockchip vendor command reboots into loader USB mode. */
-#define BIT_USB       1u
-#define BIT_READ_REQ  1u                         /* to the reader */
-#define BIT_READ_DONE 4u                         /* to the USB task */
-#define BIT_BUFS      8u                         /* to the USB task: its lent buffers are back */
-#define VBUS_STABLE_MS 100u                      /* the host debounces 100 ms itself (USB 2.0 7.1.7.3) */
-static struct usbmsc *const mscp = (struct usbmsc *)CFG_BUF_AP30_PLAYER_MSC_BASE;
-#define msc (*mscp)
-#define MSC_BUFS 0x400u                          /* the state, then the two transfer buffers */
-_Static_assert(sizeof(struct usbmsc) <= MSC_BUFS && MSC_BUFS + USBMSC_BUF_BYTES <= CFG_BUF_AP30_PLAYER_MSC_SIZE, "msc buffer");
-static struct k_task t_usb, t_rd;
-/* The transfer buffers are used only while a computer talks to the player: until then they may be lent (munix/lend.h).
-   A charger never asks for them. */
-static void bufs_back(void) { k_signal(&t_usb, BIT_BUFS); }
-static struct lend msc_bufs = { (void *)(CFG_BUF_AP30_PLAYER_MSC_BASE + MSC_BUFS), USBMSC_BUF_BYTES, bufs_back, 0, 0, 0 };
-static uint8_t bufs_want;                        /* a command of the computer waits for them (USB task only) */
-static void buf_want(void) { bufs_want = 1; }
-static int lun_int(void *ctx, uint32_t lba, uint32_t n, void *buf)
+/* ---- what the optional parts of this player ask of it (ap30_player.h) ------------------------------------------- */
+uint32_t ap30_vol_blocks(unsigned v)
 {
-    (void)ctx;
-    if (lba > ipm.user_end - ipm.user || n > ipm.user_end - ipm.user - lba) return -1;
-    return ifl_read(0, ipm.user + lba, n, buf);
+    if (v) return card_ok ? card.sectors : 0u;
+    return ipm.valid && ipm.user_end > ipm.user ? ipm.user_end - ipm.user : 0u;
 }
-static int lun_sd(void *ctx, uint32_t lba, uint32_t n, void *buf)
+int ap30_vol_read(unsigned v, uint32_t lba, uint32_t n, void *buf)
 {
-    (void)ctx;
-    return blk_read(&blk, lba, n, buf);
+    if (v) return blk_read(&blk, lba, n, buf);
+    uint32_t end = ap30_vol_blocks(0);
+    return lba > end || n > end - lba ? -1 : ifl_read(0, ipm.user + lba, n, buf);
 }
-static struct usbmsc_lun luns[2] = {
-    { "AP30 INTERNAL", 0, 0, lun_int, 0 },
-    { "AP30 MICROSD", 0, 0, lun_sd, 0 },
-};
-static char serial[13];
-static void make_serial(void)                    /* 12 hex digits from the internal flash's CID (BOT 4.1.1) */
+uint32_t ap30_card_changes(void) { return card_changes; }
+const uint32_t *ap30_flash_cid(void) { return iflash.cid; }
+struct brapp *ap30_browser(void) { return &bra; }
+struct settings *ap30_settings(void) { return &set; }
+int ap30_own_area(struct cfg_io *io, uint32_t *lba)
 {
-    uint32_t h = 0x811C9DC5u, g = 0x01000193u;
-    for (unsigned i = 0; i < 4u; i++)
-        for (unsigned b = 0; b < 4u; b++) {
-            uint8_t v = (uint8_t)(iflash.cid[i] >> (8u * b));
-            h = (h ^ v) * 0x01000193u;
-            g = (g ^ v) * 0x811C9DC5u;
-        }
-    static const char hx[] = "0123456789ABCDEF";
-    for (unsigned i = 0; i < 8u; i++) serial[i] = hx[(h >> (28u - 4u * i)) & 15u];
-    for (unsigned i = 0; i < 4u; i++) serial[8u + i] = hx[(g >> (12u - 4u * i)) & 15u];
-    serial[12] = 0;
-}
-static volatile struct { unsigned lun; uint32_t lba, n; void *buf; int err; } rq;
-static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
-{
-    rq.lun = lun; rq.lba = lba; rq.n = n; rq.buf = buf;
-    k_signal(&t_rd, BIT_READ_REQ);
+#if CFG_AP30_PLAYER_FLASH_SETTINGS
+    if (settings_flash) { *io = fio; *lba = part_munix_base(&ipm); return 1; }
+#endif
+    (void)io; (void)lba;
     return 0;
 }
-static const struct usbmsc_io usb_io = {
-    rk_usbd_ep0_in, rk_usbd_ep0_status, rk_usbd_ep0_stall, rk_usbd_set_address, rk_usbd_ep_open,
-    rk_usbd_ep_close_all, rk_usbd_ep_write, rk_usbd_ep_arm, rk_usbd_ep_stall, rk_usbd_ep_stalled, rk_usbd_ep_flush,
-    read_start, USBMSC_CHUNK * 512u, buf_want,
-};
-static const struct usbd_ops usb_ops = {
-    usbmsc_reset, usbmsc_enum_done, usbmsc_setup, usbmsc_out, usbmsc_in_done, usbmsc_suspend,
-};
-static volatile int usb_pc;                      /* a computer configured the device */
-
-/* the reader fills one transfer buffer while the USB task sends the other (M13a U3) */
-static void rd_entry(void *arg)
+struct fs_vol *ap30_card(void) { return &bvol; }
+struct fs_vol *ap30_internal(fsw_write_fn *write)
 {
-    (void)arg;
-    for (;;) {
-        uint32_t got = 0;
-        (void)k_wait(BIT_READ_REQ, SYS_FOREVER, &got);
-        struct usbmsc_lun *l = &luns[rq.lun & 1u];
-        rq.err = l->present ? l->read(l->ctx, rq.lba, rq.n, rq.buf) : -1;
-        k_signal(&t_usb, BIT_READ_DONE);
-    }
+    if (write) *write = 0;                       /* (nothing is written there yet) */
+    return ivol_ok ? &ivol : 0;
 }
-
-static void reboot_to_loader(void)
+const struct part_int0 *ap30_map(void) { return &ipm; }
+struct plapp *ap30_player_app(void) { return &pla; }
+int ap30_may_change(const struct k_task *t) { return t != &t_app || (app_perms & MAPP_P_PLAYER); }
+int ap30_keys_in_use(void) { return keys_in_use(now_ms()); }
+int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, struct fs_vol **v, uint16_t *c_track)
 {
-    log_msg("REBOOT TO LOADER: LEAVE THE CABLE IN");
+    uint32_t f = 0;
+    unsigned vol = 0;
+    int t = -1;
+    if (player_now(&t, &f, x) <= 0) return 0;
+    *depth = (unsigned)where_playing(0, path, &vol);
+    *v = vol ? (ivol_ok ? &ivol : 0) : bra.vol[0];
+    uint32_t k = port_crit_enter();
+    int ok = *v && pla.page.file_hash == x->hash && pla.page.folder_id == player_st.folder_id &&
+             (!play_known || play_folder == player_st.folder_id);
+    *c_track = pla.page.c_track;
+    port_crit_exit(k);
+    return ok;
+}
+int ap30_card_read(void) { return card_ok; }
+struct fs_dir *ap30_dir(void) { return (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE; }
+const struct res_store *ap30_slot(void) { return res_ok ? 0 : &store_r; }
+int ap30_dsp_add(const struct player_dsp *stage)
+{
+    if (player_up || pcfg.ndsp >= COREB_DSP_STAGES) return -1;
+    dsp[pcfg.ndsp++] = stage;
+    return 0;
+}
+void ap30_can(uint32_t bits) { sysapp_can(&sysa, bits); }
+void ap30_log(const char *text) { log_msg(text); }
+void ap30_usb_state(int up, int computer)
+{
+    usb_on = up;                                 /* first: no clock drop from here on */
+    usb_pc = computer;
+    if (up) set_clock(0);
+}
+void ap30_before_loader(int dark)
+{
+    if (dark) { bl_set(0); return; }
     if (app_running) { dispapp_revoke(&dispa); (void)k_task_kill(&t_app); }
     player_cmd(PLAYER_MUTE, 1);
-    k_sleep(400u * MS);                          /* the host has the CSW */
-    rk_usbd_stop();
-    bl_set(0);                                   /* black screen: the cue, as stock (and the PWM stopped) */
-    k_sleep(50u * MS);
-    rk_reboot(PMU_MARK_LOADER_REQ);              /* clocks, resets and the PHY back to reset values first */
 }
-
-static void usb_entry(void *arg)
-{
-    (void)arg;
-    usbmsc_init(&msc, &usb_io, luns, 2, serial);
-    int vbus = 0;
-    uint32_t vbus_since = 0;
-    for (;;) {
-        uint32_t got = 0;
-        (void)k_wait(BIT_USB | BIT_READ_DONE | BIT_BUFS, (usb_on ? (msc.retry ? 2u : 20u) : 200u) * MS, &got);
-        uint32_t t = now_ms();
-        if (got & BIT_USB) rk_usbd_service();
-        if (got & BIT_READ_DONE) usbmsc_read_done(&msc, rq.err);
-        if (bufs_want) {                         /* now, or once BIT_BUFS says that the borrower has let go */
-            void *p = lend_own(&msc_bufs);
-            if (p) { bufs_want = 0; (void)usbmsc_buffers(&msc, p); }
-        } else if (!usb_on && msc.buf && usbmsc_buffers(&msc, 0) == 0) lend_free(&msc_bufs);
-        if (card_changed) {                      /* a card swap: LUN 1 follows (UNIT ATTENTION, medium changed) */
-            card_changed = 0;
-            luns[1].present = card_ok;
-            luns[1].blocks = card_ok ? card.sectors : 0u;
-            if (usb_on) usbmsc_media_changed(&msc, 1);
-        }
-        if (usb_on) (void)usbmsc_retry(&msc);
-        if (msc.reboot_loader && msc.state == MSC_IDLE) reboot_to_loader();
-        int v = rk_usbd_vbus();
-        if (v != vbus) { vbus = v; vbus_since = t; }
-        if (vbus && !usb_on && t - vbus_since >= VBUS_STABLE_MS) {
-            usb_on = 1;                          /* first: no clock drop from here on */
-            set_clock(0);
-            rk_usbd_start(&usb_ops, &msc, &t_usb, BIT_USB);
-            log_msg("USB CONNECT");
-        } else if (!vbus && usb_on) {
-            rk_usbd_stop();
-            msc.config = 0;                      /* not usbmsc_reset(): the controller's clock is off now */
-            msc.state = MSC_OFF;
-            msc.have_pending = 0;
-            if (bufs_want) { bufs_want = 0; lend_free(&msc_bufs); }
-            usb_on = 0;
-            log_msg("USB DISCONNECT");
-        }
-        usb_pc = usb_on && msc.config;
-    }
-}
-
-/* the USB tasks' stacks in PMU-SRAM (the data window is full; neither runs a hot loop) */
-#define USB_STACK_WORDS 256u
-_Static_assert(CFG_BUF_AP30_PLAYER_USBSTACKS_SIZE >= 2u * USB_STACK_WORDS * 4u, "USB stacks");
-static const struct k_task_def usb_def = { "usb", usb_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE,
-                                           USB_STACK_WORDS, 15 };
-static const struct k_task_def rd_def = { "usbrd", rd_entry, 0,
-                                          (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE + USB_STACK_WORDS,
-                                          USB_STACK_WORDS, 12 };
 
 /* ---- the base ------------------------------------------------------------------------------------------------- */
 /* the apps' system page: the battery, USB, the screen, the uptime */
@@ -1429,22 +1114,21 @@ static void system_page(uint32_t t, unsigned resume_in)
     sysapp_update(&sysa, &n);
 }
 
-/* the panel's start takes about 0.26 s, nearly all of it waiting: a task of its own (the USB task's struct and stack,
-   free until that starts), so the storage and the settings come up beside it */
+/* the panel's start takes about 0.26 s, nearly all of it waiting: a task of its own (the app's struct, and its stack in
+   the app's arena: free until that starts), so the storage and the settings come up beside it */
 static void panel_entry(void *arg)
 {
     (void)arg;
     board_screen_init();
     k_signal(&t_base, BIT_PANEL);
 }
-static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_USBSTACKS_BASE,
-                                             USB_STACK_WORDS, 11 };
+static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_ARENA_BASE, 256, 11 };
 
 static void base_entry(void *arg)
 {
     (void)arg;
     k_wd_register(k_self(), 2000u * MS);
-    k_task_create(&t_usb, &panel_def);
+    k_task_create(&t_app, &panel_def);
     rk_dmac1_init();
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
     mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
@@ -1455,14 +1139,13 @@ static void base_entry(void *arg)
     settings_open_flash();
 #endif
     backlight_pct = set.v.backlight;
-    eq_apply();
     system_phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, card_read, &card)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     ivol_up();
     uint32_t got_panel = 0;
     while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
-    while (t_usb.state != K_EXITED) k_sleep(1u * MS);
+    while (t_app.state != K_EXITED) k_sleep(1u * MS);
     disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
     int cell_ok = power_start(&power, &pm_ops, &pm_policy_default);
     pm_policy_from_settings();
@@ -1470,33 +1153,16 @@ static void base_entry(void *arg)
         bl_set(1);
         battery_off("BATTERY TOO LOW TO START");
     }
+    parts_start(PART_EARLY);
     card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
     uint32_t card_t = now_ms();
     if (!card_err || ivol_ok) player_start(!card_err);
     else log_msg("NO VOLUME: THE PLAYER WAITS FOR A CARD");
-    luns[0].present = ipm.valid && ipm.user_end > ipm.user;
-    luns[0].blocks = luns[0].present ? ipm.user_end - ipm.user : 0u;
-    luns[1].present = !card_err;
-    luns[1].blocks = card_err ? 0u : card.sectors;
     card_seen = slot_has_card();
-    make_serial();
-    for (uint32_t i = 0; i < sizeof(struct usbmsc) / 4u; i++)       /* PMU-SRAM is not zeroed at boot */
-        ((volatile uint32_t *)mscp)[i] = 0;
-    k_task_create(&t_rd, &rd_def);
-    k_task_create(&t_usb, &usb_def);
     brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, ivol_ok ? &ivol : 0);
-    if (!(ivol_ok && font_try(&ivol, 1)) && !card_err) (void)font_try(&bvol, 0);   /* before the browser serves */
-    fontapp_finder(&fnta, font_find, 0);
     brapp_pictures(&bra, playing_pic, 0);
-    thmapp_init(&thma, &bra, (struct thmapp_ref *)CFG_BUF_AP30_PLAYER_THEMES_BASE, THM_MAX, BOARD_DISPLAY_FB_COLUMNS_RTL);
-#if CFG_AP30_PLAYER_FLASH_SETTINGS
-    if (settings_flash) {
-        theme_copy.io = fio;
-        theme_copy.lba = part_munix_base(&ipm) + PART_THEME_SECTOR;
-        thmapp_keep_in(&thma, &theme_copy);
-    }
-#endif
-    favs_up();
+    parts_start(PART_READY);                     /* the optional ones: favourites, font and theme files, USB */
+    parts_start(PART_LATE);
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     system_phase(0x11);
     while (now_ms() - card_t < SCREEN_SHOWN_MS) k_sleep(1u * MS);
@@ -1563,7 +1229,6 @@ static void base_entry(void *arg)
             hooks_status();
             plapp_update(&pla);
             volume_track(t);
-            favs_track(t, keys_in_use(t));
             last_page = t;
         }
         if (policy_dirty) {
@@ -1612,7 +1277,6 @@ void firmware_start(uint32_t core_hz)
 #endif                                           /* (the flash store opens in the base task, after iflash_up) */
     appsrv_init(&srv);
     appsrv_init(&srv_brs);
-    fontapp_init(&fnta, &srv_brs);
     dispapp_init(&dispa, &srv, APP_FB_COLUMNS_RTL, 0x30335041u /* "AP30" */, UI_TABLES_VERSION, &ui_tables_board);
     inapp_init(&ina, &srv);
     plapp_init(&pla, &srv, folder_of, &bra);
@@ -1621,7 +1285,6 @@ void firmware_start(uint32_t core_hz)
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
     sysa.stay_paused = sys_stay_paused;
     sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);
-    sysapp_can(&sysa, SYSI_CAN_EQ | SYSI_CAN_FAVS);
 
     k_task_create(&t_srv, &srv_def);
     k_task_create(&t_brs, &brs_def);

@@ -8,18 +8,15 @@ name = "ap30-player"
 layer = "product"
 origin = "own"
 licence = "GPL-2.0-only"
+provides = ["ap30-player"]
 requires = ["system", "board", "kernel", "kernel-user", "port-cpu", "port-user", "port-soc", "pwm", "screen",
             "console", "input", "clk", "dmac", "mshc", "sdcard", "part", "fs", "blk", "sdk-headers", "app-loader",
-            "coreb-ctl", "player", "dsp-peq", "eq", "disp", "browser", "settings", "cfgstore",
-            "power", "hooks", "lend", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser", "appsrv-favs", "appsrv-font", "appsrv-theme",
-            "appsrv-settings", "appsrv-system", "res", "usbd", "usb-msc"]
+            "coreb-ctl", "player", "disp", "browser", "settings", "cfgstore",
+            "power", "hooks", "ui-core", "appsrv", "appsrv-display", "appsrv-input", "appsrv-player", "appsrv-browser",
+            "appsrv-settings", "appsrv-system", "res"]
 sources = ["main.c"]
 include = ["."]
 uses = ["card_detect"]
-
-# USB OTG (the device driver's interrupt)
-[[irq]]
-line = 5
 
 # the player's folder tables, given through player_cfg (player.own_tables off; theme work, 2026-12-26: 18 KB from
 # SYSRAM0 to the app arena): the pager's keys (F-005), one chunk's tracks (128 x 16 B), their names (128 x 40 B) and
@@ -49,34 +46,6 @@ region = "PMUSRAM"
 base = 0x03092D00
 size = 0x800
 
-# the theme files' list (UI backlog S-1): 32 themes of 28 bytes, read again after each change of the volumes
-[[buffer]]
-name = "ap30_player_themes"
-region = "PMUSRAM"
-base = 0x03093500
-size = 0x400
-
-# one sector for the copy of the chosen theme's file (UI backlog S-9; used with the option flash_settings)
-[[buffer]]
-name = "ap30_player_themekeep"
-region = "PMUSRAM"
-base = 0x03093900
-size = 0x200
-
-# the favourites' store (F-001): its changes and two sectors
-[[buffer]]
-name = "ap30_player_favs"
-region = "PMUSRAM"
-base = 0x03093B00
-size = 0x900
-
-# the font file (F-006): its state, its extents and 4 cached sectors (the browser's struct shrank with the pager)
-[[buffer]]
-name = "ap30_player_font"
-region = "PMUSRAM"
-base = 0x03094D00
-size = 0xC00
-
 [[buffer]]
 name = "ap30_player_cfgstore"
 region = "PMUSRAM"
@@ -88,19 +57,6 @@ name = "ap30_player_ramdisk"
 region = "PMUSRAM"
 base = 0x03096B00
 size = 0x2000
-
-# USB storage mode: the class state with its two 8 KiB transfer buffers, and the USB and reader tasks' stacks
-[[buffer]]
-name = "ap30_player_msc"
-region = "PMUSRAM"
-base = 0x03098B00
-size = 0x4400
-
-[[buffer]]
-name = "ap30_player_usbstacks"
-region = "PMUSRAM"
-base = 0x0309CF00
-size = 0x800
 
 # the root directory scan that finds the resume folder at boot
 [[buffer]]
@@ -140,14 +96,6 @@ region = "SYSRAM0"
 base = 0x03034B00
 size = 0x1C500
 across = true                                   # its last 4 KiB lie in SYSRAM1, below the code
-
-# the image's own font file's reader and sector cache (D-039): in the boot loader's data area, free once the image
-# runs (NOLOAD only)
-[[buffer]]
-name = "ap30_player_ifont"
-region = "SYSRAM1"
-base = 0x03088000
-size = 0x900
 
 # the browser's second folder chunk (F-004: a screen across a chunk border reads nothing), in the boot loader's data
 # area (NOLOAD; the browser writes it before it reads it)

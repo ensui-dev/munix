@@ -63,6 +63,10 @@ A service with work in your main loop adds a `struct svc_hook` ([munix/hooks.h](
 your loop calls `hooks_run()`, and before switching off `hooks_stopping()` and `hooks_busy()`. The loop names no service,
 so one that you leave out leaves nothing behind.
 
+A part can also start itself: with `SVC_PART(name, stage, start)` in one of its files, `parts_start(stage)` calls it
+when its component is in the image. The AP30 player's USB storage mode is such a part ([usb.c](../products/ap30-player/usb/usb.c)):
+without its lines in `image.toml` the player is 9 KB of code and 19 KB of fixed memory smaller, and nothing else changes.
+
 ## Build it
 ```
 make PRODUCT=products/stopwatch/image.toml

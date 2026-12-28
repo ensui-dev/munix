@@ -1173,6 +1173,13 @@ static int large_ok(void)
     return 1;
 }
 
+/* the parts this image doesn't have: their rows aren't shown */
+static void parts_news(void)
+{
+    uint32_t can = ssp && SYSI_STATUS_HAS(ss.size, can) ? ss.can : 0u;
+    ui_shell_lacks(&sh, (can & SYSI_CAN_EQ ? 0u : UI_SHELL_NO_EQ) | (gc_on ? 0u : UI_SHELL_NO_LARGE));
+}
+
 static void fonts_news(void)                     /* (at start, and when the font set changed) */
 {
     static uint8_t said;
@@ -1206,10 +1213,16 @@ int app_main(const struct app_start *st)
     now.battery = ss.battery_pct;
     pic_refresh();
     if (ssp && SYSI_STATUS_HAS(ss.size, can) && (ss.can & SYSI_CAN_POWER_OFF)) ops.power_off = p_off;
+    if (ui_tab->nthemes == 1) {                  /* one theme: a row to choose it only where themes can come as files */
+        struct thm_item it;
+        uint32_t gen;
+        if (thm_list(0, &it, &gen) == SYS_EINVAL) ops.theme_item = 0;
+    }
     if (ul_init(&lib_ops)) ops.lib = &lib_ops;   /* (an image without the library: its tile says "soon") */
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     sh.folder_empty = bad_folder ? "Can't read this folder" : 0;   /* (the folder was read before the shell began) */
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
+    parts_news();
     fonts_news();          /* (Large only while the image's strikes are there: F-5) */
     if (p.theme_file[0]) (void)theme_use(sh.p.theme_file);   /* (not there: the built-in theme until it is) */
     state_load();
@@ -1288,7 +1301,7 @@ int app_main(const struct app_start *st)
             gc_seen_ms = ms;
             if (!gc_on) {
                 gc_on = gc_init(&gcache, 0, gring, sizeof gring) == 0;
-                if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); sh.dirty = UI_DIRTY_ALL; }
+                if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); parts_news(); sh.dirty = UI_DIRTY_ALL; }
                 fonts_news();
             } else if (gc_check(&gcache)) {
                 ui_font_changed();               /* (the scene starts over: the same names, other glyphs) */

@@ -220,6 +220,7 @@ struct ui_shell {
     const struct ui_thm *thm;
     int theme_bad;                               /* the list's row that could not be used (a damaged file), -1: none */
     uint32_t ext_gen;                            /* moves with each ui_shell_theme_file */
+    uint8_t lacks;                               /* UI_SHELL_NO_*: ui_shell_lacks */
     int large_ok;                                /* the image's Large strikes can be drawn (F-5): the owner says so */
     struct ui_type plain;                        /* the roles while they cannot, where the heading's lines are stored
                                                     too: it takes the bar titles' size, which is linked */
@@ -274,6 +275,10 @@ uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms);
    there, Normal otherwise (the setting is kept), with a built-in size for a heading that is stored too;
    redraws when it changes */
 void ui_shell_large_ok(struct ui_shell *sh, int ok);
+/* parts the image doesn't have: their rows are left out, and what is stored for them shows nowhere (0 at first) */
+#define UI_SHELL_NO_EQ 1u                        /* Settings' EQ and EQ bands, the track menu's EQ */
+#define UI_SHELL_NO_LARGE 2u                     /* no font service: Large text could never be drawn */
+void ui_shell_lacks(struct ui_shell *sh, unsigned lacks);
 /* the owner read a theme file (S-1): the shell draws in t with the marks of thm from now on (both stay the owner's, and
    valid); NULL, NULL: the built-in theme of the preferences */
 void ui_shell_theme_file(struct ui_shell *sh, const struct ui_theme *t, const struct ui_thm *thm);

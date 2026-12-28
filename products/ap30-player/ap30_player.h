@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* What this player offers its optional parts (products/ap30-player/<part>/): the player names none of them, they start
+   themselves (SVC_PART, munix/hooks.h). */
+#ifndef AP30_PLAYER_H
+#define AP30_PLAYER_H
+
+#include <stdint.h>
+#include "munix/fsw.h"
+#include "munix/player.h"
+#include "munix/appsrv_player.h"
+
+enum { AP30_VOL_INTERNAL = 0, AP30_VOL_CARD };
+uint32_t ap30_vol_blocks(unsigned vol);          /* 512-byte blocks now; 0: not there */
+int ap30_vol_read(unsigned vol, uint32_t lba, uint32_t n, void *buf);     /* 0 = ok; from a task; buf 4-byte aligned */
+uint32_t ap30_card_changes(void);                /* another number: the card came or went */
+const uint32_t *ap30_flash_cid(void);            /* four words; never shown or logged as they are */
+struct brapp;
+struct settings;
+struct brapp *ap30_browser(void);                /* the folders' service, after PART_READY has begun */
+struct settings *ap30_settings(void);            /* with its lock */
+struct cfg_io;
+int ap30_own_area(struct cfg_io *io, uint32_t *lba);      /* MUNIX's area on the internal flash (munix/part.h): 1 = there */
+struct ui_thm;
+/* PART_EARLY: who gives the start-up and power-off screens the chosen theme's file; buf: UI_THM_MAX bytes */
+void ap30_card_theme(const struct ui_thm *(*fn)(void *buf));
+int ap30_dsp_add(const struct player_dsp *stage);        /* PART_EARLY only: a sound stage, after those before it */
+struct fs_vol *ap30_card(void);                  /* the microSD's; only read */
+/* the internal volume, NULL: none (from PART_READY on). *write: how files get written there, in the volume's own task;
+   NULL: not in this image */
+struct fs_vol *ap30_internal(fsw_write_fn *write);
+const struct part_int0 *ap30_map(void);          /* the internal flash as it was read (valid: only when it was) */
+struct plapp *ap30_player_app(void);             /* the player's service: its page as the apps see it, plapp_fav() */
+int ap30_may_change(const struct k_task *t);     /* t may change what plays and what is kept */
+int ap30_keys_in_use(void);                      /* a key was pressed just now: slow writes wait */
+/* the playing song, once the page shows it (what a UI saw): 1, else 0. path: SET_RES_DEPTH levels' name hashes */
+int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, struct fs_vol **v, uint16_t *c_track);
+int ap30_card_read(void);                        /* the card's volume can be read now */
+struct fs_dir;
+struct fs_dir *ap30_dir(void);                   /* room for one open folder: in PART_READY, later in the folders' task only */
+struct res_store;
+const struct res_store *ap30_slot(void);         /* the files in the firmware slot that was started, NULL: none readable */
+void ap30_can(uint32_t bits);                    /* SYSI_CAN_*: the part is there, for the apps; before the first app */
+void ap30_log(const char *text);
+void ap30_usb_state(int up, int computer);       /* for the clock and the apps' system page */
+void ap30_before_loader(int dark);               /* a reboot into loader mode follows: 0 apps and sound end, 1 dark */
+
+#endif

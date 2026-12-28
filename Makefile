@@ -224,6 +224,7 @@ image: $(IMAGE) $(BUILD)/NOTICE.generated $(APP_FILES)
 
 test:
 	$(PYTHON) -m unittest discover -s tools/tests -v
+	$(PYTHON) -m unittest discover -s builder/tests
 
 check-fwtool: $(IMAGE)
 	@test -n "$(FWTOOL)" || (echo "set FWTOOL=/path/to/fwtool.py"; exit 1)

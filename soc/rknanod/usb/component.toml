@@ -6,6 +6,7 @@
 [component]
 name = "soc-rknanod-usb"
 layer = "soc-driver"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["usbd"]

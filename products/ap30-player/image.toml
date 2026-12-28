@@ -19,7 +19,9 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/cfgstore", "services/power", "services/powerloop", "services/hooks", "services/lend", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/appsrv/browser", "services/appsrv/favs", "services/appsrv/font", "services/appsrv/theme", "services/appsrv/settings", "services/appsrv/system",
-              "soc/rknanod/usb", "services/usb", "apps/ui", "products/ap30-player"]
+              "soc/rknanod/usb", "services/usb", "apps/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/usb",
+              "products/ap30-player/themes", "products/ap30-player/eq",
+              "products/ap30-player/fonts", "products/ap30-player/favs"]
 image = "AP30PLAY.IMG"
 first_stage = "products/first-stage/image.toml"   # the loader copies a small program that reads the rest itself
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).

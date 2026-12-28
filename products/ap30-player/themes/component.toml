@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's theme files: services/appsrv/theme on its volumes, and a copy of the chosen file in MUNIX's area of the
+# internal flash, so that the start-up and power-off screens need no card. Off the product's list: the built-in themes.
+[component]
+name = "ap30-player-themes"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "appsrv-theme", "hooks", "part"]
+sources = ["themes.c"]
+include = []
+
+[about]
+title = "Theme files"
+text = "Finds theme files on the card and the internal storage. Without it only the built-in themes remain."
+
+# the theme files' list (UI backlog S-1): 32 themes of 28 bytes, read again after each change of the volumes
+[[buffer]]
+name = "ap30_themes_list"
+region = "PMUSRAM"
+base = 0x03093500
+size = 0x400
+
+# one sector for the copy of the chosen theme's file (UI backlog S-9; used with the option flash_settings)
+[[buffer]]
+name = "ap30_themes_keep"
+region = "PMUSRAM"
+base = 0x03093900
+size = 0x200

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's equaliser: services/eq as a DSP stage of the player, set from the stored setting. Off the product's list:
+# neither half of the EQ is in the image, and the apps are told so (no SYSI_CAN_EQ).
+[component]
+name = "ap30-player-eq"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "eq", "hooks"]
+sources = ["eq.c"]
+include = []
+
+[about]
+title = "Equaliser"
+text = "Lets you change the sound, for example more bass. Without it music plays unchanged."

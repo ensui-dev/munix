@@ -7,11 +7,12 @@ name = "appsrv-favs"
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
+helper = true
 provides = ["appsrv-favs"]
 requires = ["appsrv-browser", "favs", "sdk-headers"]
 sources = ["favs_app.c"]
 include = ["include"]
 
 [about]
-title = "Favourites"
+title = "Favourites service"
 text = "Lets you mark tracks as favourites and find them again. Without it there is no favourites list."

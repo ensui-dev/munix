@@ -52,6 +52,10 @@ text = "Plays .opus files with music. Without it these files can't be played."
 The title has at most 40 characters. `helper = true` in `[component]` marks a part that is of no use by itself: it is left
 out together with the last part that requires it, and listed as "comes with others" with its cost.
 
+A part whose absence changes more than the component list says so in `[without]`: `stored` lists files of the image that
+nobody reads then, `ui` sets keys of the product's `[ui]`. Such a choice can make the program larger, not smaller, so the
+builder shows no figures for it until it is built.
+
 ## Tests
 `python3 -I -m unittest discover -s builder/tests`; with `BUILDER_BUILD=1` they also build every firmware, and build
 it without each part that is a file of its own.

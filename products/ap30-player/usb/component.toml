@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's USB storage mode: its two volumes as disks for services/usbdisk. Off the product's list: no USB code,
+# no fixed memory for it; the player still charges and still pauses when USB power arrives.
+[component]
+name = "ap30-player-usb"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "usbdisk", "hooks"]
+sources = ["usb.c"]
+include = []
+
+[about]
+title = "USB drive"
+text = "Shows the card and the internal storage on a computer. Without it USB only charges."

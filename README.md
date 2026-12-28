@@ -48,6 +48,8 @@ services/bt/        the Bluetooth module's protocol, hardware-free (host-tested,
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
 services/powerloop/ the battery, Power held and the screen's idle time in one call of a firmware's main loop
+products/ap30-player/{usb,themes,fonts,eq,favs}/  parts of the player that start themselves and can be left out
+services/usbdisk/   USB storage mode: the tasks and memory around services/usb, as a part that can be left out
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
 services/svcmod/    services loaded on demand (D-041): start, stop, forced end, one RAM slot each (host-tested, T26)
 services/settings/  settings service: typed settings checked at load, and when to write them (host-tested)
@@ -104,6 +106,7 @@ tools/m10b_card.py  the M10b card folder: the sample apps and three files the la
 tools/linkcheck.py  post-link check: every linked input comes from a declared component
 third_party/        vendored third-party trees; APPROVED.toml = registry of approved exceptions (one: the CELT
                     tables of RFC 6716, BSD-3-Clause, in the Opus module)
+builder/            choose the parts of a firmware, see what each limit has left, build it: [docs/builder.md](docs/builder.md)
 tools/mkimage.py    RKnanoFW image builder and checker (`build`, `info`)
 tools/tests/        host unit tests (python unittest)
 tests/images/t0/    T0 "hello" image: CPU probes, loader handoff, reset behaviour

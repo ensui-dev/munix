@@ -13,7 +13,7 @@ How to write a firmware of your own: [new-firmware.md](new-firmware.md).
 |---|---|
 | `make` | builds the default product `tests/images/t0/image.toml` into `build/t0/` |
 | `make PRODUCT=<path>/image.toml` | builds another product |
-| `make test` | host unit tests (`tools/tests/`) |
+| `make test` | host unit tests (`tools/tests/`, `builder/tests/`) |
 | `make check-fwtool FWTOOL=<path>/fwtool.py` | optional black-box cross-check with an external RKnanoFW parser |
 | `make clean` | removes `build/` |
 
@@ -52,6 +52,8 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
   the last part that requires it. A product's own list stays as it is written.
   Optional `[about]`: `title` (at most 40 characters) and `text`, one or two plain sentences on what somebody gets or
   loses with it, for people who choose parts; nothing of it goes into the image.
+  Optional `[without]`: what a product changes besides its component list when it leaves this component out:
+  `stored`, files of the image's store that nobody reads then, and `ui`, `[ui]` keys. The builder ([builder.md](builder.md)) applies it.
   A **core-B component** (`core = "b"`, layer `coreb-exec`, `ldscript = "<file>"`) is compiled
   with `-DMUNIX_CORE_B` and linked into its own ELF (`build/<product>/coreb/coreb_exec.elf`,
   same post-link check). Its binary `coreb_exec.bin` is embedded in the core-A image by an

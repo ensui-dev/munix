@@ -7,6 +7,7 @@
 [component]
 name = "service-usb-msc"
 layer = "service"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["usb-msc"]
@@ -19,5 +20,5 @@ default = 32
 doc = "Sectors per storage read and per transfer buffer (two of them in the class state): 32 = 16 KiB, 128 = 64 KiB (design_review U8)."
 
 [about]
-title = "USB drive"
+title = "USB drive protocol"
 text = "Shows the device's storage on a computer as a drive, for reading only. Without it, a computer can't open the storage over USB."

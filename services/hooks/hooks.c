@@ -46,3 +46,27 @@ int hooks_busy(void)
         if (h->busy && h->busy(h->ctx)) return 1;
     return 0;
 }
+
+void hooks_setting(uint16_t key)
+{
+    for (struct svc_hook *h = first; h; h = h->next)
+        if (h->setting) h->setting(h->ctx, key);
+}
+
+void hooks_keep(void)
+{
+    for (struct svc_hook *h = first; h; h = h->next)
+        if (h->keep) h->keep(h->ctx);
+}
+
+void hooks_card(int in)
+{
+    for (struct svc_hook *h = first; h; h = h->next)
+        if (h->card) h->card(h->ctx, in);
+}
+
+void hooks_off(void)
+{
+    for (struct svc_hook *h = first; h; h = h->next)
+        if (h->off) h->off(h->ctx);
+}

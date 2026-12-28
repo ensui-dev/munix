@@ -7,11 +7,12 @@ name = "appsrv-font"
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
+helper = true
 provides = ["appsrv-font"]
 requires = ["appsrv", "sdk-headers", "res"]
 sources = ["font_app.c"]
 include = ["include"]
 
 [about]
-title = "Extra characters"
-text = "Shows characters the built-in letters don't have, from a font file, and the Large text size. Without it such characters are empty boxes and text stays at its normal size."
+title = "Font file reader"
+text = "Reads characters from a font file. Comes with the parts that need it."

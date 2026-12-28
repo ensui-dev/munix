@@ -7,6 +7,7 @@
 [component]
 name = "dsp-peq"
 layer = "dsp-module"
+helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 core = "b"
