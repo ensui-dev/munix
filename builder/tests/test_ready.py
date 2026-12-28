@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""Joining ready-made parts (builder/link.py, ready.py, web.py). link() has to give what GNU ld gives: checked on small
+programs here, and with BUILDER_BUILD=1 on the real firmwares, whose joined images must be the compiled ones.
+
+    python3 -I -m unittest discover -s builder/tests
+"""
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.join(ROOT, "builder"))
+import core  # noqa: E402
+import link  # noqa: E402
+import ready  # noqa: E402
+import web  # noqa: E402
+
+GCC = os.environ.get("CROSS", "arm-none-eabi-") + "gcc"
+FLAGS = ["-mcpu=cortex-m3", "-mthumb", "-Os", "-ffreestanding", "-nostdlib", "-fno-common", "-ffunction-sections", "-fdata-sections"]
+LD = """ENTRY(start)
+MEMORY { CODE (rx) : ORIGIN = 0x1000, LENGTH = %s  DATA (rw) : ORIGIN = 0x9000, LENGTH = 0x800 }
+top = 0x9800; /* a comment */
+INCLUDE parts.ld
+ASSERT(ADDR(.text) == 0x1000, "code at its place")
+"""
+PARTS = """SECTIONS {
+  .text : { KEEP(*(.vec)) *(.text .text.*) *(.rodata .rodata.*) . = ALIGN(4); a_ = .; KEEP(*(SORT_BY_NAME(.part.*))) z_ = .; } > CODE
+  .data : { *(.data .data.*) . = ALIGN(4); } > DATA
+  .bss (NOLOAD) : { b0 = .; *(.bss .bss.*) *(COMMON) . = ALIGN(4); b1 = .; } > DATA
+  /DISCARD/ : { *(.ARM.exidx*) *(.comment) *(.note*) }
+}
+"""
+A = """extern int g(const char *); extern void maybe(void) __attribute__((weak)); extern int top[], b0[], b1[];
+extern const char *const a_[], *const z_[]; int counter = 3; static int zeros[5]; static short odd = 7;
+__attribute__((section(".vec"), used)) int *const vec[] = { top, (int *)g };
+__attribute__((noinline)) static int unused_later(int x) { return x * 31 + g("never"); }
+int not_reached(void) { return unused_later(4); }
+int start(void) { int n = g("a tail") + g("tail") + g("whole") + odd++; if (maybe) maybe();
+  for (const char *const *p = a_; p < z_; p++) n += g(*p); for (int *q = b0; q < b1; q++) n += *q; zeros[n & 3] = counter; return n; }
+"""
+B = """extern int counter; __attribute__((section(".part.b"), used)) static const char *const pb = "whole";
+__attribute__((section(".part.a"), used)) static const char *const pa = "il"; const unsigned char one[3] = { 1, 2, 3 };
+int g(const char *s) { int n = one[counter & 1]; while (*s) n += *s++; return n ? n : counter; }
+"""
+
+
+@unittest.skipUnless(shutil.which(GCC), "needs the compiler")
+class Small(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.put("a.c", A)
+        self.put("b.c", B)
+        self.put("parts.ld", PARTS)
+        self.put("x.ld", LD % "0x4000")
+
+    def put(self, n, text):
+        with open(os.path.join(self.d, n), "w") as f:
+            f.write(text)
+
+    def gcc(self, *a):
+        return subprocess.run([GCC, *FLAGS, *a], cwd=self.d, capture_output=True, text=True)
+
+    def read(self, n):
+        with open(os.path.join(self.d, n), "rb") as f:
+            return f.read()
+
+    def objects(self, *names):
+        for n in names:
+            r = self.gcc("-c", n + ".c", "-o", n + ".o")
+            self.assertEqual(r.returncode, 0, r.stderr)
+        return [n + ".o" for n in names]
+
+    def test_same_as_gnu_ld(self):
+        m = core.Builder(ROOT).mkimage
+        for order in ("ab", "ba"):
+            objs = self.objects(*order)
+            r = self.gcc("-nostartfiles", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-T", "x.ld", *objs, "-o", "ref")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = link.link("x.ld", objs, self.read)
+            for f in (m.read_elf_sections, m.read_elf_functions, m.read_elf_data_ranges):
+                self.assertEqual(f(got.elf()), f(self.read("ref")), (order, f.__name__))
+            self.assertNotIn("not_reached", [s[0] for s in got.symbols])
+
+    def test_too_large(self):
+        self.put("x.ld", LD % "0x40")
+        objs = self.objects("a", "b")
+        r = self.gcc("-nostartfiles", "-Wl,--gc-sections", "-T", "x.ld", *objs, "-o", "ref")
+        with self.assertRaises(link.Overflow) as e:
+            link.link("x.ld", objs, self.read)
+        self.assertIn(f"region `CODE' overflowed by {e.exception.over['CODE']} bytes", r.stderr)
+
+    def test_refused_not_guessed(self):
+        objs = self.objects("a", "b")
+        with self.assertRaisesRegex(link.LinkError, "nothing defines g"):
+            link.link("x.ld", objs[:1], self.read)
+        with self.assertRaisesRegex(link.LinkError, "defined twice"):
+            link.link("x.ld", objs + objs[1:], self.read)
+        for bad in ("PROVIDE(x = 1);", "SECTIONS { .text : { *(EXCLUDE_FILE(*a.o) .text) } > CODE }", "SECTIONS { .text : AT(0) { *(.text) } > CODE }",
+                    "SECTIONS { .text : { BYTE(1) } > CODE }"):
+            self.put("bad.ld", (LD % "0x4000").split("INCLUDE")[0] + bad)
+            with self.assertRaises(link.LinkError, msg=bad):
+                link.link("bad.ld", objs, self.read)
+        self.put("x.ld", (LD % "0x4000").replace("== 0x1000", "== 0x1004"))
+        with self.assertRaisesRegex(link.LinkError, "code at its place"):
+            link.link("x.ld", objs, self.read)
+
+
+class Pick(unittest.TestCase):
+    """a piece compiled for other settings is never used"""
+    def test_settings(self):
+        m, rest = ready.settings("/* c */\n#define A 1\n#define LIST { \\\n  1, 2 }\nenum { X };\n")
+        self.assertEqual(m, {"A": "1", "LIST": "{ 1, 2 }"})
+        self.assertNotEqual(rest, ready.settings("enum { Y };\n")[1])
+
+    def test_pick(self):
+        r = ready.Ready.__new__(ready.Ready)
+        r.index = {"firmwares": {"f": {"objects": {"a.c": [{"set": {"A": "1", "GONE": None}, "rest": "r", "made": {"GEN/t.c": "h"}, "file": "one"},
+                                                           {"set": {"A": "2"}, "rest": "", "made": {}, "file": "two"}]}}}}
+        pick = lambda m, rest="r", made=None: r.pick("f", "objects", "a.c", (m, rest, made or {"GEN/t.c": "h"}))  # noqa: E731
+        self.assertEqual(pick({"A": "1", "B": "9"}), "one")
+        self.assertEqual(pick({"A": "2"}, "other"), "two")
+        for m, rest, made in (({"A": "3"}, "r", None), ({"A": "1", "GONE": "1"}, "r", None), ({"A": "1"}, "other", None), ({"A": "1"}, "r", {"GEN/t.c": "x"})):
+            self.assertIsNone(pick(m, rest, made))
+
+
+@unittest.skipUnless(os.environ.get("BUILDER_BUILD"), "real builds only with BUILDER_BUILD=1")
+class Real(unittest.TestCase):
+    """every firmware, and each part that can be left out: joined from the pack, with no compiler to be found, and compiled"""
+    def test_joined_is_compiled(self):
+        os.environ.setdefault("SOURCE_DATE_EPOCH", "1795564800")
+        b = core.Builder(ROOT)
+        path = os.environ["PATH"]
+        with tempfile.TemporaryDirectory() as d:
+            ready.pack(b, list(b.bases()), d)
+            w = core.Builder(d)
+            for base in b.bases():
+                may = b.optional(base)
+                # (codecs are files of their own: test_builder.py)
+                free = [p.name for p in b.resolve(core.Choice(base)).parts if not p.follows and may[p.name] is None and p.layer != "codec-module"]
+                for without in [[]] + [[p] for p in free] + [free]:
+                    with self.subTest(base=base, without=without):
+                        got = []
+                        for x in (b, w):         # (one folder for all: what the last choice left behind shows)
+                            os.environ["PATH"] = path if x is b else ""
+                            try:
+                                with open(x.build(x.resolve(core.Choice(base, "ready-test", without))), "rb") as f:
+                                    got.append(hashlib.sha256(f.read()).hexdigest())
+                            except core.TooLarge as e:
+                                got.append(e.reasons)
+                            finally:
+                                os.environ["PATH"] = path
+                        self.assertEqual(*got)
+            sizes = web.figures(w, "stopwatch")
+            self.assertEqual(sizes["rows"][""][0], {x.name: x.used for x in b.limits(b.resolve(core.Choice("stopwatch")))}["program code"])
+
+
+if __name__ == "__main__":
+    unittest.main()

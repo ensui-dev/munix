@@ -11,6 +11,7 @@ builder/munix-builder.py parts  <firmware>                  its parts, their cos
 builder/munix-builder.py show   <firmware> --without a,b    what each limit has left
 builder/munix-builder.py choose <firmware> --save my.toml   switch parts on and off, limits after each step
 builder/munix-builder.py image  my.toml --out MY.IMG        build it
+builder/munix-builder.py pack   <firmware> ... --out DIR     compile once, to join choices without a compiler
 ```
 Start it with `python3 -I`. The first use builds the firmware once, to measure it.
 
@@ -50,7 +51,19 @@ need more once another is gone, for example memory they shared; so a proposal is
 ## Two ways to the same image
 Parts that are files of their own (codec modules, apps in the resource store) can be left out without compiling again:
 `tools/mkimage.py` joins what is there. The tests check that the joined image and the compiled one are the same file.
-A part linked into the firmware always needs a build.
+A part linked into the firmware needs a build, or a folder of ready-made parts.
+
+## Ready-made parts
+`pack` compiles each firmware once and puts every compiled piece into a folder, with the manifests and tools the checks
+read. With `--root DIR` (or from the folder itself) the builder then joins a choice instead of compiling it: about a
+second, no compiler, the same file. That is how the builder can run in a browser, on the user's own computer.
+
+* `builder/link.py` does what the build's own link does, following the same linker scripts. A statement or a kind of
+  relocation it doesn't know is an error, never a guess.
+* Each piece is stored with the settings it was compiled for. If a choice needs a piece in a form that isn't there, the
+  builder refuses it. Few pieces have more than one form: those that change with a part's `[without]` `ui`.
+* Figures are measured for every choice then, since joining gives the finished program's sizes.
+* `--figures FILE` works out every combination for a page (`builder/web.py`), so that it can answer at once.
 
 ## For a part to show up well
 Its `component.toml` is all the builder reads. An optional section gives it a name and a sentence in plain words:
@@ -68,7 +81,8 @@ builder shows no figures for it until it is built.
 
 ## Tests
 `python3 -I -m unittest discover -s builder/tests`; with `BUILDER_BUILD=1` they also build every firmware, and build
-it without each part that is a file of its own.
+it without each part that is a file of its own. `test_ready.py` then packs every firmware and compares the joined images
+with the compiled ones; without that setting it compares small programs with what GNU ld makes of them.
 
 ## Not there yet
-Adding parts a firmware doesn't list, choosing by needs, options, joining without a compiler on the user's side, and the app.
+Adding parts a firmware doesn't list, choosing by needs, options, and publishing the browser page.

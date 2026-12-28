@@ -17,8 +17,10 @@ Every figure carries its state: "measured" (read from a finished build of exactl
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import itertools
 import json
 import os
@@ -30,6 +32,9 @@ import sys
 import tempfile
 import tomllib
 from dataclasses import dataclass, field
+
+import link
+import ready
 
 MEASURED, ESTIMATED, UNKNOWN = "measured", "estimated", "unknown"
 NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")       # with "MUNIX " it fits the image header's model field
@@ -178,6 +183,7 @@ class Builder:
         self.appfit = _tool(self.root, "appfit")
         self.mkmod = _tool(self.root, "mkmod")
         self._source = None
+        self.ready = ready.Ready.at(self.root)     # compiled parts beside the manifests: join them, compile nothing
 
     def path(self, *p):
         return os.path.join(self.root, *p)
@@ -356,6 +362,8 @@ class Builder:
 
     def source_id(self):
         """one hash over every file a build can read, and the compiler's version"""
+        if self.ready:
+            return self.ready.source
         if self._source is None:
             h = hashlib.sha256()
             for d, dirs, files in os.walk(self.root):
@@ -383,6 +391,8 @@ class Builder:
             return False
 
     def _make(self, product, name):
+        if self.ready:
+            return self._assemble(product, name)
         self._source = None                      # the source may have changed since it was last looked at
         stamp = self.path("build", name, STAMP)
         img = self.path("build", name, self.gen.load_toml(self.path(product))["product"].get("image", "IMAGE.IMG"))
@@ -407,15 +417,84 @@ class Builder:
             with open(stamp, "w") as f:
                 json.dump({"source": before}, f)
 
-    @staticmethod
-    def _overflow(text, name):
+    def script(self, product, cfg, used=lambda p: None):
+        """-> (path, read(path)) of the firmware's linker script as the build generates it, with what it includes"""
+        sections = f"soc/{cfg.soc['soc']['name']}/ld/" + os.path.basename(product["product"].get("sections", "sections.ld"))
+        made = {"image.ld": self.gen.emit_linker(cfg, sections).encode()}
+        used(sections)
+
+        def read(p):
+            if p in made:
+                return made[p]
+            with open(self.path(p), "rb") as f:
+                return f.read()
+        return "image.ld", read
+
+    def _assemble(self, product, name):
+        """What `make` does, from ready-made parts: build/<name>/ gets the program, its map and the files it stores."""
+        soc, board, comps, prod, dirs = self.gen.load_product(self.path(product), self.root)
+        cfg = self.gen.resolve(soc, board, comps, prod)
+        gen = f"build/{name}/gen"
+        mk = self.gen.emit_sources_mk(cfg, dirs, self.root, self.path("build", name, "vendor"), self.path(gen), product)
+        base = next((b for b in self.ready.index["firmwares"] if self.gen.load_toml(self.path(b))["product"]["name"] == prod["product"]["name"]), None)
+        now = self.ready.what_now(base, self.gen.emit_config_h(cfg), mk, gen, prod) if base else None
+        if now is None:
+            raise Refused(["There are no ready-made parts for this firmware: it has to be compiled."])
+        v, missing = ready.variables(mk), []
+
+        def get(kind, key):
+            f = self.ready.pick(base, kind, key, now)
+            if f is None:
+                missing.append(key)
+            return f
+        objs = {s: get("objects", s.replace(gen + "/", "GEN/")) for s in v["GEN_SRCS"].split()}
+        files = {f"build/{name}/apps/{a}.mapp": get("apps", a) for a in v["GEN_APPS"].split()}
+        files |= {f"build/{name}/modules/{m}.mmod": get("modules", m) for m in v["GEN_MODULES"].split()}
+        files |= {p: get("data", p.replace(gen + "/", "GEN/")) for p in (g.partition(":")[2] for g in v["GEN_RES_GENS"].split())}
+        if missing:
+            raise Refused(["This choice needs parts that nobody has compiled in this form: " + ", ".join(missing) + "."])
+        first = self.ready.index["firmwares"][base]["first"]
+        if first:
+            files[first[0]] = first[1]
+        script, read = self.script(prod, cfg)
+        path = {f"build/{name}/obj/{s}.o": f for s, f in objs.items()}
+        try:
+            out, over = link.link(script, list(path), lambda p: self.ready.read(path[p]) if p in path else read(p)), None
+        except link.Overflow as e:
+            out, over = e.linked, {w: e.over[r] for r, w in self.REGIONS if r in e.over}
+        except link.LinkError as e:
+            raise Refused(["The parts could not be joined:", str(e)]) from None
+        for p, data in [(p, self.ready.read(f)) for p, f in files.items()] + [(f"build/{name}/{name}.map", out.map().encode())] \
+                + ([] if over else [(f"build/{name}/{name}.elf", out.elf())]):
+            os.makedirs(os.path.dirname(self.path(p)), exist_ok=True)
+            with open(self.path(p), "wb") as o:
+                o.write(data)
+        stamp = self.path("build", name, STAMP)
+        if over:
+            if os.path.exists(stamp):
+                os.remove(stamp)
+            raise TooLarge(over)
+        for r in v["GEN_RES_FITS"].split():      # an app that names its arena has to fit there (the Makefile's RES_FIT_CMDS)
+            n, a, room = r.split(":")
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                code = self.appfit.main([self.path("build", name, "apps", a + ".mapp"), room, "--name", n])
+            if code:
+                raise Refused(said.getvalue().splitlines())
+        with open(stamp, "w") as f:
+            json.dump({"source": self.ready.source}, f)
+
+    REGIONS = (("CODE", "program code"), ("DATA", "permanent memory"))
+
+    @classmethod
+    def _overflow(cls, text, name):
         """{limit's name: bytes too much} when linking the firmware itself failed for that alone, else {}. An app or a
         module has regions of the same names, so the file that failed has to be the firmware's."""
         failed = [ln for ln in text if ln.startswith("make: *** [")]
         if len(failed) != 1 or f"build/{name}/{name}.elf]" not in failed[0]:
             return {}
         size = dict(re.findall(r"region `(\w+)' overflowed by (\d+) bytes", "\n".join(text)))
-        return {what: int(size[reg]) for reg, what in (("CODE", "program code"), ("DATA", "permanent memory")) if reg in size}
+        return {what: int(size[reg]) for reg, what in cls.REGIONS if reg in size}
 
     def _advice(self, res, over):
         """What else to leave out so that it fits: the fewest parts, from their shares in the map of the build that failed. The base's map
@@ -449,15 +528,17 @@ class Builder:
         base = self.find_base(base)
         self._make(base, os.path.basename(os.path.dirname(base)))
 
-    def build(self, res):
-        """compile the choice; returns the image's path"""
+    def build(self, res, advise=True, image=True):
+        """compile the choice, or join it from ready-made parts; returns the image's path"""
         rel = f"build/choices/{res.choice.name}/image.toml"
         os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
         self.gen.write_if_changed(self.path(rel), to_toml(res.product))
         try:
             self._make(rel, res.choice.name)
         except TooLarge as e:
-            raise TooLarge(e.over, self._advice(res, e.over)) from None
+            raise TooLarge(e.over, self._advice(res, e.over) if advise and set(e.over) <= {w for _, w in self.REGIONS} else ()) from None
+        if self.ready and image:
+            return self.join(res, self.path("build", res.choice.name, res.product["product"].get("image", "IMAGE.IMG")), res.choice.name)
         return self.path("build", res.choice.name, res.product["product"].get("image", "IMAGE.IMG"))
 
     # ---- joining: the image from parts that are compiled already -----------------------------------------------------
@@ -495,21 +576,24 @@ class Builder:
         build = build or os.path.basename(os.path.dirname(res.choice.base))
         v = self._vars(res, build)
         elf, first = self._elfs(v, build)
-        cmd = [sys.executable, "-I", "tools/mkimage.py", "build", "--elf", elf, "--out", os.path.abspath(out),
-               "--model", f"MUNIX {res.choice.name}"] + (["--first-stage", first] if first else []) \
+        args = ["build", "--elf", self.path(elf), "--out", os.path.abspath(out),
+                "--model", f"MUNIX {res.choice.name}"] + (["--first-stage", self.path(first)] if first else []) \
             + shlex.split(v["GEN_MKIMAGE_FLAGS"]) + shlex.split(v["GEN_MKIMAGE_VERSION"])
         for name, _, path in self._store(v, build):
-            cmd += ["--res", f"{name}={path}"]
-        r = subprocess.run(cmd, cwd=self.root, capture_output=True, text=True)
-        if r.returncode:
-            raise Refused(["The image could not be put together:"] + r.stderr.splitlines())
+            args += ["--res", f"{name}={self.path(path)}"]
+        said = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said):
+            code = self.mkimage.main(args)
+        if code:
+            raise Refused(["The image could not be put together:"] + said.getvalue().splitlines())
         return out
 
     # ---- figures -------------------------------------------------------------------------------------------------
 
-    def limits(self, res):
+    def limits(self, res, image=None):
         """What each limit has left, from the finished build of the choice or of its base. Storage, memory taken all
-        the time and memory taken while something is open are separate limits."""
+        the time and memory taken while something is open are separate limits. image: the choice's finished image, if there
+        is one already; without it the storage is found by putting one together."""
         base = os.path.basename(os.path.dirname(res.choice.base))
         own = self.is_built(res.choice.name) and self._built_manifest(res)
         build, joined = (res.choice.name, True) if own else (base, self.joinable(res))
@@ -530,7 +614,7 @@ class Builder:
             cost = self.linked(base, res.removed)
             used_code -= sum(c for c, _ in cost.values())
             used_data -= sum(d for _, d in cost.values())
-        out = [Limit("storage in the slot", self._stored(res, build), slot_t, state),
+        out = [Limit("storage in the slot", self._stored(res, build, image), slot_t, state),
                Limit("program code", used_code, code_t, state), Limit("permanent memory", used_data, data_t, state)]
         fits = {x.split(":")[0]: int(x.split(":")[2]) for x in v["GEN_RES_FITS"].split()}
         big = {}
@@ -555,9 +639,9 @@ class Builder:
         except OSError:
             return False
 
-    def _stored(self, res, build):
+    def _stored(self, res, build, image=None):
         with tempfile.TemporaryDirectory() as d:
-            with open(self.join(res, os.path.join(d, "i"), build), "rb") as f:
+            with open(image or self.join(res, os.path.join(d, "i"), build), "rb") as f:
                 head = f.read(self.mkimage.HEADER_SIZE)
         off, size = struct.unpack_from("<II", head, self.mkimage.group_offset("unk") + 4 + 8)
         return off + size if size else struct.unpack_from("<I", head, self.mkimage.OFF_SIZE)[0]

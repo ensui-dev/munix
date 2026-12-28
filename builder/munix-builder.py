@@ -9,9 +9,12 @@
     munix-builder.py choose FIRMWARE|CHOICE.toml   switch parts on and off and see the limits after each step
     munix-builder.py image  FIRMWARE|CHOICE.toml   build the image
 
+    munix-builder.py pack   FIRMWARE ... --out FOLDER   compile once, so that choices can be joined without a compiler
+
 show, choose and image take --without PART,PART and --name NAME; show and choose take --save CHOICE.toml.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -19,6 +22,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import core  # noqa: E402
+import ready  # noqa: E402
+import web  # noqa: E402
 
 
 def size(n):
@@ -158,12 +163,27 @@ def cmd_image(b, a):
     make_image(b, b.resolve(get_choice(b, a)), a.out)
 
 
+def cmd_pack(b, a):
+    ready.pack(b, a.firmware, a.out, print)
+    if a.figures:
+        w = core.Builder(a.out)
+        with open(a.figures, "w", encoding="utf-8") as f:
+            json.dump([web.figures(w, x) for x in a.firmware], f, separators=(",", ":"), ensure_ascii=False)
+        shutil.rmtree(os.path.join(a.out, "build"), ignore_errors=True)
+    print(f"Ready-made parts: {a.out}")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Choose the parts of a firmware built on the MUNIX kernel and build its image.",
                                  epilog=__doc__.partition("\n\n")[2], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.path.dirname(HERE), help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("firmwares").set_defaults(fn=cmd_firmwares)
+    p = sub.add_parser("pack", help="compile firmwares once, so that choices can be joined without a compiler")
+    p.add_argument("firmware", nargs="+")
+    p.add_argument("--out", required=True, metavar="FOLDER")
+    p.add_argument("--figures", metavar="FILE.json", help="also work out every combination's figures, for a page")
+    p.set_defaults(fn=cmd_pack)
     for n, fn in (("parts", cmd_parts), ("show", cmd_show), ("choose", cmd_choose), ("image", cmd_image)):
         p = sub.add_parser(n)
         p.add_argument("what", metavar="FIRMWARE|CHOICE.toml" if n != "parts" else "FIRMWARE")

@@ -1,0 +1,268 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+"""Ready-made parts: a firmware's compiled objects, so that a choice can be joined without a compiler.
+
+pack() makes a folder that is a small copy of the repository: what the build's checks read (manifests, tools, linker
+scripts) and, in ready/, every compiled piece, stripped of debug information and named by its hash. With such a folder
+as its root the builder (core.py) joins instead of compiling; everything else it does is the same code.
+
+A piece fits a choice only if compiling it would give the same bytes. So each one is stored with what it was compiled
+from: the settings of config.h its source and headers name, with their values, and the commands that made the generated
+files it reads. A choice that needs a piece in a form nobody compiled is refused; it is never joined from one that is
+merely similar. Most pieces don't depend on the choice at all. Those that do ([without] ui in component.toml) are
+compiled once for each way it can be.
+"""
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+INDEX = "ready/index.json"
+WORD = re.compile(r"[A-Za-z_]\w*")
+
+
+def sha(data):
+    return hashlib.sha256(data if isinstance(data, bytes) else data.encode()).hexdigest()[:24]
+
+
+def settings(config_h):
+    """config.h -> ({macro: its text}, hash of everything else)"""
+    text = re.sub(r"/\*.*?\*/", " ", config_h.replace("\\\n", " "), flags=re.S)
+    macros, rest = {}, []
+    for ln in text.splitlines():
+        m = re.match(r"#define (\w+)(.*)", ln)
+        if m:
+            macros[m.group(1)] = " ".join(m.group(2).split())
+        elif ln.strip():
+            rest.append(" ".join(ln.split()))
+    return macros, sha("\n".join(rest))
+
+
+def recipes(mk, gen, product):
+    """{generated file: hash of the command that makes it}, with GEN for the folder of generated files and the product's
+    own look ([ui], all a generator reads of it) for its file"""
+    look = json.dumps(product.get("ui"), sort_keys=True)
+    out = {}
+    for files, cmd in re.findall(r"^(\S.*?) &: .*\n\t(.*)$", mk.replace(gen + "/", "GEN/"), re.M):
+        for f in files.split():
+            out[f] = sha(re.sub(r"--ui \S+", lambda _: "--ui " + look, cmd))
+    return out
+
+
+def variables(mk):
+    return dict(re.findall(r"^(GEN_\w+) := ?(.*)$", mk, re.M))
+
+
+class Ready:
+    """a folder pack() made, as the builder uses it"""
+    def __init__(self, root):
+        self.root = root
+        with open(os.path.join(root, INDEX), encoding="utf-8") as f:
+            self.index = json.load(f)
+        self.source = self.index["source"]
+        if self.index.get("epoch"):                # the same date in the image's header as a build of this source
+            os.environ.setdefault("SOURCE_DATE_EPOCH", self.index["epoch"])
+
+    @staticmethod
+    def at(root):
+        return Ready(root) if os.path.exists(os.path.join(root, INDEX)) else None
+
+    def read(self, name):
+        with open(os.path.join(self.root, "ready", name), "rb") as f:
+            return f.read()
+
+    def pick(self, base, kind, name, now):
+        """the piece compiled from what `now` (what_now) would compile it from, or None"""
+        macros, rest, made = now
+        for p in self.index["firmwares"][base][kind].get(name, []):
+            if p["rest"] in ("", rest) and all(macros.get(k) == v for k, v in p["set"].items()) \
+                    and all(made.get(k) == v for k, v in p["made"].items()):
+                return p["file"]
+        return None
+
+    def what_now(self, base, config_h, mk, gen, product):
+        macros, rest = settings(config_h)
+        fw = self.index["firmwares"][base]
+        incs = variables(mk.replace(gen + "/", "GEN/"))["GEN_INCS"].split()
+        if set(macros) - set(fw["macros"]) or set(incs) - set(fw["incs"]):
+            return None                          # settings or headers this firmware never had: only compiling can tell
+        return macros, rest, recipes(mk, gen, product)
+
+
+# ---- making the folder --------------------------------------------------------------------------------------------------
+
+class _Build:
+    """what one finished build folder was compiled from"""
+    def __init__(self, b, name, product, known=None):
+        self.root, self.dir = b.root, f"build/{name}"
+        self.gen = f"{self.dir}/gen"
+        self.config = self.text(f"{self.gen}/config.h")
+        self.mk = self.text(f"{self.gen}/sources.mk")
+        self.v = variables(self.mk)
+        self.macros, self.rest = settings(self.config)
+        self.known = set(self.macros) if known is None else known    # every setting there can be: one that isn't set counts too
+        self.made = recipes(self.mk, self.gen, product)
+        self._words = {}
+
+    def text(self, p):
+        with open(os.path.join(self.root, p), encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    def words(self, p):
+        if p not in self._words:
+            self._words[p] = set(WORD.findall(self.text(p)))
+        return self._words[p]
+
+    def deps(self, obj, src, flags):
+        """every file the compiler read for this object"""
+        d = obj[:-2] + ".d"
+        if os.path.exists(os.path.join(self.root, d)):
+            t = self.text(d)
+        else:                                    # (an assembler file: the Makefile writes no list for it)
+            t = subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "gcc", "-M", "-mcpu=cortex-m3", "-mthumb",
+                                "-nostdinc", *flags, src], cwd=self.root, capture_output=True, text=True, check=True).stdout
+        return [os.path.normpath(x) for x in t.replace("\\\n", " ").split("\n")[0].partition(": ")[2].split()]
+
+    def needs(self, objs):
+        """[(object, source, flags)] -> what the result depends on"""
+        want, made, conf = set(), {}, False
+        for obj, src, flags in objs:
+            for p in self.deps(obj, src, flags):
+                if p == f"{self.gen}/config.h":
+                    conf = True
+                elif p.startswith(self.gen + "/"):
+                    g = "GEN/" + p[len(self.gen) + 1:]
+                    made[g] = self.made[g]
+                    want |= self.words(p) & self.known
+                elif not os.path.isabs(p):
+                    want |= self.words(p) & self.known
+        todo = list(want)
+        for m in todo:                           # a setting may be written in terms of another one
+            more = set(WORD.findall(self.macros.get(m, ''))) & self.known - want
+            want |= more
+            todo += more
+        return {"set": {m: self.macros.get(m) for m in sorted(want)} if conf else {}, "rest": self.rest if conf else "", "made": made}
+
+
+def _both(needs):
+    out = {"set": {}, "rest": "", "made": {}}
+    for n in needs:
+        out["set"] |= n["set"]
+        out["made"] |= n["made"]
+        out["rest"] = out["rest"] or n["rest"]
+    return out
+
+
+def _strip(path):
+    """an object without debug information and comments: what a link puts into the image is all there"""
+    with tempfile.NamedTemporaryFile(suffix=".o") as t:
+        subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "objcopy", "-g", "-R", ".comment", path, t.name], check=True)
+        return t.read()
+
+
+def pack(b, bases, out, log=lambda *_: None):
+    """b: core.Builder on the repository. out: a new folder."""
+    import core
+    if os.path.exists(out) and os.listdir(out):
+        raise core.Refused([f"{out} isn't empty"])
+    os.makedirs(os.path.join(out, "ready"), exist_ok=True)
+    index = {"version": 1, "source": b.source_id(), "epoch": os.environ.get("SOURCE_DATE_EPOCH"), "firmwares": {}}
+    stored = {}
+
+    def put(data):
+        n = sha(data)
+        if n not in stored:
+            stored[n] = len(data)
+            with open(os.path.join(out, "ready", n), "wb") as f:
+                f.write(data)
+        return n
+
+    def read(p):
+        with open(b.path(p), "rb") as f:
+            return f.read()
+    bases = [b.find_base(x) for x in bases]
+    for base in bases:
+        name = os.path.basename(os.path.dirname(base))
+        log(f"{name}: building")
+        if not b.is_built(name):
+            b.build_base(base)
+        builds = [_Build(b, name, b.gen.load_toml(b.path(base)))]
+        res = b.resolve(core.Choice(base, "pack"), full=True)
+        change = [p.name for p in res.parts if p.manifest.get("without", {}).get("ui")]
+        for i, w in enumerate(w for n in range(1, len(change) + 1) for w in itertools.combinations(change, n)):
+            tag = f"pack-{i}-{name}"[:24]
+            r = b.resolve(core.Choice(base, tag, list(w)))
+            log(f"{name}: building again without " + ", ".join(w))
+            rel = f"build/choices/{tag}/image.toml"
+            os.makedirs(os.path.dirname(b.path(rel)), exist_ok=True)
+            b.gen.write_if_changed(b.path(rel), core.to_toml(r.product))
+            # it may be too large to link: only its pieces are wanted (each must be there, see below)
+            subprocess.run(["make", "-k", f"-j{core.JOBS}", f"PRODUCT={rel}"], cwd=b.root, capture_output=True)
+            builds.append(_Build(b, tag, r.product, builds[0].known))
+        fw = index["firmwares"][base] = {"macros": sorted(builds[0].macros), "incs": sorted(set(builds[0].v["GEN_INCS"].replace(builds[0].gen + "/", "GEN/").split())),
+                                         "objects": {}, "apps": {}, "modules": {}, "data": {}, "first": None}
+
+        def add(kind, key, needs, data):
+            rows = fw[kind].setdefault(key, [])
+            f = put(data)
+            row = needs | {"file": f}
+            if row not in rows:
+                rows.append(row)
+        for x in builds:
+            v = x.v
+            inc = lambda key, gen=x.gen: [f"-I{gen}", "-Iarch/armv7m/include"] + ["-I" + i for i in v.get(key, "").split()]  # noqa: E731
+            coreb = [(f"{x.dir}/coreb/obj/{s}.o", s, ["-DMUNIX_CORE_B"] + inc("GEN_COREB_INCS")) for s in v["GEN_COREB_SRCS"].split()]
+            embedded = [x.needs(coreb)] if coreb else []
+            for m in v["GEN_MODULES"].split():
+                n = x.needs([(f"{x.dir}/modules/{m}/obj/{s}.o", s, inc(f"GEN_MOD_{m}_INCS")) for s in v[f"GEN_MOD_{m}_SRCS"].split()])
+                add("modules", m, n, read(f"{x.dir}/modules/{m}.mmod"))
+                embedded.append(n)
+            for a in v["GEN_APPS"].split():
+                n = x.needs([(f"{x.dir}/apps/{a}/obj/{s}.o", s, ["-Isdk/include"]) for s in v[f"GEN_APP_{a}_SRCS"].split()])
+                add("apps", a, n, read(f"{x.dir}/apps/{a}.mapp"))
+                embedded.append(n)
+            for s in v["GEN_SRCS"].split():
+                o = f"{x.dir}/obj/{s}.o"
+                n = x.needs([(o, s, inc("GEN_INCS"))])
+                if s.endswith(".S") and ".incbin" in x.text(s):
+                    n = _both([n] + embedded)
+                add("objects", s.replace(x.gen + "/", "GEN/"), n, _strip(b.path(o)))
+            for g in v["GEN_RES_GENS"].split():
+                p = g.partition(":")[2].replace(x.gen + "/", "GEN/")
+                add("data", p, {"set": {}, "rest": "", "made": {p: x.made[p]}}, read(p.replace("GEN/", x.gen + "/")))
+        first = builds[0].v["GEN_FIRST"].strip()
+        if first:
+            d = os.path.basename(os.path.dirname(first))
+            with tempfile.NamedTemporaryFile() as t:
+                subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "objcopy", "-g", b.path(f"build/{d}/{d}.elf"), t.name], check=True)
+                fw["first"] = [f"build/{d}/{d}.elf", put(t.read())]
+        log(f"{name}: " + ", ".join(f"{len(fw[k])} {k}" for k in ("objects", "apps", "modules", "data")) + "; in more than one form: "
+            + (", ".join(k for kind in ("objects", "apps", "modules", "data") for k, r in fw[kind].items() if len(r) > 1) or "none"))
+    with open(os.path.join(out, INDEX), "w", encoding="utf-8") as f:
+        json.dump(index, f, separators=(",", ":"), sort_keys=True)
+    # what the checks read: found by letting them run once
+    for p in sorted(_files(b, bases)):
+        os.makedirs(os.path.dirname(os.path.join(out, p)), exist_ok=True)
+        shutil.copyfile(b.path(p), os.path.join(out, p))
+    return index
+
+
+def _files(b, bases):
+    code = ("import sys, os, re\nseen = set()\nroot = os.path.realpath(sys.argv[1]) + '/'\n"
+            "def hook(e, a):\n"
+            "    if e == 'open' and isinstance(a[0], str) and os.path.realpath(a[0]).startswith(root) and os.path.isfile(a[0]):\n"
+            "        seen.add(os.path.realpath(a[0])[len(root):])\n"
+            "sys.addaudithook(hook)\nsys.dont_write_bytecode = True\nsys.path.insert(0, root + 'builder')\nimport core, ready, link, web\n"
+            "b = core.Builder(root)\nfor base in sys.argv[2:]:\n"
+            "    b.optional(base)\n    r = b.resolve(core.Choice(base, 'pack'))\n    b.script(r.product, r.cfg, seen.add); b.gen.emit_config_h(r.cfg)\n    b.gen.emit_sources_mk(r.cfg, r.dirs, root, root + 'v', root + 'g', base)\n"
+            "seen = {re.sub(r'__pycache__/(\\w+)\\.[^/]*$', r'\\1.py', p) for p in seen}   # (a module read from Python's cache)\n"
+            "print('\\n'.join(sorted(p for p in seen if not p.startswith('build/'))))\n")
+    r = subprocess.run([sys.executable, "-I", "-c", code, b.root, *bases], cwd=b.root, capture_output=True, text=True, check=True)
+    return set(r.stdout.split("\n")) - {""}
