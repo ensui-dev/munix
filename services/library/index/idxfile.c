@@ -95,17 +95,17 @@ int ix_part_open(struct ix_s *s, struct ix_w *w, unsigned part, uint32_t sectors
     uint32_t left = w->x->copy - w->next;
     if (part >= IX_PARTS || w->part[part].at) return IX_ERANGE;
     if (sectors > left || !left) return IX_EFULL;
-    *s = (struct ix_s){ .w = w, .buf = buf, .part = (uint8_t)part };
+    *s = (struct ix_s){ .w = w, .buf = buf, .wide = 1, .part = (uint8_t)part };
     w->part[part].at = w->next;
     w->next += sectors ? sectors : left;
     s->end = w->next;
     return IX_OK;
 }
 
-static int out(struct ix_s *s, uint32_t sector)
+static int out(struct ix_s *s, uint32_t sector, uint32_t n)
 {
     struct ix *x = s->w->x;
-    return x->io->wr(x->io->ctx, base(x, s->w->to) + sector, 1, s->buf) ? IX_EIO : IX_OK;
+    return x->io->wr(x->io->ctx, base(x, s->w->to) + sector, n, s->buf) ? IX_EIO : IX_OK;
 }
 
 int ix_put(struct ix_s *s, const void *d, uint32_t n)
@@ -115,10 +115,10 @@ int ix_put(struct ix_s *s, const void *d, uint32_t n)
     if (n > (s->end - first) * 512u - s->bytes) return IX_EFULL;       /* (all or nothing) */
     s->crc = munix_crc32(s->crc, d, n);
     while (n) {
-        uint32_t at = s->bytes % 512u, k = 512u - at < n ? 512u - at : n;
+        uint32_t all = s->wide * 512u, at = s->bytes % all, k = all - at < n ? all - at : n;
         __builtin_memcpy((uint8_t *)s->buf + at, p, k);
         s->bytes += k; p += k; n -= k;
-        if (s->bytes % 512u == 0 && out(s, first + s->bytes / 512u - 1u)) return IX_EIO;
+        if (s->bytes % all == 0 && out(s, first + s->bytes / 512u - s->wide, s->wide)) return IX_EIO;
     }
     return IX_OK;
 }
@@ -127,17 +127,17 @@ int ix_part_close(struct ix_s *s)
 {
     struct ix_w *w = s->w;
     struct ix_part *q = &w->part[s->part];
-    uint32_t at = s->bytes % 512u, next = q->at + s->bytes / 512u;
+    uint32_t at = s->bytes % (s->wide * 512u), next = q->at + (s->bytes + 511u) / 512u, n = (at + 511u) / 512u;
     if (at) {
-        __builtin_memset((uint8_t *)s->buf + at, 0, 512u - at);
-        if (out(s, next++)) return IX_EIO;
+        __builtin_memset((uint8_t *)s->buf + at, 0, n * 512u - at);
+        if (out(s, next - n, n)) return IX_EIO;
     }
     q->bytes = s->bytes;
     q->crc = s->crc;
     if (s->end == w->next) w->next = next;       /* the last one given out: the rest is free again */
     else {                                       /* else every sector up to the next part gets known contents */
         __builtin_memset(s->buf, 0, 512);
-        for (; next < s->end; next++) if (out(s, next)) return IX_EIO;
+        for (; next < s->end; next++) if (out(s, next, 1)) return IX_EIO;
     }
     return IX_OK;
 }
@@ -147,7 +147,7 @@ uint32_t ix_part_sector(const struct ix_w *w, unsigned part) { return base(w->x,
 int ix_part_again(struct ix_s *s, struct ix_w *w, unsigned part, uint32_t *buf)
 {
     if (part >= IX_PARTS || !w->part[part].at) return IX_ERANGE;
-    *s = (struct ix_s){ .w = w, .buf = buf, .part = (uint8_t)part };
+    *s = (struct ix_s){ .w = w, .buf = buf, .wide = 1, .part = (uint8_t)part };
     s->end = w->part[part].at + (w->part[part].bytes + 511u) / 512u;
     return IX_OK;
 }

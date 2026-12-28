@@ -113,6 +113,7 @@ static struct lb b;
 static int rd(void *c, uint32_t s, uint32_t n, void *d)
 {
     (void)c;
+    CHECK(n && n <= 8u);
     CHECK(n && s + n <= scr + scr_n && !((uintptr_t)d & 3u));
     CHECK(!b.stop);
     if (off || ++ops == fail_at) return -5;
@@ -124,6 +125,7 @@ static int rd(void *c, uint32_t s, uint32_t n, void *d)
 static int wr(void *c, uint32_t s, uint32_t n, const void *d)
 {
     (void)c;
+    CHECK(n && n <= 8u);
     CHECK(writes_ok && n && s + n <= scr + scr_n && !((uintptr_t)d & 3u));
     CHECK(s >= scr || (s / copy == (s + n - 1u) / copy && s / copy != keep));   /* never the copy that counts */
     CHECK(!b.stop);
@@ -139,7 +141,7 @@ static int wr(void *c, uint32_t s, uint32_t n, const void *d)
     return 0;
 }
 static const struct ix_io io = { rd, wr, 0 };
-static uint32_t nbuf = 10, buf[24 * 128 + 1];
+static uint32_t nbuf = 10, late, buf[24 * 128 + 1];
 
 static void card(uint32_t copy_sectors, uint32_t scratch)
 {
@@ -151,12 +153,12 @@ static void card(uint32_t copy_sectors, uint32_t scratch)
 static void setup(void)
 {
     memset(&b, 0x5A, sizeof b);
-    b.x = &x; b.walk = &walk; b.scratch = scr; b.scratch_n = scr_n; b.buf = buf; b.nbuf = nbuf; b.serial = 77; b.sectors = 999; b.stop = 0;
-    buf[nbuf * 128u] = 0xC0FFEE00u;
+    b.x = &x; b.walk = &walk; b.scratch = scr; b.scratch_n = scr_n; b.buf = buf; b.nbuf = nbuf; b.nbuf_late = late; b.serial = 77; b.sectors = 999; b.stop = 0;
+    buf[(late > nbuf ? late : nbuf) * 128u] = 0xC0FFEE00u;
     keep = x.cur < 0 ? 9u : (uint32_t)x.cur;
 }
 static int same(void) { setup(); writes_ok = 0; return lb_same(&b); }
-static int build(int all) { setup(); writes_ok = 1; int r = lb_build(&b, all); CHECK(buf[nbuf * 128u] == 0xC0FFEE00u); return r; }
+static int build(int all) { setup(); writes_ok = 1; int r = lb_build(&b, all); CHECK(buf[(late > nbuf ? late : nbuf) * 128u] == 0xC0FFEE00u); return r; }
 
 /* ---- the index read back, whole */
 static uint8_t part[LI_PARTS][DISK * 256];
@@ -169,7 +171,12 @@ static void load(void)
     int r;
     while ((r = ix_check(&x, &pos, blk)) == 1) { }
     CHECK(r == 0);
-    for (unsigned p = 0; p < LI_PARTS; p++) CHECK(ix_read(&x, p, 0, part[p], x.part[p].bytes, s, &have) == IX_OK);
+    for (unsigned p = 0; p < LI_PARTS; p++) {
+        uint32_t n = x.part[p].bytes;
+        CHECK(ix_read(&x, p, 0, part[p], n, s, &have) == IX_OK);
+        const uint8_t *at = disk + ((uint32_t)x.cur * copy + x.part[p].at) * 512u;
+        for (; n % 512u; n++) CHECK(!at[n]);     /* a part's last sector: nothing of what was in the RAM */
+    }
     memcpy(&m, x.meta, sizeof m);
 }
 static const struct lib_rec *rec(uint32_t i) { return (const struct lib_rec *)(const void *)part[LI_SONGS] + i; }
@@ -582,7 +589,7 @@ int main(int argc, char **argv)
     static uint8_t first[LI_PARTS][DISK * 256 / 8];
     static uint8_t held[DISK * 512];
     what = "small volumes";
-    for (nbuf = 9; nbuf <= 20; nbuf += 3)
+    for (nbuf = 9; nbuf <= 20; nbuf += 3, late = nbuf % 2u ? 24u : nbuf + 4u)
         for (int n = 0; n < 60; n++) {
             card(1200, 900);
             mixed(1 + n % 12, n * n / 3);
@@ -592,7 +599,8 @@ int main(int argc, char **argv)
         }
     what = "updates";
     one_spelling = 1;
-    for (nbuf = 9; nbuf <= 12; nbuf += 3)
+    late = 0;
+    for (nbuf = 9; nbuf <= 12; nbuf += 3, late = 24)
         for (int n = 0; n < 40; n++) {
             card(1200, 900);
             mixed(1 + (int)rnd(20), 300);
@@ -617,6 +625,7 @@ int main(int argc, char **argv)
         }
     one_spelling = 0;
     nbuf = 10;
+    late = 24;                                   /* (as the player has it) */
     what = "a change of each kind is seen";
     card(1200, 900);
     mixed(10, 100);
@@ -744,6 +753,7 @@ int main(int argc, char **argv)
     return 0;
 
 big_ones:;
+    late = 24;
     static const struct { const char *name; int albums, each, one; } big[] = {
         { "5,000, a folder an album", 417, 12, 0 }, { "20,000, a folder an album", 1700, 12, 0 }, { "20,000, one folder in random order", 1700, 12, 1 },
         { "12,000, an album each", 12000, 1, 1 }, { "100,000, a folder an album", 8400, 12, 0 }, { "100,000, one folder in random order", 8400, 12, 1 } };

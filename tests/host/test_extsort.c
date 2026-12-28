@@ -20,6 +20,7 @@ static int in(uint32_t s, uint32_t n) { return (s >= a0 && s + n <= a0 + size) |
 static int rd(void *c, uint32_t s, uint32_t n, void *d)
 {
     (void)c;
+    CHECK(n && n <= 8u);
     CHECK(in(s, n) && n);
     if (++ops == fail_at) return -5;
     nrd += n; crd++;
@@ -29,6 +30,7 @@ static int rd(void *c, uint32_t s, uint32_t n, void *d)
 static int wr(void *c, uint32_t s, uint32_t n, const void *d)
 {
     (void)c;
+    CHECK(n && n <= 8u);
     CHECK(in(s, n) && n);
     if (++ops == fail_at) return -5;
     nwr += n; cwr++;

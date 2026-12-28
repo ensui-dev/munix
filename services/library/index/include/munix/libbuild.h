@@ -64,6 +64,8 @@ struct lb {
     uint32_t scratch, scratch_n;        /* sectors, in the io's numbering */
     uint32_t *buf;                      /* nbuf sectors, LB_BUF_MIN at least; more: fewer passes */
     uint32_t nbuf;
+    uint32_t nbuf_late;                 /* sectors from buf on once the songs are read and the walk isn't asked any more: its
+                                           memory may lie there. 0: as before */
     uint32_t serial, sectors;           /* the volume's, for the header */
     uint32_t most;                      /* songs the file was made for. 0: take what fits, the others are counted (left_out) */
     volatile uint8_t stop;              /* not 0: end soon. The caller's to clear */

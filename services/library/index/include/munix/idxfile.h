@@ -20,7 +20,7 @@
 #define IX_META    128u                          /* bytes of the index's own in the header (counts, serial number) */
 enum { IX_OK = 0, IX_EIO = -1, IX_EFULL = -2, IX_EBAD = -3, IX_ERANGE = -4 };
 
-struct ix_io {                                   /* n sectors at sector s of the two copies; 0 = ok; 4-byte aligned */
+struct ix_io {                                   /* n sectors (8 at most) at sector s of the two copies; 0 = ok; 4-byte aligned */
     int (*rd)(void *ctx, uint32_t s, uint32_t n, void *dst);
     int (*wr)(void *ctx, uint32_t s, uint32_t n, const void *src);
     void *ctx;
@@ -53,14 +53,16 @@ struct ix_w {
 };
 struct ix_s {                                    /* a part being written, front to back */
     struct ix_w *w;
-    uint32_t *buf;                               /* a sector */
-    uint32_t end, bytes, crc;
+    uint32_t *buf;                               /* a sector, or `wide` of them */
+    uint32_t end, bytes, crc, wide;
     uint8_t part;
 };
 /* the other copy's old header is cleared first */
 int ix_begin(struct ix_w *w, struct ix *x, uint32_t *buf);
 /* opens a part of at most `sectors`; 0: all that is left, and no other part until it is closed. Several may be open */
 int ix_part_open(struct ix_s *s, struct ix_w *w, unsigned part, uint32_t sectors, uint32_t *buf);
+/* before the first ix_put: another buffer, of n sectors, which are written at once */
+static inline void ix_wide(struct ix_s *s, uint32_t *buf, uint32_t n) { s->buf = buf; s->wide = n; }
 int ix_put(struct ix_s *s, const void *d, uint32_t n);
 int ix_part_close(struct ix_s *s);
 /* a closed part once more from its start, with as many bytes as before (a reader that is never behind the writer may

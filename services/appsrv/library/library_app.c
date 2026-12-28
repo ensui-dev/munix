@@ -22,11 +22,12 @@ struct work {
     struct ix_io io;
     struct lb b;
     struct lb_walk walk;
-    struct lw lw;
     uint32_t buf[WORK_SECTORS * 128u];
+    struct lw lw;                                /* (from here on the builder's too, once the songs are read) */
     uint32_t tag[];                              /* the rest: for tags */
 };
 #define TAG_SECTORS ((LIBAPP_WORK - sizeof(struct work)) / 512u)
+#define LATE_SECTORS ((LIBAPP_WORK - __builtin_offsetof(struct work, buf)) / 512u)
 _Static_assert(sizeof(struct work) + 3u * 512u <= LIBAPP_WORK, "the builder and some sectors for tags fit");
 
 #define BARRIER() __asm volatile("" ::: "memory")       /* one core: the order of the writes is enough */
@@ -249,16 +250,16 @@ static void run(struct libapp *la, struct work *k)
     else busy(la, LIB_B_WORKING);
 
     k->io = (struct ix_io){ g_rd, g_wr, la };
-    k->lw.v = la->card;
-    k->lw.buf = k->tag;
-    k->lw.nbuf = TAG_SECTORS;
-    k->lw.turn = turn;
     struct lb *b = &k->b;
     all = la->again;
     int have = la->view->x.cur >= 0, tight = 0;
     uint32_t want = 0;                           /* a larger file */
     for (unsigned tries = 0; tries < 4u; tries++) {
         __builtin_memset(b, 0, sizeof *b);
+        k->lw.v = la->card;
+        k->lw.buf = k->tag;
+        k->lw.nbuf = TAG_SECTORS;
+        k->lw.turn = turn;
         lw_init(&k->lw, &k->walk);
         next_of = k->walk.next;
         k->walk.next = next;
@@ -266,6 +267,7 @@ static void run(struct libapp *la, struct work *k)
         b->walk = &k->walk;
         b->buf = k->buf;
         b->nbuf = WORK_SECTORS;
+        b->nbuf_late = LATE_SECTORS;
         b->serial = la->f.serial;
         b->sectors = la->f.vsectors;
         if (have && !all && !tries) {

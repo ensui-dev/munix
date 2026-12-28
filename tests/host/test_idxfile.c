@@ -17,6 +17,7 @@ static int mode, dead;                           /* mode of the cut sector: 0 ol
 static int rd(void *c, uint32_t s, uint32_t n, void *d)
 {
     (void)c;
+    CHECK(n && n <= 8u);
     CHECK(n && s + n <= 2 * copy && ((uintptr_t)d & 3u) == 0);
     if (dead || ++ops == fail_at) return -1;
     for (uint32_t i = 0; i < n; i++) if (bad[s + i]) return -1;
@@ -26,6 +27,7 @@ static int rd(void *c, uint32_t s, uint32_t n, void *d)
 static int wr(void *c, uint32_t s, uint32_t n, const void *d)
 {
     (void)c;
+    CHECK(n && n <= 8u);
     CHECK(n == 1 && s < 2 * copy);
     if (dead || ++ops == fail_at) return -1;
     if (++writes == cut_at) {

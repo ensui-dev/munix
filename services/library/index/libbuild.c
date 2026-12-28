@@ -43,6 +43,13 @@ static const void *get(struct lb *b, unsigned r, uint32_t bufn, uint32_t at, uin
     }
     return (const uint8_t *)sector(b, bufn) + i * size % 512u;
 }
+/* a part's buffer behind those with a number of their own: k = 0 or 1, WIDE sectors, if there is room */
+#define WIDE 8u
+static void wide(struct lb *b, struct ix_s *s, uint32_t k)
+{
+    uint32_t at = LB_BUF_MIN + k * WIDE;
+    if (b->nbuf >= at + WIDE) ix_wide(s, sector(b, at), WIDE);
+}
 static void forget(struct lb *b) { __builtin_memset(b->have, 0, sizeof b->have); }
 
 static int text_at(struct lb *b, unsigned r, uint32_t bufn, uint32_t place, char to[TAGS_LIB_TEXT])
@@ -643,8 +650,8 @@ static __attribute__((noinline)) int names(struct lb *b, const struct xs_io *io,
     struct li_name end[2] = { { .link = LR_NONE }, { .link = LR_NONE } };
     if ((e = ix_err(ix_put(&o.out, end, sizeof end))) != LB_OK || (e = ix_err(ix_part_close(&o.out))) != LB_OK) return e;
     *(kind == ARTIST ? &b->m.artists : kind == ALBUM ? &b->m.albums : &b->m.genres) = found;
-    /* the entries' final numbers, as many at a time as the sort's buffer holds */
-    uint32_t each = extra(b) - 2u;
+    /* the entries' final numbers, a buffer of them at a time */
+    uint32_t each = extra(b) - 2u < WIDE ? extra(b) - 2u : WIDE;
     for (uint32_t f = 0; f < n; f += each * 256u) {
         uint32_t k = n - f < each * 256u ? n - f : each * 256u, sec = (k + 255u) / 256u;
         const struct ix_io *d = b->x->io;
@@ -658,6 +665,7 @@ static int finals(struct lb *b)
 {
     struct ix_s out;
     int e = ix_err(ix_part_again(&out, &b->w, LI_SONGS, sector(b, 0)));
+    wide(b, &out, 0);
     forget(b);
     for (uint32_t i = 0; !e && i < b->m.songs; i++) {
         const struct lib_rec *p = get(b, 0, 1, ix_part_sector(&b->w, LI_SONGS), i, sizeof *p);
@@ -743,6 +751,8 @@ static __attribute__((noinline)) int by_album(struct lb *b, const struct xs_io *
     int e = sort_songs(b, io, LR_ALBUMS);
     if (e || (e = ix_err(ix_part_open(&out, &b->w, LI_BY_ALBUM, n / 128u + 1u, sector(b, 1)))) != LB_OK ||
         (e = ix_err(ix_part_open(&name, &b->w, LI_ALBUMS, (albums + 2u) / 16u + 1u, sector(b, 2)))) != LB_OK) return e;
+    wide(b, &out, 0);
+    wide(b, &name, 1);
     for (uint32_t i = 0; i <= n; i++) {
         struct whose w = { .artist = LR_NONE };
         uint32_t num = 0, a = albums;
@@ -786,6 +796,8 @@ static __attribute__((noinline)) int by_name(struct lb *b, const struct xs_io *i
     int e = sort_songs(b, io, genres ? LR_GENRES : LR_ARTISTS);
     if (e || (e = ix_err(ix_part_open(&out, &b->w, genres ? LI_BY_GENRE : LI_BY_ARTIST, n / 128u + 1u, sector(b, 1)))) != LB_OK ||
         (e = ix_err(ix_part_open(&name.out, &b->w, genres ? LI_GENRES : LI_ARTISTS, (all + 2u) / 16u + 1u, sector(b, 2)))) != LB_OK) return e;
+    wide(b, &out, 0);
+    wide(b, &name.out, 1);
     if (!genres && (e = ix_err(ix_part_open(&shown, &b->w, LI_SHOWN, all / 256u + 1u, sector(b, 3)))) != LB_OK) return e;
     if ((e = ix_err(ix_part_open(&runs, &b->w, genres ? LI_GEN_ALBUMS : LI_ART_ALBUMS, 0, sector(b, 4)))) != LB_OK) return e;
     for (uint32_t i = 0; i < n; i++) {
@@ -836,6 +848,7 @@ static __attribute__((noinline)) int by_file(struct lb *b, const struct xs_io *i
     }
     if (xs_end(&b->s)) return LB_EIO;
     if ((e = ix_err(ix_part_open(&out, &b->w, LI_BY_NAME, n / 64u + 1u, sector(b, 1)))) != LB_OK) return e;
+    wide(b, &out, 0);
     for (uint32_t i = 0; i < n; i++) {
         const struct xs_ent *p = xs_at(&b->s, i);
         if (!p) return LB_EIO;
@@ -931,13 +944,16 @@ static __attribute__((noinline)) int finish(struct lb *b)
 static int build(struct lb *b, int all)
 {
     const struct xs_io io = { b->x->io->rd, b->x->io->wr, 0, b->x->io->ctx };
-    uint32_t at = 0, queued = 0;
+    uint32_t at = 0, queued = 0, few = b->nbuf;
     int e = begin(b, &queued);
     if (!e) e = collect(b, all, queued, &at);
     if (e == AGAIN && (e = begin(b, &queued)) == LB_OK) e = collect(b, 0, queued, &at);
-    if (e || (at != AT_ORDERS && (e = name_all(b, &io)) != LB_OK) || (e = by_album(b, &io)) != LB_OK || (e = by_name(b, &io, 0)) != LB_OK || (e = by_name(b, &io, 1)) != LB_OK ||
-        (e = by_file(b, &io)) != LB_OK) return e;
-    return finish(b);
+    if (e) return e;
+    if (b->nbuf_late > few) b->nbuf = b->nbuf_late;
+    if ((at == AT_ORDERS || (e = name_all(b, &io)) == LB_OK) && (e = by_album(b, &io)) == LB_OK && (e = by_name(b, &io, 0)) == LB_OK &&
+        (e = by_name(b, &io, 1)) == LB_OK && (e = by_file(b, &io)) == LB_OK) e = finish(b);
+    b->nbuf = few;
+    return e;
 }
 
 /* the index's sectors for the time of a build: nothing is read or written once somebody said stop */
