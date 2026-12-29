@@ -465,6 +465,61 @@ static void function_key(void)
 /* brightness and the highest volume on their sheet; the equaliser's bands and presets */
 static struct ui_prefs told;
 static void apply(void *x, const struct ui_prefs *p) { (void)x; told = *p; }
+static int lit; static uint32_t lit_ms;
+static void light(int percent, uint32_t ms, int keep) { lit = percent; lit_ms = ms; if (keep >= 0) told.backlight = (uint8_t)keep; }
+/* a brightness below 10 % is only tried; the question after it gives the old one back unless "Keep" is chosen */
+static void dim(void)
+{
+    static struct ui_shell a;
+    struct ui_shell_view w;
+    struct ui_shell_ops o = ops;
+    uint32_t t = 0xFFFFF000u;                    /* (the clock wraps in the middle) */
+    o.apply = apply;
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &o, &now);
+    a.light = light;
+#define DEV(e, n) ui_shell_event(&a, e, n, t)
+#define OPEN(from) do { a.scr = UI_SCR_SETTINGS; a.sub = a.adj = 0; int hit = 0; for (int g = 1; g <= 5 && !hit; g++) { a.grp = (uint8_t)g; \
+        for (int r = 0; r < 7 && !hit; r++) if (ui_shell_setting_at(&a, r) == UI_SET_BACKLIGHT) { a.sel[UI_SCR_SETTINGS] = r; hit = 1; } } \
+        CHECK(hit); a.p.backlight = from; told = a.p; lit = -1; DEV(UI_EV_OK, 0); } while (0)
+#define DOWN5(from) do { OPEN(from); DEV(UI_EV_WHEEL, -((from) - 10) / 5 - 5); CHECK(a.p.backlight == 5 && lit == 5 && told.backlight == from && a.dim); } while (0)
+    /* tried, asked after 2 s, no answer: the old one after 15 s, second by second */
+    DOWN5(40);
+    CHECK(ui_shell_time(&a, t) == UI_DIM_LOOK_MS && !a.asked);
+    CHECK(ui_shell_time(&a, t += 1999) == 1 && !a.asked);
+    CHECK(ui_shell_time(&a, ++t) == 1000 && a.asked && a.dim_s == 15 && lit == 5 && lit_ms > UI_DIM_ASK_MS);
+    VIEW(); CHECK(w.dim == 1 && w.adj && w.adj_level == 5 && !strcmp(w.adj_text, "5 %"));
+    CHECK(ui_shell_time(&a, t += 1000) == 1000 && a.dim_s == 14 && a.dirty);
+    CHECK(ui_shell_time(&a, t += 13999) == 1 && a.dim_s == 1 && a.asked);
+    CHECK(ui_shell_time(&a, ++t) == UI_WAKE_NEVER && !a.asked && !a.dim && !a.adj && a.p.backlight == 40 && told.backlight == 40 && !lit_ms);
+    /* OK asks at once; OK again, too early, does nothing; then it takes what is chosen: the old one */
+    DOWN5(40); DEV(UI_EV_OK, 0); CHECK(a.asked && a.dim == 1);
+    t += 399; DEV(UI_EV_OK, 0); CHECK(a.asked);
+    t += 1; DEV(UI_EV_OK, 0); CHECK(!a.asked && a.p.backlight == 40 && told.backlight == 40);
+    /* Left, then OK: kept. Right goes back to the old one */
+    DOWN5(40); DEV(UI_EV_OK, 0); t += 500; DEV(UI_EV_LEFT, 0); VIEW(); CHECK(w.dim == 2);
+    DEV(UI_EV_RIGHT, 0); VIEW(); CHECK(w.dim == 1 && a.p.backlight == 5);
+    DEV(UI_EV_LEFT, 0); DEV(UI_EV_OK, 0); CHECK(!a.adj && !a.asked && a.p.backlight == 5 && told.backlight == 5 && !lit_ms);
+    CHECK(ui_shell_time(&a, t) == UI_WAKE_NEVER);
+    /* from a dim one that was kept: brighter isn't asked about, darker is, and goes back to it */
+    OPEN(5); DEV(UI_EV_UP, 0); CHECK(told.backlight == 6 && !a.dim && lit == -1);
+    DEV(UI_EV_DOWN, 0); DEV(UI_EV_DOWN, 0); CHECK(a.p.backlight == 4 && a.dim && told.backlight == 5 && lit == 4);
+    DEV(UI_EV_BACK, 0); CHECK(a.p.backlight == 5 && told.backlight == 5 && !a.adj);
+    /* dark: asked in the light of 10 %; Play plays and leaves it; the wheel goes on setting it; bright enough: kept */
+    OPEN(40); DEV(UI_EV_WHEEL, -40); CHECK(a.p.backlight == 0 && lit == 0);
+    (void)ui_shell_time(&a, t += 2000); VIEW(); CHECK(a.asked && lit == 10 && w.dim == 1 && !w.adj_level);
+    DEV(UI_EV_PLAY, 0); CHECK(a.asked && a.dim);
+    DEV(UI_EV_WHEEL, 1); CHECK(!a.asked && a.dim && a.p.backlight == 1 && lit == 1 && told.backlight == 40);
+    DEV(UI_EV_WHEEL, 9); CHECK(!a.dim && a.p.backlight == 10 && told.backlight == 10 && !lit_ms && a.adj);
+    CHECK(ui_shell_time(&a, t) == UI_WAKE_NEVER);
+    /* Function, the song's options, and the screen going off: the old one */
+    DOWN5(40); DEV(UI_EV_OK, 0); DEV(UI_EV_NOW, 0); CHECK(a.scr != UI_SCR_SETTINGS && !a.dim && !a.asked && told.backlight == 40 && a.p.backlight == 40);
+    DOWN5(40); ui_shell_key(&a, UI_KEY_FN, 1, t); ui_shell_key(&a, UI_KEY_FN, 2, t); CHECK(!a.dim && told.backlight == 40);
+    DOWN5(40); DEV(UI_EV_OK, 0); ui_shell_dim_end(&a); CHECK(!a.dim && !a.asked && !a.adj && told.backlight == 40);
+#undef DEV
+#undef OPEN
+#undef DOWN5
+}
 static void levels(void)
 {
     static struct ui_shell a;
@@ -522,6 +577,7 @@ int main(void)
     a_to_z();
     no_library();
     function_key();
+    dim();
     levels();
     cover();
     printf(fails ? "%d FAILED\n" : "OK\n", fails);

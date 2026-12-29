@@ -27,7 +27,7 @@ int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *b)
     if (!c->dma) pio_reads++;
     return answers ? read_e : MSHC_ETIMEOUT;
 }
-int part_map_sd0(struct part_sd0 *m, const uint8_t s[512], uint32_t n) { CHECK(s == (const uint8_t *)sect && n == 5000); m->start = 63; m->sectors = 4000; return map_ok; }
+int part_map_sd0(struct part_sd0 *m, const uint8_t s[512], uint32_t n) { CHECK(s == (const uint8_t *)sect && n == 5000); m->start = 63; m->sectors = 4000; return m->valid = map_ok; }
 uint32_t port_crit_enter(void) { return 0; }
 void port_crit_exit(uint32_t c) { (void)c; }
 static int here(void) { return in_slot; }
@@ -40,6 +40,59 @@ int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *d) { CHECK(b && 
 static struct blk_srv blk;
 static int rd(uint32_t lba) { return cardslot_read(&s, lba, 1, buf); }
 #define SYS cardslot_in(&s, CARDSLOT_SYSTEM)
+
+#if CARDSLOT_FILES
+/* the driver: asks its guard, as mshc_write does, then writes */
+static int (*allow)(void *, uint32_t, uint32_t);
+static void *allow_ctx;
+static int writes, pio_writes, write_e;
+static uint32_t at, len;
+void mshc_set_write_guard(unsigned id, int (*a)(void *, uint32_t, uint32_t), void *c) { CHECK(id == 7); allow = a; allow_ctx = c; }
+int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *b)
+{
+    (void)b;
+    if (!allow || !allow(allow_ctx, lba, n)) return -9;
+    writes++; at = lba; len = n;
+    if (pull) in_slot = pull = 0;
+    if (!c->dma) pio_writes++;
+    return answers ? write_e : MSHC_ETIMEOUT;
+}
+static void write_part(void)                     /* the volume: sectors 63 to 4062, its boot sector 63 */
+{
+    s.ok = 0; CHECK(!cardslot_writable(&s));       /* no card: no way to write */
+    CHECK(cardslot_identify(&blk) == 0 && !allow);
+    CHECK(cardslot_writable(&s) && allow);
+    if (!allow) return;
+#define WR(lba, n) cardslot_write(&s, lba, n, buf)
+    writes = 0;
+    CHECK(WR(64, 1) == 0 && at == 64 && len == 1 && WR(4055, 8) == 0 && writes == 2 && !pio_writes);
+    CHECK(cardslot_write(&s, 70, 1, cpu_buf) == 0 && pio_writes == 1);
+    writes = 0;                                  /* outside: the partition table, the boot sector, past the end, around 2^32 */
+    CHECK(WR(0, 1) && WR(62, 1) && WR(62, 8) && WR(63, 1) && WR(63, 8) && WR(4063, 1) && WR(4056, 8) && WR(64, 4000) && WR(64, 0));
+    CHECK(WR(0xFFFFFFFFu, 1) && WR(0xFFFFFFF0u, 100) && WR(100, 0xFFFFFFFFu) && !writes);
+    CHECK(!allow(&s, 63, 1) && !allow(&s, 0, 1) && !allow(&s, 4063, 1) && !allow(&s, 4056, 8) && !allow(&s, 64, 0) && allow(&s, 4055, 8));
+    /* an error that isn't silence: said to the caller, nothing else */
+    said = 0; write_e = MSHC_EDATA; CHECK(WR(64, 1) == MSHC_EDATA && s.ok && !said); write_e = 0;
+    /* out before anyone noticed, then let go of: nothing reaches the card, also when it is back */
+    writes = 0; in_slot = 0; CHECK(WR(64, 1) == -1 && !writes); in_slot = 1;
+    cardslot_gone(&s); CHECK(WR(64, 1) == -1 && !allow(&s, 64, 1) && !writes); cardslot_released(&s);
+    /* identified again, perhaps another card: not before the system has mounted it and asked again */
+    CHECK(cardslot_identify(&blk) == 0 && rd(100) == 0 && WR(64, 1) == -1 && !writes);
+    CHECK(cardslot_writable(&s) && WR(64, 1) == 0 && writes == 1);
+    /* pulled during a write: a removal; silent in the slot: out for both watchers, but no dead place to read */
+    answers = 0; pull = 1; CHECK(WR(64, 1) == MSHC_ETIMEOUT && !said && !in_slot && !s.silent); in_slot = 1;
+    CHECK(cardslot_identify(&blk) == -1); answers = 1; CHECK(cardslot_identify(&blk) == 0 && cardslot_writable(&s));
+    for (int i = 0; i < 2; i++) {
+        answers = 0; CHECK(WR(64, 1) == MSHC_ETIMEOUT && !s.ok && said == i + 1 && SYS == 0 && cardslot_reader(&s) == 0); answers = 1;
+        CHECK(cardslot_identify(&blk) == 0 && cardslot_writable(&s));
+    }
+    CHECK(rd(64) == 0 && WR(64, 1) == 0);
+    /* switching off: no write begins any more */
+    writes = 0; s.vol.shut = 1; CHECK(WR(64, 1) == -1 && !writes && !s.vol.busy && rd(64) == 0); s.vol.shut = 0;
+}
+#else
+static void write_part(void) { }
+#endif
 
 int main(void)
 {
@@ -86,6 +139,7 @@ int main(void)
     cardslot_released(&s); CHECK(rd(4000) == BLK_ENODATA);
     /* the clock at 0 and around its end */
     answers = 0; now = 0; CHECK(rd(20) == MSHC_ETIMEOUT); CHECK(SYS == 0); now = 98; CHECK(SYS == 0); now = 101; CHECK(SYS == 1);
+    answers = 1; write_part();
     if (bad) return 1;
     printf("CARDSLOT OK\n");
     return 0;

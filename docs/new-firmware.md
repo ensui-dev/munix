@@ -30,6 +30,7 @@ the watchdog are started. A crash restarts the device. So does a hang of a task 
 | Call | For |
 |---|---|
 | `board_backlight(percent)`, `board_usb_power()` | the same on every board ([munix/board.h](../boards/ap30/base/include/munix/board.h)) |
+| `light_*()` | the display's brightness: the setting, one shown on trial that goes back by itself, the screen on and off ([munix/light.h](../services/light/include/munix/light.h)); apps ask for it with `SYSI_POLICY` and `SYSI_LIGHT_TRY` ([munix/svc_system.h](../sdk/include/munix/svc_system.h)) |
 | `system_power_off(...)` | switching off, also with a cable in ([munix/system.h](../soc/rknanod/system/include/munix/system.h)) |
 | `system_phase(n)` | a note in the crash record |
 | `screen_start(...)`, `board_screen_init()` | the screen, black, with its light still off ([munix/screen.h](../boards/ap30/screen/include/munix/screen.h)) |

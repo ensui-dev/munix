@@ -33,7 +33,7 @@ static const struct ui_theme *theme_of(const struct ui_shell *sh)
 
 void ui_prefs_defaults(struct ui_prefs *p)
 {
-    *p = (struct ui_prefs){ .eq = 0, .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 1, .backlight = 60,
+    *p = (struct ui_prefs){ .eq = 0, .theme = 0, .font = 0, .density = 1, .np_layout = 0, .wheel = 1, .backlight = 70,
                             .screen_off_s = 30, .batt_pct = ui_m.status_percent,
                             .vol_limit = UI_VOL_LIMIT_ASK };
 }
@@ -95,6 +95,7 @@ void ui_shell_init(struct ui_shell *sh, struct ui_canvas *c, const uint8_t *inse
 
 void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p)
 {
+    sh->dim = 0;
     sh->p = *p;
     setup(sh);
     sh->dirty = UI_DIRTY_ALL;
@@ -581,9 +582,44 @@ static int theme_step(struct ui_shell *sh, int dir)      /* the next one that ca
 }
 
 /* the next value of setting i (dir +1 / -1); returns 1 when the whole screen must be redrawn */
+/* Brightness, too dark for some eyes: tried, then asked about; only "Keep" keeps it (ui_shell.light) */
+static void prefs_apply(struct ui_shell *sh)
+{
+    if (sh->ops && sh->ops->apply)               /* the owner keeps it (the settings service writes after a quiet time) */
+        sh->ops->apply(sh->ops->ctx, &sh->p);
+}
+static void dim_end(struct ui_shell *sh, int keep)
+{
+    if (!sh->dim) return;
+    if (!keep) sh->p.backlight = sh->adj_from;
+    sh->dim = 0;
+    sh->asked = 0;
+    sh->adj = 0;
+    prefs_apply(sh);
+    sh->light(0, 0, -1);
+    sh->dirty = UI_DIRTY_ALL;
+}
+void ui_shell_dim_end(struct ui_shell *sh) { dim_end(sh, 0); }
+static void dim_ask(struct ui_shell *sh, uint32_t now_ms)
+{
+    sh->asked = UI_SET_BACKLIGHT;
+    sh->dim = 1;
+    sh->dim_t = now_ms + UI_DIM_ASK_MS;
+    sh->dim_s = UI_DIM_ASK_MS / 1000u;
+    /* who can read the question can read the screen; in the dark nobody can, so that one is asked in some light */
+    sh->light(sh->p.backlight ? sh->p.backlight : UI_BL_ASK, UI_DIM_ASK_MS + 2000u, -1);
+    sh->dirty = UI_DIRTY_ALL;
+}
+static void dim_try(struct ui_shell *sh, uint32_t now_ms)
+{
+    /* the steps on the way down were kept: with the first one that is tried the old one is again, for a cut meanwhile */
+    sh->light(sh->p.backlight, UI_DIM_LOOK_MS + UI_DIM_ASK_MS + 2000u, sh->dim ? -1 : sh->adj_from);
+    sh->dim = 1;
+    sh->dim_t = now_ms + UI_DIM_LOOK_MS;
+}
+
 static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
 {
-    (void)now_ms;
     struct ui_prefs *v = &sh->p;
     int all = 0;
     switch (i) {
@@ -625,6 +661,15 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
         b += dir * k;
         if (sh->adj) b = b > 100 ? 100 : b < (int)UI_BL_MIN ? (int)UI_BL_MIN : b;
         v->backlight = (uint8_t)(b > 100 ? 20 : b < (int)UI_BL_MIN ? 100 : b);
+        if (sh->adj && sh->light && b < UI_BL_ASK && b < sh->adj_from) {
+            dim_try(sh, now_ms);
+            return 0;
+        }
+        if (sh->dim) {                           /* bright enough again: kept, and nothing is tried any more */
+            sh->dim = 0;
+            prefs_apply(sh);
+            sh->light(0, 0, -1);
+        }
         break;
     }
     case UI_SET_EQ: {                            /* Bands or Custom step to the first or the last preset */
@@ -634,8 +679,7 @@ static int setting_step(struct ui_shell *sh, int i, int dir, uint32_t now_ms)
     }
     default: return 0;
     }
-    if (sh->ops && sh->ops->apply)               /* the owner keeps it (the settings service writes after a quiet time) */
-        sh->ops->apply(sh->ops->ctx, v);
+    prefs_apply(sh);
     if (all)
         setup(sh);
     return all;
@@ -993,6 +1037,7 @@ void ui_shell_lacks(struct ui_shell *sh, unsigned lacks)
 
 static void go(struct ui_shell *sh, int scr)
 {
+    dim_end(sh, 0);
     if (scr != sh->scr) sh->prev = sh->scr;
     sh->scr = scr;
     sh->adj = 0;
@@ -1104,6 +1149,7 @@ static void now_leave(struct ui_shell *sh)
 /* the track menu (B-8): opened over any screen, and closed back to it with everything as it was */
 static void track_open(struct ui_shell *sh)
 {
+    dim_end(sh, 0);
     sh->trk_from = sh->scr;
     sh->trk_prev = sh->prev;
     sh->adj = 0;
@@ -1165,7 +1211,21 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
 {
     const struct ui_shell_ops *o = sh->ops;
     int s = sh->scr, ask = sh->asked;
-    if (ev <= UI_EV_WHEEL && ask) {              /* any key answers the question: only OK with yes */
+    if (sh->dim && ev <= UI_EV_WHEEL && ev != UI_EV_PLAY && ev != UI_EV_NOW) {
+        if (!ask) {
+            if (ev == UI_EV_OK) dim_ask(sh, now_ms);
+            else if (ev == UI_EV_BACK) dim_end(sh, 0);
+            if (ev == UI_EV_OK || ev == UI_EV_BACK) return;
+        } else if (ev == UI_EV_OK || ev == UI_EV_BACK) {
+            if (ev == UI_EV_BACK || UI_DIM_ASK_MS - (sh->dim_t - now_ms) >= UI_DIM_EARLY_MS) dim_end(sh, ev == UI_EV_OK && sh->dim == 2);
+            return;
+        } else if (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) {     /* Right, brighter, is where the old one is */
+            sh->dim = ev == UI_EV_LEFT ? 2 : 1;
+            sh->dirty = UI_DIRTY_ALL;
+            return;
+        }                                        /* Up, Down and the wheel go on setting it */
+    }
+    if (ev <= UI_EV_WHEEL && ask && !(sh->dim && ev == UI_EV_PLAY)) {        /* any key answers the question: only OK with yes */
         sh->asked = 0;
         sh->dirty = UI_DIRTY_ALL;
     }
@@ -1375,10 +1435,13 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         } else if (ev == UI_EV_OK && !sh->adj && ui_shell_fixed() & 1u &&
                    (set_sel(sh) == UI_SET_BACKLIGHT || set_sel(sh) == UI_SET_VLIMIT)) {
             sh->adj = (uint8_t)(set_sel(sh) + 1);
+            sh->adj_from = sh->p.backlight;
             sh->dirty = UI_DIRTY_ALL;
         } else if (ev == UI_EV_OK || ev == UI_EV_RIGHT || ev == UI_EV_LEFT) {
-            if (ui_shell_fixed() & 1u && (set_sel(sh) == UI_SET_BACKLIGHT || set_sel(sh) == UI_SET_VLIMIT))
+            if (ui_shell_fixed() & 1u && (set_sel(sh) == UI_SET_BACKLIGHT || set_sel(sh) == UI_SET_VLIMIT)) {
+                if (!sh->adj) sh->adj_from = sh->p.backlight;
                 sh->adj = (uint8_t)(set_sel(sh) + 1);
+            }
             if (setting_step(sh, set_sel(sh), ev == UI_EV_LEFT ? -1 : 1, now_ms)) {
                 sh->first[s] = 0;
                 if (sh->sel[s] >= ui_shell_rows(sh))
@@ -1447,7 +1510,7 @@ static void key_act(struct ui_shell *sh, unsigned a, int repeat, uint32_t now_ms
         ui_shell_event(sh, (enum ui_ev)evs[a - 1u], repeat, now_ms);
         return;
     }
-    if (sh->asked) {                             /* any key answers the question: this one says no */
+    if (sh->asked && !sh->dim) {                 /* any key answers the question: this one says no */
         sh->asked = 0;
         sh->dirty = UI_DIRTY_ALL;
     }
@@ -1533,10 +1596,11 @@ int ui_shell_view(struct ui_shell *sh, struct ui_shell_view *w)
     w->home = at_home(sh);
     w->song = has_song(sh);
     w->fn = !w->home ? 0 : sh->ret && sh->ret != UI_SCR_NOW + 1 ? "BACK" : w->song ? "SONG" : 0;
-    w->adj = sh->adj && s == UI_SCR_SETTINGS && !sh->sub ? sh->asked ? "Risk to hearing. Louder?" : ui_set_labels[sh->adj - 1] : 0;
+    w->dim = sh->asked ? sh->dim : 0;
+    w->adj = sh->adj && s == UI_SCR_SETTINGS && !sh->sub ? sh->asked && !w->dim ? "Risk to hearing. Louder?" : ui_set_labels[sh->adj - 1] : 0;
     if (w->adj) {
         w->adj_text[0] = 0;                      /* (the question takes the line; the row above has the number) */
-        if (!sh->asked) ui_shell_setting_value(sh, sh->adj - 1, w->adj_text, sizeof w->adj_text);
+        if (!sh->asked || w->dim) ui_shell_setting_value(sh, sh->adj - 1, w->adj_text, sizeof w->adj_text);
         w->adj_level = sh->adj == UI_SET_VLIMIT + 1 ? vals(sh)->vol_limit : vals(sh)->backlight;
     }
     w->eq = eq_open(sh) ? 1 + sh->sel[s] : 0;
@@ -1613,6 +1677,17 @@ uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms)
         int32_t left = (int32_t)(sh->letter_until - now_ms);
         if (left <= 0) { sh->letter = 0; sh->dirty = UI_DIRTY_ALL; }
         else if ((uint32_t)left < next) next = (uint32_t)left;
+    }
+    if (sh->dim) {
+        int32_t left = (int32_t)(sh->dim_t - now_ms);
+        if (left <= 0 && sh->asked) { dim_end(sh, 0); return next; }
+        if (left <= 0) { dim_ask(sh, now_ms); left = UI_DIM_ASK_MS; }
+        if (sh->asked) {                         /* its seconds, one after the other */
+            unsigned s = ((unsigned)left + 999u) / 1000u;
+            if (s != sh->dim_s) { sh->dim_s = (uint8_t)s; sh->dirty = UI_DIRTY_ALL; }
+            left -= (int32_t)(s - 1u) * 1000;
+        }
+        if ((uint32_t)left < next) next = (uint32_t)left;
     }
     return next;
 }

@@ -183,6 +183,7 @@ static void mount(int same_card)
 }
 static int homeless;
 #ifdef WITH_LISTS
+#include "munix/libsearch.h"
 extern const struct lq_lists playlists;
 static int no_lists;
 static void lists_good(void);
@@ -206,6 +207,7 @@ static void power_on(void)
     libapp_init(&la, &vol, homeless ? 0 : &home, d_write, &view, rbuf, &lops);
 #ifdef WITH_LISTS
     la.q.lists = no_lists ? 0 : &playlists;
+    la.q.search = ls_rows;
 #endif
 }
 static int run(int most)                         /* until there is nothing to do; how many calls */
@@ -683,6 +685,7 @@ static void lists_good(void)
         for (uint32_t k = 0; k < w->n; k++) CHECK(!strcmp(rows[k].text, w->song[k]));
     }
 }
+static int libapp_find(const struct lib_list *of, const uint32_t who[2], uint32_t *at) { return !lq_find(&la.q, of, who, LIB_NOROW, at) && *at != LIB_NOROW; }
 static void with_lists(const char *other)
 {
     uint32_t at, total, num, mix = list_num(1), twice = list_num(2);
@@ -736,6 +739,40 @@ static void with_lists(const char *other)
     power_on();
     CHECK(run(50) == 1 && writes);
     lists_good();
+
+    what = "search";
+    static struct lib_search s;                  /* (its address goes into a word) */
+    static const struct { const char *text; unsigned kinds, songs, artists, albums; } find[] = {
+        { "sOnG 0", 7, 10, 0, 0 }, { "crowd", 7, 0, 0, 1 }, { "ann", 7, 0, 1, 0 }, { "ann", LIB_S_SONGS, 0, 0, 0 }, { "\xE3\x81\x84\xE6\x9B\xB2", 7, 1, 0, 0 },
+        { "no such name", 7, 0, 0, 0 }, { "", 7, 0, 0, 0 } };
+    for (unsigned i = 0; i < sizeof find / sizeof *find; i++) for (uint32_t page = 1; page <= LIB_ROWS; page += 11) {
+        s = (struct lib_search){ .gen = la.st.vol[0].c_lists, .kinds = (uint8_t)find[i].kinds };
+        uint32_t got[5] = { 0 };
+        strcpy(s.text, find[i].text);
+        for (int k = 0; s.at != LIB_NOROW; k++) {
+            CHECK(k < 300 && ask(LIB_SEARCH, P(&s), P(rows), sizeof rows[0] * page, 0) == APP_OK && m.w[1] <= page && (m.w[2] > s.at || m.w[1]));
+            s.at = m.w[2];
+            for (uint32_t j = 0; j < m.w[1]; j++) {
+                got[rows[j].kind]++;
+                CHECK(rows[j].text[0] && (rows[j].kind == LIB_R_SONG) == !rows[j].songs);
+                struct lib_row was = rows[j];    /* as the lists have it */
+                l = (struct lib_list){ was.kind == LIB_R_SONG ? LIB_L_SONGS : was.kind == LIB_R_ARTIST ? LIB_L_ARTISTS : LIB_L_ALBUMS, 0, s.gen, 0, 0 };
+                CHECK(libapp_find(&l, was.id, &at) && !lq_rows(&la.q, &l, at, &(uint32_t){ 1 }, &rows[LIB_ROWS], &total));
+                CHECK(!memcmp(&rows[LIB_ROWS], &was, sizeof was));
+            }
+        }
+        if (got[LIB_R_SONG] != find[i].songs || got[LIB_R_ARTIST] != find[i].artists || got[LIB_R_ALBUM] != find[i].albums) printf("%s: %u %u %u\n", find[i].text, got[LIB_R_SONG], got[LIB_R_ARTIST], got[LIB_R_ALBUM]);
+        CHECK(got[LIB_R_SONG] == find[i].songs && got[LIB_R_ARTIST] == find[i].artists && got[LIB_R_ALBUM] == find[i].albums);
+    }
+    s = (struct lib_search){ .text = "song", .gen = (uint16_t)(la.st.vol[0].c_lists + 1u), .kinds = 7 };
+    CHECK(ask(LIB_SEARCH, P(&s), P(rows), sizeof rows[0], 0) == SYS_ESTATE);
+    s.gen--;
+    CHECK(ask(LIB_SEARCH, P(&s), P(rows), 10, 0) == SYS_EINVAL && ask(LIB_SEARCH, P(&s) + 1u, P(rows), sizeof rows[0], 0) == SYS_EFAULT);
+    s.volume = 1;
+    CHECK(ask(LIB_SEARCH, P(&s), P(rows), sizeof rows[0], 0) == SYS_ESTATE);
+    s.volume = 0;
+    la.q.search = 0;
+    CHECK(ask(LIB_SEARCH, P(&s), P(rows), sizeof rows[0], 0) == SYS_EINVAL);
 
     what = "playlists: a firmware without them, over the same index";
     no_lists = 1;

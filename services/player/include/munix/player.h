@@ -157,13 +157,19 @@ struct player_cfg {
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME,
-                  PLAYER_VOL_LIMIT };
+                  PLAYER_VOL_LIMIT, PLAYER_OFF };
 
 /* the task body; arg = const struct player_cfg *, which must outlive it */
 void player_task(void *arg);
 /* PLAYER_SEEK: arg > 0 forward 10 s, < 0 back; PLAYER_MUTE: arg 0 / 1; PLAYER_VOLUME: arg = wheel detents (+ =
    louder), a step each, two when they come fast (munix/player_vol.h); PLAYER_VOL_LIMIT: arg = the highest level from
-   now on (a louder volume comes down to it at once), not for apps: the settings hand it on; the others ignore arg */
+   now on (a louder volume comes down to it at once), not for apps: the settings hand it on; the others ignore arg.
+   PLAYER_OFF: before the power goes. The music fades out, then the DAC, the amplifier and their lines go down in an
+   order that shouldn't click, and nothing plays again until the next start. arg: enum player_off_order. It is done when
+   player_st.off is 1, about 0.2 s later while music plays; the caller waits for that with a limit of its own, as a card
+   read or a stopped core B may come first. The place stays, as paused. Not for apps */
+enum player_off_order { PLAYER_OFF_DAC_FIRST = 0,        /* the data sheet's: the DAC's output, then the amplifier */
+                        PLAYER_OFF_AMP_FIRST };          /* as the stock firmware: the amplifier, then the DAC */
 void player_cmd(enum player_cmd c, int arg);
 /* the track and frame at the play head (before its first sample is heard: the track about to play, at its start);
    0 = nothing playing */
@@ -264,6 +270,8 @@ struct player_stats {
                                                    keep their places */
     volatile uint8_t open_fail;                 /* PLAYER_OPEN_*: why the folder last opened has no list; 0
                                                    again once the card is out or its folder is listed anew */
+    volatile uint8_t off;                       /* 1: the output is down for good (PLAYER_OFF) */
+    volatile uint16_t off_ms;                   /* how long that took, from the player's task taking the command */
 };
 extern struct player_stats player_st;
 

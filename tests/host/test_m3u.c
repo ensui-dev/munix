@@ -84,6 +84,17 @@ static void paths(void)
     is("E:a.flac", 1, "a.flac", 0);
     is("lOWER/A.FLAC", 1, "Lists/Mine/Lower/a.flac", "LOWER");
     is(".hidden/...", 1, "Lists/Mine/.hidden/...", ".hidden");
+    /* from an Android player's card */
+    is("/storage/1A2B-3c4D/Music/a.flac", 1, "Music/a.flac", "Music");
+    is("/storage/1A2B-3C4D/a.flac", 1, "a.flac", 0);
+    is("/mnt/media_rw/1A2B-3C4D/Music/B/a.flac", 1, "Music/B/a.flac", "B");
+    is("file:///storage/1A2B-3C4D/My%20Music/a.flac", 1, "My Music/a.flac", "My Music");
+    is("/storage/1A2B-3C4/Music/a.flac", 1, "storage/1A2B-3C4/Music/a.flac", "Music");
+    is("/storage/1A2B-3C4DE/a.flac", 1, "storage/1A2B-3C4DE/a.flac", "1A2B-3C4DE");
+    is("/storage/1A2B-3C4D", 1, "storage/1A2B-3C4D", "storage");
+    is("/storage/1A2B", 1, "storage/1A2B", "storage");
+    is("/storage/Music/a.flac", 1, "storage/Music/a.flac", "Music");
+    is("storage/1A2B-3C4D/a.flac", 1, "Lists/Mine/storage/1A2B-3C4D/a.flac", "1A2B-3C4D");
     /* text */
     is("\xE3\x81\x82/\xC3\xA9.mp3", 1, "Lists/Mine/\xE3\x81\x82/\xC3\xA9.mp3", "\xE3\x81\x82");
     is("Caf\xE9/\x80\x99\xFF.mp3", 1, "Lists/Mine/Caf\xC3\xA9/\xE2\x82\xAC\xE2\x84\xA2\xC3\xBF.mp3", "Caf\xC3\xA9");

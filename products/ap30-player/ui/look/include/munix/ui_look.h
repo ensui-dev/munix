@@ -94,6 +94,9 @@ int lk_eq_x(const struct ui *u, int band);
 void lk_eq_band(struct ui *u, int band, int gain, int on);
 /* a level being set, 0 to 100, on a sheet that stands on the foot */
 void lk_level(struct ui *u, const char *say, const char *text, int level);
+/* a question on the foot with two answers side by side; at 0 or 1: the one that is chosen */
+#define LK_ASK_H (3 * LK_ROW)
+void lk_ask(struct ui *u, const char *say, const char *why, const char *a, const char *b, int at);
 
 /* a cover, kept packed (4 bits a pixel) and in colour: the song's screen is drawn from it at once, each time it comes back.
    The decoder's rows go in through lk_pack_row (a jpeg_row_fn, munix/jpeg.h). In the four shades each picture is spread

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Search in the player's music library (munix/libsearch.h).
+[component]
+name = "ap30-player-search"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player-library", "library-search", "hooks"]
+sources = ["search.c"]
+include = []
+
+[about]
+title = "Search"
+text = "Finds songs, artists and albums in the music library by some letters of their names. Without it you can only look through the lists."

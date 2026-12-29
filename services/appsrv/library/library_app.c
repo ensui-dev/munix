@@ -498,6 +498,34 @@ static int32_t mark(struct libapp *la, const struct appsrv_caller *c, const stru
     return APP_OK;
 }
 
+static void mark_playing(const struct libapp *la, struct lib_row *r, uint32_t n)
+{
+    for (; n--; r++) if (r->kind == LIB_R_SONG && r->id[0] == la->now[0] && r->id[1] == la->now[1]) r->flags |= LIB_F_PLAYING;
+}
+
+static int32_t search(struct libapp *la, const struct appsrv_caller *c, k_msg_t *m)
+{
+    struct lib_search s;
+    struct lib_row *r = (struct lib_row *)(uintptr_t)m->w[2];
+    uint32_t n = m->w[3] / sizeof *r;
+    if (!la->q.search) return SYS_EINVAL;
+    if (n > LIB_ROWS) n = LIB_ROWS;
+    if (!appsrv_range(c, m->w[1], sizeof s) || (m->w[1] & 3u) || !appsrv_range(c, m->w[2], n * sizeof *r) || (m->w[2] & 3u)) return SYS_EFAULT;
+    __builtin_memcpy(&s, (const void *)(uintptr_t)m->w[1], sizeof s);
+    if (s.volume > 1u || !n) return SYS_EINVAL;
+    if (s.volume || la->view->x.cur < 0 || s.gen != la->st.vol[0].c_lists) return SYS_ESTATE;
+    int e = la->q.search(&la->q, &s, r, &n);
+    for (uint32_t i = 0, k; !e && i < n; i = k + 1u) {   /* (songs among names) */
+        for (k = i; k < n && r[k].kind == LIB_R_SONG; k++) { }
+        e = marks(la, &r[i], k - i);
+    }
+    if (e) return err(e);
+    mark_playing(la, r, n);
+    m->w[1] = n;
+    m->w[2] = s.at;
+    return APP_OK;
+}
+
 static int32_t serve(struct libapp *la, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct lib_list l;
@@ -520,10 +548,7 @@ static int32_t serve(struct libapp *la, const struct appsrv_caller *c, k_msg_t *
         e = rows(la, &l, m->w[2], &n, (struct lib_row *)(uintptr_t)m->w[3], &len, 0);
         if (!e && !is_favs(la, &l)) e = marks(la, (struct lib_row *)(uintptr_t)m->w[3], n);
         if (e) return err(e);
-        for (uint32_t i = 0; i < n; i++) {
-            struct lib_row *r = (struct lib_row *)(uintptr_t)m->w[3] + i;
-            if (r->kind == LIB_R_SONG && r->id[0] == la->now[0] && r->id[1] == la->now[1]) r->flags |= LIB_F_PLAYING;
-        }
+        mark_playing(la, (struct lib_row *)(uintptr_t)m->w[3], n);
         m->w[1] = n;
         m->w[2] = len;
         return APP_OK;
@@ -560,9 +585,9 @@ int32_t libapp_serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         if (la->st.vol[0].state <= LIB_ST_USB) return SYS_ESTATE;
         la->again = 1;
         return APP_OK;
-    case LIB_LIST: case LIB_FIND: case LIB_LETTERS: case LIB_FAV:
+    case LIB_LIST: case LIB_FIND: case LIB_LETTERS: case LIB_FAV: case LIB_SEARCH:
         lock(la);
-        r = serve(la, c, m);
+        r = m->w[0] == LIB_SEARCH ? search(la, c, m) : serve(la, c, m);
         unlock(la);
         return r;
     default:

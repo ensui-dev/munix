@@ -28,6 +28,10 @@ def frame(ver, fid, data, flags=0):
     return fid.encode() + size + struct.pack(">H", flags) + data
 
 
+def syncsafe_of(n):                             # the synchsafe reading of a plain size
+    return (((n >> 24) & 127) << 21 | ((n >> 16) & 127) << 14 | ((n >> 8) & 127) << 7 | (n & 127)).to_bytes(4, "big")
+
+
 def id3(ver, frames, flags=0, pad=64, ext=b""):
     body = ext + b"".join(frames) + b"\0" * pad
     return b"ID3" + bytes([ver, 0, flags]) + syncsafe(len(body)) + body
@@ -329,7 +333,7 @@ class TagsHost(unittest.TestCase):
 
     def test_plain_size_that_ends_on_a_zero(self):
         """a frame of 302 zeros with a plain size: read as synchsafe it ends on one of them, which is not the padding"""
-        jpg = b"\xff\xd8" + os.urandom(30000) + b"\xff\xd9"
+        jpg = b"\xff\xd8" + random.Random(1).randbytes(30000) + b"\xff\xd9"
         rest = [frame(3, "TIT2", text(0, "Title")), frame(3, "APIC", b"\0image/jpeg\0\3\0" + jpg)]
         for pad in (0, 64):
             blob = id3(4, [frame(3, "PRIV", b"x\0" + bytes(300))] + rest, pad=pad) + MP3_BODY
@@ -338,6 +342,20 @@ class TagsHost(unittest.TestCase):
         # a right v2.4 tag of the same kind stays as it is, also with the frame last, before padding
         ok = id3(4, [frame(4, "TIT2", text(0, "Right")), frame(4, "PRIV", b"x\0" + bytes(300))], pad=2000) + MP3_BODY
         self.assertEqual(self.read(ok)[0][1], "Right")
+
+    def test_plain_size_among_likely_bytes(self):
+        """a picture with a plain size, where the synchsafe reading ends on something that could be a frame or padding"""
+        head, n = b"\0image/jpeg\0\3\0", 30000
+        at = int.from_bytes(syncsafe_of(n), "big") - len(head)
+        noise = random.Random(2).randbytes(n - len(head))
+        for there in (b"9IBW", b"QIBW\xff\xff\xff\xff", b"QIBW\x7f\x00\x00\x00", b"\0", bytes(300)):
+            jpg = noise[:at] + there + noise[at + len(there):]
+            for after in ([], [frame(3, "TIT2", text(0, "Title"))]):
+                for pad in (0, 64, 2000):
+                    with self.subTest(there=there[:8], after=len(after), pad=pad):
+                        blob = id3(4, [frame(3, "APIC", head + jpg)] + after, pad=pad) + MP3_BODY
+                        _, _, off, ln = self.pic(blob)
+                        self.assertEqual(blob[off:off + ln], jpg)
 
     def test_invalid_utf8(self):
         """tag text in UTF-8 (ID3v2 encoding 3, Vorbis comments) comes out valid UTF-8: every byte of a malformed

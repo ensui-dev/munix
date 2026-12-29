@@ -23,7 +23,7 @@ void settings_defaults(struct set_values *v)
     v->vol_limit = SET_VOL_LIMIT_DEF;
     v->theme = 0;                                /* dark (D-025) */
     v->wheel = 1;                                /* volume + lists (D-025) */
-    v->backlight = 60;
+    v->backlight = 70;
     v->screen_off_s = 30;
     v->density = 1;                              /* 22 px rows (D-026) */
 }

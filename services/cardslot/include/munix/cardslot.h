@@ -21,6 +21,11 @@
  *     it went: cardslot_gone(), then
  *     everyone lets go of the volume,
  *     then cardslot_released()
+ *
+ * Writing, only with the option files (else there is no write code): cardslot_writable() after each mount. A write runs in
+ * the server's task as a step of munix/fsw.h, which looks first whether the volume is still the one it was opened on
+ * (FSW_ESTALE); here it must also lie inside the card's volume, past its boot sector, and the driver's guard asks once
+ * more. With the card out, let go of or identified again nothing is written until the next cardslot_writable().
  */
 #ifndef MUNIX_CARDSLOT_H
 #define MUNIX_CARDSLOT_H
@@ -28,8 +33,16 @@
 #include <stdint.h>
 #include "munix/blk.h"
 #include "munix/deadspot.h"
+#include "munix/fsw.h"
 #include "munix/part.h"
 #include "munix/sdcard.h"
+#include "munix/volwr.h"
+
+#if defined(CFG_CARDSLOT_FILES) && CFG_CARDSLOT_FILES
+#define CARDSLOT_FILES 1
+#else
+#define CARDSLOT_FILES 0
+#endif
 
 enum { CARDSLOT_READER = 0, CARDSLOT_SYSTEM = 1 };
 
@@ -52,6 +65,9 @@ struct cardslot {                                /* zeroed, conf set before the 
     volatile uint8_t silent;                     /* bit per watcher that has still to see the silent card as out */
     volatile uint8_t restart;                    /* 1 = it went silent, 2 = and the system has let go of it */
     volatile uint8_t stayed;                     /* went silent and wasn't seen leaving the slot since (M-064) */
+#if CARDSLOT_FILES
+    struct volwr vol;                            /* .shut before switching off; .busy: the last write is under way */
+#endif
 };
 
 /* the block server's read function, ctx = the slot */
@@ -65,5 +81,12 @@ int cardslot_reader(struct cardslot *s);
 /* the system saw it go: no read reaches it from now on */
 static inline void cardslot_gone(struct cardslot *s) { s->ok = 0; }
 void cardslot_released(struct cardslot *s);
+#if CARDSLOT_FILES
+/* how fsw.h writes to the card's volume, ctx = the slot. 0 = ok, else nothing or not everything was written. A card pulled
+   during a write: an error after about 0.3 s, 2.5 s if every limit of the driver runs out */
+int cardslot_write(void *ctx, uint32_t lba, uint32_t n, const void *src);
+/* the system, each time it has mounted the card's volume: cardslot_write may write there. 0: no card, or no volume */
+int cardslot_writable(struct cardslot *s);
+#endif
 
 #endif

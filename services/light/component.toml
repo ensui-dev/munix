@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The display's light (munix/light.h): the brightness set, one on trial, screen on and off. Hardware-free: the board shows it
+# (board_backlight()). Host-tested.
+[component]
+name = "service-light"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["light"]
+sources = ["light.c"]
+include = ["include"]
+
+[about]
+title = "Display brightness"
+text = "Keeps the brightness, shows a new one on trial, and makes sure that a restart always brings the picture back."

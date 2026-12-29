@@ -15,6 +15,9 @@
 
 /* < 0, 0, > 0 as a comes before b, is b, comes after it; UTF-8, ended by a zero */
 int col_cmp(const char *a, const char *b);
+/* a name's characters as they count here (é as e, ア as あ), one by one: p at its start, more = 0. 0 = the end */
+struct col_walk { const uint8_t *p; uint32_t more; };   /* more: the second letter of a joined one (ae, oe, ij, ss) */
+uint32_t col_next(struct col_walk *w);
 /* the letter a name is under: never falls along names in col_cmp's order. An empty name: 0 */
 unsigned col_letter(const char *name);
 /* a name's first characters as COL_KEY bytes whose order is col_cmp's: a smaller key is an earlier name; two equal keys

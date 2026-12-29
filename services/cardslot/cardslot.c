@@ -3,6 +3,11 @@
 /* A memory card's slot as a block server's device. See munix/cardslot.h. */
 #include "munix/cardslot.h"
 #include "munix/port.h"
+#include "munix/rk_mshc.h"
+
+#if CARDSLOT_FILES && !MSHC_WRITES
+#error "cardslot.files needs soc-rknanod-mshc.writes"
+#endif
 
 #define IDENTIFY 0xFFFFFFFFu                     /* a read of 0 sectors here: identify the card, in the server's task */
 #define HIDDEN_MS 100u                           /* a silent card is out for this long, to each watcher */
@@ -11,6 +16,9 @@ _Static_assert(MSHC_ENODATA == BLK_ENODATA, "a card's unreadable place, as blk_r
 static int identify(struct cardslot *s)          /* the block server's task only */
 {
     s->ok = 0;
+#if CARDSLOT_FILES
+    s->vol.sectors = 0;                          /* perhaps another card: not written until cardslot_writable */
+#endif
     s->restart = 0;
     if (!s->conf->in_slot()) return -1;
     struct sd_card *c = &s->card;
@@ -36,6 +44,18 @@ int cardslot_identify(struct blk_srv *b)
     return blk_read(b, IDENTIFY, 0, &none);
 }
 
+static void silent(struct cardslot *s)           /* no answer, still in the slot (design review S5) */
+{
+    s->ok = 0;
+    uint32_t c = port_crit_enter();
+    s->silent_from[0] = s->silent_from[1] = 0;
+    s->silent = 1u << CARDSLOT_READER | 1u << CARDSLOT_SYSTEM;
+    s->restart = 1;
+    s->stayed = 1;
+    port_crit_exit(c);
+    s->conf->log("MICROSD SILENT: INIT AGAIN");
+}
+
 int cardslot_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     struct cardslot *s = ctx;
@@ -43,19 +63,44 @@ int cardslot_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     if (!s->ok || !s->conf->in_slot()) return -1;
     if (dead_check(&s->dead, lba, n)) return BLK_ENODATA;
     int e = sd_read(s->conf->dma_ok(dst) ? &s->card : &s->pio, lba, n, dst);
-    if (e == MSHC_ETIMEOUT && s->conf->in_slot()) {    /* gone silent, still in the slot (design review S5) */
-        s->ok = 0;
+    if (e == MSHC_ETIMEOUT && s->conf->in_slot()) {
         dead_silent(&s->dead, lba, n);
-        uint32_t c = port_crit_enter();
-        s->silent_from[0] = s->silent_from[1] = 0;
-        s->silent = 1u << CARDSLOT_READER | 1u << CARDSLOT_SYSTEM;
-        s->restart = 1;
-        s->stayed = 1;
-        port_crit_exit(c);
-        s->conf->log("MICROSD SILENT: INIT AGAIN");
+        silent(s);
     }
     return e;
 }
+
+#if CARDSLOT_FILES
+/* the driver asks before every write, whoever it comes from */
+static int guard(void *ctx, uint32_t lba, uint32_t n)
+{
+    const struct cardslot *s = ctx;
+    const struct part_sd0 *m = &s->map;
+    return s->ok && m->valid && n && lba > m->start && lba - m->start < m->sectors && n <= m->sectors - (lba - m->start);
+}
+static int dev_write(void *ctx, uint32_t lba, uint32_t n, const void *src)
+{
+    struct cardslot *s = ctx;
+    if (!s->ok || !s->conf->in_slot()) return -1;
+    int e = sd_write(s->conf->dma_ok(src) ? &s->card : &s->pio, lba, n, src);
+    if (e == MSHC_ETIMEOUT && s->conf->in_slot()) silent(s);
+    return e;
+}
+int cardslot_write(void *ctx, uint32_t lba, uint32_t n, const void *src)
+{
+    return volwr_write(&((struct cardslot *)ctx)->vol, lba, n, src);
+}
+int cardslot_writable(struct cardslot *s)
+{
+    if (!s->ok || !s->map.valid) return 0;
+    mshc_set_write_guard(s->conf->host, guard, s);
+    s->vol.raw = dev_write;
+    s->vol.ctx = s;
+    s->vol.start = s->map.start;
+    s->vol.sectors = s->map.sectors;
+    return 1;
+}
+#endif
 
 int cardslot_in(struct cardslot *s, unsigned who)
 {

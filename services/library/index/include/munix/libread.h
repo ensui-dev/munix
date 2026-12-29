@@ -31,6 +31,8 @@ struct lq_lists {                       /* the playlists, where a firmware has t
     int (*row)(struct lib_reader *q, uint32_t num, struct lib_row *r);
     int (*find)(struct lib_reader *q, const uint32_t id[2], uint32_t *row);
 };
+/* search, where a firmware has it (munix/libsearch.h): at most *n rows into r, s->at moves on */
+typedef int (*lq_search_fn)(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n);
 struct lib_reader {
     const struct ix *x;                 /* with a current copy */
     uint32_t have[LQ_BUFS];             /* 0 to start, and whenever the copy changed */
@@ -38,6 +40,7 @@ struct lib_reader {
     int (*cant)(unsigned format, uint32_t rate, unsigned ch);       /* LIB_N_*: the player can't play such a song now (LW_*;
                                            lr_sound_of), 0: it can. NULL: all */
     const struct lq_lists *lists;       /* NULL: none */
+    lq_search_fn search;                /* likewise */
 };
 static inline const struct li_meta *lq_meta(const struct lib_reader *q) { return (const struct li_meta *)(const void *)q->x->meta; }
 
@@ -65,6 +68,8 @@ struct lq_file { uint32_t id[2], name, size, vol, more[3]; } __attribute__((alig
 int lq_match(struct lib_reader *q, const struct lq_file *f, uint32_t *num);
 /* song `num` as a row; what the player asks of it */
 int lq_row(struct lib_reader *q, uint32_t num, struct lib_row *r);
+/* name `num` of a kind (LIB_R_ARTIST, _ALBUM, _GENRE) as a row */
+int lq_name_row(struct lib_reader *q, unsigned kind, uint32_t num, struct lib_row *r);
 int lq_rec(struct lib_reader *q, uint32_t num, struct lib_rec *rec);
 /* entry i (size bytes) of a part */
 int lq_get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32_t size);

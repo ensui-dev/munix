@@ -402,6 +402,22 @@ void lk_level(struct ui *u, const char *say, const char *text, int level)
     ui_fill(u->c, 0, y + LK_SHEET - 1, u->c->w - 1, y + LK_SHEET - 1, lk_ground(u->t));      /* (the foot has the same shade) */
 }
 
+void lk_ask(struct ui *u, const char *say, const char *why, const char *a, const char *b, int at)
+{
+    uint16_t bg = lk_light(u->t), ink = lk_ink(u->t), gr = lk_ground(u->t);
+    int w = u->c->w, y = u->c->h - LK_BAND - LK_ASK_H, m = LK_VOL_X + 8 * LK_CELL, y1 = y + LK_ASK_H - 4;
+    ui_fill(u->c, 0, y, w - 1, y + 1, gr);
+    ui_fill(u->c, 0, y + 2, w - 1, y + LK_ASK_H - 2, bg);
+    ui_fill(u->c, 0, y + LK_ASK_H - 1, w - 1, y + LK_ASK_H - 1, gr);     /* (the foot has the same shade) */
+    (void)lk_text(u, LK_VOL_X, y + 14, say, u->bar->body, -1, 0, ink, bg);
+    (void)lk_text(u, LK_VOL_X, y + 33, why, u->bar->caption, -1, 0, ink, bg);
+    for (int k = 0; k < 2; k++) {
+        int x0 = k ? m + LK_CELL : LK_VOL_X - LK_CELL, x1 = k ? w - LK_VOL_X + LK_CELL - 1 : m - 1;
+        ui_fill(u->c, x0, y1 - LK_ROW + 1, x1, y1, k == at ? ink : gr);
+        (void)lk_text(u, (x0 + x1 + 1) / 2, y1 - LK_ROW / 2 + 1, k ? b : a, u->bar->body, 0, 0, k == at ? gr : ink, k == at ? ink : gr);
+    }
+}
+
 /* ---- the equaliser ---- */
 int lk_eq_x(const struct ui *u, int band) { return (u->c->w - LK_EQ_BANDS * LK_EQ_W) / 2 + band * LK_EQ_W; }
 void lk_eq_band(struct ui *u, int band, int gain, int on)

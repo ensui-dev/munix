@@ -101,6 +101,10 @@ static inline unsigned ui_key_long(const struct ui_prefs *p, unsigned k)
     return a == UI_ACT_NONE ? 0u : a ? a : k == UI_KEY_FN ? UI_ACT_TRACK : 0u;
 }
 #define UI_BL_MIN 0u
+#define UI_BL_ASK 10                             /* a new brightness below this one is kept only after a question */
+#define UI_DIM_LOOK_MS 2000u                     /* the time from the last step to the question */
+#define UI_DIM_ASK_MS 15000u                     /* the time to answer */
+#define UI_DIM_EARLY_MS 400u                     /* OK so soon after it came was meant for the sheet before */
 
 /* EQ presets and the band editor (UI backlog B-1). The EQ's own form is the settings
  * key's block (SETK_EQ = what PL_DSP_SET takes for the EQ: u8 on, u8 n, i16 preamp in 0.1 dB, n x {u8 type, u32 f0,
@@ -224,6 +228,14 @@ struct ui_shell {
                                                     one's prev, and the library's lists were open; ret_sel, ret_first: the row */
     int ret_sel, ret_first;
     uint8_t adj;                                 /* the setting + 1 whose level is being set on a sheet, 0: none */
+    uint8_t adj_from;                            /* Brightness as it was when the sheet opened */
+    /* a brightness below UI_BL_ASK that is lower than that one is only tried: light shows it for ms without keeping it (ms 0:
+       ends that; keep >= 0: this one is kept from now on, without being shown), and a question follows by itself (asked), which answers itself with "no". NULL: every value is kept at once.
+       The owner's, set after ui_shell_init */
+    void (*light)(int percent, uint32_t ms, int keep);
+    uint8_t dim;                                 /* 0: nothing is tried; 1: the answer that is chosen gives the old one back, 2: keeps it */
+    uint8_t dim_s;                               /* the seconds the question shows */
+    uint32_t dim_t;                              /* the question comes then; when it is there: it answers itself then */
     int8_t own_g[5];                             /* the listener's own bands while a preset is in use */
     int trk_from, trk_prev;                      /* the screen under the track menu, and that one's prev */
     int sel[UI_SCRS], first[UI_SCRS];
@@ -307,6 +319,8 @@ int ui_shell_draw(struct ui_shell *sh);
 /* the shell's own timer (the volume overlay): call it each pass with the time; it marks the screen changed when the
    overlay's time is up, and returns the ms until it next will (UI_WAKE_NEVER: nothing pending), for the owner's wait */
 uint32_t ui_shell_time(struct ui_shell *sh, uint32_t now_ms);
+/* a brightness being tried is given up, the old one comes back (the owner: the screen went off) */
+void ui_shell_dim_end(struct ui_shell *sh);
 /* the owner found (1) or lost (0) the image's Large strikes (F-5, D-039): Large text shows only while they are
    there, Normal otherwise (the setting is kept), with a built-in size for a heading that is stored too;
    redraws when it changes */

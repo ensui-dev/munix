@@ -39,6 +39,7 @@ void lk_sc_az(struct ui_scene *s, struct ui *u, int at, const uint32_t has[2], i
               const char *count);
 void lk_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol);
 void lk_sc_level(struct ui_scene *s, struct ui *u, const char *say, const char *text, int level);    /* stands on the foot */
+void lk_sc_ask(struct ui_scene *s, struct ui *u, const char *say, const char *why, const char *a, const char *b, int at);
 /* the equaliser: its name, the chosen band's level, and the five bands */
 void lk_sc_eq(struct ui_scene *s, struct ui *u, const char *name, const char *level, const char *const band[LK_EQ_BANDS],
               const int8_t gain[LK_EQ_BANDS], int at);

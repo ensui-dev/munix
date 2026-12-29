@@ -5,9 +5,10 @@
  * the names on the way to it, so a line is turned into one without a look at the volume; whether there is such a song
  * the index knows. Portable C, no kernel calls (host-tested: tools/tests/test_m3u_host.py).
  *
- * Read: paths from the playlist's folder, from the volume's top, with a drive letter, or as file: addresses; "/" and "\";
- * "." and ".."; lines in UTF-8, else taken as Windows-1252. Letters compare as in a name's hash: without case for A to Z
- * only. Not read: files in UTF-16, and the text of #EXTINF lines (the song's own tags are shown).
+ * Read: paths from the playlist's folder, from the volume's top, with a drive letter, with an Android player's name for
+ * the card (/storage/1A2B-3C4D/), or as file: addresses; "/" and "\"; "." and ".."; lines in UTF-8, else taken as
+ * Windows-1252. Letters compare as in a name's hash: without case for A to Z only. Not read: files in UTF-16, and the
+ * text of #EXTINF lines (the song's own tags are shown).
  */
 #ifndef MUNIX_M3U_H
 #define MUNIX_M3U_H

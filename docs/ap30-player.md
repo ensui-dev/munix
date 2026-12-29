@@ -125,7 +125,14 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     preset and after the last to your own bands. A preset shows what its filters do at the five bands; changing a band there
     begins with that and makes it your own.
   * **Brightness** goes from 0 to 100 % on a sheet at the foot, by the wheel or the arrows, in steps of 5 and below 10 in
-    steps of 1; the screen follows at once. Highest volume has the same sheet.
+    steps of 1; the screen follows at once.
+    Below 10 % the light is only tried: two seconds after the last step the player asks whether to keep it, and
+    without an answer the old brightness comes back after 15 s. Keeping it takes Left and then A. At 0 % the
+    question is shown in the light of 10 %, and a restart brings the light back. Highest volume has the same sheet.
+* **Switching off** with music playing: it fades out, then the mute line, the DAC's output, the amplifier and the DAC's supply go
+  down in this order, and only then the power (`PLAYER_OFF`, `munix/player.h`). In ap30emu 0.14 s, about 0.8 s before the power
+  goes. Before, the amplifier was still on at that moment (M-090). To be compared by ear on the device. A cut by holding Power
+  for 8 s can't do this.
 * **The wheel** scrolls whatever is a list and is the volume everywhere else; Settings > Buttons > Wheel makes it the volume
   only.
 * **Settings on the internal flash (since 2026-12-27, after M12b passed):** everything the user sets, the volume, the
@@ -188,6 +195,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   name, once it is switched on. They are read when the library is, and only read. An entry is the song at its path; if
   there is none, the one song with that file name in a folder of that name. Others are left out. At most 256 lists.
   With 4,010 songs in ap30emu, three lists, one of 2,000 songs, add 3 s to the 21 s of a first reading.
+  Paths an Android player wrote (`/storage/1A2B-3C4D/Music/...`) are taken from the card's top.
+* **Search (`products/ap30-player/search`):** songs, artists and albums with the typed letters anywhere in their name.
+  Case, accents, spaces and signs don't count, and kana are alike with and without their marks. An app asks for it
+  (`LIB_SEARCH`, `munix/svc_library.h`); this image has no screen for it yet. In ap30emu with 4,010 songs, 12 hits come
+  after 31 to 222 ms, and a search without any takes 0.2 s. Without the part the code is 1,056 bytes smaller.
 * **Theme files (UI backlog S-1):** `.mthm` files in `.munix/themes` on the internal volume and the card, at most 32,
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
@@ -282,7 +294,16 @@ stays off; since 2026-12-28 as below). ap30emu's frame log, with its GPIO2_A4 mu
 quarter of the light as about half as bright, so the percentage now follows the eye (`boards/ap30/base`, `munix/backlight.h`): 60 % is
 an on-time of 33 % (it was 62 %), 20 % is 5 % (it was 24 %), 0 is 1 %: the least light, not dark. At 15 kHz the light goes out
 below 10 % (M4 R10), as its driver doesn't pass such short pulses. So below that the pulse keeps its 6.7 us and comes less often, down
-to 1.65 kHz. **To be seen on the device:** is the light steady and visible at 0, and is anything heard from it in headphones.
+to 1.65 kHz.
+
+**The low end and the default, corrected (the same day):** on the device the light is there at 7 % of that scale and
+gone at 6 % (a video): on-times of 2.1 and 1.9 %, pulses of 6.7 us at 3.15 and 2.85 kHz. So a pulse has to be long
+enough and the next one near enough. 1 % is an on-time of 2.5 % now, at 3.75 kHz, 0 is dark, and the scale goes from
+there to 100 % with the same even steps. The default was too dim: 33 % on, after 62 % before the new scale. It is 70 %
+now, which is 49 % on; the stock firmware's levels are 15 to 60 % on, with a sixth of 5 %. An app shows a brightness
+on trial with `SYSI_LIGHT_TRY` (`services/light`, `munix/light.h`: for any firmware): it isn't saved, and the saved
+one comes back by itself. A saved 0 isn't taken up at the next start (70 % then), so switching off and on brings the
+picture back. **To be seen on the device:** the light at 1, and is anything heard from it in headphones.
 
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
@@ -315,7 +336,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 c140cb2b6d0d2443f3d1ae349429a91b532b6e36aaa5c8e168dde524d851884c.
+Image sha256 2304fc7725a8e3fe373abb2556279bd7446c8c5c4c7693ad8244e5149b50328f.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

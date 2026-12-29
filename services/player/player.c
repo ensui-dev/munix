@@ -1267,6 +1267,8 @@ static void unmute_lines(void)
     gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 0);
 }
 
+static volatile uint8_t cmd_off;                 /* PLAYER_OFF: 1 + its order */
+
 /* the DAC's volume register: half dB of attenuation, 0xFF at level 0 (silent, apart from the mute state) */
 static uint8_t vol_code(void) { return (uint8_t)pl_vol_hdb(player_st.vol_level); }
 static void vol_set(unsigned level)
@@ -1344,7 +1346,8 @@ static int output_at(unsigned ri)
         if (dac_start()) return -1;
         if (stream_start()) { log_msg("STREAM START FAILED"); return -2; }
         (void)cs43198_output_on(&dac, dac_sleep, &tr);
-        k_sleep(500u * MS);
+        for (int i = 0; i < 50 && !cmd_off; i++) k_sleep(10u * MS);
+        if (cmd_off) return -4;                  /* still muted: off_now() next */
         unmute_lines();
     } else {
         /* re-clock (audio.md § Gapless 6; DAC sequence DS 5.5.1 / 5.6.1). The old rate's ring has played out, so
@@ -1798,6 +1801,7 @@ void player_cmd(enum player_cmd c, int arg)
     case PLAYER_PAUSE: if (!cmd_pause) pause_ms = now_ms(); cmd_pause = 1; break;
     case PLAYER_REPEAT: cmd_repeat = 1; break;
     case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
+    case PLAYER_OFF: cmd_off = (uint8_t)(arg == PLAYER_OFF_AMP_FIRST ? 2 : 1); break;
     case PLAYER_VOLUME: vol_turned(&cmd_vol, arg, now_ms()); break;
     case PLAYER_VOL_LIMIT: cmd_limit = arg < 1 ? 1 : arg > (int)PL_VOL_MAX ? (int)PL_VOL_MAX : arg; break;
     }
@@ -1846,6 +1850,52 @@ static void do_pause(void)
         jump(pause_t, pause_f);
         log_msg("RESUME");
     }
+}
+
+/* the DAC's output stage down, then its serial port (DS 5.5.1): not cs43198_output_off(), which waits up to 300 ms */
+static void off_dac(void)
+{
+    uint8_t v;
+    if (cs43198_read(&dac, CS43198_INT_STATUS1, &v) || cs43198_read(&dac, CS43198_INT_MASK1, &v) ||
+        cs43198_write(&dac, CS43198_INT_MASK1, (uint8_t)(v & ~CS43198_INT_PDN_DONE)) ||
+        cs43198_read(&dac, CS43198_PDN, &v) || cs43198_write(&dac, CS43198_PDN, (uint8_t)(v | CS43198_PDN_HP)))
+        return;                                  /* it doesn't answer: the lines alone */
+    uint8_t pdn = (uint8_t)(v | CS43198_PDN_HP | CS43198_PDN_ASP), done = 0;
+    for (int i = 0; i < 80 && !(done & CS43198_INT_PDN_DONE); i++) {
+        k_sleep(1u * MS);                        /* seen: at once after a long mute, 50 ms after a short one */
+        if (cs43198_read(&dac, CS43198_INT_STATUS1, &done)) return;
+    }
+    (void)cs43198_write(&dac, CS43198_PDN, pdn);
+}
+
+/* PLAYER_OFF. A supply that goes while the amplifier is on may be heard as a click: so first silence, then every stage
+   off while it is silent. The I2S clocks run until the DAC is down. Lines never driven (nothing has played since the
+   start) are inputs, and the amplifier is off already */
+static void off_now(void)
+{
+    k_time_t t0 = port_now();
+    int amp_first = cmd_off == 2, t;
+    uint32_t f;
+    unmute_armed = 0;
+    if (!player_st.paused && player_st.out_on && player_head(&t, &f)) { pause_t = t; pause_f = f; }
+    player_st.paused = 1;
+    if (dac_up) {
+        (void)cs43198_ramp(&dac, 1);
+        if (!cs43198_mute(&dac, 1)) k_sleep(130u * MS);      /* 1 dB a millisecond, 127 dB */
+        if (amp_first) { gpio_write(BOARD_PIN_AMP_ENABLE, 0); k_sleep(5u * MS); }
+        gpio_write(BOARD_PIN_DAC_MUTE, 1);
+        k_sleep(2u * MS);
+        off_dac();
+        if (!amp_first) { gpio_write(BOARD_PIN_AMP_ENABLE, 0); k_sleep(5u * MS); }
+        stream_stop();
+        gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 1);
+        gpio_write(BOARD_PIN_DAC_POWER, 0);
+        dac_up = 0;
+    }
+    player_st.off_ms = (uint16_t)((port_now() - t0) / K_TICKS_PER_MS);
+    __asm volatile("" ::: "memory");
+    player_st.off = 1;
+    for (;;) { uint32_t got; (void)k_wait(EV_CMD, 1000u * MS, &got); }
 }
 
 /* the seek presses since the last look, + forward, - back */
@@ -1989,7 +2039,7 @@ static void volume_cmd(void)
    read_at requests, the play position, the volume). 1: a command that moves playback is waiting, so the load stops */
 static int early_service(void)
 {
-    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause) return 1;
+    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off) return 1;
     play_poll();
     ring_data();
     for (int k = 0; k < 4; k++) {
@@ -2284,10 +2334,12 @@ static void card_poll(void)
 }
 
 /* ---- the task ------------------------------------------------------------------------------------- */
+static void off_now(void) __attribute__((noreturn));
 static void idle_forever(void)                   /* (the volume still follows the wheel) */
 {
     for (;;) {
         uint32_t got;
+        if (cmd_off) off_now();
         (void)k_wait(EV_CMD, 1000u * MS, &got);
         volume_cmd();
     }
@@ -2455,6 +2507,7 @@ void player_task(void *arg)
     uint32_t t_int = now_ms();
     struct player_stats *s = &player_st;
     for (;;) {
+        if (cmd_off) off_now();
         /* events from core B */
         struct coreb_rec r;
         /* in the order core B posted them: an event may make a call, which queues the events it finds before its reply;

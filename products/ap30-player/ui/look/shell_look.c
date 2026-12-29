@@ -125,11 +125,20 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         }
         if (w.adj) {                             /* a level on its sheet: OK is done; the question of a loud one: yes or no */
             f.n = 0;
-            if (sh->asked) add(&f, sh, UI_KEY_B, "NO");
-            add(&f, sh, UI_KEY_A, sh->asked ? "YES" : "DONE");
+            if (sh->asked && !w.dim) add(&f, sh, UI_KEY_B, "NO");
+            if (w.dim) add(&f, sh, w.dim == 1 ? UI_KEY_LEFT : UI_KEY_RIGHT, w.dim == 1 ? "KEEP" : "BACK");    /* (where the other one is) */
+            add(&f, sh, UI_KEY_A, w.dim ? "CHOOSE" : sh->asked ? "YES" : "DONE");
         }
         lk_sc_bands(sc, u, name, now, f.h, f.n);
         if (w.popup) lk_sc_volume(sc, u, w.popup);
+        else if (w.dim) {                        /* a brightness some can't see: keep it, or back to the old one, which counts down */
+            char q[24], b[32];
+            (void)ui_put(q, sizeof q, ui_put(q, sizeof q, ui_put(q, sizeof q, 0, "Keep "), w.adj_text), "?");
+            unsigned n = ui_put_num(b, sizeof b, ui_put(b, sizeof b, 0, "Back to "), sh->adj_from, 1);
+            (void)ui_put_num(b, sizeof b, ui_put(b, sizeof b, n, " %   "), sh->dim_s, 1);
+            lk_sc_ask(sc, u, w.adj_level ? q : "Keep the screen dark?", w.adj_level ? "Hard to see in bright light" : "Restarting brings the light back",
+                      "Keep", b, w.dim == 1);
+        }
         else if (w.adj) lk_sc_level(sc, u, w.adj, w.adj_text, w.adj_level);
         else if (sh->say) lk_sc_note(sc, u, sh->say, sh->say_why);
         else if (w.near_n) lk_sc_letters(sc, u, w.near, w.near_n, w.near_at);

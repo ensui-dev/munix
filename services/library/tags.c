@@ -245,18 +245,34 @@ static uint32_t unsync(uint8_t *d, uint32_t n)      /* drop the 0x00 inserted af
     return w;
 }
 
-/* where an ID3v2.4 frame would end: 2 = the tag ends there or a frame follows, 1 = padding, by its first byte (a zero
-   inside the frame looks the same), 0 = neither */
+/* where an ID3v2.4 frame would end: 2 = the tag ends there or a frame follows (a name that begins with a letter, a size
+   that fits), 1 = padding, by its first byte (a zero inside the frame looks the same), 0 = neither */
 static int frame_edge(struct src *s, uint32_t p, uint32_t end)
 {
-    uint8_t h[4];
+    uint8_t h[10];
     if (p >= end) return p == end ? 2 : 0;
     if (end - p < 10u) return 1;
-    if (get(s, p, h, 4)) return 0;
+    if (get(s, p, h, 10)) return 0;
     if (!h[0]) return 1;
+    if (h[0] < 'A' || (syncsafe(h + 4) > end - p - 10u && be32(h + 4) > end - p - 10u)) return 0;
     for (unsigned i = 0; i < 4u; i++)
         if (!((h[i] >= 'A' && h[i] <= 'Z') || (h[i] >= '0' && h[i] <= '9'))) return 0;
     return 2;
+}
+
+/* The size of an ID3v2.4 frame whose data are at p. It is synchsafe, but old iTunes versions wrote a plain one, as in v2.3:
+   the cover seemed too short. The plain one is the larger; it is taken if the tag goes on better there, or if both end in
+   padding and the frame has data up to the plain one's end: there is none in padding */
+static uint32_t v24_size(struct src *s, const uint8_t *n, uint32_t p, uint32_t end)
+{
+    uint8_t h[10];
+    uint32_t fl = syncsafe(n), pl = be32(n);
+    if (pl == fl || pl > end - p) return fl;
+    int a = frame_edge(s, p + pl, end), b = ((n[0] | n[1] | n[2] | n[3]) & 0x80) || fl > end - p ? 0 : frame_edge(s, p + fl, end);
+    if (a != 1 || b != 1) return a > b ? pl : fl;
+    if (get(s, p + pl - 10u, h, 10)) return fl;
+    for (unsigned i = 0; i < 10u; i++) if (h[i]) return pl;
+    return fl;
 }
 
 /* an ID3v2 tag at off; returns the bytes it takes (header, body, footer) or 0 if none */
@@ -284,13 +300,9 @@ static uint32_t id3v2(struct src *s, uint32_t off, struct tags *t)
     for (unsigned frames = 0; frames < 128 && p + hn <= end; frames++) {
         uint8_t fh[10];
         if (get(s, p, fh, hn) || fh[0] == 0) break;             /* padding */
-        uint32_t fl = ver == 2 ? (uint32_t)fh[3] << 16 | (uint32_t)fh[4] << 8 | fh[5] : ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
+        uint32_t fl = ver == 2 ? (uint32_t)fh[3] << 16 | (uint32_t)fh[4] << 8 | fh[5] : ver == 4 ? 0 : be32(fh + 4);
         p += hn;
-        /* v2.4 sizes are synchsafe, but old iTunes versions wrote plain ones, as in v2.3: the cover seemed too short */
-        if (ver == 4 && be32(fh + 4) != fl && be32(fh + 4) <= end - p &&
-            frame_edge(s, p + be32(fh + 4), end) >
-                (((fh[4] | fh[5] | fh[6] | fh[7]) & 0x80) || fl > end - p ? 0 : frame_edge(s, p + fl, end)))
-            fl = be32(fh + 4);
+        if (ver == 4) fl = v24_size(s, fh + 4, p, end);
         if (fl > end - p) break;
         uint8_t fflags = ver == 2 ? 0 : fh[9];
         int compressed = ver == 3 ? (fflags & 0xC0) != 0 : ver == 4 ? (fflags & 0x0C) != 0 : 0;

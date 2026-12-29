@@ -88,6 +88,20 @@ static uint32_t add_1252(uint32_t h, unsigned c)
     return add(add(add(h, 0xE0u | u >> 12), 0x80u | (u >> 6 & 63u)), 0x80u | (u & 63u));
 }
 
+/* behind the way to a card on Android, "/storage/1A2B-3C4D/Music/..." or "/mnt/media_rw/...": 0 = another path */
+static const char *android(const char *p)
+{
+    static const char *const at[] = { "/storage/", "/mnt/media_rw/" };
+    for (unsigned i = 0; i < sizeof at / sizeof *at; i++) {
+        const char *a = p, *b = at[i];
+        while (*b && *a == *b) { a++; b++; }
+        if (*b) continue;
+        for (unsigned k = 0; k < 9u; k++, a++) if (k == 4u ? *a != '-' : hex((uint8_t)*a) < 0) return 0;      /* (its serial number) */
+        return *a == '/' ? a : 0;
+    }
+    return 0;
+}
+
 static int letter(int c) { c |= 32; return c >= 'a' && c <= 'z'; }
 
 int m3u_song(struct m3u *m, int plain, struct m3u_song *s)
@@ -98,6 +112,7 @@ int m3u_song(struct m3u *m, int plain, struct m3u_song *s)
     if (q - p > 1 && q[0] == ':' && q[1] == '/' && q[2] == '/') {
         if (q - p != 4 || (p[0] | 32) != 'f' || (p[1] | 32) != 'i' || (p[2] | 32) != 'l' || (p[3] | 32) != 'e') return 0;
         for (p = q + 3; *p && *p != '/'; p++) { }                /* (a computer's name) */
+        if ((q = android(p)) != 0) p = q;
         if (*p) p++;
         d = 0;
         plain = 0;
@@ -106,6 +121,7 @@ int m3u_song(struct m3u *m, int plain, struct m3u_song *s)
         if (!*q) return 0;
     }
     if (letter(p[0]) && p[1] == ':') { p += 2; d = 0; }
+    if ((q = android(p)) != 0) p = q;
     if (*p == '/' || *p == '\\') d = 0;
     for (uint32_t i = 0; i <= d; i++) m->id[i] = m->base[i];
     int wide = !utf8(p, plain);

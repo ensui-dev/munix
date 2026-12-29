@@ -12,8 +12,6 @@ static const char base[] =
 /* where a character sorts: its class (0 signs, 1 Latin, 2 kana, 3 the rest) in bits 24 up, its place there below */
 #define CLASS(c, v) ((uint32_t)(c) << 24 | (uint32_t)(v))
 
-struct walk { const uint8_t *p; uint32_t more; };   /* more: the second letter of a joined one (ae, oe, ij, ss) */
-
 /* one character of p (well-formed or not: a stray byte counts as itself) */
 static uint32_t next_cp(const uint8_t **pp)
 {
@@ -28,8 +26,7 @@ static uint32_t next_cp(const uint8_t **pp)
     return v;
 }
 
-/* the next character's place; 0 at the end (below every character) */
-static uint32_t weight(struct walk *w)
+uint32_t col_next(struct col_walk *w)
 {
     if (w->more) { uint32_t m = w->more; w->more = 0; return m; }
     if (!*w->p) return 0;
@@ -49,18 +46,18 @@ static uint32_t weight(struct walk *w)
     return CLASS(3, c);
 }
 
-static struct walk start(const char *s)
+static struct col_walk start(const char *s)
 {
-    struct walk w = { (const uint8_t *)s, 0 };
+    struct col_walk w = { (const uint8_t *)s, 0 };
     while (*w.p == ' ') w.p++;
     return w;
 }
 
 int col_cmp(const char *a, const char *b)
 {
-    struct walk x = start(a), y = start(b);
+    struct col_walk x = start(a), y = start(b);
     for (;;) {
-        uint32_t u = weight(&x), v = weight(&y);
+        uint32_t u = col_next(&x), v = col_next(&y);
         if (u != v) return u < v ? -1 : 1;
         if (!u) break;
     }
@@ -79,8 +76,8 @@ static unsigned kana_row(uint32_t c)
 
 unsigned col_letter(const char *name)
 {
-    struct walk w = start(name);
-    uint32_t u = weight(&w), c = u & 0xFFFFFFu;
+    struct col_walk w = start(name);
+    uint32_t u = col_next(&w), c = u & 0xFFFFFFu;
     if (u >> 24 == 3) return 37;
     if (u >> 24 == 1) return c - 'a' + 1u;
     return u >> 24 ? kana_row(c) : 0;
@@ -96,10 +93,10 @@ void col_key(const char *name, uint8_t key[COL_KEY]) { col_key_from(name, 0, key
 
 void col_key_from(const char *name, uint32_t from, uint8_t *key, uint32_t len)
 {
-    struct walk w = start(name);
+    struct col_walk w = start(name);
     uint32_t n = 0;                              /* (counts from the name's first byte) */
     len += from;
-    for (uint32_t u; n < len && (u = weight(&w)) != 0;) {
+    for (uint32_t u; n < len && (u = col_next(&w)) != 0;) {
         uint32_t c = u & 0xFFFFFFu, k = 1;
         uint8_t b[3];
         /* one byte for what is common; the first bytes keep the classes' order */

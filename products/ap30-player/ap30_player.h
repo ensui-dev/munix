@@ -25,7 +25,9 @@ struct ui_thm;
 /* PART_EARLY: who gives the start-up and power-off screens the chosen theme's file; buf: UI_THM_MAX bytes */
 void ap30_card_theme(const struct ui_thm *(*fn)(void *buf));
 int ap30_dsp_add(const struct player_dsp *stage);        /* PART_EARLY only: a sound stage, after those before it */
-struct fs_vol *ap30_card(void);                  /* the microSD's; only read */
+struct fs_vol *ap30_card(void);                  /* the microSD's */
+fsw_write_fn ap30_card_write(void);              /* how files get written on it, in the card's task, whichever card is in; NULL:
+                                                    not in this image (the option cardslot.files) */
 /* the internal volume, NULL: none (from PART_READY on). *write: how files get written there, in the volume's own task;
    NULL: not in this image (the option inflash.files) */
 struct fs_vol *ap30_internal(fsw_write_fn *write);

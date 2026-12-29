@@ -384,6 +384,22 @@ void lk_sc_level(struct ui_scene *s, struct ui *u, const char *say, const char *
     if (l) l->level = level;
 }
 
+static void p_ask(struct ui *u, const void *a)
+{
+    const struct a_level *l = a;
+    const char *s[4];
+    for (int k = 0; k < 4; k++) s[k] = ui_scene_str(a, sizeof *l, k);
+    lk_ask(u, s[0], s[1], s[2], s[3], l->level);
+}
+void lk_sc_ask(struct ui_scene *s, struct ui *u, const char *say, const char *why, const char *a, const char *b, int at)
+{
+    const char *str[4] = { say, why, a, b };
+    int y = u->c->h - LK_BAND;
+    struct a_level *l = ui_scene_add(s, K_LEVEL, bx(0, y - LK_ASK_H, u->c->w - 1, y - 1), UI_NODE_OPAQUE | UI_NODE_OVER,
+                                     p_ask, 0, sizeof *l, str, 4);
+    if (l) l->level = at;
+}
+
 struct a_eq { int8_t band, gain, on; };
 static void p_eq(struct ui *u, const void *a) { const struct a_eq *e = a; lk_eq_band(u, e->band, e->gain, e->on); }
 void lk_sc_eq(struct ui_scene *s, struct ui *u, const char *name, const char *level, const char *const band[LK_EQ_BANDS],

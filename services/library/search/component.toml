@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Search by letters in the music library (munix/libsearch.h). It reads the index as it is; a firmware without it has the
+# same library with one request fewer.
+[component]
+name = "library-search"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["libsearch"]
+requires = ["library-index", "tags", "sdk-headers"]
+sources = ["search.c"]
+include = ["include"]
+
+[about]
+title = "Search"
+text = "Finds songs, artists and albums by some letters of their names."

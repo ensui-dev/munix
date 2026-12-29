@@ -313,6 +313,11 @@ int lq_row(struct lib_reader *q, uint32_t num, struct lib_row *r)
     *r = (struct lib_row){ 0 };
     return song_row(q, num, r);
 }
+int lq_name_row(struct lib_reader *q, unsigned kind, uint32_t num, struct lib_row *r)
+{
+    *r = (struct lib_row){ 0 };
+    return name_row(q, kind, num, r);
+}
 int lq_rec(struct lib_reader *q, uint32_t num, struct lib_rec *rec) { return get(q, LI_SONGS, num, rec, sizeof *rec); }
 uint32_t *lq_spare(struct lib_reader *q)
 {

@@ -1,0 +1,215 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* Host test of services/library/search, driven by tools/tests/test_libsearch_host.py: what it finds in invented volumes
+ * (test_libbuild.c's) against every name there, compared in another way; in slices of any size; each read failing.
+ * Prints what a search costs. */
+#define LIBBUILD_PARTS_ONLY
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "test_libbuild.c"
+#include "munix/libsearch.h"
+
+static struct lib_reader q;
+static uint32_t qbuf[LQ_BUFS * 128 + 1];
+static void begin(void) { memset(q.have, 0, sizeof q.have); q.x = &x; q.buf = qbuf; qbuf[LQ_BUFS * 128] = 0xC0FFEE11u; }
+
+/* the characters as numbers, by the sorting key's bytes: another way through the same rules */
+static uint32_t all_chars(const char *s, uint32_t *c)
+{
+    uint8_t k[200];
+    uint32_t n = 0;
+    col_key_from(s, 0, k, sizeof k);
+    for (uint32_t i = 0; k[i]; n++) {
+        uint32_t l = k[i] == 0x01 || k[i] == 0x62 ? 2 : k[i] == 0x63 || k[i] >= 0xE0 ? 3 : 1;
+        for (c[n] = 0; l--; i++) c[n] = c[n] << 8 | k[i];
+    }
+    return n;
+}
+static int signs;                                /* they count: the text looked for has nothing else */
+static uint32_t chars(const char *s, uint32_t *c)
+{
+    static const char like[] =                   /* a kana, then its plain one (generated from Unicode's decompositions) */
+        "ぁあぃいぅうぇえぉおがかぎきぐくげけごこざさ"
+        "じしずすぜせぞそだたぢちっつづつでてどとばは"
+        "ぱはびひぴひぶふぷふべへぺへぼほぽほゃやゅゆ"
+        "ょよゎわゔう";
+    uint32_t n = all_chars(s, c), to = 0, l[200];
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t v = c[i];
+        int sign = v < 0x64u ? v < 0x12u || v > 0x1Bu : v >> 8 == 0x01u || v >> 8 == 0x62u || v >> 16 == 0x63u;
+        if ((sign && !signs) || v == 0xD8u || v == 0xD9u || (v >= 0xE00300u && v < 0xE00370u)) continue;
+        if (v >= 0x80u && v < 0xE0u) for (unsigned k = 0; k < sizeof like - 1u; k += 6) {
+            char two[4] = { like[k], like[k + 1], like[k + 2], 0 };
+            CHECK(all_chars(two, l) == 1);
+            if (l[0] != v) continue;
+            memcpy(two, like + k + 3, 3);
+            CHECK(all_chars(two, l) == 1);
+            v = l[0];
+            break;
+        }
+        c[to++] = v;
+    }
+    return to;
+}
+static int in(const uint32_t *k, uint32_t nk, const char *s)
+{
+    uint32_t c[200], n = chars(s, c);
+    for (uint32_t i = 0; i + nk <= n; i++) if (!memcmp(c + i, k, nk * 4u)) return 1;
+    return 0;
+}
+
+static uint8_t want_hit[3][MAXN];
+static uint32_t hits, texts_read, most_slice;
+/* everything `s` finds, `slice` sectors at a time, is what is there, each once, songs in their order */
+static void search(const char *s, unsigned kinds, uint32_t slice)
+{
+    struct ls_text k;
+    struct ls_hit h = { 0, 0 };
+    uint32_t c[200], nk = (signs = 0, chars(s, c)), at = 0, last = 0, left, n = 0, first = 1;
+    if (!nk) { signs = 1; nk = chars(s, c); }
+    CHECK(ls_text(&k, s) == (nk < LS_MOST ? nk : LS_MOST));
+    if (nk > LS_MOST) nk = LS_MOST;
+    memset(want_hit, 0, sizeof want_hit);
+    for (uint32_t i = 0; nk && i < m.songs; i++) want_hit[0][i] = (kinds & LS_SONGS) && in(c, nk, txt(lr_title(rec(i))));
+    for (uint32_t i = 0; nk && i < m.artists; i++) want_hit[1][i] = (kinds & LS_ARTISTS) && i != m.various && in(c, nk, txt(nam(LI_ARTISTS, i)->text & LR_TITLE_MAX));
+    for (uint32_t i = 0; nk && i < m.albums; i++) want_hit[2][i] = (kinds & LS_ALBUMS) && in(c, nk, txt(nam(LI_ALBUMS, i)->text & LR_TITLE_MAX));
+    begin();
+    hits = texts_read = most_slice = 0;
+    while (at != LIB_NOROW) {
+        uint32_t was = at, r0 = nrd;
+        left = slice;
+        int e = ls_next(&q, &k, kinds, &at, &left, &h);
+        CHECK(e >= 0 && left <= slice && (at > was || slice < 2u));
+        if (at == was) { slice++; continue; }    /* (a text over the end of a sector needs two) */
+        texts_read += slice - left;
+        if (nrd - r0 > most_slice) most_slice = nrd - r0;
+        if (!e) continue;
+        unsigned w = h.kind == LIB_R_SONG ? 0 : h.kind == LIB_R_ARTIST ? 1 : 2;
+        CHECK(h.kind == LIB_R_SONG || h.kind == LIB_R_ARTIST || h.kind == LIB_R_ALBUM);
+        if (!want_hit[w][h.num]) printf("'%s' finds kind %u number %u\n", s, h.kind, h.num);
+        CHECK(want_hit[w][h.num] == 1);
+        want_hit[w][h.num] = 2;
+        if (!w) { CHECK(first || h.num > last); last = h.num; first = 0; }
+        hits++;
+    }
+    for (unsigned w = 0; w < 3; w++) for (uint32_t i = 0; i < MAXN; i++) {
+        if (want_hit[w][i] == 1) printf("'%s' misses kind %u number %u\n", s, w, i);
+        CHECK(want_hit[w][i] != 1);
+        n += want_hit[w][i] == 2;
+    }
+    CHECK(n == hits && qbuf[LQ_BUFS * 128] == 0xC0FFEE11u);
+}
+/* some letters out of a name that is there, or changed so that hardly anything has them */
+static void some(char *to)
+{
+    const char *s = rnd(3) ? txt(lr_title(rec(rnd(m.songs)))) : m.artists ? txt(nam(LI_ARTISTS, rnd(m.artists))->text & LR_TITLE_MAX) : "x";
+    uint32_t n = (uint32_t)strlen(s), a = n ? rnd(n) : 0, k = 0, most = 1u + rnd(12);
+    while (a && ((uint8_t)s[a] & 0xC0) == 0x80) a--;
+    while (s[a] == ' ') a++;
+    while (s[a] && (k < most || ((uint8_t)s[a] & 0xC0) == 0x80)) to[k++] = s[a++];
+    to[k] = 0;
+    if (!rnd(6)) strcat(to, "q");
+}
+static void volumes(int rounds)
+{
+    char s[100];
+    for (int i = 0; i < rounds; i++) {
+        clear();
+        if (i % 3) mixed(1 + (int)rnd(20), 1 + (int)rnd(400)); else tidy(1 + (int)rnd(20), 1 + (int)rnd(15), i & 1);
+        volume();
+        card(6000, 6000);
+        CHECK(build(0) == LB_OK);
+        load();
+        search("", 7, 100);
+        search("   ", 7, 100);
+        search("a", 7, 1000);
+        for (int k = 0; k < 25; k++) { some(s); search(s, k % 4 ? 7u : 1u + rnd(7), k % 3 ? 1u + rnd(9) : 1000u); }
+    }
+}
+static void named(void)                          /* what counts as the same */
+{
+    static const struct { const char *title, *find; int yes; } t[] = {
+        { "\xC3\x89toile", "eto", 1 }, { "Etoile", "\xC3\xA9TO", 1 }, { "\xE3\x82\xA2\xE3\x82\xA4", "\xE3\x81\x84", 1 }, { "stra\xC3\x9F" "e", "asse", 1 }, { "\xC3\x86on", "eon", 1 },
+        { "\xEF\xBC\xA1\xEF\xBC\xA2", "ab", 1 }, { "aab", "ab", 1 }, { "ab", "abc", 0 }, { "a b", "ab", 1 }, { "a b", "a B", 1 }, { "ab", "a b", 1 }, { "Don't", "dont", 1 }, { "QX/ZV", "qx zv", 1 }, { "!!!", "!!", 1 }, { "a!", "!", 1 }, { "a", "!", 0 },
+        { "A-1", "a1", 1 }, { "e\xCC\x81toile", "\xC3\xA9t", 1 }, { "が", "か", 1 }, { "か", "が", 1 }, { "パン", "はん", 1 }, { "か\xE3\x82\x99く", "かく", 1 }, { "きゃっと", "きやつと", 1 },
+        { "ヴィ", "うい", 1 }, { "は", "ま", 0 }, { "ー", "か", 0 }, { "た", "な", 0 }, { "123", "12", 1 }, { "x", "  X", 1 },
+        { "ababac", "abac", 1 }, { "012345678901234567890123456789", "0123456789012345678901234567", 1 }, { "0123456789012345678901234", "012345678901234567890123x", 1 } };
+    for (unsigned i = 0; i < sizeof t / sizeof *t; i++) {
+        clear();
+        struct file *f = add_file(0, "f.mp3");
+        strcpy(f->t.text.title, t[i].title);
+        volume();
+        card(2000, 2000);
+        CHECK(build(0) == LB_OK);
+        load();
+        search(t[i].find, LS_SONGS, 100);
+        if (hits != (uint32_t)t[i].yes) printf("%s in %s\n", t[i].find, t[i].title);
+        CHECK(hits == (uint32_t)t[i].yes);
+    }
+    clear();                                     /* an empty card */
+    volume();
+    CHECK(build(0) == LB_OK);
+    load();
+    search("a", 7, 100);
+    CHECK(!hits);
+}
+static void failing(void)
+{
+    struct ls_text k;
+    struct ls_hit h;
+    clear();
+    tidy(20, 10, 0);
+    volume();
+    card(6000, 6000);
+    CHECK(build(0) == LB_OK && ls_text(&k, "a") == 1);
+    uint32_t n = 0;
+    for (uint32_t i = 1;; i++) {
+        uint32_t at = 0, left = 1000;
+        int e = 0;
+        begin();
+        fail_at = ops + i;
+        for (uint32_t j = 0; j < 20u && e >= 0 && at != LIB_NOROW; j++) e = ls_next(&q, &k, 7, &at, &left, &h);
+        int over = ops < fail_at;
+        fail_at = 0;
+        if (over) break;
+        CHECK(e == LQ_EIO);
+        n++;
+    }
+    CHECK(n > 10u);
+}
+static void cost(int albums)
+{
+    static const char *const s[] = { "a", "lo", "love", "nothing has this" };
+    clear();
+    tidy(albums, 12, 0);
+    volume();
+    card(9000, 9000);
+    CHECK(build(0) == LB_OK);
+    load();
+    printf("%u songs, %u sectors of texts\n", m.songs, (x.part[LI_TEXTS].bytes + 511u) / 512u);
+    for (unsigned i = 0; i < 4; i++) {
+        struct ls_text k;
+        struct ls_hit h;
+        uint32_t at = 0, left = 0xFFFFFFu, r0, n = 0;
+        search(s[i], 7, 1000000);
+        begin();
+        ls_text(&k, s[i]);
+        r0 = nrd;
+        while (n < 12u && ls_next(&q, &k, 7, &at, &left, &h) > 0) n++;
+        printf("  '%s': %u found, all with ", s[i], hits);
+        printf("the first %u after %u reads; ", n, nrd - r0);
+        r0 = nrd;
+        while (at != LIB_NOROW) (void)ls_next(&q, &k, 7, &at, &left, &h);
+        printf("%u more to the end\n", nrd - r0);
+    }
+}
+
+int main(void)
+{
+    named();
+    volumes(30);
+    failing();
+    cost(100);
+    cost(330);
+    puts("ok");
+    return 0;
+}

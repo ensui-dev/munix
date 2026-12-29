@@ -50,6 +50,12 @@ enum {
     LIB_FAV = 53,
     /* w1 = volume: reads every file's tags again. The old lists stay in use until the new ones are complete */
     LIB_UPDATE = 54,
+    /* w1 = struct lib_search, w2 = struct lib_row[], w3 = its size in bytes (LIB_ROWS rows at most) -> w1 = rows copied, w2
+       = `at` for the next request, LIB_NOROW: that was all. A request looks through a part of the library only, so it can
+       come back with few rows or none and still have more: go on until there are enough, or the text has changed. Hits
+       come in the order in which the songs were read, folder by folder; a song's own title, artists and albums, not
+       genres. An image without search answers SYS_EINVAL */
+    LIB_SEARCH = 55,
 };
 #define LIB_ROWS      12u
 #define LIB_NOROW     0xFFFFFFFFu
@@ -93,6 +99,16 @@ enum { LIB_R_SONG = 0, LIB_R_ARTIST, LIB_R_ALBUM, LIB_R_GENRE, LIB_R_PLAYLIST };
 enum {                                  /* lib_row.why. More may follow: a number an app doesn't know is "can't be played" */
     LIB_N_FORMAT = 1,                   /* a format the player has no decoder for */
     LIB_N_SOUND,                        /* a sampling rate or a number of channels that it can't play */
+};
+enum { LIB_S_SONGS = 1, LIB_S_ARTISTS = 2, LIB_S_ALBUMS = 4 };
+struct lib_search {                     /* 40 bytes */
+    char text[32];                      /* UTF-8, ended by a zero: found anywhere in a name. Letters, digits, kana and other
+                                           scripts count, 24 at most; case, accents, spaces and signs don't ("qxzv" is
+                                           QX/ZV), and kana are alike with and without marks, small, and in both kinds.
+                                           Signs alone are looked for as they are */
+    uint32_t at;                        /* 0: from the start */
+    uint16_t gen;                       /* lib_vol.c_lists; another by now: SYS_ESTATE, begin again */
+    uint8_t volume, kinds;              /* as lib_list; LIB_S_* */
 };
 struct lib_row {                        /* 124 bytes */
     uint32_t id[2];                     /* the identity, low word first */
@@ -157,7 +173,7 @@ struct lib_status {                     /* 88 bytes */
     uint8_t fav_problem, pad;           /* LIB_FP_* */
     struct lib_vol vol[2];
 };
-_Static_assert(sizeof(struct lib_list) == 12 && sizeof(struct lib_row) == 124 && sizeof(struct lib_vol) == 36 &&
+_Static_assert(sizeof(struct lib_list) == 12 && sizeof(struct lib_row) == 124 && sizeof(struct lib_vol) == 36 && sizeof(struct lib_search) == 40 &&
                sizeof(struct lib_status) == 88, "the library's structs, as apps read them");
 
 #if !defined(__wasm__)

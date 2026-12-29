@@ -70,6 +70,7 @@
 #include "munix/board.h"
 #include "munix/deadspot.h"
 #include "munix/hooks.h"
+#include "munix/light.h"
 #include "munix/volwr.h"
 #include "ap30_player.h"
 
@@ -180,12 +181,20 @@ static void resume_lookup(int card);
 static int card_attach(void);
 static int card_present(void) { return cardslot_reader(&slot); }
 static volatile uint8_t player_up;
+/* the identified card's volume; with the option cardslot.files, files may be written on it from here on */
+static int card_mount(void)
+{
+    if (!slot.ok || fs_mount_shared(&bvol, &card_share, dev_read, 0, slot.map.start, slot.map.sectors)) return -1;
+#if CARDSLOT_FILES
+    (void)cardslot_writable(&slot);
+#endif
+    return 0;
+}
 /* the card at boot, or one put in while the player does not read it (base task): identified and mounted */
 static int card_up(void)
 {
     if (!slot_has_card()) { log_msg("NO MICROSD CARD"); return -1; }
-    if (cardslot_identify(&blk)) { log_msg("SD: NO VOLUME"); return -1; }
-    if (fs_mount_shared(&bvol, &card_share, dev_read, 0, slot.map.start, slot.map.sectors)) { log_msg("SD: NO VOLUME"); return -1; }
+    if (cardslot_identify(&blk) || card_mount()) { log_msg("SD: NO VOLUME"); return -1; }
     return 0;
 }
 /* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot */
@@ -404,14 +413,25 @@ _Static_assert(CFG_BUF_AP30_PLAYER_BRAPP_SIZE >= sizeof(struct brapp), "browser"
 _Static_assert(CFG_BUF_AP30_PLAYER_BRCHUNK_SIZE >= sizeof(struct br_chunk), "the browser's second chunk");
 static struct setapp seta;
 static struct sysapp sysa;
-static volatile uint32_t backlight_pct = 60, screen_off_s = 30;
+static struct light light;                       /* the brightness: the setting, one on trial (munix/light.h) */
+#define LIGHT_AT_START 70u                       /* after a saved 0 */
+static volatile uint32_t screen_off_s = 30;
 static volatile int policy_dirty;                /* the screen-off time changed: the base task applies it */
 static void sys_power_off(void *c);
+static void sys_light_try(void *c, uint32_t bl, uint32_t ms, int keep)
+{
+    (void)c;
+    light_try(&light, bl, ms, now_ms());         /* first: the light of `keep` doesn't show */
+    if (keep < 0) return;
+    uint8_t b = (uint8_t)keep;
+    light_saved(&light, b);
+    (void)settings_put_key(&set, SET_K_BACKLIGHT, &b, 1, now_ms());
+}
 static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
 {
     (void)c;
+    light_choose(&light, bl);
     screen_off_s = off_s;
-    backlight_pct = bl;                          /* the base task sets the PWM (policy_dirty) */
     uint8_t b = (uint8_t)bl;
     uint8_t o[2] = { (uint8_t)off_s, (uint8_t)(off_s >> 8) };
     (void)settings_put_key(&set, SET_K_BACKLIGHT, &b, 1, now_ms());   /* each takes the settings lock itself */
@@ -426,8 +446,7 @@ static int browser_remount(void)
 {
     brapp_volume(&bra, 0, 0);
     while (brapp_busy(&bra)) k_sleep(5u * MS);
-    if (!slot.ok || fs_mount_shared(&bvol, &card_share, dev_read, 0, slot.map.start, slot.map.sectors)) return -1;
-    return 0;
+    return card_mount();
 }
 /* the playing folder's path walked again on the volume (bvol, not yet the browser's again): the player's folder */
 static void folder_again(void)
@@ -565,17 +584,34 @@ static void set_changed(void *ctx, uint16_t key)
 #define IFLASH_DMA_CH 2u
 static uint32_t s_iblk[256] __attribute__((aligned(8)));
 static int iread2(uint32_t lba, uint32_t n, void *dst) { return inflash_read(&infl, lba, n, dst); }
+#if INFLASH_FILES || CARDSLOT_FILES              /* switching off: the write under way ends, no other begins */
+static void files_stopping(void *ctx)
+{
+    (void)ctx;
 #if INFLASH_FILES
-static void files_stopping(void *ctx) { (void)ctx; infl.vol.shut = 1; }
-static int files_busy(void *ctx) { (void)ctx; return infl.vol.busy; }
+    infl.vol.shut = 1;
+#endif
+#if CARDSLOT_FILES
+    slot.vol.shut = 1;
+#endif
+}
+static int files_busy(void *ctx)
+{
+    (void)ctx;
+    int busy = 0;
+#if INFLASH_FILES
+    busy |= infl.vol.busy;
+#endif
+#if CARDSLOT_FILES
+    busy |= slot.vol.busy;
+#endif
+    return busy;
+}
 static struct svc_hook files_hook = { .stopping = files_stopping, .busy = files_busy };
 #endif
 static void ivol_up(void)
 {
     if (inflash_mount(&infl, &ivol)) return;
-#if INFLASH_FILES
-    hooks_add(&files_hook);
-#endif
     pcfg.read2 = iread2;
     pcfg.vol[1] = &ivol;
     log_msg("INTERNAL VOLUME");
@@ -717,15 +753,9 @@ static uint8_t app_type(uint8_t t)
 /* ---- power: the screen, the clock, the battery (services/power) -------------------------------------------------- */
 static int usb_present(void) { return board_usb_power(); }
 /* the backlight (peripherals.md § 1.6, UI backlog B-4): PWM0 channel 0 on GPIO2_A4 at 15 kHz, as stock. Its DUTY
-   is the off time (M4 DI-6). The setting 0..100 % is even to the eye (munix/backlight.h), 0 and 1 the least light;
+   is the off time (M4 DI-6). The setting 1..100 % is even to the eye (munix/backlight.h), 0 dark;
    100 % is the pin high as a GPIO (no PWM clock), off the pin low. */
-static int bl_lit;
-static void bl_set(int on)
-{
-    bl_lit = on;
-    board_backlight(on ? (backlight_pct ? backlight_pct : 1u) : 0);
-}
-static void h_backlight(int on) { bl_set(on); }
+static void h_backlight(int on) { light_on(&light, on); }
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
 static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
 static volatile int usb_pc;                     /* a computer configured it */
@@ -754,7 +784,7 @@ static void pm_policy_from_settings(void)
 static void drop_power(void) __attribute__((noreturn));
 static void drop_power(void)
 {
-    bl_set(0);
+    light_on(&light, 0);
     board_screen_sleep(1);
     system_power_off(input_power_down, hooks_off);
 }
@@ -773,7 +803,19 @@ static void keep_all(void)
     }
     if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
     hooks_keep();                                /* the optional parts' */
-    for (int i = 0; hooks_busy() && i < 300; i++) k_sleep(1u * MS);   /* the one under way ends */
+    for (int i = 0; hooks_busy() && i < 600; i++) k_sleep(1u * MS);   /* the one under way ends: a large card may take 0.5 s */
+}
+
+/* the music down, then the DAC and the amplifier, so that nothing clicks when their supply goes. The player's task may be in
+   a card read or waiting for core B: then the power goes without it */
+#ifndef AP30_SOUND_OFF_ORDER
+#define AP30_SOUND_OFF_ORDER PLAYER_OFF_DAC_FIRST
+#endif
+static void sound_off(void)
+{
+    if (!player_up) return;
+    player_cmd(PLAYER_OFF, AP30_SOUND_OFF_ORDER);
+    for (int i = 0; !player_st.off && i < 500; i++) k_sleep(1u * MS);
 }
 
 /* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
@@ -782,8 +824,7 @@ static void battery_off(const char *why)
 {
     log_msg(why);
     if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
-    player_cmd(PLAYER_MUTE, 1);
-    if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+    sound_off();
     keep_all();
     k_sleep(300u * MS);
     base_screen("BATTERY EMPTY", "");
@@ -797,8 +838,7 @@ static void power_off(void)
 {
     log_msg("POWER OFF");
     if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
-    player_cmd(PLAYER_MUTE, 1);
-    if (!player_st.paused) player_cmd(PLAYER_PAUSE, 0);
+    sound_off();
     keep_all();
     card_screen(UI_CARD_OFF);
     disp_wait();
@@ -847,6 +887,11 @@ int ap30_own_area(struct cfg_io *io, uint32_t *lba)
     return settings_flash && inflash_own(&infl, io, lba);
 }
 struct fs_vol *ap30_card(void) { return &bvol; }
+#if CARDSLOT_FILES
+fsw_write_fn ap30_card_write(void) { return cardslot_write; }
+#else
+fsw_write_fn ap30_card_write(void) { return 0; }
+#endif
 struct fs_vol *ap30_internal(fsw_write_fn *write)
 {
     if (write) *write = inflash_writer(&infl);
@@ -908,7 +953,7 @@ void ap30_usb_state(int up, int computer)
 }
 void ap30_before_loader(int dark)
 {
-    if (dark) { bl_set(0); return; }
+    if (dark) { light_on(&light, 0); return; }
     if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     player_cmd(PLAYER_MUTE, 1);
 }
@@ -948,11 +993,14 @@ static void base_entry(void *arg)
 #if CFG_AP30_PLAYER_FLASH_SETTINGS
     settings_open_flash();
 #endif
-    backlight_pct = set.v.backlight;
+    light_init(&light, board_backlight, set.v.backlight, LIGHT_AT_START);
     system_phase(0x10);
     if (blk_srv_start(&blk, s_blk, 256, 12, cardslot_read, &slot)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     ivol_up();
+#if INFLASH_FILES || CARDSLOT_FILES
+    hooks_add(&files_hook);
+#endif
     uint32_t got_panel = 0;
     while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
     while (app.task.state != K_EXITED) k_sleep(1u * MS);
@@ -960,7 +1008,7 @@ static void base_entry(void *arg)
     int cell_ok = power_start(&power, &pm_ops, &pm_policy_default);
     pm_policy_from_settings();
     if (!cell_ok) {
-        bl_set(1);
+        light_on(&light, 1);
         battery_off("BATTERY TOO LOW TO START");
     }
     app.conf = &app_conf;
@@ -977,7 +1025,7 @@ static void base_entry(void *arg)
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     system_phase(0x11);
     while (now_ms() - card_t < SCREEN_SHOWN_MS) k_sleep(1u * MS);
-    bl_set(1);                                   /* the stored Backlight setting, on a finished picture */
+    light_on(&light, 1);                         /* the stored Backlight setting, on a finished picture */
     system_page(now_ms(), 0);                    /* before the UI starts: it draws nothing until it reads "screen on" */
     plapp_update(&pla);                          /* and its first picture has the volume and the track */
     (void)apprun_start(&app);
@@ -1042,11 +1090,12 @@ static void base_entry(void *arg)
             volume_track(t);
             last_page = t;
         }
+        light_step(&light, t);
+        sysa.page.light = (uint8_t)light_now(&light);
         if (policy_dirty) {
             policy_dirty = 0;
             pm_policy_from_settings();
-            backlight_pct = set.v.backlight;
-            if (bl_lit) bl_set(1);               /* a new Backlight setting shows at once */
+            light_saved(&light, set.v.backlight);
         }
         unsigned pe = power_step(&power, t);
         if (power_req || (pe & POWER_HELD)) {
@@ -1096,6 +1145,7 @@ void firmware_start(uint32_t core_hz)
     setapp_init(&seta, &srv, &set, now_ms, set_changed, 0);
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
     sysa.stay_paused = sys_stay_paused;
+    sysa.light_try = sys_light_try;
     sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_TITLE, MUNIX_PRODUCT_VERSION);
 
     k_task_create(&t_srv, &srv_def);

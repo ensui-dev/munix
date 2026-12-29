@@ -31,6 +31,7 @@
 #include "munix/panel.h"
 #include "munix/console.h"
 #include "munix/input.h"
+#include "munix/rk_dmac.h"
 #include "munix/rk_mshc.h"
 #include "munix/sdcard.h"
 #include "munix/part.h"
@@ -219,6 +220,7 @@ static int open_volume(fsw_write_fn wr, const struct fs_entry *in, uint32_t *roo
 static const char *start(void)
 {
     if (sd_identify(&card, MSHC_SDMMC)) return "NO CARD";
+    card.dma = 1;                                /* as the player reads its card */
     if (card.is_sd && sd_set_width4(&card) == 0) {
         sd_set_clock(&card, 25000000u);
         if (sd_set_high_speed(&card) == 0) sd_set_clock(&card, 50000000u);
@@ -244,6 +246,12 @@ static const char *start(void)
    several sizes are timed on it, which leave anything in it */
 static volatile uint32_t us_keep, ms_wide, us_wide;
 static struct wspeed speed[WSPEED_N] = WSPEED_ROWS;
+static volatile uint8_t quiet;                   /* the second task lists nothing while the times are taken */
+/* single sectors all over the volume's first 16 GB: mostly what has been on the card for long. KEEP.BIN was written a moment
+   before, and a card may answer faster there */
+#define OLD_SECT (16u << 21)
+static struct wspeed speed_old = { .what = "R 1 IN 16 GB ", .n = 1, .count = 512, .step = 65521 };
+static int old_io(int write, uint32_t s, uint32_t n) { return write ? -1 : dev_read(0, pmap.start + s, n, wide); }
 static struct fsw_file kept;
 static uint32_t now_us(void) { return (uint32_t)(port_now() / K_TICKS_PER_US); }
 static int speed_io(int write, uint32_t s, uint32_t n) { return write ? fsw_over(&w, &kept, s, n, wide) : dev_read(0, kept.lba + s, n, wide); }
@@ -268,7 +276,11 @@ static int keep(void)
     us_wide = top;
     if ((e = check(&f, 3)) != 0) return e;
     kept = f;
+    quiet = 1;
+    k_sleep(300u * MS);                          /* a listing under way ends */
     for (int i = 0; i < WSPEED_N && !e; i++) { wspeed_run(&speed[i], KEEP_SECT, speed_io, now_us); e = speed[i].rc; }
+    if (!e) { wspeed_run(&speed_old, pmap.sectors < OLD_SECT ? pmap.sectors : OLD_SECT, old_io, now_us); e = speed_old.rc; }
+    quiet = 0;
     return e;
 }
 
@@ -278,6 +290,9 @@ static void test_entry(void *arg)
     static struct fsw_file f;
     for (int i = 0; i < 8; i++) rc[i] = 99;
     k_sleep(300u * MS);
+    rk_dmac1_init();
+    mshc_sleep_while_waiting(1);
+    mshc_use_dma_for(MSHC_SDMMC, 2);
     const char *e = start();
     if (e) { why = e; phase = S_STOP; for (;;) k_sleep(1000u * MS); }
     phase = S_READY;
@@ -316,7 +331,7 @@ static void list_entry(void *arg)
     static struct fs_dir d;
     static struct fs_entry e;
     for (;;) {
-        if (phase == S_START || phase == S_STOP) { k_sleep(50u * MS); continue; }
+        if (phase == S_START || phase == S_STOP || quiet) { k_sleep(50u * MS); continue; }
         uint32_t h = 2166136261u;
         int r = fs_opendir(&vol, &d, 0);
         while (!r && (r = fs_readdir(&d, &e)) > 0) {
@@ -370,8 +385,8 @@ static void draw(void)
     if (phase == S_START) return;
     if (page) {
         l_init(&l); l_str(&l, WSPEED_HEAD); row(&l, GREY);
-        for (int i = 0; i < WSPEED_N; i++) {
-            const struct wspeed *r = &speed[i];
+        for (int i = 0; i <= WSPEED_N; i++) {
+            const struct wspeed *r = i < WSPEED_N ? &speed[i] : &speed_old;
             if (!r->done) continue;
             char t[49];
             wspeed_text(r, t);
@@ -383,6 +398,8 @@ static void draw(void)
             row(&l, GREY);
         }
         if (!speed[0].done) { l_init(&l); l_str(&l, "DOWN MEASURES THIS"); row(&l, GREY); }
+        l_init(&l); l_str(&l, "CARD CLOCK KHZ "); l_dec(&l, card.clk_hz / 1000u, 0); l_str(&l, card.hs ? "  HIGH SPEED" : "  DEFAULT SPEED");
+        l_str(&l, "  DMA"); row(&l, GREY);
         return;
     }
     l_init(&l); l_str(&l, vol.type == FS_EXFAT ? "EXFAT" : "FAT32"); l_str(&l, "  CLUSTER KB "); l_dec(&l, vol.spc / 2u, 0);

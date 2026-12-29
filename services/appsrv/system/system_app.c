@@ -22,6 +22,11 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         if (!a->policy) return SYS_ENOSYS;
         a->policy(a->ctx, m->w[1], m->w[2]);
         return APP_OK;
+    case SYSI_LIGHT_TRY:
+        if (m->w[1] > 100u || m->w[2] > SYSI_TRY_MAX || m->w[3] > 101u) return SYS_EINVAL;
+        if (!a->light_try) return SYS_ENOSYS;
+        a->light_try(a->ctx, m->w[1], m->w[2], (int)m->w[3] - 1);
+        return APP_OK;
     case SYSI_STAY_PAUSED:
         if (!a->stay_paused) return SYS_ENOSYS;
         a->stay_paused(a->ctx);

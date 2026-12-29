@@ -92,6 +92,6 @@ int library_start(struct library *l, const struct library_conf *c)
 int32_t library_serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct library *l = ctx;
-    if (m->w[0] >= LIB_STATUS && m->w[0] <= LIB_UPDATE) return libapp_serve(&l->app, c, m);
+    if (m->w[0] >= LIB_STATUS && m->w[0] <= LIB_SEARCH) return libapp_serve(&l->app, c, m);
     return l->next ? l->next(l->next_ctx, c, m) : SYS_ENOSYS;
 }

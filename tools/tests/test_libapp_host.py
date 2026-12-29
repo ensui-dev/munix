@@ -25,7 +25,8 @@ FAVS = ["services/appsrv/library_favs/library_favs.c", "services/appsrv/favs/fav
         *["-I" + i for i in ("services/appsrv/library_favs/include", "services/appsrv/favs/include", "services/appsrv/browser/include",
                              "services/favs/include", "services/browser/include")]]
 
-LISTS = ["services/library/playlists/playlists.c", "services/library/playlists/m3u.c", "-Iservices/library/playlists/include"]
+LISTS = ["services/library/playlists/playlists.c", "services/library/playlists/m3u.c", "-Iservices/library/playlists/include",
+         "services/library/search/search.c", "-Iservices/library/search/include"]
 
 
 def count(files_):

@@ -22,6 +22,8 @@ struct sysapp {
     void (*power_off)(void *ctx);
     void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct);
     void (*stay_paused)(void *ctx);              /* NULL or set after sysapp_init (SYSI_STAY_PAUSED) */
+    void (*light_try)(void *ctx, uint32_t backlight_pct, uint32_t ms, int keep);   /* the same (SYSI_LIGHT_TRY).
+                                                    ms 0: no more; keep: to be saved, -1 nothing */
     void *ctx;
     uint32_t app_id;                             /* hash of the running app's id (sysapp_app) */
     uint32_t kept_id;

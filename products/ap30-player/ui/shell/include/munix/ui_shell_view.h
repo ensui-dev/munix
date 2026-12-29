@@ -28,6 +28,7 @@ struct ui_shell_view {
     const char *adj;                             /* a level is being set: its name, adj_text and adj_level (0 to 100); or NULL */
     char adj_text[UI_VAL_MAX];
     int adj_level;
+    int dim;                                     /* the question whether to keep adj_level, too dark for some: sh->dim; 0: none */
     int eq;                                      /* the equaliser: the band chosen + 1 (name in val[0], gains in eq_g); 0: not here */
     int8_t eq_g[5];
     unsigned popup;                              /* UI_VOL_*: the volume or the countdown over the screen; 0 none */

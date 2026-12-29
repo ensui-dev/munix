@@ -164,6 +164,9 @@ static void changed(void *c, uint16_t k) { (void)c; changed_key = k; }
 static int powered_off;
 static uint32_t pol_off, pol_bl;
 static void power_off(void *c) { (void)c; powered_off++; }
+static uint32_t try_bl = 99, try_ms;
+static int try_keep;
+static void light_try(void *c, uint32_t bl, uint32_t ms, int keep) { (void)c; try_bl = bl; try_ms = ms; try_keep = keep; }
 static void policy(void *c, uint32_t s, uint32_t b) { (void)c; pol_off = s; pol_bl = b; }
 
 static struct appsrv srv, srv_io;               /* the quick services; the browser in its own */
@@ -716,6 +719,18 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
     m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    m = msg(SYSI_LIGHT_TRY, 0, 15000, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_ENOSYS);        /* this system has none */
+    sya.light_try = light_try;
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && try_bl == 0 && try_ms == 15000 && try_keep == -1 && pol_bl == 80);
+    m = msg(SYSI_LIGHT_TRY, 5, 15000, 71, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && try_bl == 5 && try_keep == 70);
+    m = msg(SYSI_LIGHT_TRY, 5, 15000, 102, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    m = msg(SYSI_LIGHT_TRY, 101, 15000, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    m = msg(SYSI_LIGHT_TRY, 5, SYSI_TRY_MAX + 1u, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL && try_ms == 15000);
     m = msg(SYSI_STAY_PAUSED, 0, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK);
     CHECK(stays == 1);

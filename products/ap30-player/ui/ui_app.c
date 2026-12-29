@@ -1034,7 +1034,8 @@ static void prefs_load(struct ui_prefs *p)
     p->density = (uint8_t)get_u(SETK_DENSITY, p->density, 1);
     p->font = (uint8_t)get_u(SETK_FONT, p->font, 1);
     p->screen_off_s = (uint16_t)get_u(SETK_SCREEN_OFF, p->screen_off_s, 2);
-    p->backlight = (uint8_t)get_u(SETK_BACKLIGHT, p->backlight, 1);
+    unsigned bl = get_u(SETK_BACKLIGHT, p->backlight, 1);
+    if (bl) p->backlight = (uint8_t)bl;          /* (0, dark, isn't taken up at a start: the light is the default's) */
     uint32_t vs = get_u(SETK_VOL_SHOW, 0, 1);
     p->vol_show = vs <= 2u ? (uint8_t)vs : 0;
     uint32_t vl = get_u(SETK_VOL_LIMIT, p->vol_limit, 1);
@@ -1088,6 +1089,14 @@ static void prefs_keep(void *c, const struct ui_prefs *p)
         (void)app_req(APP_CAP_SYSTEM, &m);
     }
     kept = *p;
+}
+
+/* shown, not kept; keep >= 0 is what comes back, kept in the same step so that it doesn't show in between */
+static void light_try(int percent, uint32_t ms, int keep)
+{
+    sys_msg m = { { SYSI_LIGHT_TRY, (uint32_t)percent, ms, (uint32_t)(keep + 1), 0, 0 } };
+    if (keep >= 0) kept.backlight = (uint8_t)keep;
+    (void)app_req(APP_CAP_SYSTEM, &m);
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
@@ -1274,6 +1283,7 @@ int app_main(const struct app_start *st)
 #endif
     if (ul_init(&lib_ops)) ops.lib = &lib_ops;   /* (its first screen is the home) */
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
+    sh.light = light_try;
     sh.folder_empty = bad_folder ? "Can't read this folder" : 0;   /* (the folder was read before the shell began) */
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
     parts_news();
@@ -1294,6 +1304,7 @@ int app_main(const struct app_start *st)
         }
         /* with the screen off nothing is drawn: the shell keeps what changed, and the first pass after the screen
            comes back draws it (the panel kept its picture meanwhile) */
+        if (ssp && !ss.screen_on) ui_shell_dim_end(&sh);
         if (!ssp || ss.screen_on) {
             (void)app_gfx_sync(&lease);
             draw_lazy = !draw_skip && !(fast_seen && sys_time_ms() - fast_ms < FAST_MS);
