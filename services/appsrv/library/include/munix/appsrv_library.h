@@ -15,6 +15,7 @@
 #define MUNIX_APPSRV_LIBRARY_H
 
 #include "munix/appsrv.h"
+#include "munix/fswcheck.h"
 #include "munix/libfile.h"
 #include "munix/libread.h"
 #include "munix/svc_library.h"
@@ -62,7 +63,10 @@ struct libapp_src { uint8_t list, zero; uint16_t raw; uint32_t a[2], b[2], song[
 struct libapp {
     const struct libapp_ops *ops;
     struct fs_vol *card;                         /* what the lists are about: only read */
-    struct lf f;                                 /* where they are kept; f.v (NULL: nowhere), f.write given by libapp_init */
+    struct lf f;                                 /* where they are kept: f.v (NULL: nowhere), f.write are the card's or: */
+    struct fs_vol *home;                         /* the internal volume */
+    fsw_write_fn home_write;
+    fsw_write_fn card_write;                     /* 0: the card is only read */
     struct libapp_view *view;
     const struct libapp_favs *favs;              /* 0: none (set after libapp_init) */
     struct lib_reader q;
@@ -70,6 +74,11 @@ struct libapp {
     struct libapp_src src;
     volatile uint8_t taken, stop, again;         /* again: read every file's tags (LIB_UPDATE) */
     uint32_t now[2];                             /* the identity of the card's song that plays, 0 0: none (the product's) */
+    /* The card is the first choice. One without an index stays with the one the home has for it (until LIB_UPDATE), and what
+       can't be written on the card is written there. An index at home goes once the card's was found good at a mount */
+    uint8_t at_card, card_no, card_had, stuck;   /* f is the card's; it can't be written to; it has lists all the same;
+                                                    nor can the home (LIB_P_*): the card's old lists stay */
+    struct fsw_sound sound;                      /* f.v was marked as not cleanly removed, and is all right */
     uint8_t done, found;                         /* of the volume of `gen`: looked at to the end; its file looked for */
     uint32_t home_gen, gen, slow_at;                       /* slow_at: when a write took long, 0: not lately */
     uint32_t need;                               /* sectors of the file that was asked for */
@@ -79,6 +88,8 @@ struct libapp {
 /* buf: LQ_BUFS sectors for the reader. la may lie in memory that is not zeroed */
 void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fsw_write_fn write, struct libapp_view *view, uint32_t *buf,
                  const struct libapp_ops *ops);
+/* before the first libapp_work: the index belongs on the card, and `home` is for a card that can't be written to */
+void libapp_card(struct libapp *la, fsw_write_fn write);
 /* what there is to do now; returns the time to sleep until the next call, in ms */
 uint32_t libapp_work(struct libapp *la);
 /* A list that plays (munix/player.h's player_src): by identities, so it is found again after an update, and the row as a

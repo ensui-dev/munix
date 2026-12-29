@@ -31,7 +31,12 @@ struct disp_stats {
 /* fb: DISP_FB_BYTES, 4-byte aligned, reachable by DMAC1; dma_ch: a free DMAC1 channel; the display task runs at
    prio. Call from a task after the panel is initialised (panel_init); takes the panel over (MADCTL 0x00). */
 void disp_init(uint16_t *fb, unsigned dma_ch, uint8_t prio);
-uint16_t *disp_fb(void);
+uint16_t *disp_fb(void);                         /* NULL while it is lent */
+/* the screen is dark and its buffer goes to somebody else (munix/mem.h): after disp_wait(), with nobody drawing. Until
+   disp_back() drawing and flushing do nothing; the panel keeps its picture. The buffer comes back black, and nothing is sent
+   before somebody draws */
+void disp_lend(void);
+void disp_back(uint16_t *fb);
 
 void disp_fill(int x0, int y0, int x1, int y1, uint16_t c);
 /* 5x7 glyphs in 6x8 cells, scaled; returns the x after the last cell (whole characters only, as con_text) */

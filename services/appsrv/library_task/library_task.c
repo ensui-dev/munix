@@ -20,7 +20,8 @@ static int playing(void) { return lib->conf->load() != LIBRARY_QUIET; }
 static int may_write(int create)
 {
     int load = lib->conf->load();
-    return !computer() && (load == LIBRARY_QUIET || (load == LIBRARY_LIGHT && !create));
+    /* (the card: only while nothing plays, until its longest writes are measured on the device, T25) */
+    return !computer() && (load == LIBRARY_QUIET || (load == LIBRARY_LIGHT && !create && !lib->app.at_card));
 }
 static int may_change(const struct k_task *t) { return lib->conf->may_change(t); }
 static int cant(unsigned format, uint32_t rate, unsigned ch) { return lib->conf->cant ? lib->conf->cant(format, rate, ch) : 0; }
@@ -35,7 +36,7 @@ static int write(void *ctx, uint32_t lba, uint32_t n, const void *buf)
     const struct lib_vol *v = &lib->app.st.vol[0];
     uint32_t t = now_ms();
     if (!sorting && v->to_read && v->read == v->to_read) sorting = t;
-    int e = lib->conf->write(ctx, lba, n, buf);
+    int e = (lib->app.at_card ? lib->conf->card_write : lib->conf->write)(ctx, lba, n, buf);
     t = now_ms() - t;
     if (t > times.write_ms) times.write_ms = t;
     wrote++;
@@ -62,10 +63,12 @@ void library_times(struct library_times *t)
     port_crit_exit(k);
     t->stack = lib ? k_stack_unused(&lib->task) : 0;
 }
-#define WRITE write
+#define WRITE (c->write ? write : 0)
+#define CARD_WRITE write
 #else
 #define work(l) libapp_work(&(l)->app)
 #define WRITE c->write
+#define CARD_WRITE c->card_write
 #endif
 static const struct libapp_ops ops = { take, give, nap, now_ms, computer, may_write, playing, may_change, cant, changed, also };
 
@@ -86,6 +89,7 @@ int library_start(struct library *l, const struct library_conf *c)
     lib = l;
     l->conf = c;
     libapp_init(&l->app, c->card, c->home, WRITE, (struct libapp_view *)(void *)(RAM + STACK), l->sect, &ops);
+    if (c->card_write) libapp_card(&l->app, CARD_WRITE);
     return k_task_create(&l->task, &def) ? 0 : -1;
 }
 

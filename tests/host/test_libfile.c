@@ -306,6 +306,14 @@ int main(int argc, char **argv)
         CHECK(!l.f.sectors && l.io.wr(l.io.ctx, 0, 1, sec));
         return 0;
     }
+    if (!strcmp(argv[2], "check")) {             /* marked as not cleanly removed */
+        static struct fsw_check k;
+        uint32_t *b = (uint32_t *)(((uintptr_t)win + 7u) & ~(uintptr_t)7u);
+        e = lf_check(&l, &k, &dir, &ent, b, 8, 0);
+        printf("check %d writes %ld", e, writes);
+        printf(" make %d\n", make(&fresh));
+        return 0;
+    }
     CHECK(e == LF_NONE && l.io.rd(l.io.ctx, 0, 1, sec) && l.io.wr(l.io.ctx, 0, 1, sec));
     writes = 0;
     CHECK(make(&fresh) == LF_OK && fresh && index_in_it() < 0);

@@ -80,6 +80,7 @@ static void mark(int x0, int x1) { mark_rect(x0, 0, x1, DISP_H - 1); }
 
 static int clip(int *x0, int *y0, int *x1, int *y1)
 {
+    if (!fb) return 0;                           /* lent: nothing to draw into */
     if (*x0 < 0) *x0 = 0;
     if (*y0 < 0) *y0 = 0;
     if (*x1 >= DISP_W) *x1 = DISP_W - 1;
@@ -112,7 +113,7 @@ void disp_touch_rect(int x0, int y0, int x1, int y1)
 
 void disp_pixel(int x, int y, uint16_t c)
 {
-    if (x < 0 || y < 0 || x >= DISP_W || y >= DISP_H)
+    if (!fb || x < 0 || y < 0 || x >= DISP_W || y >= DISP_H)
         return;
     *at(x, y) = c;
     mark_rect(x, y, x, y);
@@ -203,6 +204,20 @@ void disp_flush(void)
     if (m_req) *m_req = seq;
     port_crit_exit(c);
     k_signal(&t_disp, BIT_FLUSH);
+}
+
+void disp_lend(void)
+{
+    uint32_t c = port_crit_enter();
+    fb = 0;
+    ndrawn = 0;
+    port_crit_exit(c);
+}
+
+void disp_back(uint16_t *buf)
+{
+    for (uint32_t *w = (uint32_t *)(void *)buf, *e = w + DISP_W * NATIVE_COLS / 2u; w < e; w += 2) { w[0] = 0; w[1] = 0; }
+    fb = buf;
 }
 
 void disp_wait(void)

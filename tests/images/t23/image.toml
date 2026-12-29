@@ -12,7 +12,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/power", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/appsrv/browser", "services/appsrv/settings", "services/appsrv/system",
-              "products/ap30-player/ui", "tests/images/t23"]
+              "tests/images/t23/ui", "tests/images/t23"]
 image = "T23.IMG"
 first_stage = "products/first-stage/image.toml"   # as the AP30 player: the code starts higher, for the app arena
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).

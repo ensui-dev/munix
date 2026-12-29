@@ -106,6 +106,23 @@ static int away(struct lf *l, const struct fs_entry *in, const char *name)
     return e == FSW_ENOENT ? 0 : e;
 }
 
+int lf_check(struct lf *l, struct fsw_check *k, struct fs_dir *dir, struct fs_entry *ent, uint32_t *buf, uint32_t n, int (*turn)(void))
+{
+    char name[13];
+    int e = fsw_open(l->w, l->v, l->write, buf, n);
+    if (e != FSW_EDIRTY) return e;
+    if ((e = fsw_check_start(k, l->w, l->v, buf, n)) != 0) return e;
+    name_of(l, name);
+    for (unsigned i = 0; i < 3u; i++) {          /* the folder, and what may be written to in it */
+        top(ent);
+        e = look(l, dir, ent, FS_HOME, FS_ATTR_DIR, ent);
+        if (e > 0 && i) e = look(l, dir, ent, i == 1u ? name : TEMP, 0, ent);
+        if (e < 0 || (e && ent->cluster && (e = fsw_check_own(k, ent)) != 0)) return e;
+    }
+    while ((e = fsw_check_step(k, 4)) > 0) if (turn && turn()) return FSW_ESTALE;
+    return e;
+}
+
 int lf_make(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *win, uint32_t nwin, uint32_t want, int *fresh)
 {
     char name[13];
@@ -166,4 +183,16 @@ int lf_make(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *wi
     if (!e) e = marked(l, win);
     if (e) l->lba = l->f.sectors = 0;
     return e == LF_NONE ? FS_EIO : e;
+}
+
+int lf_remove(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *win, uint32_t nwin)
+{
+    char name[13];
+    if (lf_open(l, dir, ent)) return 0;
+    int e = fsw_open(l->w, l->v, l->write, win, nwin);
+    if (e) return e;
+    name_of(l, name);
+    top(ent);
+    e = look(l, dir, ent, FS_HOME, FS_ATTR_DIR, ent);
+    return e <= 0 ? e : away(l, ent, name);
 }

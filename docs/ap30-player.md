@@ -305,6 +305,14 @@ on trial with `SYSI_LIGHT_TRY` (`services/light`, `munix/light.h`: for any firmw
 one comes back by itself. A saved 0 isn't taken up at the next start (70 % then), so switching off and on brings the
 picture back. **To be seen on the device:** the light at 1, and is anything heard from it in headphones.
 
+**The frame buffer is lent while the screen is off (2026-12-28; ap30emu, not on the device yet):** snapshots of all memory
+showed about 260 of 1,024 KiB idle with the screen off and music playing, more than half of it the frame buffer. Now the UI
+releases it when the screen goes off, and it goes to a pool of the kernel (`kernel/mem`, `munix/mem.h`), 138 KiB of it; the
+base takes it back when the screen comes on or when it has something to show itself. Nobody borrows it yet. Tried with a
+borrower that wrote noise into it: 40 times off and on, switching off, and the UI ended twice, all while it was lent.
+Pictures and sound were the same as before; the light comes on up to 20 ms later, as it waits for the first new picture
+(100 ms at most).
+
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
 played. It now names the coming track at once: the title 0.15 s after Play. Fixed the same day (found by review): in that window a skip, seek or resume reported frame 0, not its target, so a second seek or a Previous would have started from 0 and the resume point could have been saved as 0; it now reports the target (after a reset the now-bar shows the resume time at once). A noise track showed that nothing of
@@ -336,7 +344,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 2304fc7725a8e3fe373abb2556279bd7446c8c5c4c7693ad8244e5149b50328f.
+Image sha256 880063e710799b841b61c73ee9bd255f9aff789057f8d599ff5898e7a10980dd.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

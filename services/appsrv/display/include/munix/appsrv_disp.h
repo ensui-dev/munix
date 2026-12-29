@@ -19,6 +19,9 @@ struct dispapp {
     struct k_task *holder;                       /* holds the lease, or NULL */
     uint32_t format, board_id;
     uint8_t held, held_dirty;                    /* the screen is off: flushes are taken but not sent */
+    uint8_t went_off, fresh;                     /* off since the last flush; leased, but nothing flushed yet */
+    void (*spare)(void);                         /* may be NULL: the app has released the dark screen, and nobody draws:
+                                                    its buffer can go (disp_lend()); called in the server's task */
     struct app_display_page page;
     uint32_t draws, flushes;
 };
@@ -32,5 +35,10 @@ void dispapp_revoke(struct dispapp *d);
 /* the screen goes off (1) or comes back (0; the power manager's display_hold): while held, an app's flushes return
    at once and send nothing (the panel sleeps or is dark); on release the whole screen is sent once if any came */
 void dispapp_hold(struct dispapp *d, int hold);
+/* the screen is on again and its buffer is back (disp_back()): the app that released it is told to lease (APP_EV_LEASE) */
+void dispapp_again(struct dispapp *d);
+/* 1: what shows is the app's picture of now; 0: its first one after the buffer was lent is still to come (the light can
+   wait for it, but not for ever) */
+int dispapp_drawn(const struct dispapp *d);
 
 #endif

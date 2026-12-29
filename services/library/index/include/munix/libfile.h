@@ -14,7 +14,7 @@
 #define MUNIX_LIBFILE_H
 
 #include <stdint.h>
-#include "munix/fsw.h"
+#include "munix/fswcheck.h"
 #include "munix/idxfile.h"
 
 /* A file of n sectors: two copies, the scratch space, and a last sector that says that the rest was made ready. Every
@@ -43,9 +43,16 @@ enum { LF_OK = 0, LF_NONE = 1 };        /* else FS_E*, FSW_E* */
 uint32_t lf_size(uint32_t songs);
 /* LF_OK: io.rd works, and what is in the file is the library's. dir, ent: the caller's, for this call */
 int lf_open(struct lf *l, struct fs_dir *dir, struct fs_entry *ent);
+/* before lf_make and lf_remove, with l->w zeroed (munix/fswcheck.h: and a result given back): a volume marked as not
+   cleanly removed is looked at. LF_OK: it can be written to, as far as that goes; FSW_EDIRTY: not before a computer has
+   repaired it. turn: between a few reads each, not 0 = stop (FSW_ESTALE); buf: n sectors, 9 or more, for this call */
+int lf_check(struct lf *l, struct fsw_check *k, struct fs_dir *dir, struct fs_entry *ent, uint32_t *buf, uint32_t n, int (*turn)(void));
 /* after lf_open, whatever it said. want: a size from lf_size; a smaller file is deleted and made anew, as large as there is
    room for. 0: whatever is there will do, or the smallest. LF_OK: io.wr works too; *fresh: the file is new or was emptied,
    so ix_open again. win: nwin sectors, 8-byte aligned, for this call (one at least) */
 int lf_make(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *win, uint32_t nwin, uint32_t want, int *fresh);
+/* the file of l's volume goes (l->v, serial, vsectors, w, write given), if lf_open finds a good one. 0 = it is gone or
+   there was none */
+int lf_remove(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *win, uint32_t nwin);
 
 #endif

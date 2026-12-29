@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* The player's music library: looks through the microSD, keeps the index on the internal volume and plays its lists
-   (munix/library_task.h, munix/library_play.h). It builds the index in the player's work memory, which is also the USB
-   class's transfer buffers (ap30_workram.h). */
+/* The player's music library: looks through the microSD, keeps the index on that card, or on the internal volume where
+   the card can't be written to, and plays its lists (munix/library_task.h, munix/library_play.h). It builds the index in
+   the player's work memory, which is also the USB class's transfer buffers (ap30_workram.h). */
 #include "munix/appsrv_browser.h"
 #include "munix/coreb_module.h"
 #include "munix/hooks.h"
@@ -38,8 +38,9 @@ static void start(void)
     static const struct library_play_conf play = { &lib, ap30_playing_where, ap30_playing_folder, before };
     static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept };
     struct brapp *b = ap30_browser();
-    conf.home = ap30_internal(&conf.write);
-    if (!conf.write) return;                     /* no files are written in this image: apps find no library */
+    conf.home = ap30_internal(&conf.write);      /* (a writer for one of the two is enough) */
+    conf.card_write = ap30_card_write();         /* 0: the index stays on the internal volume */
+    if (!conf.write && !conf.card_write) return; /* no files are written in this image: apps find no library */
     conf.srv = b->srv;
     conf.card = ap30_card();
     conf.work = ap30_workram();

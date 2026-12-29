@@ -18,7 +18,7 @@ HOSTCC = shutil.which("cc") or shutil.which("gcc")
 INC = ["services/appsrv/include", "services/appsrv/library/include", "services/library/include", "services/library/index/include", "services/storage/include",
        "sdk/include", "kernel/include", "kernel/user/include", "soc/rknanod/include"]
 SOURCES = ["services/appsrv/library/library_app.c", *walk.SOURCES, "services/library/index/libfile.c", "services/storage/fs.c",
-           "services/storage/fsw.c", "soc/rknanod/src/crc32.c", "tests/host/test_libapp.c"]
+           "services/storage/fsw.c", "services/storage/fswcheck.c", "soc/rknanod/src/crc32.c", "tests/host/test_libapp.c"]
 
 
 FAVS = ["services/appsrv/library_favs/library_favs.c", "services/appsrv/favs/favs_app.c", "services/favs/favs.c",
@@ -66,6 +66,12 @@ class LibappHost(unittest.TestCase):
         files.fat32(self.home, "")
         self.run_it("good", count(walk.ALL))
 
+    def test_card(self):                         # the index on the card
+        for make, songs in ((walk.make_fat32, count(walk.FEW)), (walk.make_exfat, count(walk.ALL))):
+            make(self.img)
+            files.fat32(self.home, "")
+            self.run_it("card", songs)
+
     def test_favourites(self):
         walk.make_fat32(self.img)
         files.fat32(self.home, "")
@@ -104,8 +110,13 @@ class LibappHost(unittest.TestCase):
         walk.make_exfat(self.img)
         files.exfat(self.home, "", sectors=16000)
         self.run_it("room", 0)
-        files.exfat(self.home, "", dirty=True)
+        files.exfat(self.home, "", dirty=True, broken=True)
         self.run_it("eject", 0)
+
+    def test_not_ejected(self):                  # only the mark is left: written to all the same
+        walk.make_exfat(self.img)
+        files.exfat(self.home, "", dirty=True)
+        self.run_it("good", count(walk.ALL))
 
 
 if __name__ == "__main__":

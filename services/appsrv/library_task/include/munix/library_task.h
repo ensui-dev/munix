@@ -21,9 +21,11 @@ enum {
 
 struct library_conf {
     struct appsrv *srv;                          /* told APP_EV_LIBRARY */
-    struct fs_vol *card;                         /* what the library is about: only read */
+    struct fs_vol *card;                         /* what the library is about */
+    fsw_write_fn card_write;                     /* its index is kept there, and at home when it can't be; 0: only at home */
     struct fs_vol *home;                         /* where its index is kept, 0: nowhere (LIB_P_HOME) */
-    fsw_write_fn write;                          /* to the home, in its device's task (munix/fsw.h) */
+    fsw_write_fn write;                          /* to the home, in its device's task (munix/fsw.h). 0: not at all, only with a
+                                                    card_write */
     struct lend *work;                           /* LIBAPP_WORK bytes, 8-byte aligned, only while it looks or builds: RAM of
                                                     somebody who can wait for it, or its own */
     uint8_t prio;                                /* below everything that plays or draws */

@@ -72,7 +72,9 @@ void disp_blit(int x, int y, int w, int h, const uint16_t *px) { (void)x; (void)
 void disp_touch_rect(int x0, int y0, int x1, int y1) { touches++; last_touch[0] = x0; last_touch[1] = y0; last_touch[2] = x1; last_touch[3] = y1; }
 void disp_flush(void) { flushes++; if (mir_req) (*mir_req)++; }
 void disp_wait(void) { waits++; if (mir_done && mir_req) *mir_done = *mir_req; }
-uint16_t *disp_fb(void) { return fb; }
+static int lent;
+uint16_t *disp_fb(void) { return lent ? 0 : fb; }
+static void on_spare(void) { lent = 1; }
 void disp_mirror(volatile uint32_t *req, volatile uint32_t *done, volatile uint32_t *last_us) { mir_req = req; mir_done = done; (void)last_us; }
 
 /* ---- fake player ---- */
@@ -290,6 +292,38 @@ int main(int argc, char **argv)
     dispapp_revoke(&dsp);                                              /* the system takes the screen back */
     m = msg(APP_GFX_FLUSH, 0, 0, 0, 0, 0);
     CHECK(signalled == APP_EV_LEASE && call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_ESTATE);
+
+    /* the frame buffer lent while the screen is off */
+    k_msg_t le = msg(APP_GFX_LEASE, 0, 0, 0, 0, 0), re = msg(APP_GFX_RELEASE, 0, 0, 0, 0, 0), fl = msg(APP_GFX_FLUSH, 0, 0, 0, 0, 0);
+#define DO(m0) (m = (m0), call(&srv, &app, APP_CAP_DISPLAY, &m))
+    CHECK(DO(le) == APP_OK && DO(fl) == APP_OK);
+    signalled = 0;
+    CHECK(DO(re) == APP_OK && !lent && !signalled);                    /* nobody wants it: as before */
+    dsp.spare = on_spare;
+    CHECK(DO(le) == APP_OK && DO(re) == APP_OK && !lent && !signalled);   /* the screen is on: only released */
+    CHECK(DO(le) == APP_OK && DO(fl) == APP_OK);
+    dispapp_hold(&dsp, 1);
+    CHECK(!lent && dispapp_drawn(&dsp) == (pg->flush_queued == pg->flush_done));   /* the app hasn't let go of it */
+    CHECK(DO(re) == APP_OK && lent && !signalled);
+    CHECK(DO(le) == SYS_ESTATE && DO(fl) == SYS_ESTATE);               /* gone: no lease before it is back */
+    int f1 = flushes, t1 = touches;
+    dispapp_hold(&dsp, 0);
+    CHECK(!signalled && flushes == f1 && touches == t1 && !dispapp_drawn(&dsp) && DO(le) == SYS_ESTATE);
+    lent = 0;
+    dispapp_again(&dsp);
+    CHECK(signalled == APP_EV_LEASE && !dispapp_drawn(&dsp));
+    CHECK(DO(le) == APP_OK && !dispapp_drawn(&dsp));                   /* the light waits for the picture, not the lease */
+    signalled = 0;
+    CHECK(DO(re) == APP_OK && !lent && signalled == APP_EV_LEASE);     /* it still thought the screen was off: told again */
+    CHECK(DO(le) == APP_OK && DO(fl) == APP_OK);
+    disp_wait();
+    CHECK(dispapp_drawn(&dsp));
+    dispapp_hold(&dsp, 1);
+    dispapp_hold(&dsp, 0);                                             /* off and on before the app noticed */
+    signalled = 0;
+    CHECK(DO(re) == APP_OK && !lent && signalled == APP_EV_LEASE);
+    dsp.spare = 0;
+    waits = 1;
 
     /* input: in order, with the wheel's detents; the front app only */
     signalled = 0;

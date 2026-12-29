@@ -55,7 +55,8 @@ enum {
                                            w5 = the display page (struct app_display_page) */
     APP_GFX_FLUSH = 6,                  /* w1 = struct app_rect[], w2 = count (<= 4; 0 = the whole screen) */
     APP_GFX_SYNC = 7,                   /* returns once every queued flush is on the panel */
-    APP_GFX_RELEASE = 8,
+    APP_GFX_RELEASE = 8,                /* also when the screen went off (sys_status.screen_on): the system can use the frame
+                                           buffer meanwhile, and sends APP_EV_LEASE when the screen is on again */
 };
 #define APP_FB_ROWS        0u           /* pixel (x, y) at fb[y * w + x] */
 #define APP_FB_COLUMNS_RTL 1u           /* pixel (x, y) at fb[(w - 1 - x) * h + y] (the AP30) */

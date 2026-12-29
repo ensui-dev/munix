@@ -41,13 +41,25 @@ void dispapp_revoke(struct dispapp *d)
 
 void dispapp_hold(struct dispapp *d, int hold)
 {
-    if (hold) { d->held = 1; return; }
-    d->held = 0;
+    if (hold) { d->held = 1; d->went_off = 1; return; }
+    d->held = 0;                                 /* first: a release from here on is answered at once (serve) */
+    if (!disp_fb()) { d->held_dirty = 0; d->fresh = 1; return; }
     if (d->held_dirty) {
         d->held_dirty = 0;
         disp_touch_rect(0, 0, DISP_W - 1, DISP_H - 1);
         disp_flush();
     }
+}
+
+void dispapp_again(struct dispapp *d)
+{
+    d->fresh = d->may_lease != 0;
+    appsrv_signal(d->srv, APP_EV_LEASE);
+}
+
+int dispapp_drawn(const struct dispapp *d)
+{
+    return !d->fresh && d->page.flush_queued == d->page.flush_done;
 }
 
 static int16_t lo16(uint32_t v) { return (int16_t)(v & 0xFFFFu); }
@@ -118,7 +130,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
     if (!appsrv_is_front(c)) return SYS_ESTATE;
     switch (m->w[0]) {
     case APP_GFX_LEASE:
-        if (c->task != d->may_lease) return SYS_ESTATE;
+        if (c->task != d->may_lease || !disp_fb()) return SYS_ESTATE;
         d->holder = c->task;
         m->w[1] = (uint32_t)(uintptr_t)disp_fb();
         m->w[2] = d->format;
@@ -144,6 +156,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         }
         d->flushes++;
         disp_flush();
+        d->fresh = d->went_off = 0;              /* it draws: it knows that the screen is on */
         return APP_OK;
     }
     case APP_GFX_SYNC:
@@ -151,7 +164,12 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         disp_wait();
         return APP_OK;
     case APP_GFX_RELEASE:
-        if (c->task == d->holder) d->holder = 0;
+        if (c->task != d->holder) return APP_OK;
+        d->holder = 0;
+        if (!d->went_off || !d->spare) return APP_OK;
+        disp_wait();                             /* (the base may switch the screen on meanwhile) */
+        if (d->held) d->spare();
+        else dispapp_again(d);                   /* on again already: it was only late */
         return APP_OK;
     default:
         return window_call(d, c, m);

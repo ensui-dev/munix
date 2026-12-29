@@ -130,10 +130,25 @@ static void publish(struct libapp *la, const struct ix *x, unsigned busy_now)
         n.genres = (uint16_t)m->genres;
         n.playlists = la->q.lists ? (uint16_t)m->lists : 0u;
         n.left_out = m->left_out;
+        n.bad_folders = (uint16_t)(m->bad_folders > 0xFFFFu ? 0xFFFFu : m->bad_folders);
         if (m->left_out) n.problem = LIB_P_LEFT_OUT;
     } else la->view->x.cur = -1;
     for (unsigned i = 0; i < LQ_BUFS; i++) la->q.have[i] = 0;
     page(la, &n);                                /* (inside the lock: a request sees the counter and the lists together) */
+    unlock(la);
+}
+
+/* the index is kept on the card, or at home, from now on */
+static void settle(struct libapp *la, unsigned card)
+{
+    publish(la, 0, LIB_B_WORKING);
+    lock(la);                                    /* (a request may be reading through f) */
+    la->f.v = card ? la->card : la->home;
+    la->f.write = card ? la->card_write : la->home_write;
+    la->f.lba = la->f.f.sectors = 0;
+    la->at_card = (uint8_t)card;
+    la->home_gen = la->f.v ? la->f.v->gen : 0;
+    la->found = 0;
     unlock(la);
 }
 
@@ -217,6 +232,17 @@ static unsigned problem_of(int e)
     default: return LIB_P_WRITE;
     }
 }
+/* the index can't be written here: the other place, if that wasn't tried */
+static int elsewhere(struct libapp *la, unsigned problem)
+{
+    if (la->at_card && !la->stuck && la->home_write) {
+        la->card_no = 1;
+        la->card_had = la->view->x.cur >= 0;
+    } else if (!la->at_card && la->card_had) la->stuck = (uint8_t)problem;
+    else return 0;
+    settle(la, !la->at_card);
+    return 1;
+}
 /* nothing more can be done for this volume: the old lists stay if there are any */
 static void fail(struct libapp *la, unsigned problem)
 {
@@ -224,7 +250,7 @@ static void fail(struct libapp *la, unsigned problem)
         if (over(la)) return;
         la->ops->nap(50);
     }
-    if (over(la)) return;
+    if (over(la) || (problem != LIB_P_LEFT_OUT && elsewhere(la, problem))) return;
     la->done = 1;
     la->again = 0;
     unsigned s = la->st.vol[0].state;
@@ -250,25 +276,56 @@ static int lists(struct lb *b)                   /* (the sort had the walk's mem
     return e;
 }
 
+/* the index where it is kept now: 1 = good, of this card */
+static int open_index(struct libapp *la, struct work *k)
+{
+    la->f.serial = la->card->serial;
+    la->f.vsectors = la->card->sectors;
+    k->x.cur = -1;
+    if (!la->f.v || fs_state(la->f.v) != FS_READY || lf_open(&la->f, &k->lw.dir, &k->lw.ent) ||
+        ix_open(&k->x, &la->f.io, la->f.copy, k->buf)) return 0;
+    const struct li_meta *m = (const struct li_meta *)(const void *)k->x.meta;
+    return k->x.cur >= 0 && m->serial == la->f.serial && m->sectors == la->f.vsectors;
+}
+/* f's volume, or l's, can be written to as far as its folders go. The check lies in the tags' memory */
+static int checked(struct libapp *la, struct work *k, struct lf *l)
+{
+    _Static_assert(sizeof(struct fsw_check) <= 3u * 512u, "it fits there");
+    __builtin_memset(&k->w, 0, sizeof k->w);
+    fsw_sound_put(&k->w, la->sound);
+    l->w = &k->w;
+    int e = lf_check(l, (struct fsw_check *)(void *)k->tag, &k->lw.dir, &k->lw.ent, k->buf, 9, turn);
+    if (!e) la->sound = fsw_sound_get(&k->w);
+    return e;
+}
+/* the card's own was found at this mount and nothing had to be changed: one at home isn't needed any more */
+static void tidy(struct libapp *la, struct work *k)
+{
+    struct lf l = { .v = la->home, .serial = la->f.serial, .vsectors = la->f.vsectors, .write = la->home_write };
+    if (!l.v || !l.write || fs_state(l.v) != FS_READY || lf_open(&l, &k->lw.dir, &k->lw.ent) || gate(la, 1)) return;
+    if (!checked(la, k, &l)) (void)lf_remove(&l, &k->lw.dir, &k->lw.ent, k->buf, 8);      /* (not now: at the next start) */
+}
+
 /* with the RAM: to the end, or until it is wanted back */
 static void run(struct libapp *la, struct work *k)
 {
     int e, fresh, all;
+    if (la->again && !la->at_card && la->card_write && !la->card_no) settle(la, 1);
     if (!la->found) {
-        la->f.serial = la->card->serial;
-        la->f.vsectors = la->card->sectors;
-        e = lf_open(&la->f, &k->lw.dir, &k->lw.ent);
-        k->x.cur = -1;
-        if (!e) e = ix_open(&k->x, &la->f.io, la->f.copy, k->buf);
+        int good = open_index(la, k);
+        if (!good && la->at_card && la->home_write && !la->card_no && !la->again && !over(la)) {
+            settle(la, 0);
+            if (!(good = open_index(la, k))) settle(la, 1);
+        }
         if (over(la)) return;
         la->found = 1;
-        const struct li_meta *m = (const struct li_meta *)(const void *)k->x.meta;
-        if (!e && k->x.cur >= 0 && m->serial == la->f.serial && m->sectors == la->f.vsectors) publish(la, &k->x, LIB_B_WORKING);
+        if (good) publish(la, &k->x, LIB_B_WORKING);
         else say(la, LIB_ST_FIRST, LIB_P_NONE, LIB_B_WORKING);
     } else if (la->st.vol[0].state == LIB_ST_USB || la->st.vol[0].state == LIB_ST_FAILED)
         say(la, LIB_ST_FIRST, LIB_P_NONE, LIB_B_WORKING);    /* (failed: asked for anew) */
     else busy(la, LIB_B_WORKING);
 
+    if (la->stuck) { fail(la, la->stuck); return; }
     k->io = (struct ix_io){ g_rd, g_wr, la };
     struct lb *b = &k->b;
     all = la->again;
@@ -297,15 +354,15 @@ static void run(struct libapp *la, struct work *k)
             if (e == LB_SAME) {
                 la->done = 1;
                 say(la, la->st.vol[0].state, la->st.vol[0].problem, LIB_B_NO);
+                if (la->at_card) tidy(la, k);
                 return;
             }
         }
         /* a file that is there is made ready without writing (lf_make); a new one not while anything plays */
         if ((!la->f.lba || want) && gate(la, 1)) return;
         la->need = want ? want : LF_MIN;
-        __builtin_memset(&k->w, 0, sizeof k->w);
-        la->f.w = &k->w;
-        e = lf_make(&la->f, &k->lw.dir, &k->lw.ent, k->buf, 8, want, &fresh);
+        e = checked(la, k, &la->f);
+        if (!e) e = lf_make(&la->f, &k->lw.dir, &k->lw.ent, k->buf, 8, want, &fresh);
         if (want && la->f.sectors < want) tight = 1;
         want = 0;
         if (over(la)) return;
@@ -346,24 +403,26 @@ static void run(struct libapp *la, struct work *k)
 
 static uint32_t work(struct libapp *la)
 {
-    struct fs_vol *v = la->card, *home = la->f.v;
-    int there = fs_state(v) == FS_READY, at_home = home && fs_state(home) == FS_READY;
-    if (!there || v->gen != la->gen || (home && home->gen != la->home_gen)) {    /* gone, or another one */
-        la->found = la->done = la->again = 0;
+    struct fs_vol *v = la->card;
+    int there = fs_state(v) == FS_READY;
+    if (!there || v->gen != la->gen || (la->f.v && la->f.v->gen != la->home_gen)) {    /* gone, or another one */
+        la->done = la->again = la->card_no = la->card_had = la->stuck = 0;
         la->slow_at = 0;
         publish(la, 0, LIB_B_NO);
         la->gen = v->gen;
-        if (home) la->home_gen = home->gen;
+        settle(la, la->card_write != 0);
         unsigned s = there ? LIB_ST_OPENING : LIB_ST_NONE;
         if (la->st.vol[0].state != s) say(la, s, LIB_P_NONE, LIB_B_NO);
         if (!there) return IDLE_MS;
     }
     if (la->ops->computer()) {                   /* (it only reads, as we do: an index there is stays in use) */
+        la->sound = (struct fsw_sound){ 0, 0 };  /* (to be sure) */
         if (la->view->x.cur >= 0) busy(la, LIB_B_NO);
         else if (la->st.vol[0].state != LIB_ST_FAILED && la->st.vol[0].state != LIB_ST_USB) say(la, LIB_ST_USB, LIB_P_NONE, LIB_B_NO);
         return IDLE_MS;
     }
-    if (!at_home) {
+    if (!la->f.v || fs_state(la->f.v) != FS_READY) {
+        if (elsewhere(la, LIB_P_HOME)) return 20u;
         if (la->st.vol[0].problem != LIB_P_HOME) say(la, LIB_ST_FAILED, LIB_P_HOME, LIB_B_NO);
         return IDLE_MS;
     }
@@ -583,6 +642,7 @@ int32_t libapp_serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         if (m->w[1]) return m->w[1] > 1u ? SYS_EINVAL : SYS_ESTATE;
         if (!la->ops->may_change(c->task)) return SYS_ENOSYS;
         if (la->st.vol[0].state <= LIB_ST_USB) return SYS_ESTATE;
+        la->card_no = la->card_had = la->stuck = 0;  /* (both places are tried anew) */
         la->again = 1;
         return APP_OK;
     case LIB_LIST: case LIB_FIND: case LIB_LETTERS: case LIB_FAV: case LIB_SEARCH:
@@ -602,8 +662,8 @@ void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fs
     __builtin_memset(view, 0, sizeof *view);
     la->ops = ops;
     la->card = card;
-    la->f.v = home;
-    la->f.write = write;
+    la->f.v = la->home = home;
+    la->f.write = la->home_write = write;
     la->view = view;
     view->x.cur = -1;
     la->q.x = &view->x;
@@ -615,6 +675,12 @@ void libapp_init(struct libapp *la, struct fs_vol *card, struct fs_vol *home, fs
     la->st.version = LIB_STATUS_VERSION;
     la->st.vol[0].state = LIB_ST_OPENING;
     me = la;
+}
+
+void libapp_card(struct libapp *la, fsw_write_fn write)
+{
+    la->card_write = write;
+    settle(la, 1);
 }
 
 /* ---- a list that plays */

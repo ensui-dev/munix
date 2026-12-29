@@ -160,7 +160,9 @@ struct lib_vol {                        /* 36 bytes */
     uint32_t read, to_read;             /* songs read, songs to read (0: not known yet); the same: the lists are being sorted */
     uint32_t songs, left_out;
     uint16_t artists, albums, genres, playlists;
-    uint16_t need_mb, pad2;             /* LIB_P_ROOM, LIB_P_PIECES: the size of the index's file */
+    uint16_t need_mb;                   /* LIB_P_ROOM, LIB_P_PIECES: the size of the index's file */
+    uint16_t bad_folders;               /* folders that couldn't be read, or not to their end: songs in them may be missing.
+                                           Tried again at each start */
 };
 #define LIB_STATUS_VERSION 2u
 struct lib_status {                     /* 88 bytes */

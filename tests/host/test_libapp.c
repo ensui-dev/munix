@@ -41,9 +41,14 @@ static void happens(void)                        /* something from outside, at a
     if (ops == out_at) { vol.gen += 2; vol.clusters = 0; }
     other_task();
 }
+static uint32_t lost;                            /* a sector of the card that can't be read, 0 none */
+static uint32_t seen[400];                       /* where the card was read, while nseen >= 0 */
+static int nseen = -1;
 static int d_read(void *c, uint32_t lba, uint32_t n, void *b)
 {
     (void)c;
+    if (lost && !nested && lost - lba < n) return -1;
+    if (nseen >= 0 && nseen < 400 && !nested) seen[nseen++] = lba;
     CHECK(n && ((size_t)lba + n) * 512u <= img_n);
     if (!nested) happens();
     if (!vol.clusters && ops >= out_at && out_at) return -1;
@@ -59,10 +64,12 @@ static int h_read(void *c, uint32_t lba, uint32_t n, void *b)
     memcpy(b, hd + (size_t)lba * 512u, n * 512u);
     return 0;
 }
+static int card, card_bad, home_bad, homeshut, card_writes;   /* the index belongs on the card; each refuses to be written to */
 static int d_write(void *c, uint32_t lba, uint32_t n, const void *b)
 {
     (void)c;
     CHECK(!nested && lba && ((size_t)lba + n) * 512u <= hd_n);
+    if (home_bad) return -1;
     CHECK(!computer || (lent && (making || ops <= usb_at + 1)));     /* (the computer waits for the RAM; making the file goes on) */
     CHECK(!playing || may_any);
     if (playing && slow && last_write_end) CHECK(now - last_write_end >= 1000u);
@@ -71,6 +78,20 @@ static int d_write(void *c, uint32_t lba, uint32_t n, const void *b)
     if (n == 1u && *(const uint32_t *)b == 0x494C584Du) made = 1;       /* the mark: the file is ready */
     writes++;
     memcpy(hd + (size_t)lba * 512u, b, n * 512u);
+    happens();
+    return 0;
+}
+
+static int c_write(void *c, uint32_t lba, uint32_t n, const void *b)
+{
+    (void)c;
+    CHECK(!nested && lba > vol.start && ((size_t)lba + n) * 512u <= img_n);
+    CHECK(!computer || (lent && (making || ops <= usb_at + 1)));
+    if (!vol.clusters || card_bad) return -1;    /* (pulled out, or another by now: the device's task refuses) */
+    now++;
+    if (n == 1u && *(const uint32_t *)b == 0x494C584Du) made = 1;
+    card_writes++;
+    memcpy(img + (size_t)lba * 512u, b, n * 512u);
     happens();
     return 0;
 }
@@ -204,7 +225,9 @@ static void power_on(void)
     CHECK(fs_mount(&home, h_read, 0, 0, (uint32_t)(hd_n / 512u)) == FS_OK);
     nested = 0;
     la.taken = 1;                                /* (nobody asks before the start) */
-    libapp_init(&la, &vol, homeless ? 0 : &home, d_write, &view, rbuf, &lops);
+    libapp_init(&la, &vol, homeless ? 0 : &home, homeshut ? 0 : d_write, &view, rbuf, &lops);
+    if (card) libapp_card(&la, c_write);
+    card_writes = 0;
 #ifdef WITH_LISTS
     la.q.lists = no_lists ? 0 : &playlists;
     la.q.search = ls_rows;
@@ -239,6 +262,141 @@ static void good(uint32_t songs)
     l = (struct lib_list){ LIB_L_SONGS, 0, v->c_lists, 0, 0 };
     CHECK(ask(LIB_LETTERS, P(&l), P(letters), sizeof letters, 0) == APP_OK && m.w[1] == LIB_LETTERS_N);
     lists_good();
+}
+
+/* the index on the card, and at home for a card that can't take it */
+static void __attribute__((unused)) start(void) { power_on(); writes = 0; }
+static void __attribute__((unused)) card_index(uint32_t songs)
+{
+    const struct lib_vol *v = &la.st.vol[0];
+    uint8_t *empty = malloc(img_n);
+    CHECK(empty);
+    memcpy(empty, img, img_n);
+    uint8_t *bare = malloc(img_n);
+    CHECK(bare);
+    memcpy(bare, img, img_n);
+    card = 1;
+    what = "card: first build";
+    start();
+    CHECK(run(50) == 1 && card_writes && !writes);
+    long all = ops;
+    good(songs);
+    what = "card: the next start";
+    start();
+    CHECK(run(50) == 1 && !card_writes && !writes && la.at_card);
+    good(songs);
+    what = "card: it is on the card alone";
+    homeless = 1;
+    start();
+    CHECK(run(50) == 1 && !card_writes);
+    good(songs);
+    homeless = 0;
+    what = "card: neither can be written to: the old lists stay";
+    start();
+    CHECK(run(50) == 1);
+    card_bad = home_bad = 1;
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && !writes && !card_writes);
+    CHECK(la.at_card && v->state == LIB_ST_READY && v->problem == LIB_P_WRITE && !v->busy && v->songs == songs && whole(LIB_L_SONGS, 0) == songs);
+    what = "card: asked again when both can";
+    card_bad = home_bad = 0;
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && card_writes && !writes);
+    good(songs);
+
+    what = "card: it can't be written to";
+    memcpy(img, empty, img_n);
+    card_bad = 1;
+    start();
+    CHECK(run(50) < 50 && !card_writes && writes && !la.at_card);
+    good(songs);
+    uint8_t *athome = malloc(hd_n);              /* the internal volume with an index */
+    CHECK(athome);
+    memcpy(athome, hd, hd_n);
+    what = "card: nor is there a home";
+    homeless = 1;
+    start();
+    CHECK(run(5) == 6 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_HOME && !v->busy);
+    homeless = 0;
+    what = "card: the index at home serves on";
+    card_bad = 0;
+    start();
+    CHECK(run(50) == 1 && !card_writes && !writes && !la.at_card);
+    good(songs);
+    what = "card: until everything is read again";
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && card_writes && !writes && la.at_card);
+    good(songs);
+    what = "card: then the one at home goes, after a start that found the card's";
+    start();
+    CHECK(run(50) == 1 && !card_writes && writes && la.at_card);
+    good(songs);
+    start();
+    CHECK(run(50) == 1 && !card_writes && !writes && la.at_card);
+    good(songs);
+
+    what = "card: nothing writes at home";       /* (an image that leaves the internal volume alone) */
+    memcpy(empty, img, img_n);                   /* with the index */
+    homeshut = 1;
+    start();
+    CHECK(run(50) == 1 && !card_writes && !writes && la.at_card);
+    good(songs);
+    card_bad = 1;
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && !writes && la.at_card);
+    CHECK(v->state == LIB_ST_READY && v->problem == LIB_P_WRITE && !v->busy && v->songs == songs);
+    memcpy(img, bare, img_n);
+    start();
+    CHECK(run(50) < 50 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_WRITE && !v->busy);
+    card_bad = 0;
+    memcpy(hd, athome, hd_n);                    /* an old one there is left alone: it couldn't be kept up to date */
+    start();
+    CHECK(run(50) == 1 && card_writes && !writes && la.at_card);
+    good(songs);
+    homeshut = 0;
+    start();                                     /* and goes once it can */
+    CHECK(run(50) == 1 && !card_writes && writes && la.at_card);
+    memcpy(empty, bare, img_n);
+
+    what = "card: pulled out";                   /* at an access of the first build; put in again */
+    unsigned cuts = 0, kept = 0;
+    for (nth = 1; nth < all; nth += 1 + all / 150) {
+        memcpy(img, empty, img_n);
+        start();
+        out_at = nth;
+        (void)run(3);
+        CHECK(!vol.clusters && v->state == LIB_ST_NONE && !v->busy && !writes);
+        start();
+        CHECK(run(50) < 50 && la.at_card && !writes);
+        long builds = ops;
+        good(songs);
+        cuts++;
+        kept += builds < all;
+    }
+    printf("pulled out %u times, %u of them with work kept\n", cuts, kept);
+
+    what = "card: a folder can't be read";       /* said, and all is well once it can */
+    unsigned told = 0;
+    start();
+    nseen = 0;
+    CHECK(run(50) == 1);
+    int k = nseen;
+    nseen = -1;
+    memcpy(empty, img, img_n);
+    for (int i = 0; i < k; i += 1 + k / 60) {
+        memcpy(img, empty, img_n);
+        start();
+        lost = seen[i];
+        (void)run(50);
+        lost = 0;
+        if (v->state == LIB_ST_READY && !v->problem && v->songs < songs) CHECK(v->bad_folders);
+        if (!v->bad_folders) continue;
+        told++;
+        start();
+        CHECK(run(50) < 50 && !v->bad_folders);
+        good(songs);
+    }
+    CHECK(told);
+    printf("a folder that can't be read, %u times: said each time\n", told);
+    free(empty);
+    free(bare);
+    free(athome);
 }
 
 /* lists that play (LIB_PLAY): taken by identities, each row the right file, and its folder the one that holds it */
@@ -826,6 +984,11 @@ static int test(int argc, char **argv)
         return 0;
     }
 #endif
+    if (!strcmp(argv[1], "card")) {
+        card_index(songs);
+        puts("ok");
+        return 0;
+    }
     if (strcmp(argv[1], "good")) {               /* a card that can't take the file: said once, nothing written */
         unsigned want = !strcmp(argv[1], "room") ? LIB_P_ROOM : LIB_P_EJECT;
         CHECK(run(50) < 50 && (!writes || want == LIB_P_ROOM));      /* (an empty folder may be there then) */

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Memory that changes hands while the system runs (munix/mem.h): who holds which KiB of a pool. Beside the kernel, so a
+# firmware whose parts keep their memory for good can do without. Host-tested.
+[component]
+name = "kernel-mem"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel-mem"]
+requires = ["kernel"]
+sources = ["src/mem.c"]
+include = ["include"]
+
+[options.check]
+type = "bool"
+default = false
+doc = "Fill what is given back with a pattern and look at it again before it is handed out: finds whoever still writes there. Costs a pass over the memory each time; for test images."
+
+[about]
+title = "Shared memory pools"
+text = "Lets apps and services give memory back while they run, so that others can use it."

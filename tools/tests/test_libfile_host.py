@@ -32,7 +32,7 @@ def fat32(path, state, sectors=80000):
     f.finish()
 
 
-def exfat(path, state, sectors=60000, dirty=False):
+def exfat(path, state, sectors=60000, dirty=False, broken=False, shared=None):
     x = fsimage.ExFat(sectors)
     root = []
     blob = fsimage.data(2, 70000)
@@ -46,6 +46,10 @@ def exfat(path, state, sectors=60000, dirty=False):
         d = x.alloc(1, chain=False)
         x.put(d, raw)
         root.append(fsimage._file_set(".munix", 0x10, d[0], x.spc * 512, True))
+    if shared:                                    # a file that begins in a cluster of ours, as damage leaves it
+        root.append(fsimage._file_set("other.flac", 0x20, {"index": cs[len(cs) // 2], "folder": d[0]}[shared], 3000, True))
+    if broken:                                    # a cluster in use that is marked free
+        x.used.discard(cs[0])
     x.finish(root)
     if dirty:
         x.img[106] |= 2
@@ -67,7 +71,7 @@ class LibfileHost(unittest.TestCase):
                         "-Iservices/library/include", "-Iservices/library/index/include", "-Iservices/storage/include",
                         "-Isoc/rknanod/include", "services/library/index/libfile.c", "services/library/pager.c", "services/library/index/idxfile.c",
                         "services/storage/fs.c",
-                        "services/storage/fsw.c", "soc/rknanod/src/crc32.c", "tests/host/test_libfile.c", "-o", exe], cwd=ROOT, check=True)
+                        "services/storage/fsw.c", "services/storage/fswcheck.c", "soc/rknanod/src/crc32.c", "tests/host/test_libfile.c", "-o", exe], cwd=ROOT, check=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -117,6 +121,17 @@ class LibfileHost(unittest.TestCase):
         self.assertIn("make -16", self.run_it(img, "refused"))
         exfat(img, "", dirty=True)
         self.assertEqual(self.run_it(img, "refused"), "open 1 make -21 writes 0\n")
+
+    def test_not_ejected(self):
+        img = os.path.join(self.dir.name, "img")
+        for state in ("", "size"):
+            exfat(img, state, dirty=True)
+            self.assertEqual(self.run_it(img, "check"), "check 0 writes 0 make 0\n")
+            exfat(img, state, dirty=True, broken=True)
+            self.assertEqual(self.run_it(img, "check"), "check -21 writes 0 make -21\n")
+        for shared in ("index", "folder"):
+            exfat(img, "size", dirty=True, shared=shared)
+            self.assertEqual(self.run_it(img, "check"), "check -21 writes 0 make -21\n")
 
 
 if __name__ == "__main__":

@@ -71,6 +71,7 @@
 #include "munix/deadspot.h"
 #include "munix/hooks.h"
 #include "munix/light.h"
+#include "munix/mem.h"
 #include "munix/volwr.h"
 #include "ap30_player.h"
 
@@ -660,9 +661,54 @@ static struct apprun_conf app_conf = { .name = "ui.mapp", .arena = ARENA, .arena
     .w = DISP_W, .h = DISP_H, .prio = 5, .owner = &t_base, .owner_bits = BIT_APP_END, .log = log_msg,
     .clear = app_clear, .started = app_started };        /* .files: once the slot is read (iflash_up) */
 
+/* ---- the frame buffer while the screen is off (munix/mem.h) ------------------------------------------------------
+   Released by the UI, all of it but its last 768 bytes goes to a pool, whose home owner is the screen. It is claimed back when
+   the screen comes on, or when the base has something to show. */
+#define BIT_FB 0x10000u
+#define FB_LENT (DISP_FB_BYTES / MEM_STEP * MEM_STEP)
+enum { FB_SCREEN = 1 };                         /* the pool's holders */
+static struct mem_pool fb_pool;
+static uint8_t fb_own[FB_LENT / MEM_STEP];
+static volatile uint8_t fb_asked, fb_got;
+static void fb_got_it(void *c) { (void)c; fb_got = 1; k_signal(&t_base, BIT_FB); }
+static void fb_spare(void)
+{
+    disp_lend();
+    (void)mem_put(&fb_pool, FB_SCREEN, (void *)CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT);
+}
+/* the screen has its buffer (again), or it has been asked for (BIT_FB) */
+static int fb_home(void)
+{
+    if (disp_fb()) return 1;
+    if (!fb_asked) {
+        fb_asked = 1;
+        if (mem_claim(&fb_pool, FB_SCREEN, (void *)CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT) == 1) fb_got = 1;
+    }
+    if (!fb_got) return 0;
+    fb_got = fb_asked = 0;
+    disp_back((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE);
+    return 1;
+}
+/* the base draws by itself, now. A borrower that never gives back ends in the base's watchdog (2 s) */
+static void fb_need(void)
+{
+    if (fb_home()) return;
+    log_msg("WAITING FOR THE SCREEN'S MEMORY");
+    while (!fb_home()) k_sleep(1u * MS);
+}
+static void fb_init(void)
+{
+    static const struct mem_holder h = { 0, fb_got_it, 0 };
+    mem_pool_init(&fb_pool, CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT, fb_own);
+    (void)mem_holder(&fb_pool, FB_SCREEN, &h);
+    (void)mem_claim(&fb_pool, FB_SCREEN, (void *)CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT);
+    dispa.spare = fb_spare;
+}
+
 /* the system's own screens (the lease is gone): the console font over the frame buffer */
 static void base_screen(const char *title, const char *why)
 {
+    fb_need();
     disp_wait();
     disp_fill(0, 0, DISP_W - 1, DISP_H - 1, 0);
     disp_text(60, 90, title, 0xFFFFu, 0, 2);
@@ -683,6 +729,7 @@ static void card_screen(enum ui_card kind)
     int b = file ? ui_thm_base(file, ui_themes, UI_THEMES) : -1;
     if (b >= 0) at = b; else file = 0;
     struct ui_canvas c;
+    fb_need();
 #if BOARD_DISPLAY_FB_COLUMNS_RTL
     ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
 #else
@@ -755,7 +802,16 @@ static int usb_present(void) { return board_usb_power(); }
 /* the backlight (peripherals.md § 1.6, UI backlog B-4): PWM0 channel 0 on GPIO2_A4 at 15 kHz, as stock. Its DUTY
    is the off time (M4 DI-6). The setting 1..100 % is even to the eye (munix/backlight.h), 0 dark;
    100 % is the pin high as a GPIO (no PWM clock), off the pin low. */
-static void h_backlight(int on) { light_on(&light, on); }
+/* after the buffer was lent the light waits for the UI's first picture: about 15 ms in ap30emu, LIGHT_WAIT_MS at most */
+#define LIGHT_WAIT_MS 100u
+static uint8_t light_due;
+static uint32_t light_due_t;
+static void h_backlight(int on)
+{
+    light_due = on && !dispapp_drawn(&dispa);
+    light_due_t = now_ms();
+    if (!light_due) light_on(&light, on);
+}
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
 static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
 static volatile int usb_pc;                     /* a computer configured it */
@@ -768,7 +824,8 @@ static void h_clock_low(int low)
     input_set_core_hz(core_slow(slow, 1u << SD_DMA_CH | 1u << IFLASH_DMA_CH));
 }
 static void h_lowwake(int on) { input_set_lowwake(on || CFG_INPUT_LOWWAKE); }
-static void h_changed(int off) { log_msg(off ? "SCREEN OFF" : "SCREEN ON"); }
+static uint8_t screen_news;                      /* off or on: the system page is due now, before the UI gets its buffer */
+static void h_changed(int off) { screen_news = 1; log_msg(off ? "SCREEN OFF" : "SCREEN ON"); }
 static const struct pm_ops pm_ops = { h_backlight, board_screen_sleep, h_hold, h_clock_low, h_lowwake, h_changed };
 static void pm_policy_from_settings(void)
 {
@@ -1005,6 +1062,7 @@ static void base_entry(void *arg)
     while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
     while (app.task.state != K_EXITED) k_sleep(1u * MS);
     disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
+    fb_init();
     int cell_ok = power_start(&power, &pm_ops, &pm_policy_default);
     pm_policy_from_settings();
     if (!cell_ok) {
@@ -1034,9 +1092,16 @@ static void base_entry(void *arg)
     unsigned resume_in = 0;
     for (;;) {
         uint32_t got = 0;
-        (void)k_wait(BIT_INPUT | BIT_APP_END, 50u * MS, &got);
+        (void)k_wait(BIT_INPUT | BIT_APP_END | BIT_FB, (light_due ? 2u : 50u) * MS, &got);
         k_wd_checkin();
         uint32_t t = now_ms();
+        if (screen_news) { screen_news = 0; system_page(t, resume_in); }
+        if (!dispa.held && !disp_fb() && fb_home()) dispapp_again(&dispa);
+        if (light_due && (dispapp_drawn(&dispa) || t - light_due_t >= LIGHT_WAIT_MS)) {
+            light_due = 0;
+            light_on(&light, 1);
+            if (!dispa.held) fb_need();
+        }
         card_watch(t);
         /* USB power arrives: the output is silent for some seconds (M-044), so the music waits for it, whoever starts it */
         if (stay_req) {
