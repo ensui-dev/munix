@@ -88,6 +88,10 @@ struct pl_status {
     /* favourites (since 2026-12-27: size tells a reader); c_fav moves with fav and with each change to the list */
     uint8_t fav, c_fav, pad3[2];        /* fav: PL_FAV_* */
     uint32_t file_hash;                 /* of the file's whole name, as struct brs_item hash gives it (0: no song) */
+    /* the song that follows by itself (since 2026-12-28: size tells a reader); c_next moves with it */
+    uint16_t c_next, pad4;
+    char next[32];                      /* its title, without one its file's name; cut at a character. Empty: none, or not
+                                           known yet (a song just begun, the edge of the loaded part of a large folder) */
 };
 
 #if !defined(__wasm__)

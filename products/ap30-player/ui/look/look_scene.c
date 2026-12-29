@@ -8,7 +8,7 @@
 #include "munix/ui_shell_view.h"
 
 enum { K_GROUND = 1, K_HEAD, K_FOOT, K_SONG, K_TIME, K_COVER, K_TITLE, K_TITLE2, K_ARTIST, K_ALBUM, K_PLACE, K_DIGITS, K_STATE,
-       K_LEFT, K_CELLS, K_FORMAT, K_LEVELS, K_VOLUME, K_NOTE, K_LEVEL, K_EQ_NAME, K_EQ_AT, K_EQ_RULE, K_EQ_LO, K_EQ_HI, K_EQ, K_EQ_LAST = K_EQ + 4,
+       K_LEFT, K_CELLS, K_FORMAT, K_LEVELS, K_NEXT, K_VOLUME, K_NOTE, K_LEVEL, K_EQ_NAME, K_EQ_AT, K_EQ_RULE, K_EQ_LO, K_EQ_HI, K_EQ, K_EQ_LAST = K_EQ + 4,
        K_LETTER, K_AZ, K_AZ_RULE, K_AZ_NAME, K_AZ_WITH, K_AZ_COUNT, K_MSG, K_MSG_LAST = K_MSG + 7, K_DONE, K_WAIT, K_HELP, K_HELP2, K_RULE, K_ROW0 = 64 };
 
 static struct ui_box bx(int x0, int y0, int x1, int y1)
@@ -346,8 +346,12 @@ void lk_sc_song(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     b[0] = '-';
     (void)ui_fmt_time(b + 1, now->length > now->elapsed ? now->length - now->elapsed : 0u);
     if (now->length) (void)n_text(s, K_LEFT, r, 165, b, u->ty->body, 1, 0, ink, bg);
-    if (now->levels && now->levels[0]) (void)n_text(s, K_LEVELS, LK_EDGE, 202, now->levels, u->ty->caption, 0, 0, mid, bg);
-    if (now->format) (void)n_text(s, K_FORMAT, r, 202, now->format, u->ty->caption, 1, 0, mid, bg);
+    if (now->format) r -= n_text(s, K_FORMAT, r, 202, now->format, u->ty->caption, 1, 0, mid, bg) + 8;
+    if (now->levels && now->levels[0]) r -= n_text(s, K_LEVELS, r, 202, now->levels, u->ty->caption, 1, 0, mid, bg) + 8;
+    if (now->next && now->next[0]) {             /* (the left is its own: empty until it is known, and nothing moves then) */
+        (void)ui_put(one, sizeof one, ui_put(one, sizeof one, 0, "Next  "), now->next);
+        (void)n_text(s, K_NEXT, LK_EDGE, 202, one, u->ty->caption, 0, r - LK_EDGE - 8, ink, bg);
+    }
 }
 
 struct a_vol { unsigned vol; };

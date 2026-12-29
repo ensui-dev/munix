@@ -654,7 +654,7 @@ static int keep_track(const struct fs_entry *e)
    by the new one: at once for a chunk loaded early, at the end of the jump (or of the main loop's round) for the others
    (player_now) */
 volatile uint32_t player_tracks_seq;
-static void numbers_change(void) { player_tracks_seq |= 1u; __asm volatile("" ::: "memory"); }
+static void numbers_change(void) { player_tracks_seq |= 1u; __asm volatile("" ::: "memory"); player_st.next_t1 = 0; }
 static void numbers_settled(void) { __asm volatile("" ::: "memory"); if (player_tracks_seq & 1u) player_tracks_seq++; }
 
 /* c slots, the chunk from position first on, loaded for position pos, into tk[] and the pool; a slot's pad: the flags and
@@ -2176,6 +2176,25 @@ static int take_list(void)                       /* 1: later again */
     return 0;
 }
 
+/* the song after the one heard (player_st.next_t1), once its tags are known: read ahead of its turn, with core B's input
+   well filled or while paused, so the change of track needs no card read for them. 0 while that isn't so, and past the
+   part of a large folder that is loaded */
+static void look_next(void)
+{
+    int t = -1, n = -1;
+    uint32_t f;
+    if (!player_st.card_out && !card_lost && player_st.coreb_ok && player_head(&t, &f) && t >= 0 && t < ntrk) {
+        n = player_st.repeat && !tk_bad(t) ? t : next_from(t, 1);
+        if (n >= 0 && !det_find(n)) {
+            int free = player_st.paused || (player_st.out_on && fd.active && in_wr - CB->in_rd >= COREB_IN_SIZE * 3u / 4u);
+            if (free && !jumping && read_fail_t < 0 && !page_move && !fmt_wait && !unmute_armed && !unmute_at_seg &&
+                !(cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off)) (void)dt(n);
+            else n = -1;
+        }
+    }
+    player_st.next_t1 = n < 0 ? 0 : n + 1;
+}
+
 static void commands(void)
 {
     int t; uint32_t f;
@@ -2619,6 +2638,7 @@ void player_task(void *arg)
             paused_facts(pause_t);
         if (dsp_dirty && s->out_on)
             dsp_send(s->out_fs);
+        look_next();
         numbers_settled();
         s->loops++;
         /* with the output off and no stream open there is nothing to feed or play: sleep until core B rings, a

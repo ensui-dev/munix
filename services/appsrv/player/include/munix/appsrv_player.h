@@ -29,7 +29,7 @@ struct plapp {
     uint8_t (*fav)(void *ctx, uint16_t c_track, uint8_t *changes);
     void *fav_ctx;
     uint8_t last_changes;
-    uint32_t h_track, h_tags, h_state, h_err;    /* what the page last showed, hashed */
+    uint32_t h_track, h_tags, h_state, h_err, h_next;    /* what the page last showed, hashed */
     uint8_t last_dsp;                            /* dsp_on | dsp_off << 1, as last shown */
     uint32_t last_vol;                           /* the level, the limit and the refused steps */
 };

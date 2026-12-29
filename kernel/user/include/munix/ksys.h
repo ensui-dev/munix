@@ -26,10 +26,21 @@ int k_cap_grant_badge(struct k_task *t, unsigned cap, struct k_endpoint *ep, uin
 struct k_endpoint *k_cap_stamp(const struct k_task *t, unsigned cap, k_msg_t *m);
 void k_cap_revoke_all(struct k_task *t);
 
-/* 1 if [p, p + n) lies inside t's region */
+/* 1 if [p, p + n) lies inside t's region, or inside memory it got by SYS_MEM_GET */
 int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n);
 
 /* SYS_LOG lines go here (set by the system; NULL drops them) */
 extern void (*k_sys_log)(struct k_task *t, const char *text, uint32_t len);
+
+
+/* SYS_MEM_*: by a part of the system that knows about pools (services/appmem); NULL: SYS_ENOSYS. Called in the app's task,
+   whose pointers are already checked */
+struct k_mem_ops {
+    int (*get)(struct k_task *t, uint32_t bytes, uint32_t flags, uintptr_t *piece);
+    int (*put)(struct k_task *t, uintptr_t piece, uint32_t bytes);
+    void (*info)(struct k_task *t, struct sys_mem_info *i);
+    int (*owns)(const struct k_task *t, uintptr_t p, uint32_t n);
+};
+extern const struct k_mem_ops *k_sys_mem;
 
 #endif

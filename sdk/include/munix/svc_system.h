@@ -16,17 +16,18 @@ enum {
     SYSI_STATUS = 1,    /* -> w1 = status page, w2 = its size, w3 = SYSI_STATUS_VERSION */
     SYSI_POWER_OFF = 2, /* settings flushed, the player's resume point saved, then off (no reply); SYS_ENOSYS without
                            SYSI_CAN_POWER_OFF in the page's can */
-    SYSI_POLICY = 3,    /* w1 = screen off after (s, 0 = never), w2 = backlight (0-100 %, 0 is dark): applied and saved */
+    SYSI_POLICY = 3,    /* w1 = screen off after (s, 0 = never), w2 = backlight (1-100 %; not 0, SYS_EINVAL: no dark
+                           screen is ever saved): applied and saved */
     SYSI_STATE_SAVE = 4,/* w1 = data, w2 = length (<= SYSI_STATE_MAX): kept in RAM for this app id's next start */
     SYSI_STATE_LOAD = 5,/* w1 = buffer, w2 = its size -> w1 = the length kept (0: none) */
     SYSI_STAY_PAUSED = 6,/* ends the pause that would go on by itself (resume_in_s): the music stays paused. Nothing to end:
                            APP_OK. An older system: SYS_EINVAL */
-    SYSI_LIGHT_TRY = 7, /* w1 = backlight (0-100 %), w2 = ms, SYSI_TRY_MAX at most: shown for that long and not saved, then the saved
-                           one comes back by itself, also when the app is gone or the screen was switched off meanwhile. For
-                           a value its user may not be able to read: ask, and keep it with SYSI_POLICY, which ends the try.
-                           w2 = 0: ends it now. Asked again: the new value and time. w3 = 0, or percent + 1: that is what
-                           comes back, saved in the same step (its light doesn't show in between). An older system:
-                           SYS_EINVAL */
+    SYSI_LIGHT_TRY = 7, /* w1 = backlight (0-100 %, 0 is dark), w2 = ms, SYSI_TRY_MAX at most: shown for that long and
+                           not saved, then the saved one comes back by itself, also when the app is gone or the screen was
+                           switched off meanwhile. For a value its user may not be able to read: ask, and keep it with
+                           SYSI_POLICY, which ends the try. w2 = 0: ends it now. Asked again: the new value and time.
+                           w3 = 0, or percent (1-100) + 1: that is what comes back, saved in the same step (its light
+                           doesn't show in between). An older system: SYS_EINVAL */
 };
 #define SYSI_TRY_MAX 60000u
 #define SYSI_STATE_MAX 256u

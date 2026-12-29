@@ -1,14 +1,16 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * MUNIX syscall numbers, app ABI 1.3 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
+ * MUNIX syscall numbers, app ABI 1.4 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
  * Stable: numbers are only ever appended, never reused. Calling convention (ARMv7-M): SVC #0, the number in r12,
  * arguments in r0-r3, results in r0 (status or value) and r1.
  */
 #ifndef MUNIX_SYSNO_H
 #define MUNIX_SYSNO_H
 
-#define SYS_ABI_VERSION 0x00010003u     /* major.minor = 1.3 (1.3: badges, the frame-buffer lease, the service
+#include <stdint.h>
+
+#define SYS_ABI_VERSION 0x00010004u     /* major.minor = 1.4 (1.4: memory that is got and given back; 1.3: badges, the frame-buffer lease, the service
                                            capabilities of munix/svc_*.h; 1.2: the start block's launch data) */
 
 enum {
@@ -22,6 +24,12 @@ enum {
     SYS_LOG = 7,        /* (const char *text, len) -> status; a line for the system log */
     /* 1.1 */
     SYS_TIME_MS = 8,    /* -> r0 = milliseconds since boot (wraps after 49 days; no 64-bit division in apps) */
+    /* 1.4: memory beside the app's own (MAPP_F_POOL). All three may answer SYS_ENOSYS: a system without it */
+    SYS_MEM_GET = 9,    /* (bytes, SYS_MEM_*) -> r0 = status, r1 = the piece: whole KiB, cleared. SYS_ENOMEM at once if there
+                           is no room; every app has to run without */
+    SYS_MEM_PUT = 10,   /* (piece, bytes): given back, whole or any whole KiB of it; not touched again. SYS_EINVAL: not all
+                           of it is the app's, nothing happened. What an app holds at its end goes back by itself */
+    SYS_MEM_INFO = 11,  /* (struct sys_mem_info *) -> status */
     SYS_COUNT
 };
 
@@ -40,5 +48,13 @@ enum {
 #define SYS_ESTATE      (-3)
 #define SYS_EFAULT      (-4)
 #define SYS_ENOSYS      (-5)
+#define SYS_ENOMEM      (-6)
+
+#define SYS_MEM_ASK     0x1u            /* no room: others are asked to give back (APP_EV_MEMORY); try again later */
+struct sys_mem_info {
+    uint32_t free, largest;             /* bytes nobody has, and the largest piece of them */
+    uint32_t held;                      /* the app's own pieces */
+    uint32_t wanted;                    /* somebody would like this much: give back what is missed least, until it is 0 */
+};
 
 #endif

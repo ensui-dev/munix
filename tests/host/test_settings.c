@@ -96,6 +96,17 @@ int main(void)
     CHECK(s.fixed == 5 && s.v.vol_level == 41 && s.v.vol_limit == 90 && s.v.theme == 0 && s.v.eq_on == 0 && s.v.eq_n == 0 && s.v.nkeymap == 0);
     CHECK(s.v.accent == 0 && s.v.density == 2);
     CHECK(s.v.wheel == 0 && s.v.backlight == 80 && s.v.res_name == 0x2222);  /* the valid ones kept */
+    {                                                                /* a brightness of 0 is never kept, nor taken up */
+        uint8_t dark = 0, low = 1;
+        CHECK(settings_put_key(&s, SET_K_BACKLIGHT, &dark, 1, 0) == SET_EINVAL && s.v.backlight == 80);
+        CHECK(settings_put_key(&s, SET_K_BACKLIGHT, &low, 1, 0) == 0 && s.v.backlight == 1);
+        low = 80;
+        CHECK(settings_put_key(&s, SET_K_BACKLIGHT, &low, 1, 0) == 0);
+        CHECK(settings_flush(&s, 0) == CFG_OK && cfg_set(&st, SET_K_BACKLIGHT, &dark, 1) == CFG_OK && cfg_commit(&st) == CFG_OK);
+        reopen();                                                    /* a 0 an older version kept: the default */
+        CHECK(s.v.backlight == 70 && s.fixed >= 1);
+        CHECK(settings_put_key(&s, SET_K_BACKLIGHT, &low, 1, 0) == 0);
+    }
     settings_changed(&s, 0);
     CHECK(settings_flush(&s, 0) == CFG_OK);
     reopen();

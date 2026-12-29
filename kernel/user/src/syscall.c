@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The syscall table of app ABI 1.3 (munix/sysno.h; specs architecture.md § 5.3-5.4, § 4.6 layer 2).
+ * The syscall table of app ABI 1.4 (munix/sysno.h; specs architecture.md § 5.3-5.4, § 4.6 layer 2).
  *
  * Runs in the calling task's thread, privileged (the port switched it for the duration of the call), so k_sleep(),
  * k_wait() and k_call() block as they do for any task. Nothing an app passes is trusted: pointers must lie in its
@@ -11,6 +11,7 @@
 #include "munix/port.h"
 
 void (*k_sys_log)(struct k_task *t, const char *text, uint32_t len);
+const struct k_mem_ops *k_sys_mem;
 
 /* capability slots per task id; a slot is valid only for the life of the task it was granted to (k_task.life, not
    the reply-token generation, which every call changes), so a restarted task starts with none */
@@ -57,7 +58,8 @@ void k_cap_revoke_all(struct k_task *t)
 
 int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)
 {
-    return p >= t->region_base && p <= t->region_end && n <= t->region_end - p;
+    if (p >= t->region_base && p <= t->region_end && n <= t->region_end - p) return 1;
+    return k_sys_mem && k_sys_mem->owns(t, p, n);
 }
 
 static uint32_t ms_to_ticks(uint32_t ms)
@@ -120,6 +122,18 @@ uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint3
             return ret(K_EFAULT, 0);
         if (k_sys_log)
             k_sys_log(me, (const char *)a0, (uint32_t)a1);
+        return ret(K_OK, 0);
+    case SYS_MEM_GET: {
+        uintptr_t p = 0;
+        int r = k_sys_mem ? k_sys_mem->get(me, (uint32_t)a0, (uint32_t)a1, &p) : K_ENOSYS;
+        return ret(r, (uint32_t)p);
+    }
+    case SYS_MEM_PUT:
+        return ret(k_sys_mem ? k_sys_mem->put(me, a0, (uint32_t)a1) : K_ENOSYS, 0);
+    case SYS_MEM_INFO:
+        if (!k_sys_mem) return ret(K_ENOSYS, 0);
+        if ((a0 & 3u) || !k_user_range(me, a0, sizeof(struct sys_mem_info))) return ret(K_EFAULT, 0);
+        k_sys_mem->info(me, (struct sys_mem_info *)a0);
         return ret(K_OK, 0);
     default:
         return ret(K_ENOSYS, 0);

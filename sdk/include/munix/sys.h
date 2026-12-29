@@ -65,6 +65,21 @@ static inline void sys_yield(void) { sys_call4(SYS_YIELD, 0, 0, 0, 0); }
 static inline void sys_sleep(uint32_t ms) { sys_call4(SYS_SLEEP, ms, 0, 0, 0); }
 static inline uint64_t sys_time_us(void) { return sys_call4(SYS_TIME, 0, 0, 0, 0); }
 static inline uint32_t sys_time_ms(void) { return (uint32_t)sys_call4(SYS_TIME_MS, 0, 0, 0, 0); }   /* ABI 1.1 */
+/* memory beside the app's own, got and given back while it runs (ABI 1.4; munix/sysno.h). NULL: no room, or a system without
+   it; run on without. SYS_MEM_ASK asks others to make room: a later try may work */
+static inline void *sys_mem_get(uint32_t bytes, uint32_t flags)
+{
+    uint64_t v = sys_call4(SYS_MEM_GET, bytes, flags, 0, 0);
+    return sys_r0(v) == SYS_OK ? (void *)(uintptr_t)(uint32_t)(v >> 32) : (void *)0;
+}
+static inline int32_t sys_mem_put(void *piece, uint32_t bytes)
+{
+    return sys_r0(sys_call4(SYS_MEM_PUT, (uint32_t)(uintptr_t)piece, bytes, 0, 0));
+}
+static inline int32_t sys_mem_info(struct sys_mem_info *i)
+{
+    return sys_r0(sys_call4(SYS_MEM_INFO, (uint32_t)(uintptr_t)i, 0, 0, 0));
+}
 /* wait for any of `mask` (timeout in ms, 0 = poll, SYS_FOREVER); *got = the bits received */
 static inline int32_t sys_wait(uint32_t mask, uint32_t timeout_ms, uint32_t *got)
 {

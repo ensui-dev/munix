@@ -309,6 +309,8 @@ def check_app_manifest(c: dict, cname: str) -> list:
             errors.append(f"{cname}: [app] unknown permission {p!r} (known: {', '.join(APP_PERMS)})")
     if app.get("service") and (vm or app.get("perms") or app.get("fullscreen")):
         errors.append(f"{cname}: [app] a service (loaded on demand, D-041) is native, without perms and not fullscreen")
+    if app.get("pool") and (vm or app.get("service")):
+        errors.append(f"{cname}: [app] pool is for native apps: the VM and the services have their memory from their host")
     st = app.get("stack", 2048)
     if not isinstance(st, int) or st < 1024 or st % 8:
         errors.append(f"{cname}: [app] stack must be a multiple of 8, at least 1024")
@@ -1250,6 +1252,8 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                 flags.append("--perms " + ",".join(app["perms"]))
             if app.get("fullscreen"):
                 flags.append("--fullscreen")
+            if app.get("pool"):
+                flags.append("--pool")
             if app.get("service"):
                 flags.append("--service")
             entry = (app["file"], [rel(x) for x in meta.get("sources", [])], [rel(x) for x in meta.get("include", [])],

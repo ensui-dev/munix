@@ -262,7 +262,8 @@ struct songs { struct ix_s rec, text; struct run file, ents, refs; uint32_t n; }
 
 /* ---- the state on the card: two places used in turn, each a header, lb from `w` on, struct songs, and the songs'
    five half full sectors */
-#define SAVE_MAGIC 0x3356534Du                   /* "MSV3": with every change of what is saved, another */
+#define SAVE_MAGIC (0x3356534Du + IX_VERSION)    /* "MSV3": with every change of what is saved, another; an index of
+                                                    another version isn't known, nor what was saved for it */
 enum { AT_SONGS = 1, AT_ORDERS };                /* going on: with the songs (or behind the last); after the finals */
 struct save { uint32_t magic, serial, seq, no, phase, size, crc, folders, folder_crc, own; };
 #define LB_SIZE ((uint32_t)(sizeof(struct lb) - __builtin_offsetof(struct lb, w)))

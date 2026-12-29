@@ -23,13 +23,14 @@ static void hex(struct text *l, uint32_t v)
     b[8] = 0;
     put(l, b);
 }
+static const char busy[] = "APP: A SERVICE STILL WORKS FOR THE LAST";
 static int no(const struct apprun *r, const char *why) { r->conf->log(why); return -1; }
 
 /* what lies in the arena (got bytes): checked, laid out, started */
 static int go(struct apprun *r, k_time_t t0, uint32_t got, unsigned how, uint32_t allow, struct app_image *img)
 {
     const struct apprun_conf *c = r->conf;
-    int e = app_place_ex(c->arena, c->arena_size, got, SYS_ABI_VERSION, img, how);
+    int e = app_place_ex(c->arena, c->arena_size, got, SYS_ABI_VERSION, img, how | APP_PLACE_GUARD(c->guard));
     r->load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
     struct text l = { .n = 0 };
     if (e != APP_LOAD_OK) {
@@ -64,6 +65,7 @@ int apprun_start(struct apprun *r)
     k_time_t t0 = k_now();
     struct res_blob b;
     if (r->running) return no(r, "APP: RUNS ALREADY");
+    if (c->served && c->served()) return no(r, busy);
     if (!c->files || res_find(c->files, c->name, &b, c->sect)) return no(r, "APP: NOT IN THE SLOT");
     int32_t got = res_load(c->files, &b, c->arena, c->arena_size);     /* straight into the arena: no other copy */
     if (got < 0) return no(r, got == RES_ESIZE ? "APP TOO BIG" : "APP: READ ERROR");
@@ -92,6 +94,7 @@ int apprun_start_from(struct apprun *r, const struct apprun_src *s)
     k_time_t t0 = k_now();
     struct app_image img;
     if (r->running) return no(r, "APP: RUNS ALREADY");
+    if (r->conf->served && r->conf->served()) return no(r, busy);
     int32_t got = s->load(s->ctx, r->conf->arena, r->conf->arena_size);
     if (got < 0) return no(r, "APP: READ ERROR");
     return go(r, t0, (uint32_t)got, 0, s->allow, &img);
@@ -112,6 +115,10 @@ void apprun_closed(struct apprun *r)
     put(&l, apprun_why(r));
     if (r->task.death == K_DEATH_FAULT) { put(&l, " PC "); hex(&l, (uint32_t)r->task.fault_pc); }
     r->conf->log(l.s);
+    for (uint32_t i = 0; r->conf->served && r->conf->served() && i < APPRUN_SERVED_MS; i++) {
+        k_wd_checkin();
+        k_sleep(K_TICKS_PER_MS);
+    }
 }
 
 int apprun_ended(struct apprun *r, uint32_t t)
@@ -119,6 +126,7 @@ int apprun_ended(struct apprun *r, uint32_t t)
     apprun_closed(r);
     r->ends[r->nends % 3u] = t;
     r->nends++;
+    if (r->conf->served && r->conf->served()) { r->conf->log(busy); return APPRUN_STOP; }
     if (r->nends < 3u || t - r->ends[r->nends % 3u] >= 60000u) return APPRUN_AGAIN;
     r->conf->log("APP: 3 ENDS IN 60 S");
     return APPRUN_STOP;

@@ -3,7 +3,8 @@
 /*
  * T29: apps from the card. The home app (apps/appmenu) comes from the firmware's slot; it lists .munix/apps on the card and
  * the internal volume and opens one, which runs in its place (services/appsrv/apps). FN goes home, Power + B held for 1 s
- * stops whatever runs, Power held for 2 s switches off. Reads only: the driver has no write code in this image. No sound.
+ * stops whatever runs, Power held for 2 s switches off. An app made for it gets memory while it runs (services/appmem,
+ * apps/memory); every 10 s the base wants 32 KiB of that for 2 s and says how long it took to get them. Reads only: the driver has no write code in this image. No sound.
  */
 #include <stdint.h>
 #include "config.h"
@@ -26,6 +27,7 @@
 #include "munix/appsrv_disp.h"
 #include "munix/appsrv_input.h"
 #include "munix/appsrv_apps.h"
+#include "munix/appmem.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -98,9 +100,48 @@ static void card_watch(uint32_t t)
         }
     } else if (in && since && t - since >= 500u) {               /* the contacts have settled */
         since = 0;
-        while (brapp_busy(&bra)) k_sleep(5u * MS);
+        for (uint32_t i = 0; brapp_busy(&bra); i++) {            /* a request on a slow card takes its time: up to 5 s of */
+            if (i < 1000u) k_wd_checkin();                       /* it are no hang */
+            k_sleep(5u * MS);
+        }
         if (card_up() == 0) { brapp_volume(&bra, 0, &cvol); log_msg("CARD IN"); }
     }
+}
+
+/* ---- memory between the app and the base -------------------------------------------------------------------------------- */
+#define LENT 32768u
+static uint8_t arena_own[(ARENA_SIZE + 1023u) / 1024u];
+static struct appmem amem;
+static uint32_t *lent, lent_t, lent_asked;       /* the base's piece; since when it has it, wants it (0: not) or had it */
+static void lent_back(void)
+{
+    uint32_t bad = 0;
+    if (!lent) return;
+    for (uint32_t i = 0; i < LENT / 4u; i++) bad += lent[i] != ~i;
+    if (bad) log_msg("BASE: ITS PIECE WAS WRITTEN TO");
+    (void)mem_put(&amem.pool, APPMEM_BASE, lent, LENT);
+    lent = 0;
+}
+static void lent_step(uint32_t t)
+{
+    if (!amem.task) { lent_t = t; lent_asked = 0; return; }
+    if (lent) {
+        if (t - lent_t >= 2000u) { lent_back(); lent_t = t; }
+        return;
+    }
+    if (t - lent_t < 10000u) return;
+    if (!(lent = mem_get(&amem.pool, APPMEM_BASE, LENT, MEM_SPARE))) {
+        if (!lent_asked) { lent_asked = t; appmem_want(&amem, LENT); }
+        else if (t - lent_asked >= 2000u) { log_msg("BASE: NO MEMORY"); appmem_want(&amem, 0); lent_asked = 0; lent_t = t; }
+        return;
+    }
+    for (uint32_t i = 0; i < LENT / 4u; i++) lent[i] = ~i;
+    uint32_t ms = lent_asked ? t - lent_asked : 0;
+    char s[] = "BASE HAS 32 KIB AFTER 0000 MS";
+    for (int i = 25; i > 21; i--, ms /= 10u) s[i] = (char)('0' + ms % 10u);
+    log_msg(s);
+    lent_asked = 0;
+    lent_t = t;
 }
 
 /* ---- the app that runs ------------------------------------------------------------------------------------------------ */
@@ -118,11 +159,14 @@ static uint32_t app_started(const struct app_image *img, struct k_task *t)
     appsrv_set_front(&srv_brs, t);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img->h.flags & MAPP_F_FULLSCREEN) ? t : 0);
     brapp_reset(&bra);
+    appmem_start(&amem, img, t, arena_own, sizeof arena_own);
     return g;
 }
+static int served(void) { return srv.busy || srv_brs.busy; }
 static struct apprun_conf app_conf = {
     .name = "home.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect, .w = DISP_W, .h = DISP_H,
-    .prio = 5, .owner = &t_base, .owner_bits = BIT_END, .log = log_msg, .clear = app_clear, .started = app_started };
+    .prio = 5, .owner = &t_base, .owner_bits = BIT_END, .log = log_msg, .clear = app_clear, .started = app_started,
+    .served = served };
 
 static void stopped_screen(void)
 {
@@ -138,6 +182,8 @@ static void home(void) { if (apprun_start(&app)) stopped_screen(); }
 static void app_ended(void)
 {
     int next = appsapp_ended(&apps, now_ms());
+    lent_back();                                 /* the arena is the next app's as a whole */
+    appmem_end(&amem);
     appsrv_set_front(&srv, 0);
     appsrv_set_front(&srv_brs, 0);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, 0);
@@ -171,9 +217,11 @@ static void base_entry(void *arg)
     if (inflash_up(&infl, s_iblk, 256, 12) == 0 &&
         inflash_slot(&infl, (PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu) == PMU_MARK_FW2) == 0) app_conf.files = &infl.files;
     int inside = inflash_mount(&infl, &ivol) == 0;
+    k_wd_checkin();
     slot.conf = &slot_conf;
     (void)blk_srv_start(&blk, s_blk, 256, 12, cardslot_read, &slot);
-    int card = in_slot() && card_up() == 0;
+    int card = in_slot() && card_up() == 0;      /* a slow card: over a second */
+    k_wd_checkin();
     if (!power_start(&power, &ops, &policy)) system_power_off(input_power_down, 0);
     app.conf = &app_conf;
     brapp_init(&bra, &srv_brs, card ? &cvol : 0, inside ? &ivol : 0);
@@ -201,6 +249,7 @@ static void base_entry(void *arg)
             if (t - chord >= 1000u) { (void)apprun_kill(&app); chord = 0; }
         } else chord = 0;
         appsapp_tick(&apps, t);
+        lent_step(t);
         card_watch(t);
         if (power_step(&power, t) & (POWER_HELD | POWER_EMPTY)) {
             disp_wait();

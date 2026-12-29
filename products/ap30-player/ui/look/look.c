@@ -372,7 +372,11 @@ void lk_cover_none(struct ui *u, int x, int y, int s)
 }
 
 /* ---- the volume ---- */
-int lk_volume_on(unsigned level) { return (int)((level > 100u ? 100u : level) * LK_VOL_CELLS + 50u) / 100; }
+int lk_volume_on(unsigned level)                 /* (one block from 1 on: an empty bar is none at all) */
+{
+    int n = (int)((level > 100u ? 100u : level) * LK_VOL_CELLS + 50u) / 100;
+    return !n && level ? 1 : n;
+}
 /* a sheet with a level: what it is, how much, and the bar in col; lim: the highest allowed, a stroke through it */
 static void sheet(struct ui *u, int y, const char *say, const char *text, unsigned level, uint16_t col, int lim)
 {

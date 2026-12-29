@@ -100,7 +100,7 @@ static inline unsigned ui_key_long(const struct ui_prefs *p, unsigned k)
     unsigned a = k >= 1u && k <= UI_KEYS ? p->keylong[k - 1u] : 0u;
     return a == UI_ACT_NONE ? 0u : a ? a : k == UI_KEY_FN ? UI_ACT_TRACK : 0u;
 }
-#define UI_BL_MIN 0u
+#define UI_BL_MIN 1u
 #define UI_BL_ASK 10                             /* a new brightness below this one is kept only after a question */
 #define UI_DIM_LOOK_MS 2000u                     /* the time from the last step to the question */
 #define UI_DIM_ASK_MS 15000u                     /* the time to answer */

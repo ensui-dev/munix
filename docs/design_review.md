@@ -106,7 +106,7 @@ check**. These are MUNIX's own choices, so they get the same treatment:
 ## Ideas, not decided
 | # | Idea | What is there today | What it needs first |
 |---|---|---|---|
-| N1 | A running app or service gives back memory it doesn't need at the moment, and gets it again later | **decided 2026-12-28: being built.** `kernel/mem` (munix/mem.h) knows the holder of each KiB of a pool; the frame buffer is lent while the screen is off (docs/ap30-player.md). Without an MPU the kernel can't stop an app from using a piece it gave back: the option `kernel-mem.check` finds such writes in a test image | the calls for apps, and a "memory wanted" event; covers and glyphs given back only when somebody needs the room. Whether reading further ahead saves battery is to be measured on the device |
+| N1 | A running app or service gives back memory it doesn't need at the moment, and gets it again later | **decided 2026-12-28: being built.** `kernel/mem` (munix/mem.h) knows the holder of each KiB of a pool; the frame buffer is lent while the screen is off (docs/ap30-player.md). Without an MPU the kernel can't stop an app from using a piece it gave back: the option `kernel-mem.check` finds such writes in a test image | Apps have their calls since app ABI 1.4 (`services/appmem`, `apps/memory`, [T29](t29.md)). Next: the player's covers and glyphs, given back only when somebody needs the room. Whether reading further ahead saves battery is to be measured on the device |
 
 ## Where the experiments run
 | Image | Experiments | How |

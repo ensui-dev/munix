@@ -141,7 +141,7 @@ static int fails;
 static uint16_t pa[W * H], pb[W * H];
 static uint8_t inset[62];
 static struct ui_now now = { "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78, "FLAC", "",
-                             { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 41u, 0, 0, 0, 0, 0 };
+                             { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 41u, 0, 0, 0, 0, 0, 0 };
 static struct ui_lib_ops lops;
 static struct ui_shell_ops sops;
 static struct ui_shell sh, ref;

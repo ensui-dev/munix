@@ -27,6 +27,8 @@ void k_ep_init(struct k_endpoint *e) { (void)e; }
 int k_recv(struct k_endpoint *e, k_msg_t *q, uint32_t *tok) { (void)e; (void)q; (void)tok; return -1; }
 int k_reply(uint32_t tok, const k_msg_t *m) { (void)tok; (void)m; return K_OK; }
 struct k_task *k_caller(uint32_t tok) { (void)tok; return 0; }
+void k_sleep(uint32_t ticks) { (void)ticks; }
+void k_wd_checkin(void) { }
 void k_signal(struct k_task *t, uint32_t b) { (void)t; (void)b; }
 static uint8_t region[8192] __attribute__((aligned(8)));
 int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)

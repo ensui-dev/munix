@@ -491,7 +491,7 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
             lim = 1000u;
         end = port_now() + lim * MS;
         int multi = !c->app && c->idx == 18u;
-        k_time_t out = 0;
+        k_time_t out = 0, quiet = 0;             /* since when no word came; 0: one did */
         for (;;) {
             st = RG(id, R_RINTSTS);
             if (st & I_DERR) {
@@ -508,11 +508,17 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
                 RG(id, R_RINTSTS) = I_RXDR;
             if ((st & I_DTO) && !((RG(id, R_STATUS) >> 17) & 0x1FFFu))
                 break;
-            if (port_now() > end || (!some && slot_empty(id, &out))) {
+            k_time_t now = port_now();
+            if (now > end || (!some && slot_empty(id, &out))) {
                 c->rintsts = st;
                 mshc_abort(id, multi);
                 return MSHC_ETIMEOUT;
             }
+            /* a card answers in under 1 ms as a rule, but may take 100: from then on the task sleeps between looks, and tasks
+               below it run (as write_wait_step). With its FIFO full the controller stops the card's clock: no word is lost */
+            if (some) quiet = 0;
+            else if (!quiet) quiet = now | 1u;
+            else if (sleep_waits && k_self() && now > quiet && now - quiet > 1u * MS) k_sleep(MS / 4u);
         }
         c->rintsts = RG(id, R_RINTSTS);
         if (multi)

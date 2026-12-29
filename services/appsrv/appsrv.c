@@ -70,8 +70,13 @@ void appsrv_task(void *arg)
         uint32_t tok;
         if (k_recv(&s->ep, &m, &tok) != K_OK)
             continue;
+        s->busy = 1;                             /* before the look at who asks: once an app is gone and this is 0, nothing
+                                                    is written to its memory any more (apprun_conf.served) */
+        __asm volatile("" ::: "memory");
         struct appsrv_caller c = { s, k_caller(tok), tok };
         int32_t r = c.task ? appsrv_dispatch(s, &c, &m) : SYS_ESTATE;
+        __asm volatile("" ::: "memory");
+        s->busy = 0;
         m.w[0] = (uint32_t)r;
         (void)k_reply(tok, &m);
     }

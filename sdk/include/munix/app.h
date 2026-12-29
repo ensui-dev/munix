@@ -42,6 +42,8 @@ struct app_start {
 #define APP_EV_LEASE      0x2u          /* ABI 1.3: the system took the screen back; lease again and redraw */
 #define APP_EV_PLAYER     0x4u          /* the player's track, state, tags or volume changed */
 #define APP_EV_SYSTEM     0x8u          /* battery, USB or screen state changed */
+                                        /* (0x10: APP_EV_LIBRARY, munix/svc_library.h) */
+#define APP_EV_MEMORY     0x20u         /* ABI 1.4: memory is wanted: sys_mem_info(), then give back what can be spared */
 
 /* ---- display (APP_CAP_DISPLAY) ---------------------------------------------------------------------- */
 /* coordinates are in the app's window: (0, 0) top left, win_w x win_h; drawing is clipped to it */

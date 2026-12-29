@@ -163,7 +163,7 @@ int main(void)
     ui_canvas_rows(&cb, fb, W, H, W);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
-                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0 };
+                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     set.v.theme = 2;                             /* the AP30 product's default: retro */

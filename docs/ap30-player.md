@@ -124,11 +124,11 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     line, so its shape shows what it does. Left and Right choose a band, Up and Down change it by 1 dB, OK goes to the next
     preset and after the last to your own bands. A preset shows what its filters do at the five bands; changing a band there
     begins with that and makes it your own.
-  * **Brightness** goes from 0 to 100 % on a sheet at the foot, by the wheel or the arrows, in steps of 5 and below 10 in
+  * **Brightness** goes from 1 to 100 % on a sheet at the foot, by the wheel or the arrows, in steps of 5 and below 10 in
     steps of 1; the screen follows at once.
     Below 10 % the light is only tried: two seconds after the last step the player asks whether to keep it, and
-    without an answer the old brightness comes back after 15 s. Keeping it takes Left and then A. At 0 % the
-    question is shown in the light of 10 %, and a restart brings the light back. Highest volume has the same sheet.
+    without an answer the old brightness comes back after 15 s. Keeping it takes Left and then A.
+    Highest volume has the same sheet.
 * **Switching off** with music playing: it fades out, then the mute line, the DAC's output, the amplifier and the DAC's supply go
   down in this order, and only then the power (`PLAYER_OFF`, `munix/player.h`). In ap30emu 0.14 s, about 0.8 s before the power
   goes. Before, the amplifier was still on at that moment (M-090). To be compared by ear on the device. A cut by holding Power
@@ -305,6 +305,13 @@ on trial with `SYSI_LIGHT_TRY` (`services/light`, `munix/light.h`: for any firmw
 one comes back by itself. A saved 0 isn't taken up at the next start (70 % then), so switching off and on brings the
 picture back. **To be seen on the device:** the light at 1, and is anything heard from it in headphones.
 
+**0 is never saved (2026-12-29):** the lowest brightness to set is 1 %. A dark screen could still be confirmed by somebody who doesn't
+see what they confirm. The settings refuse a 0 now, and a 0 from an earlier version becomes the default. An app can still switch the light off, with
+`SYSI_LIGHT_TRY`, for a minute at most. On the player's first long run on battery the light went out one step lower than on the
+day before: lit at 5 % of the older scale and gone at 4 %, on-times of 1.8 and 1.7 % (2.1 and 1.9 % then). The pulses come from a
+hardware counter on the crystal's clock, which stays the same while the screen is on, so the light's own driver must have changed: with the
+battery (3.87 V, after a full one) or its warmth [not told apart yet].
+
 **The frame buffer is lent while the screen is off (2026-12-28; ap30emu, not on the device yet):** snapshots of all memory
 showed about 260 of 1,024 KiB idle with the screen off and music playing, more than half of it the frame buffer. Now the UI
 releases it when the screen goes off, and it goes to a pool of the kernel (`kernel/mem`, `munix/mem.h`), 138 KiB of it; the
@@ -344,7 +351,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 880063e710799b841b61c73ee9bd255f9aff789057f8d599ff5898e7a10980dd.
+Image sha256 bdb2aa115a5046b4c421faac994984c346dbd5397228e7117b91df99a3dff096.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

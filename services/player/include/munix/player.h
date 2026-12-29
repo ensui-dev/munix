@@ -249,6 +249,7 @@ struct player_stats {
     char folder[16];                            /* the folder as the log and the test pages show it: '/', capitals, cut */
     char folder_name[48];                       /* its real name, cut at a whole character; "" at a volume's top */
     volatile uint32_t folder_id;                /* which folder it is (pg_folder_id); 0: none */
+    volatile int next_t1;                       /* the track that follows, + 1, once its tags are read; 0: not known */
     volatile uint32_t module_loads;
     volatile uint32_t reads, read_errs, read_us_max;
     volatile uint64_t read_bytes, read_us_sum;
@@ -274,5 +275,19 @@ struct player_stats {
     volatile uint16_t off_ms;                   /* how long that took, from the player's task taking the command */
 };
 extern struct player_stats player_st;
+
+/* the song that follows the one heard, once it is known and its tags are read: 1; 0 = not (yet); -1 as player_now */
+static inline int player_next(struct player_track *x)
+{
+    for (int tries = 0; tries < 4; tries++) {
+        uint32_t s = player_tracks_seq;
+        __asm volatile("" ::: "memory");
+        if (s & 1u) return -1;
+        int on = player_track(player_st.next_t1 - 1, x) == 0 && x->tags;
+        __asm volatile("" ::: "memory");
+        if (player_tracks_seq == s) return on;
+    }
+    return -1;
+}
 
 #endif

@@ -9,6 +9,7 @@
  * counters, events only for news), settings by key, the system page and the kept state.
  */
 #include <stdint.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,9 +51,32 @@ int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)
     uintptr_t a = (uintptr_t)region;
     return p >= a && n <= sizeof region && p - a <= sizeof region - n;
 }
-int k_recv(struct k_endpoint *ep, k_msg_t *m, uint32_t *tok) { (void)ep; (void)m; (void)tok; return K_EINVAL; }
+/* the server task's loop: one request, then out of it. busy: 1 from before the look at who asks until the answer */
+static struct appsrv one;
+static jmp_buf out;
+static int recvs, seen_busy;
+static struct k_task *asks;
+int k_recv(struct k_endpoint *ep, k_msg_t *m, uint32_t *tok)
+{
+    if (ep != &one.ep) return K_EINVAL;
+    seen_busy += one.busy ? 100 : 0;             /* (waiting for a request: never) */
+    if (recvs++) longjmp(out, 1);
+    *m = (k_msg_t){ { 1u << 24 | 5u, 0, 0, 0, 0, 0 } };
+    *tok = 77;
+    return K_OK;
+}
 int k_reply(uint32_t tok, const k_msg_t *m) { (void)tok; (void)m; return K_OK; }
-struct k_task *k_caller(uint32_t tok) { (void)tok; return 0; }
+struct k_task *k_caller(uint32_t tok) { (void)tok; seen_busy += one.busy; return asks; }
+static int32_t busy_fn(void *ctx, const struct appsrv_caller *c, k_msg_t *m) { (void)ctx; (void)c; (void)m; seen_busy += one.busy; return APP_OK; }
+static int serve_one_request(struct k_task *t)
+{
+    asks = t;
+    recvs = seen_busy = 0;
+    one = (struct appsrv){ .fn = { busy_fn } };
+    if (!setjmp(out)) appsrv_task(&one);
+    asks = 0;
+    return seen_busy;
+}
 uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t a2, uint32_t a3)   /* app_page_read's yield */
 {
     (void)nr; (void)a0; (void)a1; (void)a2; (void)a3;
@@ -215,6 +239,9 @@ int main(int argc, char **argv)
     uint32_t sectors = (uint32_t)(ftell(img) / 512);
     CHECK(fs_mount(&vol, rd, 0, 0, sectors) == 0);
     app.flags = other.flags = K_TASK_USER;
+
+    CHECK(serve_one_request(&app) == 2);         /* busy at the look at who asks, and in the service */
+    CHECK(serve_one_request(0) == 1);            /* its app was stopped before: no service is called */
 
     appsrv_init(&srv);
     appsrv_init(&srv_io);
@@ -624,6 +651,30 @@ int main(int argc, char **argv)
     signalled = 0;
     plapp_update(&pla);
     CHECK(signalled == 0 && ps->c_track == (uint16_t)(ct + 1u));
+    /* the song that follows: its title, else its file's name; empty while it isn't known or its tags aren't read */
+    {
+        struct player_track was1 = trk[1];
+        uint16_t cn = ps->c_next, cg = ps->c_tags;
+        CHECK(!ps->next[0]);
+        trk[1].tags = 1;
+        strcpy(trk[1].title, "\xE5\xA4\x9C after");
+        player_st.next_t1 = 2;
+        signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == APP_EV_PLAYER && !strcmp(ps->next, "\xE5\xA4\x9C after") && ps->c_next == (uint16_t)(cn + 1u));
+        CHECK(ps->track == 0 && ps->c_track == (uint16_t)(ct + 1u) && ps->c_tags == cg);
+        signalled = 0;
+        plapp_update(&pla);
+        CHECK(signalled == 0 && ps->c_next == (uint16_t)(cn + 1u));
+        trk[1].title[0] = 0;
+        plapp_update(&pla);
+        CHECK(ps->next[0] && !strncmp(ps->next, trk[1].name, strlen(ps->next)) && ps->c_next == (uint16_t)(cn + 2u));
+        trk[1].tags = 0;
+        plapp_update(&pla);
+        CHECK(!ps->next[0] && ps->c_next == (uint16_t)(cn + 3u));
+        trk[1] = was1;
+        player_st.next_t1 = 0;
+    }
     signalled = 0;
     player_st.paused = 1;
     plapp_update(&pla);
@@ -753,6 +804,8 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
     m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    m = msg(SYSI_POLICY, 60, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
     m = msg(SYSI_LIGHT_TRY, 0, 15000, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_ENOSYS);        /* this system has none */
     sya.light_try = light_try;
@@ -760,6 +813,8 @@ int main(int argc, char **argv)
     m = msg(SYSI_LIGHT_TRY, 5, 15000, 71, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && try_bl == 5 && try_keep == 70);
     m = msg(SYSI_LIGHT_TRY, 5, 15000, 102, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
+    m = msg(SYSI_LIGHT_TRY, 5, 15000, 1, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);
     m = msg(SYSI_LIGHT_TRY, 101, 15000, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_EINVAL);

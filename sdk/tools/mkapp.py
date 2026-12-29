@@ -33,6 +33,7 @@ MAPP_TYPE_SERVICE = 3
 DATA_LINK = 0x40000000
 REL_IN_DATA, REL_TO_DATA = 0x80000000, 0x40000000
 F_FULLSCREEN = 0x1
+F_POOL = 0x2
 PERMS = {"display": 0x1, "input": 0x2, "player": 0x4, "music": 0x8, "settings": 0x10, "system": 0x20, "font": 0x40}   # munix/mapp.h MAPP_P_*
 STACK_MIN = 1024
 ID_LEN, NAME_LEN = 32, 16
@@ -99,9 +100,9 @@ def parse_version(v: str) -> int:
 
 
 def build(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(), stack: int = 2048,
-          fullscreen: bool = False, abi: int | None = None, service: bool = False) -> bytes:
+          fullscreen: bool = False, abi: int | None = None, service: bool = False, pool: bool = False) -> bytes:
     abi = sdk_abi() if abi is None else abi
-    if service and (perms or fullscreen):
+    if service and (perms or fullscreen or pool):
         raise AppError("a service has no permissions and no screen of its own: it reaches its host only")
     if not re.fullmatch(r"[a-z][a-z0-9_-]*(\.[a-z0-9_-]+)+", app_id) or len(app_id) > ID_LEN:
         raise AppError(f"id {app_id!r}: want a reverse-DNS name (a-z 0-9 _ -, dotted), at most {ID_LEN} bytes")
@@ -197,7 +198,7 @@ def build(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(),
     bss_size = (bss_size + 3) & ~3
     body = bytes(code) + bytes(dimg) + b"".join(struct.pack("<I", r) for r in sorted(rels))
     hdr = struct.pack("<IHHIIIIIIIIII32s16s32s", MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_SERVICE if service else MAPP_TYPE_APP, abi,
-                      F_FULLSCREEN if fullscreen else 0, pbits, parse_version(version), len(code), len(dimg),
+                      (F_FULLSCREEN if fullscreen else 0) | (F_POOL if pool else 0), pbits, parse_version(version), len(code), len(dimg),
                       bss_size, stack, eoff, len(rels), app_id.encode(), name.encode(), hashlib.sha256(body).digest())
     assert len(hdr) == 128
     return hdr + body
@@ -237,6 +238,8 @@ def main(argv=None):
     ap.add_argument("--perms", default="", help="comma-separated: " + ", ".join(PERMS))
     ap.add_argument("--stack", type=int, default=2048, help="stack bytes")
     ap.add_argument("--fullscreen", action="store_true")
+    ap.add_argument("--pool", action="store_true",
+                    help="the rest of the arena is no heap but a pool: memory by sys_mem_get(), which can go back")
     ap.add_argument("--wasm", action="store_true", help="the input is a WebAssembly module for the VM (type 2)")
     ap.add_argument("--service", action="store_true",
                     help="a service of the system, loaded on demand (type 3; no permissions, not fullscreen)")
@@ -249,7 +252,7 @@ def main(argv=None):
         if a.wasm:
             out = build_wasm(blob, a.name, a.id, a.version, perms, a.fullscreen)
         else:
-            out = build(blob, a.name, a.id, a.version, perms, a.stack, a.fullscreen, service=a.service)
+            out = build(blob, a.name, a.id, a.version, perms, a.stack, a.fullscreen, service=a.service, pool=a.pool)
     except AppError as e:
         print(f"mkapp: {a.elf}: {e}", file=sys.stderr)
         return 1

@@ -606,8 +606,8 @@ static void dim_ask(struct ui_shell *sh, uint32_t now_ms)
     sh->dim = 1;
     sh->dim_t = now_ms + UI_DIM_ASK_MS;
     sh->dim_s = UI_DIM_ASK_MS / 1000u;
-    /* who can read the question can read the screen; in the dark nobody can, so that one is asked in some light */
-    sh->light(sh->p.backlight ? sh->p.backlight : UI_BL_ASK, UI_DIM_ASK_MS + 2000u, -1);
+    /* in its own light: who can read the question can read the screen */
+    sh->light(sh->p.backlight, UI_DIM_ASK_MS + 2000u, -1);
     sh->dirty = UI_DIRTY_ALL;
 }
 static void dim_try(struct ui_shell *sh, uint32_t now_ms)

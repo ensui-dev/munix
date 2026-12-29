@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Memory that a running app gets and gives back (app ABI 1.4: SYS_MEM_*), out of what its arena has left. Host-tested.
+[component]
+name = "service-appmem"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appmem"]
+requires = ["kernel", "kernel-user", "kernel-mem", "app-loader", "sdk-headers"]
+sources = ["appmem.c"]
+include = ["include"]
+
+[about]
+title = "Memory for apps"
+text = "Lets the running app ask for more memory and give it back when it doesn't need it."

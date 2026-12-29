@@ -31,6 +31,10 @@ struct apprun_conf {
     void (*clear)(void);                         /* before the task exists: what the last app left (may be NULL) */
     /* the task exists and hasn't run yet: its grants, its place in front. The return value is logged */
     uint32_t (*started)(const struct app_image *img, struct k_task *t);
+    /* 1 while a service still works on a request (appsrv.busy of each server). An app can be stopped in the middle of one, and
+       the service goes on writing to its memory, the arena, until it is done: apprun_ended() and apprun_closed() wait for it,
+       and nothing starts before. NULL: no service writes to an app's memory */
+    int (*served)(void);
 };
 
 struct apprun {
@@ -57,8 +61,9 @@ struct apprun_src {
 };
 int apprun_start_from(struct apprun *r, const struct apprun_src *s);
 
+#define APPRUN_SERVED_MS 5000u                   /* so long, longer than any card may take; then APPRUN_STOP */
 enum { APPRUN_AGAIN = 0,                         /* start it again */
-       APPRUN_STOP };                            /* the third end within a minute: it would only go on failing */
+       APPRUN_STOP };                            /* the third end within a minute: it would only go on failing. Or a service that doesn't finish */
 int apprun_ended(struct apprun *r, uint32_t t_ms);
 void apprun_closed(struct apprun *r);             /* the same for an end that was asked for: it counts for nothing */
 const char *apprun_why(const struct apprun *r);  /* the last end, one word */

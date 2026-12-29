@@ -31,6 +31,8 @@
 #define MAPP_REL_OFF      0x3FFFFFFFu
 
 #define MAPP_F_FULLSCREEN 0x1u          /* the whole panel, no status bar */
+#define MAPP_F_POOL       0x2u          /* ABI 1.4: the app gets what it declares and no more; the rest of its arena is a pool
+                                           for SYS_MEM_GET. Without it the rest is its heap, as before 1.4 */
 
 /* permissions (§ 5.4); each grants the capability slot of the same number (munix/app.h) */
 #define MAPP_P_DISPLAY    0x1u          /* draw into the app's window (or the panel, fullscreen) */

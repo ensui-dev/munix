@@ -31,6 +31,7 @@ struct appsrv {
     uint32_t perm[SYS_CAPS];                     /* the permission bit each served slot needs */
     struct k_task *front;                        /* the front app: display and input serve only it */
     uint32_t calls, refused;
+    volatile uint8_t busy;                       /* a request is being served, also when its app was stopped meanwhile */
 };
 
 void appsrv_init(struct appsrv *s);

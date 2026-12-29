@@ -18,12 +18,12 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         a->power_off(a->ctx);
         return APP_OK;
     case SYSI_POLICY:
-        if (m->w[2] > 100u) return SYS_EINVAL;
+        if (!m->w[2] || m->w[2] > 100u) return SYS_EINVAL;  /* it is saved: never 0 */
         if (!a->policy) return SYS_ENOSYS;
         a->policy(a->ctx, m->w[1], m->w[2]);
         return APP_OK;
     case SYSI_LIGHT_TRY:
-        if (m->w[1] > 100u || m->w[2] > SYSI_TRY_MAX || m->w[3] > 101u) return SYS_EINVAL;
+        if (m->w[1] > 100u || m->w[2] > SYSI_TRY_MAX || m->w[3] > 101u || m->w[3] == 1u) return SYS_EINVAL;
         if (!a->light_try) return SYS_ENOSYS;
         a->light_try(a->ctx, m->w[1], m->w[2], (int)m->w[3] - 1);
         return APP_OK;

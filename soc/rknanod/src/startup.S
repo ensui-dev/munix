@@ -84,16 +84,18 @@ Fault_Handler:
     ldr     r3, =fault_user_hook    /* weak: present only with user tasks (arch/armv7m/user) */
     cbz     r3, 1f
     tst     lr, #4
-    ite     eq
+    itte    eq
     mrseq   r0, msp
+    addeq   r0, r0, #8              /* behind the two words pushed above */
     mrsne   r0, psp
     mov     r1, lr
     blx     r3
     cbnz    r0, 2f                  /* a user task's fault: that task has been ended, resume scheduling */
 1:  ldr     r1, [sp, #4]            /* EXC_RETURN */
     tst     r1, #4
-    ite     eq
+    itte    eq
     mrseq   r0, msp
+    addeq   r0, r0, #8
     mrsne   r0, psp
     mrs     r2, ipsr
     bl      fault_handler_c

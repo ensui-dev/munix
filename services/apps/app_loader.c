@@ -87,6 +87,15 @@ int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, s
     uint32_t top = arena_size & ~7u;
     if (heap_at > top || h.stack_size > top - heap_at)
         return APP_LOAD_ENOMEM;
+    uint32_t pool_at = top;
+    if (h.flags & MAPP_F_POOL) {                 /* the app ends where its guard zone ends on a whole KiB; the odd bytes are heap */
+        uint32_t guard = flags >> 8, need = (uint32_t)heap_at + h.stack_size + guard;
+        uint32_t odd = (uint32_t)(-(uintptr_t)a - need) & 1023u;
+        if (need + odd < top) {
+            pool_at = need + odd;
+            top = pool_at - guard;
+        }
+    }
     uint32_t stack_at = top - h.stack_size;
 
     if (!(flags & APP_PLACE_TRUSTED)) {
@@ -137,5 +146,7 @@ int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, s
     img->stack_words = h.stack_size / 4u;
     img->region_base = (uintptr_t)a;
     img->region_size = top;
+    img->pool_base = (uintptr_t)a + pool_at;
+    img->pool_size = pool_at == top ? 0 : ((arena_size & ~7u) - pool_at) & ~1023u;
     return APP_LOAD_OK;
 }

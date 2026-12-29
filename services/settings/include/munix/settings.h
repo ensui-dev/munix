@@ -54,7 +54,7 @@
 #define SET_THEME_NAMEC   16u                    /* with its end */
 #define SET_KEYMAP_MAX    16u                    /* a short and a long press per key */
 #define SET_EQ_BANDS      10u
-#define SET_BL_MIN        0u
+#define SET_BL_MIN        1u                     /* never 0: a dark screen is nothing to start with or to be left with */
 #define SET_ACCENTS       6u
 #define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
 #define SET_SRC_WORDS     7u

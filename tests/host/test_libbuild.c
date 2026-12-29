@@ -582,9 +582,49 @@ static void bad_saves(void)
 }
 
 #ifndef LIBBUILD_PARTS_ONLY                      /* (test_libread.c takes the volumes and the card from here) */
+/* What a build leaves, whole or stopped, for a program with another version of the index (file: its cards, one behind the
+   other): that one must begin from nothing, as on an empty card. The volume is the same in both */
+static void versions(const char *file, int take)
+{
+    static uint8_t empty[DISK * 512];
+    static uint32_t s[128];
+    FILE *f = fopen(file, take ? "rb" : "wb");
+    CHECK(f);
+    what = take ? "another version" : "for another version";
+    card(1200, 900);
+    mixed(10, 200);
+    memcpy(empty, disk, sizeof empty);
+    ops = tag_reads = 0;
+    CHECK(build(0) == LB_OK);
+    uint32_t all = ops, tags = tag_reads;
+    verify();
+    remember_index();
+    for (uint32_t i = 1; i <= 12; i++) {         /* (the last one isn't stopped) */
+        if (take) {
+            CHECK(fread(disk, (scr + scr_n) * 512u, 1, f) == 1 && ix_open(&x, &io, copy, s) == IX_OK && x.cur == -1);
+            tag_reads = 0;
+            CHECK(build(0) == LB_OK && tag_reads == tags);
+            same_index();
+            continue;
+        }
+        memcpy(disk, empty, sizeof disk);
+        CHECK(ix_open(&x, &io, copy, s) == IX_OK);
+        ops = 0;
+        halt_at = i < 12 ? all * i / 12u : 0;
+        CHECK(build(0) == (i < 12 ? LB_ESTOP : LB_OK));
+        halt_at = b.stop = 0;
+        CHECK(fwrite(disk, (scr + scr_n) * 512u, 1, f) == 1);
+    }
+    CHECK(!fclose(f));
+}
+
 int main(int argc, char **argv)
 {
-    (void)argv;
+    if (argc > 2 && argv[1][0] != 'l') {
+        versions(argv[2], argv[1][0] == 't');
+        printf("ok\n");
+        return 0;
+    }
     if (argc > 1) goto big_ones;
     static uint8_t first[LI_PARTS][DISK * 256 / 8];
     static uint8_t held[DISK * 512];

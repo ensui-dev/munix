@@ -461,7 +461,7 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 }
 
 /* ---- the player ----------------------------------------------------------------------------------------------- */
-static char n_title[40], n_artist[33], n_album[33], n_format[40], n_levels[16];
+static char n_title[40], n_artist[33], n_album[33], n_format[40], n_levels[16], n_next[32];
 static char eq_note[32];                         /* why the file playing runs fewer EQ bands, or none (L-13) */
 _Static_assert(sizeof eq_note >= sizeof "off (DSD)" + 12, "the EQ note and a longer format name");
 
@@ -668,6 +668,9 @@ static void now_from_page(void)
     }
     now.format = n_format;
     now.levels = n_levels;
+    n_next[0] = 0;                               /* what follows by itself (a repeated song is no news) */
+    if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && !pl.repeat) file_title(n_next, sizeof n_next, pl.next);
+    now.next = n_next;
     /* the volume, 0 to 100 or in dB (UI backlog L-9, L-14) */
     now.volume = UI_VOL_ON | pl.vol_level | UI_VOL_LIMIT(pl.vol_limit) | (pl.muted ? UI_VOL_MUTED : 0u)
                  | (sh.p.vol_show == 1 ? UI_VOL_DB(pl.vol_hdb) : sh.p.vol_show ? UI_VOL_PCT : 0u) | (vol_past ? UI_VOL_REFUSED : 0u);
@@ -1060,6 +1063,7 @@ static void player_news(uint32_t ms)
     int sec = n.pos_ms / 1000u != pl.pos_ms / 1000u;
     /* a card swap, as the player saw it; one that was back before the page could show it, by the count (M-057) */
     int card = (n.state == PL_ST_CARD_OUT) != (pl.state == PL_ST_CARD_OUT) || n.card_swaps != pl.card_swaps;
+    int next = n.c_next != pl.c_next;
     int dsp = n.c_dsp != pl.c_dsp;                /* the EQ runs or not, or fewer bands (M-022, L-13) */
     if (vol) vol_past = n.vol_refused != pl.vol_refused;   /* a detent past the limit (L-14) */
     int limit = n.vol_limit != pl.vol_limit;      /* Max volume was set, and may have lowered the volume: only the bar
@@ -1072,7 +1076,7 @@ static void player_news(uint32_t ms)
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
         ul_track();                              /* (the library's rows: which one plays) */
     }
-    if (state || (dsp && !track)) ui_shell_event(&sh, UI_EV_STATE, 0, ms);   /* (the info line's EQ, the EQ row) */
+    if (state || ((dsp || next) && !track)) ui_shell_event(&sh, UI_EV_STATE, 0, ms);   /* (the info line's EQ, the EQ row) */
     if (vol && !track) ui_shell_event(&sh, limit ? UI_EV_STATE : UI_EV_VOLUME, 0, ms);
     if (sec && !track) ui_shell_event(&sh, UI_EV_TICK, 0, ms);
 }

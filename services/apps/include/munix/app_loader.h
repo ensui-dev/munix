@@ -36,6 +36,8 @@ struct app_image {
     uint32_t stack_words;
     uintptr_t region_base;              /* = the arena */
     uint32_t region_size;
+    uintptr_t pool_base;                /* MAPP_F_POOL: the rest of the arena, in whole KiB; size 0: no such app, or no rest */
+    uint32_t pool_size;
 };
 
 /* a container of either type at `file` (len bytes): magic, version, ABI, sizes against len, SHA-256 of the body;
@@ -48,6 +50,8 @@ int app_place(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, stru
    K5: the bundled UI app is hashed once a boot, later loads are checked against the resource store's CRC-32) */
 #define APP_PLACE_TRUSTED 1u
 #define APP_PLACE_SERVICE 2u                    /* takes MAPP_TYPE_SERVICE containers, and only those */
+/* the guard zone (k_user_def.guard, a multiple of 8) that has to fit between an app and its pool */
+#define APP_PLACE_GUARD(bytes) ((uint32_t)(bytes) << 8)
 int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, struct app_image *img, unsigned flags);
 const char *app_load_error(int e);
 

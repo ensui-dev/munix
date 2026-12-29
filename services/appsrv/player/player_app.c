@@ -122,8 +122,13 @@ void plapp_update(struct plapp *p)
     int n = player_count(), at = -1;             /* at: the track's place in the whole folder (F-005) */
     uint32_t f = 0;
     static struct player_track one;              /* 200 bytes: off the caller's stack */
-    int playing = player_now(&at, &f, &one);
+    char next[sizeof g->next];
+    int follows = player_next(&one);             /* (first: `one` is the song playing from here on) */
+    if (follows > 0) scopy(next, one.title[0] ? one.title : one.name, sizeof next);
+    else scopy(next, 0, sizeof next);
+    int playing = follows < 0 ? -1 : player_now(&at, &f, &one);
     if (playing < 0) return;                     /* the player is renumbering its tracks: the page stays as it is */
+    uint32_t hn = fnv(2166136261u, next, sizeof next);
     const struct player_track *cur = playing ? &one : 0;
     int st = player_st.state;                    /* < 0: failed at start (-2: no volume mounted) */
     uint8_t fail = st >= 0 ? PL_FAIL_NONE : st == -2 ? PL_FAIL_NO_VOLUME : PL_FAIL_COREB;
@@ -154,7 +159,7 @@ void plapp_update(struct plapp *p)
     }
     uint8_t dsp_off = player_st.dsp_off, dsp = (uint8_t)(dsp_on | dsp_off << 1);
     int news = ht != p->h_track || hg != p->h_tags || hs != p->h_state || he != p->h_err || vol != p->last_vol ||
-               dsp != p->last_dsp;
+               dsp != p->last_dsp || hn != p->h_next;
 
     uint8_t changes = p->last_changes, fav = PL_FAV_UNKNOWN;
     if (p->fav) fav = p->fav(p->fav_ctx, (uint16_t)(g->c_track + (ht != p->h_track)), &changes);
@@ -167,6 +172,7 @@ void plapp_update(struct plapp *p)
     if (hg != p->h_tags) g->c_tags++;
     if (hs != p->h_state) g->c_state++;
     if (he != p->h_err) g->c_err++;
+    if (hn != p->h_next) g->c_next++;
     if (vol != p->last_vol) g->c_vol++;
     if (dsp != p->last_dsp) g->c_dsp++;
     g->state = state;
@@ -197,6 +203,7 @@ void plapp_update(struct plapp *p)
     scopy(g->folder, player_st.folder_name, sizeof g->folder);
     g->folder_id = dir;
     g->file_hash = cur ? cur->hash : 0u;
+    scopy(g->next, next, sizeof g->next);
     g->fav = fav;
     g->c_fav = (uint8_t)(g->c_fav + fav_news);
     p->last_changes = changes;
@@ -204,6 +211,6 @@ void plapp_update(struct plapp *p)
     g->skipped = skipped;
     __asm volatile("" ::: "memory");
     g->seq++;                                    /* even: whole */
-    p->h_track = ht; p->h_tags = hg; p->h_state = hs; p->h_err = he; p->last_vol = vol; p->last_dsp = dsp;
+    p->h_track = ht; p->h_tags = hg; p->h_state = hs; p->h_err = he; p->h_next = hn; p->last_vol = vol; p->last_dsp = dsp;
     if (news) appsrv_signal(p->srv, APP_EV_PLAYER);
 }

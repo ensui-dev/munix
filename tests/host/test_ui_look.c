@@ -22,7 +22,7 @@ static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
 static int fails;
 #define CHECK(x) do { if (!(x)) { if (fails++ < 10) printf("%s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
 
-static struct ui_now now = { .title = "Paper Boats", .artist = "The Lanterns", .album = "Paper Boats", .track = 3,
+static struct ui_now now = { .title = "Paper Boats", .artist = "The Lanterns", .next = "Low Water", .album = "Paper Boats", .track = 3,
                              .tracks = 12, .elapsed = 72, .length = 200, .playing = 1, .battery = 69,
                              .volume = UI_VOL_ON | 41, .format = "FLAC 44.1 / 16" };
 static struct ui_item item[40];
@@ -505,12 +505,12 @@ static void dim(void)
     OPEN(5); DEV(UI_EV_UP, 0); CHECK(told.backlight == 6 && !a.dim && lit == -1);
     DEV(UI_EV_DOWN, 0); DEV(UI_EV_DOWN, 0); CHECK(a.p.backlight == 4 && a.dim && told.backlight == 5 && lit == 4);
     DEV(UI_EV_BACK, 0); CHECK(a.p.backlight == 5 && told.backlight == 5 && !a.adj);
-    /* dark: asked in the light of 10 %; Play plays and leaves it; the wheel goes on setting it; bright enough: kept */
-    OPEN(40); DEV(UI_EV_WHEEL, -40); CHECK(a.p.backlight == 0 && lit == 0);
-    (void)ui_shell_time(&a, t += 2000); VIEW(); CHECK(a.asked && lit == 10 && w.dim == 1 && !w.adj_level);
+    /* the lowest is 1, never dark, asked in its own light; Play plays and leaves it; the wheel goes on setting it; bright enough: kept */
+    OPEN(40); DEV(UI_EV_WHEEL, -40); CHECK(a.p.backlight == 1 && lit == 1);
+    (void)ui_shell_time(&a, t += 2000); VIEW(); CHECK(a.asked && lit == 1 && w.dim == 1 && w.adj_level == 1 && !strcmp(w.adj_text, "1 %"));
     DEV(UI_EV_PLAY, 0); CHECK(a.asked && a.dim);
-    DEV(UI_EV_WHEEL, 1); CHECK(!a.asked && a.dim && a.p.backlight == 1 && lit == 1 && told.backlight == 40);
-    DEV(UI_EV_WHEEL, 9); CHECK(!a.dim && a.p.backlight == 10 && told.backlight == 10 && !lit_ms && a.adj);
+    DEV(UI_EV_WHEEL, 1); CHECK(!a.asked && a.dim && a.p.backlight == 2 && lit == 2 && told.backlight == 40);
+    DEV(UI_EV_WHEEL, 8); CHECK(!a.dim && a.p.backlight == 10 && told.backlight == 10 && !lit_ms && a.adj);
     CHECK(ui_shell_time(&a, t) == UI_WAKE_NEVER);
     /* Function, the song's options, and the screen going off: the old one */
     DOWN5(40); DEV(UI_EV_OK, 0); DEV(UI_EV_NOW, 0); CHECK(a.scr != UI_SCR_SETTINGS && !a.dim && !a.asked && told.backlight == 40 && a.p.backlight == 40);
@@ -522,6 +522,7 @@ static void dim(void)
 }
 static void levels(void)
 {
+    CHECK(!lk_volume_on(0) && lk_volume_on(1) == 1 && lk_volume_on(3) == 1 && lk_volume_on(100) == LK_VOL_CELLS && lk_volume_on(200) == LK_VOL_CELLS);
     static struct ui_shell a;
     struct ui_shell_view w;
     struct ui_shell_ops o = ops;
@@ -537,9 +538,10 @@ static void levels(void)
     ui_shell_event(&a, UI_EV_WHEEL, -1, 0); CHECK(told.backlight == 15);
     EV(UI_EV_LEFT); CHECK(told.backlight == 10);
     EV(UI_EV_DOWN); CHECK(told.backlight == 9);  /* one at a time where it is dark */
-    ui_shell_event(&a, UI_EV_WHEEL, -20, 0); CHECK(told.backlight == 0);     /* and it stops there */
-    EV(UI_EV_UP); CHECK(told.backlight == 1);
-    for (int i = 0; i < 9; i++) EV(UI_EV_RIGHT);
+    ui_shell_event(&a, UI_EV_WHEEL, -20, 0); CHECK(told.backlight == 1);     /* and it stops there: never dark */
+    EV(UI_EV_DOWN); CHECK(told.backlight == 1);
+    EV(UI_EV_UP); CHECK(told.backlight == 2);
+    for (int i = 0; i < 8; i++) EV(UI_EV_RIGHT);
     CHECK(told.backlight == 10);
     ui_shell_event(&a, UI_EV_RIGHT, 1, 0); CHECK(told.backlight == 15);      /* held */
     ui_shell_event(&a, UI_EV_WHEEL, 30, 0); CHECK(told.backlight == 100);

@@ -33,7 +33,8 @@ int app_place_ex(void *a, uint32_t size, uint32_t len, uint32_t abi, struct app_
 {
     (void)a; (void)size; (void)len; CHECK(abi == SYS_ABI_VERSION);
     placed++;
-    trusted = how == APP_PLACE_TRUSTED;
+    trusted = (how & 255u) == APP_PLACE_TRUSTED;
+    CHECK((how & ~255u) == APP_PLACE_GUARD(64));
     if (place_e) return place_e;                 /* (as the real one: *img only when it is laid out) */
     memset(img, 0, sizeof *img);
     img->h = file;
@@ -41,6 +42,10 @@ int app_place_ex(void *a, uint32_t size, uint32_t len, uint32_t abi, struct app_
     return 0;
 }
 const char *app_load_error(int e) { (void)e; return "HASH"; }
+static int busy_ms, waited, checkins;           /* a service works on for so long after the app's end */
+static int served(void) { return waited < busy_ms; }
+void k_sleep(uint32_t ticks) { CHECK(ticks == K_TICKS_PER_MS); waited++; }
+void k_wd_checkin(void) { checkins++; }
 k_time_t k_now(void) { static k_time_t t; return t += 1000u * K_TICKS_PER_US; }
 struct k_task *k_task_create_user(struct k_task *t, const struct k_task_def *d, const struct k_user_def *u)
 {
@@ -126,6 +131,20 @@ int main(void)
     file.perms = 0x25;                           /* the store's may ask for what a file may not */
     CHECK(apprun_start(&q) == 0 && !trusted && q.seen.ok); (void)apprun_ended(&q, 100000);
     CHECK(q.perms == 0x25); file.perms = 5;
+    /* stopped in the middle of a request: nothing starts in its memory until the service is done with it */
+    static struct apprun w = { .conf = &c };
+    c.served = served;
+    CHECK(apprun_start(&w) == 0);
+    waited = checkins = 0; busy_ms = 40; w.task.death = K_DEATH_KILLED;
+    CHECK(apprun_ended(&w, 1000) == APPRUN_AGAIN && waited == 40 && checkins == 40 && apprun_start(&w) == 0);
+    waited = 0; w.task.death = K_DEATH_KILLED; apprun_closed(&w);
+    CHECK(waited == 40 && !w.running && apprun_start_from(&w, &src) == 0);
+    waited = 0; busy_ms = 1000000; w.task.death = K_DEATH_KILLED;
+    CHECK(apprun_ended(&w, 900000) == APPRUN_STOP && waited == (int)APPRUN_SERVED_MS && !w.running); SAID("STILL WORKS");
+    n0 = placed;
+    CHECK(apprun_start(&w) == -1 && placed == n0); SAID("STILL WORKS");
+    CHECK(apprun_start_from(&w, &src) == -1 && placed == n0);
+    busy_ms = 0; CHECK(apprun_start(&w) == 0); (void)apprun_ended(&w, 990000);
     if (bad) return 1;
     printf("APPRUN OK\n");
     return 0;

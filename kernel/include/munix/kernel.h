@@ -54,6 +54,7 @@ enum {
     K_ESTATE = -3,      /* operation not allowed in the current state */
     K_EFAULT = -4,      /* syscall: a pointer outside the caller's region */
     K_ENOSYS = -5,      /* syscall: no such call */
+    K_ENOMEM = -6,      /* syscall: no room for the piece asked for */
 };
 
 /* task flags (k_task_def.flags) */

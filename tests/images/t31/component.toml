@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T31: what the chip does with a store to its boot ROM (address 0): a bus fault, or nothing
+[component]
+name = "t31"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "usbd", "usb-msc"]
+sources = ["main.c", "poke.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# USB OTG (device mode)
+[[irq]]
+line = 5
+
+# which store is under way, and which ones never came back: read again after a watchdog reset
+[[buffer]]
+name = "t31_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100
+
+# the two transfer buffers of the mass-storage class
+[[buffer]]
+name = "t31_msc"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x8000

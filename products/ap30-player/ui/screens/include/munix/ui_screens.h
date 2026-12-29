@@ -31,6 +31,7 @@ struct ui_now {                                  /* what the bars and Now playin
     const char *msg_head;                        /* the message's heading; NULL: "Can't play" */
     const char *msg_title;                       /* the status bar's title over a message; NULL: none */
     uint8_t idle;                                /* the message says no more than that nothing is loaded */
+    const char *next;                            /* the title of the song that follows; NULL or "": none, or not known */
 };
 
 /* main menu: Now playing, Folders, Library (disabled until the beta), Settings; sel = the selected row */

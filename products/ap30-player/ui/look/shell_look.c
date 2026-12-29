@@ -136,8 +136,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
             (void)ui_put(q, sizeof q, ui_put(q, sizeof q, ui_put(q, sizeof q, 0, "Keep "), w.adj_text), "?");
             unsigned n = ui_put_num(b, sizeof b, ui_put(b, sizeof b, 0, "Back to "), sh->adj_from, 1);
             (void)ui_put_num(b, sizeof b, ui_put(b, sizeof b, n, " %   "), sh->dim_s, 1);
-            lk_sc_ask(sc, u, w.adj_level ? q : "Keep the screen dark?", w.adj_level ? "Hard to see in bright light" : "Restarting brings the light back",
-                      "Keep", b, w.dim == 1);
+            lk_sc_ask(sc, u, q, "Hard to see in bright light", "Keep", b, w.dim == 1);
         }
         else if (w.adj) lk_sc_level(sc, u, w.adj, w.adj_text, w.adj_level);
         else if (sh->say) lk_sc_note(sc, u, sh->say, sh->say_why);

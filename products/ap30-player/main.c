@@ -442,11 +442,19 @@ static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
 /* ---- card swaps: the browser, the player and USB follow the card ---------------------------------------------- */
 static volatile uint32_t card_changes;           /* the card came or went: for whoever shows it elsewhere (USB) */
 static int card_seen;                            /* the slot as the base task last saw it */
+/* the request that still reads the browser's volume ends; on a slow card that takes its time: 5 s of it are no hang */
+static void browser_drain(void)
+{
+    for (uint32_t i = 0; brapp_busy(&bra); i++) {
+        if (i < 1000u) k_wd_checkin();
+        k_sleep(5u * MS);
+    }
+}
 /* the browser's volume on the card now (or gone): taken from the browser, its requests drained, remounted */
 static int browser_remount(void)
 {
     brapp_volume(&bra, 0, 0);
-    while (brapp_busy(&bra)) k_sleep(5u * MS);
+    browser_drain();
     return card_mount();
 }
 /* the playing folder's path walked again on the volume (bvol, not yet the browser's again): the player's folder */
@@ -510,7 +518,7 @@ static void card_watch(uint32_t t)
         since = 0;
         if (player_up) {                         /* the browser may be reading the card's old view: take it first */
             brapp_volume(&bra, 0, 0);
-            while (brapp_busy(&bra)) k_sleep(5u * MS);
+            browser_drain();
         }
         if (card_up() == 0) {                    /* (slot.ok set by the identify) */
             if (!player_up) player_start(1);
@@ -657,9 +665,10 @@ static uint32_t app_started(const struct app_image *img, struct k_task *t)
     sysapp_app(&sysa, img->h.id, MAPP_ID_LEN);
     return g;
 }
+static int served(void) { return srv.busy || srv_brs.busy; }
 static struct apprun_conf app_conf = { .name = "ui.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect,
     .w = DISP_W, .h = DISP_H, .prio = 5, .owner = &t_base, .owner_bits = BIT_APP_END, .log = log_msg,
-    .clear = app_clear, .started = app_started };        /* .files: once the slot is read (iflash_up) */
+    .clear = app_clear, .started = app_started, .served = served };        /* .files: once the slot is read (iflash_up) */
 
 /* ---- the frame buffer while the screen is off (munix/mem.h) ------------------------------------------------------
    Released by the UI, all of it but its last 768 bytes goes to a pool, whose home owner is the screen. It is claimed back when
@@ -725,7 +734,8 @@ static void card_screen(enum ui_card kind)
     const struct ui_thm *file = 0;
     int at = (int)(ui_theme_by_id(set.v.theme) - ui_themes);
     _Static_assert(CFG_BUF_AP30_PLAYER_ARENA_SIZE >= UI_THM_MAX, "a theme file in the arena");
-    if (card_theme) file = card_theme((void *)CFG_BUF_AP30_PLAYER_ARENA_BASE);
+    if (card_theme && !srv_brs.busy)             /* (the app was stopped in a request that still writes there) */
+        file = card_theme((void *)CFG_BUF_AP30_PLAYER_ARENA_BASE);
     int b = file ? ui_thm_base(file, ui_themes, UI_THEMES) : -1;
     if (b >= 0) at = b; else file = 0;
     struct ui_canvas c;
