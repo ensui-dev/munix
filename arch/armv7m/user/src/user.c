@@ -95,6 +95,12 @@ int fault_user_hook(uint32_t *frame, uint32_t exc_return)
         return 0;                               /* the kernel's own fault (also inside a syscall) */
     uint32_t cfsr = REG32(SCB_CFSR_ADDR);
     REG32(SCB_CFSR_ADDR) = cfsr;                /* write 1 to clear */
+    uint32_t dfsr = REG32(SCB_DFSR);
+    REG32(SCB_DFSR) = dfsr;
+    if (dfsr & DFSR_DWTTRAP)                    /* no fault but a watched store (munix/port_watch.h) */
+        cfsr |= PORT_FAULT_WATCH;
+    /* a late one can overtake the SVC behind the store: that call must not run for the task that is gone */
+    REG32(SCB_SHCSR) &= ~SHCSR_SVCALLPENDED;
     REG32(SCB_HFSR_ADDR) = REG32(SCB_HFSR_ADDR);
     uint32_t pc = 0;
     uintptr_t f = (uintptr_t)frame;             /* the stacked PC, only when the frame lies in its stack */

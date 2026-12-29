@@ -10,5 +10,8 @@ void port_user_init(void);
 /* Called first by the SoC's fault entry: 1 = the fault was a user task's own and that task has been ended (the
  * fault returns into the scheduler), 0 = not a user fault (the image's fault handler decides). */
 int fault_user_hook(uint32_t *frame, uint32_t exc_return);
+/* k_task.fault_info: the CFSR, and this when it wasn't a fault but a watched store (munix/port_watch.h); fault_pc is then one
+ * to three instructions behind the store */
+#define PORT_FAULT_WATCH (1u << 31)
 
 #endif

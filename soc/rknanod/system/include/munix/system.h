@@ -11,7 +11,8 @@
    (tasks that register with k_wd_register must check in) */
 void firmware_start(uint32_t core_hz);
 
-/* how the last run ended, kept through a reset but not through switching off */
+/* how the last run ended, kept through a reset but not through switching off. SYS_END_FAULT | 12: a store through a null
+   pointer (option null_watch) */
 enum { SYS_END_NONE = 0, SYS_END_WATCHDOG = 0x10, SYS_END_FAULT = 0x20, SYS_END_IRQ = 0x30, SYS_END_CORRUPT = 0x40 };
 struct system_last { uint32_t boots, code, phase; };   /* boots: 1 after switching on; code: SYS_END_* | detail */
 const struct system_last *system_last(void);

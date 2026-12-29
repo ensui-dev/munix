@@ -44,6 +44,7 @@
 #define SHCSR_BUSFAULTENA   (1u << 17)
 #define SHCSR_USGFAULTENA   (1u << 18)
 #define SHCSR_BUSFAULTPENDED (1u << 14)
+#define SHCSR_SVCALLPENDED  (1u << 15)
 
 #define CFSR_BFSR_IBUSERR    (1u << 8)
 #define CFSR_BFSR_PRECISERR  (1u << 9)
@@ -54,6 +55,23 @@
 /* ---- MPU (registers exist only if implemented; TYPE reads 0 otherwise) -- */
 #define MPU_TYPE        0xE000ED90u /* DREGION = bits 15:8 */
 #define MPU_CTRL        0xE000ED94u
+
+/* ---- Debug unit: data watchpoints (DWT) and the DebugMonitor exception ----- */
+#define SCB_DHCSR       0xE000EDF0u
+#define SCB_DEMCR       0xE000EDFCu
+#define DHCSR_C_DEBUGEN     (1u << 0) /* a debugger is attached: a watchpoint halts the core */
+#define DEMCR_MON_EN        (1u << 16)
+#define DEMCR_MON_PEND      (1u << 17)
+#define DEMCR_TRCENA        (1u << 24) /* the DWT's own enable */
+#define DFSR_DWTTRAP        (1u << 2) /* write 1 to clear */
+#define DWT_CTRL        0xE0001000u /* number of comparators = bits 31:28 */
+#define DWT_COMP(n)     (0xE0001020u + 16u * (n))
+#define DWT_MASK(n)     (0xE0001024u + 16u * (n)) /* how many low address bits are left out of the comparison */
+#define DWT_FUNCTION(n) (0xE0001028u + 16u * (n))
+#define DWT_FN_OFF          0u
+#define DWT_FN_WRITE        6u
+#define DWT_FN_RW           7u
+#define DWT_FN_MATCHED      (1u << 24) /* cleared by reading */
 
 /* ---- SysTick ------------------------------------------------------------ */
 #define SYST_CSR        0xE000E010u

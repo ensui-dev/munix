@@ -7,14 +7,17 @@
  */
 #include "munix/app.h"
 
-enum { T_NVIC, T_UDF, T_DIV0, T_JUMP0, T_STACK, T_HANG, T_CPSID, T_BADARG, T_EXIT3, T_SVC1, T_COUNT };
+enum { T_NVIC, T_UDF, T_DIV0, T_JUMP0, T_STACK, T_HANG, T_CPSID, T_BADARG, T_EXIT3, T_SVC1, T_NULL, T_NULLSVC,
+       T_COUNT };
 static const char *const names[T_COUNT] = {
     "WRITE NVIC", "UNDEFINED INSTRUCTION", "DIVIDE BY ZERO", "JUMP TO ADDRESS 0", "STACK OVERFLOW",
     "HANG", "CPSID + HANG", "BAD SYSCALL ARGUMENTS", "EXIT 3", "SVC #1 FROM THE APP",
+    "NULL POINTER", "NULL POINTER, THEN A SYSCALL",
 };
 static const char *const expect[T_COUNT] = {
     "EXPECT FAULT", "EXPECT FAULT", "EXPECT FAULT", "EXPECT FAULT", "EXPECT STACK", "EXPECT KILLED",
     "EXPECT KILLED", "EXPECT REFUSED, RUNNING", "EXPECT EXIT 3", "EXPECT SYSCALL",
+    "EXPECT FAULT", "EXPECT FAULT",
 };
 
 #define BG APP_RGB(40, 0, 0)
@@ -87,6 +90,13 @@ static void run(int t)
     case T_SVC1:
         __asm volatile("svc #1" ::: "memory");
         break;
+    case T_NULL:                                                /* asm: the compiler would make a trap of it */
+        __asm volatile("str %0, [%1]" :: "r"(1u), "r"(0u) : "memory");
+        break;
+    case T_NULLSVC:                                             /* the watch answers late: does the syscall behind it still run? */
+        __asm volatile("mov r12, %0\n str %1, [%2]\n svc #0" :: "r"(SYS_YIELD), "r"(1u), "r"(0u)
+                       : "r0", "r1", "r2", "r3", "r12", "memory");
+        break;
     default:
         return;
     }
@@ -106,7 +116,7 @@ int app_main(const struct app_start *st)
     app_gfx_text(40, 208, "HANGS: POWER + B FOR 1 S", APP_RGB(150, 150, 150), BG, 1);
     for (;;) {
         for (int i = 0; i < T_COUNT; i++)
-            app_gfx_text(40, 34 + 15 * i, names[i], i == sel ? APP_RGB(0, 0, 0) : APP_RGB(255, 255, 255),
+            app_gfx_text(40, 32 + 13 * i, names[i], i == sel ? APP_RGB(0, 0, 0) : APP_RGB(255, 255, 255),
                          i == sel ? APP_RGB(255, 200, 0) : BG, 1);
         app_input_wait(SYS_FOREVER);
         struct app_event e;
@@ -118,7 +128,7 @@ int app_main(const struct app_start *st)
             if (e.key == APP_KEY_B && e.type == APP_IN_PRESS) return 0;
             if (e.key == APP_KEY_A && e.type == APP_IN_PRESS) {
                 run(sel);
-                app_gfx_text(40, 184, "BAD ARGUMENTS: SEE LOG", APP_RGB(0, 255, 0), BG, 1);
+                app_gfx_text(40, 186, "BAD ARGUMENTS: SEE LOG", APP_RGB(0, 255, 0), BG, 1);
             }
         }
     }

@@ -8,6 +8,7 @@
 #include "rknanod/pmu.h"
 #include "munix/kernel.h"
 #include "munix/port.h"
+#include "munix/port_watch.h"
 #include "munix/rk_kport.h"
 #include "munix/rk_clk.h"
 #include "munix/board.h"
@@ -82,6 +83,11 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     }
     rec->magic = MAGIC;
     rec->code = rec->phase = 0;
+#if CFG_SOC_RKNANOD_SYSTEM_NULL_WATCH
+    /* the chip ignores a store through a null pointer, it goes to the boot ROM (T31): the core has to look (D-049) */
+    _Static_assert(RK_BOOTROM_BASE == 0u && RK_BOOTROM_SIZE == 1u << 14, "the watch covers the ROM");
+    (void)port_watch_stores(0, RK_BOOTROM_BASE, 14);
+#endif
     rk_kport_time_init();
     static const struct rk_clk_cfg c200 = { .refdiv = 6, .postdiv1 = 1, .postdiv2 = 2, .fbdiv = 100, .core_div = 1,
                                             .apb_log2 = 3 };

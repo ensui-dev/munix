@@ -13,6 +13,7 @@
 #include "armv7m.h"
 #include "munix/kernel.h"
 #include "munix/port.h"
+#include "munix/port_watch.h"
 
 #define PORT_BASEPRI_KERNEL 0x40u
 #define PRIO_SVCALL         0x80u
@@ -86,6 +87,25 @@ void port_start(struct k_task *first)
 void port_idle_wait(void)
 {
     __asm volatile("dsb\n wfi" ::: "memory");
+}
+
+int port_watch_stores(unsigned n, uint32_t base, unsigned bits)
+{
+    REG32(SCB_DEMCR) = REG32(SCB_DEMCR) | DEMCR_TRCENA;
+    cpu_dsb();
+    if (!(REG32(SCB_DEMCR) & DEMCR_TRCENA) || n >= REG32(DWT_CTRL) >> 28)
+        return -1;                              /* without the unit the bit doesn't stick (its registers may fault) */
+    REG32(DWT_FUNCTION(n)) = DWT_FN_OFF;
+    REG32(DWT_MASK(n)) = bits;
+    if (REG32(DWT_MASK(n)) != bits)
+        return -1;
+    REG32(DWT_COMP(n)) = base;
+    REG8(SCB_SHPR3) = 0;                        /* DebugMonitor: also inside critical sections and interrupts */
+    REG32(DWT_FUNCTION(n)) = DWT_FN_WRITE;
+    REG32(SCB_DEMCR) = (REG32(SCB_DEMCR) & ~DEMCR_MON_PEND) | DEMCR_MON_EN;
+    cpu_dsb();
+    cpu_isb();
+    return 0;
 }
 
 /* used by switch.S */

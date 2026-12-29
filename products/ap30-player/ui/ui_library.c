@@ -190,11 +190,13 @@ static int l_again(void *c, int go, char *val, unsigned vs)
         cat(val, vs, v->problem == LIB_P_ROOM || v->problem == LIB_P_PIECES ? "Storage full" : "Failed");
     else if (asked) cat(val, vs, "Starting");
     else if (v->busy == LIB_B_PAUSE) cat(val, vs, "When paused");
-    else if (!can && v->state != LIB_ST_USB && v->state != LIB_ST_OPENING) {
+    else if (v->busy == LIB_B_CABLE || v->state == LIB_ST_USB) cat(val, vs, "When unplugged");
+    else if (!can && v->state != LIB_ST_OPENING) {
         if (SORTING(v)) { cat(val, vs, "Sorting"); return can; }
+        if (!v->to_read && !v->read) { cat(val, vs, "Looking"); return can; }
         cat_n(val, vs, v->read);
         if (v->to_read) { cat(val, vs, " of "); cat_n(val, vs, v->to_read); }
-        else if (v->read) cat(val, vs, " found");
+        else cat(val, vs, " found");
     }
     return can;
 }
@@ -384,7 +386,8 @@ static int l_msg(void *c, const char *t[3])
         if (!SORTING(v)) { cat(m1, sizeof m1, " of "); cat_n(m1, sizeof m1, v->to_read); }
         cat(m1, sizeof m1, " songs");
         return 1;
-    case LIB_ST_USB: t[0] = "Connected to a computer."; t[1] = "Eject the player there first."; return 1;
+    /* (the computer only reads: nothing to eject there, and ejecting would change nothing) */
+    case LIB_ST_USB: t[0] = "Connected to a computer."; t[1] = "Unplug the cable to read your music."; return 1;
     case LIB_ST_NONE: t[0] = "No card."; t[1] = "Put one in, or play from Folders."; return 1;
     case LIB_ST_EMPTY: t[0] = "No music on this card."; t[1] = "Copy some to it with a computer."; return 1;
     case LIB_ST_FAILED:

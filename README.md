@@ -158,6 +158,7 @@ tests/images/t28/   T28: how long writes to the internal flash take, by size and
 tests/images/t29/   T29: apps from the card: a home app opens one, and comes back when it has ended
 tests/images/t30/   T30: the first files on the internal volume, with checksums of the whole storage before and after
 tests/images/t31/   T31: what the chip does with a store to its boot ROM (a null pointer): a bus fault, or nothing
+tests/images/t32/   T32: can the core's data watchpoints catch a store through a null pointer
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

@@ -265,6 +265,14 @@ static void run(int theme)
     CHECK(!strcmp(v, "Starting"));
     key(UI_KEY_A);
     CHECK(updates == 1);
+    srv.vol[0].busy = LIB_B_CABLE; srv.c_state++;    /* a computer is connected: it waits for that, and says so */
+    news();
+    ui_shell_setting_value(&sh, UI_SET_READ, v, sizeof v);
+    CHECK(!strcmp(v, "When unplugged"));
+    srv.vol[0].busy = LIB_B_WORKING; srv.vol[0].read = srv.vol[0].to_read = 0; srv.c_state++;
+    news();
+    ui_shell_setting_value(&sh, UI_SET_READ, v, sizeof v);
+    CHECK(!strcmp(v, "Looking"));                /* (no bare "0") */
     srv.vol[0].busy = LIB_B_WORKING; srv.vol[0].read = 12; srv.vol[0].to_read = 900; srv.c_state++;
     news();
     ui_shell_setting_value(&sh, UI_SET_READ, v, sizeof v);
@@ -482,6 +490,9 @@ static void run(int theme)
     key(UI_KEY_B);
     CHECK(sh.scr == UI_SCR_LIB && SEL() == 1);
     key(UI_KEY_UP);
+    srv.vol[0].state = LIB_ST_USB; srv.c_state++;
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[1], "Unplug the cable to read your music.") && ui_text_width(sh.u.ty->caption, t[1]) <= W - 2 * 16);
     srv.vol[0].state = LIB_ST_FIRST; srv.vol[0].read = srv.vol[0].to_read = 0; srv.c_state++;
     news();
     CHECK(ul_reading(0) && lops.msg(0, t) && !strcmp(t[0], "Looking for your music") && lops.done(0) == -1);

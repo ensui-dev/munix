@@ -1090,12 +1090,38 @@ static int test(int argc, char **argv)
         usb_at = ops + nth;
         libapp_work(&la);
         if (la.done && !la.again) { computer = 0; break; }
-        CHECK(!lent && libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_READY && !la.st.vol[0].busy);
+        CHECK(!lent && libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_READY &&
+              la.st.vol[0].busy == LIB_B_CABLE);
         CHECK(whole(LIB_L_SONGS, 0) == songs);
         computer = 0;
         CHECK(run(50) == 1 && !la.again);
         good(songs);
     }
+    what = "asked for while a computer is connected";
+    power_on();
+    CHECK(run(50) == 1);
+    computer = 1;
+    CHECK(libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_READY && !la.st.vol[0].busy);  /* (nothing waits) */
+    la.sound = (struct fsw_sound){ la.f.v, la.f.v->gen };        /* (what a check found lasts as long as the mount) */
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK);
+    for (int i = 0; i < 3; i++) CHECK(libapp_work(&la) == 250u && la.again && la.st.vol[0].busy == LIB_B_CABLE);
+    CHECK(la.sound.v == la.f.v && la.sound.gen == la.f.v->gen);
+    computer = 0;
+    CHECK(run(50) == 1 && !la.again);
+    good(songs);
+    what = "asked for after a failure, with a computer connected";
+    power_on();
+    CHECK(run(50) == 1);
+    view.x.cur = -1;                             /* (as a failed first reading leaves it) */
+    la.st.vol[0].state = LIB_ST_FAILED;
+    la.st.vol[0].problem = LIB_P_WRITE;
+    computer = 1;
+    CHECK(libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_FAILED);
+    la.again = 1;
+    CHECK(libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_USB && !la.st.vol[0].problem);
+    computer = 0;
+    CHECK(run(50) == 1 && !la.again);
+    good(songs);
     what = "the card is pulled out";
     for (nth = 1; nth <= all; nth += 1 + all / 150) {
         memcpy(hd, clean, hd_n);

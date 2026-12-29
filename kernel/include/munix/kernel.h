@@ -64,7 +64,7 @@ enum {
 enum k_death {
     K_DEATH_NONE = 0,   /* running, or never started */
     K_DEATH_EXIT,       /* returned / called exit; k_task.exit_code */
-    K_DEATH_FAULT,      /* CPU fault in its own code; fault_pc, fault_info (port: CFSR) */
+    K_DEATH_FAULT,      /* CPU fault in its own code; fault_pc, fault_info (port: CFSR; bit 31: a watched store) */
     K_DEATH_STACK,      /* stack canary overwritten, or the stack pointer below the stack */
     K_DEATH_KILLED,     /* k_task_kill() by another task */
     K_DEATH_SYSCALL,    /* a misuse of the syscall entry */

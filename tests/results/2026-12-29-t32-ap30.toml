@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T32 on an AP30: do the core's data watchpoints catch a store through a null pointer?
+[run]
+date = "2026-12-29"
+image = "t32"
+procedure = "docs/t32.md"
+result = "pass"
+
+[build]
+image_file = "T32.IMG"
+image_sha256 = "5ff3acac2426c4daaf038b1d07f3b06d396824000208e06079c5967a2cf83673"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t32/image.toml"
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+
+[method]
+readout = "photos of both pages at two starts; the second start also as text from its USB disk"
+
+[[check]]
+criterion = "the unit"
+result = "4 watchpoints, largest mask 15 bits, DWT_CTRL 0x4F000000"
+
+[[check]]
+criterion = "the controls: a watched word, the word beside it, the watch off, a read with writes watched"
+result = "caught; nothing; nothing; nothing"
+
+[[check]]
+criterion = "stores to the boot ROM: 0x0000 as word, half word, byte and buffered; 0x008C, 0x3FFC; unprivileged; with BASEPRI 0x40"
+result = "all eight caught, 1 instruction later, the buffered one 3 (DFSR 0x4)"
+
+[[check]]
+criterion = "a store with PRIMASK set"
+result = "no exception, also not once PRIMASK was clear; DWT_FUNCTION.MATCHED set"
+
+[[check]]
+criterion = "a read at 0 with reads watched"
+result = "caught, 1 instruction later"
+
+[[check]]
+criterion = "stores at 0x4000 and 0xFFFC, no watch"
+result = "precise bus fault (CFSR 0x8200); buffered: imprecise (0x0400), 6 adds later"
+
+[[check]]
+criterion = "a buffered store at 0x02000000, before adds and before sdiv"
+result = "imprecise bus fault 6 adds later, at the first sdiv"
+
+[[check]]
+criterion = "1000 stores to RAM with the watch off and on"
+result = "4007 and 4007 cycles"
+
+[[check]]
+criterion = "the watch after a system reset"
+result = "off: DWT_FUNCTION 0, DEMCR 0; DWT_COMP kept"

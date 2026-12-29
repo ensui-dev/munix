@@ -13,6 +13,11 @@ requires = ["startup", "vectors", "kernel", "port-soc", "clk", "board"]
 sources = ["system.c"]
 include = ["include"]
 
+[options.null_watch]
+type = "bool"
+default = true
+doc = "Watch for stores through a null pointer (address 0 to 0x3FFF), which this chip ignores (T31, T32): an app that does one is ended, elsewhere it ends the run like any fault. Costs no time; uses one of the core's four data watchpoints. Off: such a mistake stays hidden."
+
 # the watchdog's warning: recorded, then its second timeout resets
 [[irq]]
 line = 8

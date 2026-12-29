@@ -146,12 +146,13 @@ enum {
     LIB_P_HOME,         /* the player's internal storage, where the lists are kept, can't be used */
 };
 enum { LIB_FP_NONE = 0, LIB_FP_FULL, LIB_FP_NOT_KEPT };    /* LIB_FP_NOT_KEPT stays until the change is kept */
-/* lib_vol.busy, with LIB_ST_FIRST or LIB_ST_READY */
+/* lib_vol.busy, with LIB_ST_FIRST, LIB_ST_READY or LIB_ST_EMPTY */
 enum {
     LIB_B_NO = 0,
     LIB_B_WORKING,      /* songs are being looked for or read */
     LIB_B_PAUSE,        /* waiting for the music to pause or stop: writing to the card could make gaps in it. `read`
                            stands still meanwhile */
+    LIB_B_CABLE,        /* a computer is connected: goes on by itself once the cable is out */
 };
 struct lib_vol {                        /* 36 bytes */
     uint16_t c_lists;                   /* moves when the lists change: at an update's end, with a card swap */

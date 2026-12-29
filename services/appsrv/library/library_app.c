@@ -416,9 +416,9 @@ static uint32_t work(struct libapp *la)
         if (!there) return IDLE_MS;
     }
     if (la->ops->computer()) {                   /* (it only reads, as we do: an index there is stays in use) */
-        la->sound = (struct fsw_sound){ 0, 0 };  /* (to be sure) */
-        if (la->view->x.cur >= 0) busy(la, LIB_B_NO);
-        else if (la->st.vol[0].state != LIB_ST_FAILED && la->st.vol[0].state != LIB_ST_USB) say(la, LIB_ST_USB, LIB_P_NONE, LIB_B_NO);
+        /* (la->sound stays: the computer can't write (munix/usbmsc.h), and a new mount moves v->gen, which ends it) */
+        if (la->view->x.cur >= 0) busy(la, la->done && !la->again ? LIB_B_NO : LIB_B_CABLE);
+        else if ((la->st.vol[0].state != LIB_ST_FAILED || la->again) && la->st.vol[0].state != LIB_ST_USB) say(la, LIB_ST_USB, LIB_P_NONE, LIB_B_NO);
         return IDLE_MS;
     }
     if (!la->f.v || fs_state(la->f.v) != FS_READY) {

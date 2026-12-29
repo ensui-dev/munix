@@ -23,7 +23,7 @@ void firmware_start(uint32_t core_hz)
 }
 ```
 The components `system` and `board` do the rest: the supply is held, the pins are safe, the clocks run, the kernel and
-the watchdog are started. A crash restarts the device. So does a hang of a task that has signed up with
+the watchdog are started. A crash restarts the device, and so does a store through a null pointer, which the chip itself would ignore (D-049). So does a hang of a task that has signed up with
 `k_wd_register()` and then doesn't call `k_wd_checkin()` in time; a task that hasn't can hang unnoticed.
 `system_last()` says how the last run ended.
 
