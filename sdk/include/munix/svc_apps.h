@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * Apps that lie as files on the card or the internal volume, for the app that offers them (a home screen): the .mapp
- * files in the folder MUNIX/APPS, and the change-over to one of them and back. Requests of the folder browser's capability
+ * files in the folder /.munix/apps, and the change-over to one of them and back. Requests of the folder browser's capability
  * (APP_CAP_MUSIC, permission MAPP_P_MUSIC), without a session; an image without them answers SYS_EINVAL.
  *
  *   apps_list(it, max, &left, &bad)    every file, also those that can't run, with the reason

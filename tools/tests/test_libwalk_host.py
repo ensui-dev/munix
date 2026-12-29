@@ -49,12 +49,13 @@ FILES = [       # path, song or bytes; None: a folder. Those marked are not to b
     ("/Music/wide.flac", song("Wide", "Bo", "Two", "Rock", 3, seconds=9, ch=6)),
     ("/Music/MUNIX/", None), ("/Music/MUNIX/in.flac", song("In", "Ann", "One", "Jazz", 4)),
     ("/Music/.trash/", None), ("/Music/.trash/gone.flac", b"x"),
-    ("/MUNIX/", None), ("/MUNIX/own.flac", b"x"),
+    ("/.munix/", None), ("/.munix/own.flac", b"x"),
+    ("/Android/", None), ("/Android/data/", None), ("/Android/data/cache.flac", b"x"),
     ("/$recycle.bin/", None), ("/$recycle.bin/$R1.mp3", b"x"),
     ("/System Volume Information/", None), ("/System Volume Information/x.wav", b"x"),
     ("/Empty/", None),
 ]
-HIDDEN = ("/.hidden", "/readme", "/empty.flac", "/noext", "/a.flac.txt", "/Music/.trash", "/MUNIX", "/$recycle", "/System")
+HIDDEN = ("/.hidden", "/readme", "/empty.flac", "/noext", "/a.flac.txt", "/Music/.trash", "/.munix", "/Android", "/$recycle", "/System")
 FORMATS = {"wav": 1, "flac": 2, "mp3": 3, "m4a": 7, "aif": 12}
 SOUND = {"/Music/slow.flac": (32000, 2), "/Music/wide.flac": (44100, 3), "/Music/other.M4a": (0, 2), "/Music/some.Aif": (0, 2), "/Music/late.Mp3": (0, 2)}    # 3: more than two
 

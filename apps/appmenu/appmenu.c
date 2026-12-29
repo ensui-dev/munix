@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * App list: the smallest home screen. The apps in MUNIX/APPS on the card and the internal volume, with the reason for
+ * App list: the smallest home screen. The apps in the folder .munix/apps on the card and the internal volume, with the reason for
  * those that can't run; A opens one, and this app ends. When that one has ended, the system starts this one again: it finds
  * its place in the list and says how the other ended. UP, DOWN: choose. RIGHT: read the list again (it is
  * also read again when a card comes or goes). LEFT, held: this app fails on purpose, to see that it comes back.
@@ -71,7 +71,7 @@ static void list(const struct app_item *was)
     struct line l = { { 0 }, 0 };
     n = r < 0 ? 0 : (int)r;
     if (r < 0) { put(&l, "NO LIST: "); num(&l, (uint32_t)-r); }
-    else if (!n && !unread) put(&l, "NO APPS IN MUNIX/APPS");
+    else if (!n && !unread) put(&l, "NO APPS ON THE CARD");
     else { num(&l, (uint32_t)n); put(&l, n == 1 ? " APP" : " APPS"); }
     if (left_out) { put(&l, ", LEFT OUT "); num(&l, left_out); }
     if (unread) put(&l, unread & 1u ? ", CARD CAN'T BE READ" : ", INTERNAL CAN'T BE READ");

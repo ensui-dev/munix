@@ -11,7 +11,8 @@
  * a new file takes clusters whose FAT sectors no other file uses, where there are such. Every write to the FAT, the
  * bitmap or a folder is read back. The boot sector is never written, so not the "in use" mark either.
  *
- * A volume a computer left marked as not cleanly removed is refused (FSW_EDIRTY): its free space can't be trusted.
+ * A volume a computer left marked as not cleanly removed is refused (FSW_EDIRTY), as its free space can't be trusted,
+ * until munix/fswcheck.h has looked at all of it.
  * One writer at a time (one task). On a shared volume (fs_mount_shared) others read meanwhile: each write is a step in
  * the task of the volume's block server, which looks at v->gen first, so nothing is written to a card put in later
  * (FSW_ESTALE). v->changes moves with each write to the FAT, the bitmap or a folder. Portable C, no kernel calls:
@@ -29,7 +30,7 @@
 #define FSW_EDIRFULL (-18)                       /* the folder has no free entry */
 #define FSW_EEXIST   (-19)
 #define FSW_ENOENT   (-20)
-#define FSW_EDIRTY   (-21)                       /* not cleanly removed from a computer: repair it there first */
+#define FSW_EDIRTY   (-21)                       /* not cleanly removed from a computer: munix/fswcheck.h, or repair it there */
 #define FSW_EROFS    (-22)                       /* the card refuses writes, or an unusual volume (one FAT of several) */
 #define FSW_EPARAM   (-23)
 #define FSW_ESTALE   FS_ESTALE                   /* another card, or mounted anew, since fsw_open: open and find again */
@@ -46,6 +47,8 @@ struct fsw {
     uint32_t nfats, info_lba;                    /* FAT32; info_lba 0: none */
     struct fs_extent map[4];                     /* exFAT: the allocation bitmap */
     uint32_t nmap;
+    struct fs_vol *sound;                        /* marked as not cleanly removed, but looked at (munix/fswcheck.h) ... */
+    uint32_t sound_gen;                          /* ... at this mount */
     uint32_t buf[128];
 };
 /* a file in one piece, to be overwritten */
@@ -56,7 +59,8 @@ struct fsw_file { uint32_t lba, sectors, gen; };
 int fsw_open(struct fsw *w, struct fs_vol *v, fsw_write_fn write, uint32_t *win, uint32_t nwin);
 /* the volume is gone or a computer has it: every handle is refused from now on */
 void fsw_close(struct fsw *w);
-/* names: 8.3, capitals, digits, '_' and '-'. dir NULL = the root. *made (may be NULL): the new folder */
+/* names: 8.3, capitals, digits, '_', '-' and '~'. A folder may also be hidden: a dot and up to 12 small letters, digits, '_'
+   or '-' (FS_HOME). dir NULL = the root. *made (may be NULL): the new folder */
 int fsw_mkdir(struct fsw *w, const struct fs_entry *dir, const char *name, struct fs_entry *made);
 /* a file of `sectors` sectors in one piece; what they hold is whatever was there. *f opened */
 int fsw_create(struct fsw *w, const struct fs_entry *dir, const char *name, uint32_t sectors, struct fsw_file *f);

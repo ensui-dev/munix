@@ -16,3 +16,4 @@ data_limit = 0x03010000
 
 [options]
 "soc-rknanod-mshc.writes" = true
+"soc-rknanod-mshc.write_max" = 128            # for KEEP.BIN; everything else writes 8 sectors at most, as the player does

@@ -127,7 +127,8 @@ static int fup(void *x) { (void)x; if (!depth) return 0; depth = 0; return 1; }
 static void pp(void *x) { (void)x; now.playing = !now.playing; }
 /* a library: "All songs" over 60 names at the letters with[], or without a name at the kana */
 static uint32_t before[UI_LETTERS];
-static int lib_in, lib_kana, sorted;
+static int lib_left;                             /* a list was open when the home was asked for */
+static int lib_in, lib_kana, sorted, lib_none, lib_done;     /* lib_none: no lists, 1 to 3 */
 #define NAMES 60
 static int letter_of(int name) { return name < 2 ? 0 : name < 50 ? 1 + name / 2 : name < 58 && lib_kana ? 27 + name % 8 / 4 * 5 : 37; }
 static const uint32_t *lletters(void *x, int *names, int *off, const char **unit)
@@ -140,8 +141,8 @@ static const uint32_t *lletters(void *x, int *names, int *off, const char **unit
     *unit = "song";
     return before;
 }
-static const char *ltitle(void *x) { (void)x; return lib_in ? "Songs" : "Library"; }
-static int lcount(void *x) { (void)x; return lib_in ? NAMES + 1 : 3; }
+static const char *ltitle(void *x) { (void)x; return lib_in ? "Songs" : "Home"; }
+static int lcount(void *x) { (void)x; return lib_in ? NAMES + 1 : lib_none ? 2 : 4; }
 static void litem(void *x, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)x;
@@ -149,12 +150,60 @@ static void litem(void *x, int i, struct ui_item *it, char *l, unsigned ls, char
     snprintf(l, ls, "%s %d", lib_in ? "Name" : "List", i - lib_in);
     if (vs) snprintf(v, vs, "%s", i % 3 ? "The Lanterns" : "");
 }
-static int lopen(void *x, int i) { (void)x; (void)i; if (lib_in) return 2; lib_in = 1; return 1; }
+static int lopen(void *x, int i)
+{
+    (void)x;
+    if (lib_in) return 2;
+    if (i >= lcount(0) - 2) return i == lcount(0) - 2 ? 4 : 5;
+    lib_in = 1;
+    lib_left = 0;
+    return 1;
+}
 static int lup(void *x) { (void)x; if (!lib_in) return 0; lib_in = 0; return 1; }
 static const char *lempty(void *x) { (void)x; return "No music here"; }
-static int lmsg(void *x, const char *t[3]) { (void)x; (void)t; return 0; }
-static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0 };
+static int lmsg(void *x, const char *t[3])
+{
+    static const char *const say[3][2] = { { "Looking for your music", "You can play from Folders." },
+                                           { "Waiting for the music to pause", "742 of 4,010 songs" }, { "", "" } };
+    (void)x;
+    if (lib_in || !lib_none) return 0;
+    t[0] = say[lib_none - 1][0]; t[1] = say[lib_none - 1][1]; t[2] = 0;
+    return 1;
+}
+static int lhome(void *x, int go)
+{
+    (void)x;
+    if (go == 2) { int r = lib_left && !lib_in; if (r) lib_in = 1; lib_left = 0; return r; }
+    if (!lib_in) return 0;
+    if (go) { lib_left = 1; lib_in = 0; }
+    return 1;
+}
+static int ldone(void *x) { (void)x; return !lib_in && lib_none == 2 ? lib_done : -1; }
+static int lagain(void *x, int go, char *v, unsigned vs) { (void)x; if (vs) snprintf(v, vs, "%d of 4,010", lib_done); (void)go; return lib_done & 1; }
+static int lwaits(void *x) { (void)x; return !lib_in && lib_none == 2; }
+static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain };
 static const struct ui_shell_ops ops = { .lib = &lib, .folder_count = fcount, .folder_item = fitem, .folder_open = fopen_, .folder_up = fup, .play_pause = pp };
+
+/* what the look promises of every screen: its four shades and no other colour; under the glass's round corners only areas
+   that run on, no letter or sign; at most one row chosen */
+static void promises(const struct ui_theme *t)
+{
+    const uint16_t ok[4] = { lk_ground(t), lk_light(t), lk_mid(t), lk_ink(t) };
+    int other = 0, hidden = 0, bars = 0;
+    for (int y = 0; y < H; y++) {
+        int d = y < H - 1 - y ? y : H - 1 - y, in = 0;
+        while (d < 60 && (60 - in) * (60 - in) + (60 - d) * (60 - d) > 3600) in++;
+        for (int x = 0; x < W; x++) {
+            uint16_t v = px[y * W + x];
+            other += v != ok[0] && v != ok[1] && v != ok[2] && v != ok[3];
+            if (x < in && !(y >= 184 && y <= 190))       /* (the progress goes from edge to edge) */
+                hidden += v != px[y * W] || px[y * W + W - 1 - x] != px[y * W + W - 1];
+        }
+    }
+    for (int y = LK_BAND; y < H - LK_BAND; y += LK_ROW) bars += px[(y + 2) * W + W - 1] == ok[3] && px[(y + 22) * W + W - 1] == ok[3];
+    if (other || hidden || bars > 1) fprintf(stderr, "  %d pixels of another colour, %d under the corners, %d rows chosen\n", other, hidden, bars);
+    CHECK(!other && !hidden && bars <= 1);
+}
 
 static void shell(int th)
 {
@@ -174,11 +223,27 @@ static void shell(int th)
     a.dirty = UI_DIRTY_ALL;
     (void)ui_shell_draw_scene(&a, &s);
     CHECK(a.u.t == &ui_themes[th]);              /* the theme by its id */
-    for (int i = 0; i < 1500 && fails < 10; i++) {
+    for (int i = 0; i < 2000 && fails < 10; i++) {
         unsigned key = 1u + (unsigned)rand() % UI_KEYS;
         ms += 200;
+        if (rand() % 80 == 0) {                  /* straight to a setting with a sheet or a screen of its own */
+            static const uint8_t to[3] = { UI_SET_BACKLIGHT, UI_SET_VLIMIT, UI_SET_EQ };
+            int want = to[rand() % 3], row = 0;
+            while (a.scr == UI_SCR_TRACK) ui_shell_event(&a, UI_EV_BACK, 0, ms);
+            a.scr = UI_SCR_SETTINGS; a.sub = 0; a.adj = 0; a.az = 0; a.grp = want == UI_SET_BACKLIGHT ? 2 : 1;
+            while (row < 7 && ui_shell_setting_at(&a, row) != want) row++;
+            a.sel[UI_SCR_SETTINGS] = row; a.first[UI_SCR_SETTINGS] = 0;
+            key = UI_KEY_A;
+        }
         if (a.az && key >= UI_KEY_A && rand() % 3) key = 1u + (unsigned)rand() % 4u;     /* (stay in A-Z for a while) */
-        seen |= (a.az ? 1 : 0) | (a.letter ? 2 : 0);
+        seen |= (a.az ? 1 : 0) | (a.letter ? 2 : 0) | (a.adj ? 4 : 0) | (a.sub == UI_SUB_EQB ? 8 : 0);
+        if (rand() % 25 == 0) {                  /* the lists come and go, a reading goes on, the song too */
+            if (!lib_in) lib_none = rand() % 2 ? 1 + rand() % 3 : 0;
+            lib_done = rand() % 1001;
+            (void)ui_shell_waits(&a, (uint32_t)rand());
+            now.playing = rand() % 5 - 1 > 0 ? 1 : rand() % 2 - 1;
+            ui_shell_lib_row(&a, 0);
+        }
         if (rand() % 50 == 0) { lib_kana ^= 1; ui_shell_lib_row(&a, a.sel[UI_SCR_LIB]); }
         if (rand() % 6 == 0) { a.resume_s = (uint8_t)(rand() % 6); ui_shell_event(&a, UI_EV_STATE, 0, ms); }
         else if (rand() % 8 == 0) { now.volume = UI_VOL_ON | (unsigned)rand() % 101u; ui_shell_event(&a, UI_EV_VOLUME, 0, ms); }
@@ -192,6 +257,7 @@ static void shell(int th)
         memcpy(old, px, sizeof px);
         int k = ui_shell_draw_scene(&a, &s);
         if (k) outside(a.drawn, a.ndrawn);
+        if (k) promises(a.u.t);              /* (the walk changes the colours too) */
         b = a;                                   /* the same state, drawn whole */
         b.c = b.u.c = &cb;
         b.dirty = UI_DIRTY_ALL;
@@ -201,7 +267,8 @@ static void shell(int th)
         if (memcmp(px, whole, sizeof px)) printf("step %d key %u scr %d sub %d drawn %d\n", i, key, a.scr, a.sub, k);
         CHECK(!memcmp(px, whole, sizeof px));
     }
-    CHECK(seen == 3);                            /* (it went through both) */
+    if (seen != 15) printf("seen %d\n", seen);
+    CHECK(seen == 15);                           /* (it went through them all) */
 }
 
 /* Left opens A-Z at the letter the list is at; the arrows go round the ends and over the gap; OK goes, Back stays */
@@ -235,7 +302,7 @@ static void a_to_z(void)
     *sel = 1 + 2;
     KEY(UI_KEY_LEFT); AT("B"); KEY(UI_KEY_UP); AT("V"); KEY(UI_KEY_DOWN); KEY(UI_KEY_DOWN); AT("L");
     KEY(UI_KEY_A); CHECK(!a.az && *sel == 1 + 22);
-    KEY(UI_KEY_LEFT); ui_shell_event(&a, UI_EV_NOW, 0, 1000); ui_shell_event(&a, UI_EV_NOW, 0, 1000); CHECK(!a.az && a.scr == UI_SCR_LIB);
+    KEY(UI_KEY_LEFT); ui_shell_event(&a, UI_EV_NOW, 0, 1000); ui_shell_event(&a, UI_EV_NOW, 0, 1000); CHECK(!a.az && a.scr == UI_SCR_LIB && lib_in && *sel == 1 + 22);
     sorted = 0;                                  /* a list in another order: Left does nothing */
     KEY(UI_KEY_LEFT); CHECK(!a.az && *sel == 1 + 22 && a.scr == UI_SCR_LIB && lib_in);
     a.dirty = UI_DIRTY_ALL;
@@ -251,33 +318,196 @@ static void a_to_z(void)
 }
 
 /* ---- covers ---- */
+static struct lk_pack pk;
+static struct lk_packer pr;
+static uint16_t pic[LK_COVER][LK_COVER];
+static void pack(int w, int h)
+{
+    lk_pack_start(&pr, &pk, w, h);
+    for (int y = 0; y < h; y++) CHECK(lk_pack_row(&pr, (uint32_t)y, pic[y < LK_COVER ? y : 0], (uint32_t)(w < LK_COVER ? w : LK_COVER)) == 0);
+    lk_pack_end(&pr);
+}
+static int apart(uint16_t a, uint16_t b, int sh, int m) { return abs((a >> sh & m) - (b >> sh & m)); }
 static void cover(void)
 {
-    static uint16_t in[2][112];
-    struct lk_count n;
-    struct lk_cover cv;
+    uint16_t *at = &px[32 * W + 16];
     ui_canvas_rows(&c, px, W, H, W);
     ui_init(&u, &c, &ui_themes[0], -1, 0, 0);
     memset(px, 0, sizeof px);
-    memset(&n, 0, sizeof n);
-    for (int i = 0; i < 112; i++) { in[0][i] = i < 56 ? 0x0000 : 0xFFFF; in[1][i] = (uint16_t)((8 + i % 3) << 11 | 18 << 5 | 9); }
-    lk_cover_count(&n, 0, in[0], 112);
-    lk_cover_start(&u, &cv, 16, 32, 112, 112, 112, &n);
-    CHECK(lk_cover_row(&cv, 0, in[0], 112) == 0);
-    CHECK(px[32 * W + 16] == u.t->p4[0] && px[32 * W + 127] == u.t->p4[3]);     /* black and white: the end shades */
-    CHECK(px[32 * W + 15] == 0 && px[32 * W + 128] == 0 && px[31 * W + 16] == 0);
-    memset(&n, 0, sizeof n);                     /* a plain picture: no division by nothing, only shades of the theme */
-    lk_cover_count(&n, 0, in[1], 112);
-    lk_cover_start(&u, &cv, 16, 32, 112, 112, 112, &n);
-    (void)lk_cover_row(&cv, 1, in[1], 112);
-    for (int i = 0; i < 112; i++) {
-        uint16_t v = px[33 * W + 16 + i];
-        CHECK(v == u.t->p4[0] || v == u.t->p4[1] || v == u.t->p4[2] || v == u.t->p4[3]);
+    for (int y = 0; y < LK_COVER; y++) for (int x = 0; x < LK_COVER; x++) pic[y][x] = x < 56 ? 0x0000 : 0xFFFF;
+    pack(LK_COVER, LK_COVER);
+    lk_cover(&u, 16, 32, &pk, 0);
+    CHECK(at[0] == u.t->p4[0] && at[111] == u.t->p4[3] && at[111 * W + 111] == u.t->p4[3]);     /* black and white: the end shades */
+    CHECK(!at[-1] && !at[112] && !at[-W] && !at[112 * W]);      /* only in its box */
+    lk_cover(&u, 16, 32, &pk, 1);                /* two colours of its own: as they are */
+    for (int y = 0; y < LK_COVER; y++) CHECK(!memcmp(&at[y * W], pic[y], sizeof pic[y]));
+    for (int y = 0; y < LK_COVER; y++) for (int x = 0; x < LK_COVER; x++) pic[y][x] = (uint16_t)(x / 4 << 11 | y / 2 << 5 | (31 - x / 4));
+    pack(LK_COVER, LK_COVER);                    /* a picture that changes slowly: next to nothing lost */
+    lk_cover(&u, 16, 32, &pk, 1);
+    for (int y = 0; y < LK_COVER; y++) for (int x = 0; x < LK_COVER; x++) {
+        uint16_t v = at[y * W + x], o = pic[y][x];
+        CHECK(apart(v, o, 11, 31) <= 1 && apart(v, o, 5, 63) <= 1 && apart(v, o, 0, 31) <= 1);
     }
-    memset(&n, 0, sizeof n);
-    lk_cover_start(&u, &cv, 16, 32, 112, 300, 40, &n);      /* wider than its box, and nothing counted */
-    (void)lk_cover_row(&cv, 39, in[0], 112);
-    (void)lk_cover_row(&cv, 40, in[0], 112);
+    memcpy(old, px, sizeof px);                  /* a part of it: the same pixels, and nothing outside */
+    memset(px, 0, sizeof px);
+    c.cx0 = 21; c.cx1 = 50; c.cy0 = 39; c.cy1 = 77;
+    lk_cover(&u, 16, 32, &pk, 1);
+    c.cx0 = c.cy0 = 0; c.cx1 = W - 1; c.cy1 = H - 1;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+        CHECK(px[y * W + x] == (x >= 21 && x <= 50 && y >= 39 && y <= 77 ? old[y * W + x] : 0));
+    for (int y = 0; y < LK_COVER; y++) for (int x = 0; x < LK_COVER; x++) pic[y][x] = (uint16_t)((8 + x % 3) << 11 | 18 << 5 | 9);
+    pack(LK_COVER, LK_COVER);                    /* a plain picture: only shades of the theme */
+    lk_cover(&u, 16, 32, &pk, 0);
+    for (int i = 0; i < 112; i++) CHECK(at[i] == u.t->p4[0] || at[i] == u.t->p4[1] || at[i] == u.t->p4[2] || at[i] == u.t->p4[3]);
+    for (int w = 1; w <= LK_COVER; w += 37) for (int h = 1; h <= LK_COVER; h += 37) {    /* small ones: in the middle of the box */
+        memset(px, 0, sizeof px);
+        for (int y = 0; y < LK_COVER; y++) for (int x = 0; x < LK_COVER; x++) pic[y][x] = 0xF800;
+        pack(w, h);
+        lk_cover(&u, 16, 32, &pk, 1);
+        int red = 0, box = 0;
+        for (int i = 0; i < W * H; i++) { red += px[i] == 0xF800; box += px[i] != 0; }
+        CHECK(red == w * h && box == LK_COVER * LK_COVER);
+    }
+    pack(300, 200);                              /* larger than the box: what fits */
+    CHECK(pk.w == LK_COVER && pk.h == LK_COVER);
+}
+
+/* an image without a library: the menu is the home, the wheel goes through it and Function answers as everywhere */
+static struct ui_item one;
+static void one_item(void *x, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)x; (void)i; (void)v; (void)vs;
+    it->icon = one.icon; it->enabled = one.enabled;
+    snprintf(l, ls, "One");
+}
+/* A's name in the foot, by the pixels: a screen drawn with it is the one drawn with the expected row */
+static void foot_says(struct ui_shell *a, int icon, int enabled, const char *say)
+{
+    static uint16_t foot[2][24 * W];
+    const struct ui_shell_ops *o0 = a->ops;
+    struct ui_shell_ops o = *o0;
+    o.folder_item = one_item;
+    a->ops = &o;
+    for (int k = 0; k < 2; k++) {
+        one = k ? (struct ui_item){ say[0] == 'P' ? UI_ICON_NOTE : UI_ICON_FOLDER, 1, 0, 0, { 0, 0 } }
+                : (struct ui_item){ (uint8_t)icon, (uint8_t)enabled, 0, 0, { 0, 0 } };
+        a->dirty = UI_DIRTY_ALL;
+        ui_scene_init(&s, &cost);
+        ui_shell_draw_scene(a, &s);
+        memcpy(foot[k], &px[216 * W], sizeof foot[k]);
+    }
+    CHECK(!memcmp(foot[0], foot[1], sizeof foot[0]));
+    a->ops = o0;
+}
+static void no_library(void)
+{
+    static struct ui_shell a;
+    struct ui_shell_ops o = ops;
+    o.lib = 0;
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &o, &now);
+    a.scr = UI_SCR_MENU;
+    now.playing = 1; now.problem = 0;
+    CHECK(ui_shell_scrolls(&a));
+    ui_shell_event(&a, UI_EV_WHEEL, 1, 1000); CHECK(a.sel[UI_SCR_MENU] == 3);      /* over the top: the last row */
+    ui_shell_event(&a, UI_EV_WHEEL, -2, 2000); CHECK(a.sel[UI_SCR_MENU] == 1);
+    ui_shell_event(&a, UI_EV_OK, 0, 3000); CHECK(a.scr == UI_SCR_FOLDERS);
+    foot_says(&a, UI_ICON_PLAY, 1, "PLAY");      /* the song that plays; the folder it is in opens */
+    foot_says(&a, UI_ICON_PLAY, 1 | UI_ITEM_OPENS, "OPEN");
+    ui_shell_event(&a, UI_EV_NOW, 0, 4000); CHECK(a.scr == UI_SCR_MENU);
+    ui_shell_event(&a, UI_EV_NOW, 0, 5000); CHECK(a.scr == UI_SCR_FOLDERS);           /* and back */
+    depth = 0;
+    ui_shell_event(&a, UI_EV_BACK, 0, 5100); CHECK(a.scr == UI_SCR_MENU);
+    ui_shell_event(&a, UI_EV_NOW, 0, 5200); CHECK(a.scr == UI_SCR_NOW && !ui_shell_scrolls(&a));     /* home by Back: the song */
+    ui_shell_event(&a, UI_EV_NOW, 0, 6000); CHECK(a.scr == UI_SCR_MENU);
+    now.playing = -1;                                                               /* no song: nowhere else to go */
+    ui_shell_event(&a, UI_EV_NOW, 0, 7000); CHECK(a.scr == UI_SCR_MENU);
+}
+
+/* Function: home, and from there back to the place it was pressed at; the playing song's line under the home's rows */
+static void function_key(void)
+{
+    static struct ui_shell a;
+    struct ui_shell_view w;
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &ops, &now);
+    now.playing = 1; now.problem = 0;
+    lib_in = lib_none = depth = 0; sorted = 1;
+    a.scr = UI_SCR_LIB;
+#define EV(e) ui_shell_event(&a, e, 0, 1000)
+#define VIEW() (a.dirty = UI_DIRTY_ALL, (void)ui_shell_view(&a, &w))
+    EV(UI_EV_OK); CHECK(lib_in);                 /* a list, its 21st row; home; back at that row */
+    for (int i = 0; i < 20; i++) EV(UI_EV_DOWN);
+    int first = a.first[UI_SCR_LIB];
+    EV(UI_EV_NOW); VIEW(); CHECK(w.home && !strcmp(w.fn, "BACK"));
+    EV(UI_EV_NOW); VIEW(); CHECK(lib_in && a.sel[UI_SCR_LIB] == 20 && a.first[UI_SCR_LIB] == first);
+    EV(UI_EV_OK); CHECK(a.scr == UI_SCR_NOW);    /* the song, home, the song, and Back is still the list */
+    EV(UI_EV_NOW); VIEW(); CHECK(w.home && !strcmp(w.fn, "SONG"));
+    EV(UI_EV_NOW); CHECK(a.scr == UI_SCR_NOW);
+    EV(UI_EV_BACK); CHECK(a.scr == UI_SCR_LIB && lib_in && a.sel[UI_SCR_LIB] == 20);
+    EV(UI_EV_BACK); VIEW(); CHECK(w.home && !strcmp(w.fn, "SONG"));      /* home by Back: nothing to return to but the song */
+    a.sel[UI_SCR_LIB] = 0;                       /* one up from the first row: the song's line, and OK opens it */
+    EV(UI_EV_UP); VIEW(); CHECK(w.on_song && w.total == 4 && w.n == 4 && w.first == 0);
+    EV(UI_EV_DOWN); VIEW(); CHECK(!w.on_song && a.sel[UI_SCR_LIB] == 0);
+    EV(UI_EV_UP); EV(UI_EV_OK); CHECK(a.scr == UI_SCR_NOW);
+    EV(UI_EV_BACK); now.playing = -1; EV(UI_EV_STATE); VIEW(); CHECK(!w.on_song && a.sel[UI_SCR_LIB] == 3 && !w.fn);    /* it ended */
+    EV(UI_EV_NOW); CHECK(!lib_in && a.scr == UI_SCR_LIB);
+    now.playing = 1;
+    for (int i = 0; i < 4; i++) if (a.sel[UI_SCR_LIB] != 3) EV(UI_EV_DOWN);
+    EV(UI_EV_OK); CHECK(a.scr == UI_SCR_SETTINGS);                       /* a group in Settings */
+    EV(UI_EV_DOWN); EV(UI_EV_OK); EV(UI_EV_DOWN); CHECK(a.grp && a.sel[UI_SCR_SETTINGS] == 1);
+    int grp = a.grp;
+    EV(UI_EV_NOW); EV(UI_EV_NOW); CHECK(a.scr == UI_SCR_SETTINGS && a.grp == grp && a.sel[UI_SCR_SETTINGS] == 1);
+    EV(UI_EV_NOW); a.sel[UI_SCR_LIB] = 0; EV(UI_EV_OK); CHECK(lib_in);  /* on from the home another way: that is the place now */
+    EV(UI_EV_BACK); VIEW(); CHECK(!strcmp(w.fn, "SONG"));
+}
+
+/* brightness and the highest volume on their sheet; the equaliser's bands and presets */
+static struct ui_prefs told;
+static void apply(void *x, const struct ui_prefs *p) { (void)x; told = *p; }
+static void levels(void)
+{
+    static struct ui_shell a;
+    struct ui_shell_view w;
+    struct ui_shell_ops o = ops;
+    o.apply = apply;
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &o, &now);
+#define ROW(name) do { a.scr = UI_SCR_SETTINGS; a.sub = 0; a.adj = 0; int hit = 0; for (int g = 1; g <= 5 && !hit; g++) { a.grp = (uint8_t)g; \
+        for (int r = 0; r < 7 && !hit; r++) if (ui_shell_setting_at(&a, r) == name) { a.sel[UI_SCR_SETTINGS] = r; hit = 1; } } CHECK(hit); } while (0)
+    a.p.wheel = 1;
+    ROW(UI_SET_BACKLIGHT);
+    a.p.backlight = 20;
+    EV(UI_EV_OK); VIEW(); CHECK(w.adj && !strcmp(w.adj_text, "20 %") && w.adj_level == 20 && a.p.backlight == 20 && ui_shell_scrolls(&a));
+    ui_shell_event(&a, UI_EV_WHEEL, -1, 0); CHECK(told.backlight == 15);
+    EV(UI_EV_LEFT); CHECK(told.backlight == 10);
+    EV(UI_EV_DOWN); CHECK(told.backlight == 9);  /* one at a time where it is dark */
+    ui_shell_event(&a, UI_EV_WHEEL, -20, 0); CHECK(told.backlight == 0);     /* and it stops there */
+    EV(UI_EV_UP); CHECK(told.backlight == 1);
+    for (int i = 0; i < 9; i++) EV(UI_EV_RIGHT);
+    CHECK(told.backlight == 10);
+    ui_shell_event(&a, UI_EV_RIGHT, 1, 0); CHECK(told.backlight == 15);      /* held */
+    ui_shell_event(&a, UI_EV_WHEEL, 30, 0); CHECK(told.backlight == 100);
+    EV(UI_EV_OK); VIEW(); CHECK(!w.adj && a.scr == UI_SCR_SETTINGS && a.p.backlight == 100);
+    EV(UI_EV_LEFT); VIEW(); CHECK(w.adj && told.backlight == 95);            /* straight from the row */
+    EV(UI_EV_BACK); CHECK(!a.adj && a.grp);
+    EV(UI_EV_OK); EV(UI_EV_NOW); CHECK(!a.adj && a.scr == UI_SCR_LIB);
+    ROW(UI_SET_VLIMIT);                          /* past the level it starts with only by a yes */
+    a.p.vol_limit = 79;
+    EV(UI_EV_OK); ui_shell_event(&a, UI_EV_WHEEL, 9, 0); VIEW(); CHECK(a.p.vol_limit == UI_VOL_LIMIT_ASK && a.asked && strstr(w.adj, "Risk") && !w.adj_text[0] && !strcmp(w.it[a.sel[UI_SCR_SETTINGS] - w.first].value, "81") && !strcmp(w.it[a.sel[UI_SCR_SETTINGS] - w.first].label, "Highest volume"));
+    EV(UI_EV_BACK); CHECK(!a.asked && a.adj && a.p.vol_limit == UI_VOL_LIMIT_ASK);
+    EV(UI_EV_RIGHT); CHECK(a.asked); EV(UI_EV_OK); CHECK(told.vol_limit == UI_VOL_LIMIT_ASK + 1 && a.adj);
+    ROW(UI_SET_EQ);
+    a.p.eq = 0; a.p.vol_limit = 81;
+    EV(UI_EV_OK); VIEW(); CHECK(w.eq == 1 && !strcmp(w.val[0], "Off") && !strcmp(w.val[1], "0 dB") && !ui_shell_scrolls(&a));
+    EV(UI_EV_OK); VIEW(); CHECK(told.eq == 1 && w.eq_g[0] == 5 && !strcmp(w.val[1], "+5 dB"));
+    EV(UI_EV_LEFT); EV(UI_EV_UP); VIEW();        /* from the preset: the listener's own, beginning with what it did */
+    CHECK(w.eq == 5 && told.eq == UI_EQ_BANDS && told.eq_g[0] == 5 && told.eq_g[4] == 1 && !strcmp(w.val[0], "Your own"));
+    for (int i = 0; i < 20; i++) ui_shell_event(&a, UI_EV_DOWN, 1, 0);
+    CHECK(told.eq_g[4] == -12);
+    for (int i = 0; i < 6; i++) EV(UI_EV_OK);    /* through the presets and back to them */
+    CHECK(told.eq == UI_EQ_BANDS && told.eq_g[0] == 5 && told.eq_g[4] == -12);
+    EV(UI_EV_BACK); CHECK(!a.sub && ui_shell_setting_at(&a, a.sel[UI_SCR_SETTINGS]) == UI_SET_EQ);
 }
 
 int main(void)
@@ -288,8 +518,11 @@ int main(void)
         item[i] = (struct ui_item){ i == 2 ? UI_ICON_PLAY : i % 9 == 8 ? UI_ICON_FOLDER : UI_ICON_NOTE, i % 11 != 10, label[i], i % 5 ? "3:10" : 0, { 0, 0 } };
     }
     srand(7);
-    for (int th = 0; th < UI_THEMES; th++) { screens(th); depth = lib_in = 0; sorted = 1; shell(th); }
+    for (int th = 0; th < UI_THEMES; th++) { screens(th); depth = lib_in = lib_none = 0; sorted = 1; shell(th); }
     a_to_z();
+    no_library();
+    function_key();
+    levels();
     cover();
     printf(fails ? "%d FAILED\n" : "OK\n", fails);
     return fails != 0;

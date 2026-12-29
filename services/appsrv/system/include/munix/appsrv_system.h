@@ -36,7 +36,7 @@ void sysapp_app(struct sysapp *a, const char *id, unsigned idlen);
 void sysapp_update(struct sysapp *a, const struct sysapp_now *now);
 /* a part of the image says that it is there (SYSI_CAN_*): after sysapp_init, before the first app starts */
 void sysapp_can(struct sysapp *a, uint32_t can);
-/* the kernel's and the product's versions for the page (once, after sysapp_init) */
-void sysapp_versions(struct sysapp *a, const char *kernel, const char *product);
+/* for the page, once, after sysapp_init: the kernel's version, the product's name ("" or 0: none) and its version */
+void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product);
 
 #endif

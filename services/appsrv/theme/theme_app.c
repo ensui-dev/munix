@@ -77,7 +77,7 @@ static void add(struct thmapp *a, const struct ui_thm_file *f, const struct fs_e
 
 static void scan_volume(struct thmapp *a, unsigned vol)
 {
-    static const char *const path[2] = { "MUNIX", "THEMES" };
+    static const char *const path[2] = { FS_HOME, "THEMES" };
     static const char *const ext[1] = { "MTHM" };
     struct brapp *b = a->b;
     struct fs_vol *v = b->vol[vol];

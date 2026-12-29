@@ -4,7 +4,7 @@
  * The font service for apps (feature F-006, D-035; capability APP_CAP_FONT, permission MAPP_P_FONT; specs ui.md
  * § Text beyond ASCII): glyphs for the characters beyond an app's built-in font, and for the sizes it has no built-in
  * table for, from the MUNIX font files: the image's own (D-039: complete strikes, the built-in set at those sizes)
- * and the one the system finds on the internal user volume or the microSD (/MUNIX/FONTS/). A strike index with
+ * and the one the system finds on the internal user volume or the microSD (/.munix/fonts/). A strike index with
  * FNT_ALL counts the whole list, the image's strikes first (a card swap changes only the indices after them);
  * without it, the volume's file alone (what an app that knows nothing of complete strikes picks from). A glyph comes in the formats ui/core's
  * draw loop takes (munix/ui_font.h): per line a bit mask (1 bpp) or first, length and 4-bit coverage (4 bpp), in
@@ -40,6 +40,7 @@ struct fnt_glyph {                               /* 16 bytes */
 };
 #define FNT_MISSING 1u
 #define FNT_COMPLETE 1u                          /* FNT_INFO w3's flags: a strike that covers the built-in set too */
+#define FNT_LETTERS 2u                           /* one with letters beyond ASCII (é), drawn for its style, size and weight */
 #define FNT_ALL 0x80000000u                      /* in a strike index: the whole list, the image's file first */
 
 #if !defined(__wasm__)

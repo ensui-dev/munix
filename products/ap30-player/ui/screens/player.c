@@ -169,7 +169,7 @@ void ui_volume_overlay(struct ui *u, unsigned vol)
     int x = (c->w - mw) / 2, my = y + UI_TEXT_H(f) + ui_m.m;
     if (vol & UI_VOL_REFUSED) {                  /* the limit's name in the meter's place, centred on its line (L-14) */
         char buf[16];
-        const char *m = ui_cased(u, "Max volume", buf, sizeof buf);
+        const char *m = ui_cased(u, "Highest volume", buf, sizeof buf);
         f = u->ty->caption;
         ui_text_bg(c, (c->w - ui_text_width(f, m)) / 2, my + (blk - UI_TEXT_H(f)) / 2, m, f, t->text, bg);
         return;

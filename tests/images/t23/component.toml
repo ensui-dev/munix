@@ -81,12 +81,14 @@ region = "SYSRAM0"
 base = 0x03011000
 size = 0x22B00
 
-# the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
+# the app arena, to the end of SYSRAM0 and on to the code (SYSRAM0's top 24 KiB are the boot loader's while it loads the
+# image: NOLOAD only)
 [[buffer]]
 name = "t23_arena"
 region = "SYSRAM0"
 base = 0x03033B00
-size = 0x1C500
+size = 0x1E500
+across = true                                   # its last 8 KiB lie in SYSRAM1, below the code
 
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
 [[buffer]]

@@ -54,7 +54,7 @@ products/ap30-player/workram/  16 KiB that the USB drive and the library use in 
 products/ap30-player/library_favs/  the favourites as a list of the library; comes with both
 services/usbdisk/   USB storage mode: the tasks around services/usb, as a part that can be left out
 services/apprun/    runs one app from the slot's store: read, checked, started, started again after a crash
-services/appfiles/  the apps on a card or the internal volume (MUNIX/APPS): listed with the reason for those that can't run, and read
+services/appfiles/  the apps on a card or the internal volume (.munix/apps): listed with the reason for those that can't run, and read
 services/cardslot/  the memory card's slot as a block device: swaps, a card that stops answering, damaged places
 services/inflash/   the storage inside the device: firmware files, the user's volume, MUNIX's own area; what may be written
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users

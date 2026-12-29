@@ -494,6 +494,17 @@ class CoreB(unittest.TestCase):
             errs = e.errors
         self.assertFalse(any("not supported for core B" in e for e in errs), errs)
 
+    def test_text_option(self):
+        spec = {"type": "str", "default": ".munix", "pattern": r"\.[a-z0-9_-]{1,12}", "form": "a dot and small letters"}
+        own = comp("st", options={"folder": spec})
+        for good in (".munix", ".a", ".my_player-01"):
+            cfg = gen.resolve(copy.deepcopy(SOC), copy.deepcopy(BOARD), [own], PRODUCT | {"options": {"st.folder": good}})
+            self.assertIn(f'#define CFG_ST_FOLDER "{good}"\n', gen.emit_config_h(cfg))
+        for wrong in ("munix", ".", ".Munix", ".a/b", ".12345678901234", ".a b", "", 5, True, '."', ".\\"):
+            with self.assertRaises(gen.GenError) as e:
+                gen.resolve(copy.deepcopy(SOC), copy.deepcopy(BOARD), [own], PRODUCT | {"options": {"st.folder": wrong}})
+            self.assertTrue(any("st.folder" in x for x in e.exception.errors), wrong)
+
     def test_bad_core_value(self):
         c = comp("x")
         c["component"]["core"] = "c"
@@ -523,6 +534,20 @@ class RealManifests(unittest.TestCase):
         self.assertIn("GEN_COREB_SRCS := coreb/exec/exec.c coreb/exec/hifi.c coreb/exec/timeloop.S soc/rknanod/src/libc.c\n", mk)
         self.assertIn("soc/rknanod/coreb/exec_blob.S", mk)
 
+
+
+class ProductTitle(unittest.TestCase):
+    def test_title(self):
+        class Cfg:
+            product = {"product": {"name": "x"}}
+        self.assertEqual(gen.product_title(Cfg), "")
+        for ok in ("My player", "a", "123456789012345", "R-2 (beta)"):
+            Cfg.product["product"]["title"] = ok
+            self.assertEqual(gen.product_title(Cfg), ok)
+        for bad in ("1234567890123456", " a", "a ", 'a"b', "a\\b", "a\nb", "\u00e9", "a\n", 5):
+            Cfg.product["product"]["title"] = bad
+            with self.assertRaises(SystemExit, msg=repr(bad)):
+                gen.product_title(Cfg)
 
 
 class RelinkOnFewerSources(unittest.TestCase):

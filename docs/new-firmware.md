@@ -51,6 +51,10 @@ scene = { nodes = 16, arena = 512 }                 # RAM for what is on the scr
 The roles are caption, body, label, title, heading and hero; one that isn't named has every character. A character that
 isn't there shows as an empty box. The first theme named is the one a new player starts with. For the stopwatch this section saves 37 KB.
 
+## The folder on the card
+A firmware with storage has one hidden folder on the card, `.munix`. `"storage.folder" = ".myplayer"` under `[options]` in
+`image.toml` gives it a name of its own ([building.md](building.md) says when to share it).
+
 ## Screens
 A page is a constant table: what it shows, what its keys do, or the rows of a list or of settings. The component
 `ui-pages` ([munix/ui_pages.h](../ui/pages/include/munix/ui_pages.h)) keeps the way back, moves through lists, writes

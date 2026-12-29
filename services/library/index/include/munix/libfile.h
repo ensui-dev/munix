@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The file with a volume's index: MUNIX/xxxxxxxx.IDX, in one piece, made once and then only overwritten (MUNIX specs
+ * The file with a volume's index: xxxxxxxx.IDX in FS_HOME, in one piece, made once and then only overwritten (MUNIX specs
  * library.md § Storage). It lies on its home, the player's internal volume, whichever volume it is about: a microSD
  * card is only read. The name is the indexed volume's serial number and size, so several cards have their files side by
  * side. Looked up again after every mount: a computer may have moved it. No kernel calls (host-tested with power cuts:

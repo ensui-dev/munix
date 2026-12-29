@@ -113,5 +113,9 @@ int pg_chunk_near(struct pager *p, const struct pg_key *k, uint32_t kpos, int do
                   uint32_t *first, struct fs_dir *d, struct fs_entry *e);
 /* the hash a slot's key carries (FNV-1a of the name in capitals; = player_name_hash, br_name_hash) */
 uint32_t pg_name_hash(const char *name);
+/* not to be shown nor taken for music: names with a dot in front, what is marked as hidden or as the system's, and at the
+   top of a volume the folders a computer makes for itself and the firmware's own (FS_HOME) */
+int pg_hidden(const struct fs_entry *e, int top);
+int pg_is(const char *name, const char *is);     /* the same name, without case (ASCII) */
 
 #endif

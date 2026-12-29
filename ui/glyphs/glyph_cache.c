@@ -161,25 +161,32 @@ static int read_strikes(struct gc *c)
     return c->nstrikes ? 0 : -1;
 }
 
+/* the image's strike flagged `flag` of font f's own style, size and weight; -1: none */
+static int own(const struct gc *c, const struct ui_font *f, unsigned flag)
+{
+    unsigned style = f->bpp == 1 ? FNT_PIXEL : FNT_SMOOTH;
+    for (unsigned s = 0; s < c->nstrikes; s++)
+        if ((c->strike[s].flags & flag) && c->strike[s].style == style && c->strike[s].size == f->size &&
+            c->strike[s].weight == f->weight)
+            return (int)s;
+    return -1;
+}
+/* may the image's own font have cp: Latin letters with marks, and the signs that go with them */
+static int is_letter(uint32_t cp) { return (cp >= 0xA0u && cp < 0x250u) || (cp >= 0x1E00u && cp < 0x1F00u) || (cp >= 0x2010u && cp < 0x20D0u); }
+
 /* the strike for code point cp in font f. A metrics-only font (a Large size, F-5) draws its built-in characters
    from the complete strike of its own style and size (D-039), and only from it. Any other lookup takes the strike of
-   the font's style (1 bpp: pixel) at the closest size, else any, but never a complete one: those hold only the
-   built-in set, which a built-in font has (a Japanese character sent there would be missing) */
+   the font's style (1 bpp: pixel) at the closest size, else any, but never one of the image's: those hold only the
+   built-in set and letters with marks (a Japanese character sent there would be missing) */
 static int pick(const struct gc *c, const struct ui_font *f, uint32_t cp)
 {
     unsigned style = f->bpp == 1 ? FNT_PIXEL : FNT_SMOOTH;
-    if (ui_builtin_index(cp) >= 0) {             /* (asked only for one whose lines are stored) */
-        for (unsigned s = 0; s < c->nstrikes; s++)
-            if ((c->strike[s].flags & FNT_COMPLETE) && c->strike[s].style == style && c->strike[s].size == f->size &&
-                c->strike[s].weight == f->weight)
-                return (int)s;
-        return -1;
-    }
+    if (ui_builtin_index(cp) >= 0) return own(c, f, FNT_COMPLETE);     /* (asked only for one whose lines are stored) */
     int best = -1;
     unsigned bd = ~0u;
     for (int pass = 0; pass < 2 && best < 0; pass++)
         for (unsigned s = 0; s < c->nstrikes; s++) {
-            if (c->strike[s].flags & FNT_COMPLETE) continue;
+            if (c->strike[s].flags & (FNT_COMPLETE | FNT_LETTERS)) continue;
             if (!pass && c->strike[s].style != style) continue;
             unsigned d = c->strike[s].size > f->size ? c->strike[s].size - f->size : f->size - c->strike[s].size;
             if (d < bd) { bd = d; best = (int)s; }
@@ -213,20 +220,26 @@ static void fetch(struct gc *c, unsigned s, const uint32_t *cps, uint32_t n)
 static int glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as, const struct ui_glyph **g)
 {
     struct gc *c = ctx;
-    int s = pick(c, f, cp);
-    if (s < 0) return 0;
-    int k = find(c, cp, (unsigned)s);
-    if (k < 0) {
-        c->misses++;
-        fetch(c, (unsigned)s, &cp, 1);
-        k = find(c, cp, (unsigned)s);
-        if (k < 0) return 0;
-    } else {
-        c->hits++;
+    int s = is_letter(cp) ? own(c, f, FNT_LETTERS) : -1, first = s >= 0;
+    if (!first) s = pick(c, f, cp);
+    uint32_t off;
+    const struct fnt_glyph *r;
+    for (;; first = 0, s = pick(c, f, cp)) {     /* (a letter the image's own font hasn't: from a volume's file) */
+        if (s < 0) return 0;
+        int k = find(c, cp, (unsigned)s);
+        if (k < 0) {
+            c->misses++;
+            fetch(c, (unsigned)s, &cp, 1);
+            k = find(c, cp, (unsigned)s);
+            if (k < 0) return 0;
+        } else {
+            c->hits++;
+        }
+        off = c->idx[k] - 1u;
+        r = rec(c, off);
+        if (!(r->flags & FNT_MISSING)) break;
+        if (!first) return 0;
     }
-    uint32_t off = c->idx[k] - 1u;
-    const struct fnt_glyph *r = rec(c, off);
-    if (r->flags & FNT_MISSING) return 0;
     struct ui_font *fo = &c->font[s];
     fo->columns = f->columns;                    /* the file was built for this board's order, as f */
     fo->mask_bits = (uint8_t)r->mask_bits;
@@ -239,18 +252,20 @@ static int glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct u
     return 1;
 }
 
-/* the characters of str that font f lacks, fetched a request at a time: those beyond the built-in set, and for a
-   metrics-only font (F-5) its built-in ones too, from its complete strike (a pass per strike) */
-static void prefetch_from(struct gc *c, const struct ui_font *f, const char *str, int builtin)
+/* the characters of str that font f lacks, fetched a request at a time, a pass per strike: those beyond the built-in set;
+   for a metrics-only font (F-5) its built-in ones too, from its complete strike; letters with marks from the image's */
+enum { P_OTHER, P_BUILTIN, P_LETTER };
+static void prefetch_from(struct gc *c, const struct ui_font *f, const char *str, int pass)
 {
-    int s = pick(c, f, builtin ? 0x41u : 0x3042u);   /* (the strike for this pass's kind of character) */
+    int builtin = pass == P_BUILTIN, letters = own(c, f, FNT_LETTERS);
+    int s = pass == P_LETTER ? letters : pick(c, f, builtin ? 0x41u : 0x3042u);   /* (the strike for this pass's kind) */
     if (s < 0) return;
     uint32_t want[FNT_MAX], cp;
     uint32_t n = 0;
     while (ui_next_cp(&str, &cp)) {
         int b = ui_builtin_index(cp);
         if (cp == UI_CP_BAD || (b >= 0) != builtin || (builtin && (!f->glyph[b].w || !ui_is_stored(f, &f->glyph[b]))) ||
-            (!builtin && cp < 0x80u) ||
+            (!builtin && (cp < 0x80u || (letters >= 0 && is_letter(cp)) != (pass == P_LETTER))) ||
             find(c, cp, (unsigned)s) >= 0)
             continue;
         int dup = 0;
@@ -264,8 +279,9 @@ static void prefetch_from(struct gc *c, const struct ui_font *f, const char *str
 static void prefetch(void *ctx, const struct ui_font *f, const char *str)
 {
     struct gc *c = ctx;
-    prefetch_from(c, f, str, 1);
-    prefetch_from(c, f, str, 0);
+    prefetch_from(c, f, str, P_BUILTIN);
+    prefetch_from(c, f, str, P_LETTER);
+    prefetch_from(c, f, str, P_OTHER);
 }
 
 int gc_complete(const struct gc *c, const struct ui_font *f)
@@ -294,13 +310,13 @@ int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size)
 }
 
 /* 1 if the font list has a strike from a volume's file (the card's or the internal one's): one without
-   FNT_COMPLETE (the image's own strikes all have it) */
+   a flag (the image's own strikes all have one) */
 static int volume_strike(const struct gc *c)
 {
     uint32_t w[5];
     for (unsigned s = 0; s < GC_STRIKES; s++) {
         if (c->io->info(s, w) || !w[0]) return 0;
-        if (!((w[2] >> 24) & FNT_COMPLETE)) return 1;
+        if (!((w[2] >> 24) & (FNT_COMPLETE | FNT_LETTERS))) return 1;
     }
     return 0;
 }

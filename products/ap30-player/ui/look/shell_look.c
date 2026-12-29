@@ -4,9 +4,10 @@
 #include "munix/ui_look_scene.h"
 #include "munix/ui_shell_view.h"
 
-int ui_shell_rows(struct ui_shell *sh) { (void)sh; return LK_LIST_ROWS; }
-unsigned ui_shell_fixed(void) { return 1u; }
-int ui_shell_has_az(void) { return 1; }
+int ui_shell_rows(struct ui_shell *sh)
+{
+    return sh->scr == UI_SCR_TRACK ? LK_ROWS : sh->scr == UI_SCR_SETTINGS && sh->grp && !sh->sub ? LK_HELP_ROWS : LK_LIST_ROWS;
+}
 
 /* the foot names a key by what it does now: Settings > Keys can give an action to another key. A key without a place in
    the foot (Up, Down, or none) is not named */
@@ -54,17 +55,24 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         name = "Home";
         menu(sc, u, sh, w.sel);
         if (w.sel != 2 || u->library) add(&f, sh, UI_KEY_A, "OPEN");      /* (no library in this version: nothing to open) */
-        add(&f, sh, UI_KEY_FN, "SONG");
+        if (w.fn) add(&f, sh, UI_KEY_FN, w.fn);
     } else if (sh->scr == UI_SCR_NOW) {
-        name = "Song";
+        name = now->playing ? "Song" : "Paused";
         if (now->problem) lk_sc_msg(sc, u, now->msg_head ? now->msg_head : "Can't play", now->problem, now->fix);
         else lk_sc_song(sc, u, now);
-        add(&f, sh, UI_KEY_B, "BACK");
-        if (!now->problem && now->playing >= 0) add(&f, sh, UI_KEY_A, now->playing ? "PAUSE" : "PLAY");
+        add(&f, sh, UI_KEY_FN, "HOME");
+        if (now->playing) add(&f, sh, UI_KEY_B, "BACK");     /* (paused, Play is named: no room for both) */
+        if (!now->problem && !now->playing) add(&f, sh, UI_KEY_PLAY, "PLAY");
+        if (!now->problem && now->playing >= 0) add(&f, sh, UI_KEY_A, "MORE");
     } else if (w.msg) {
-        lk_sc_msg(sc, u, w.m.msg_head, w.m.problem, w.m.fix);
+        lk_sc_home(sc, u, w.m.msg_head, w.m.problem, w.done, w.wait, w.it, w.n, w.on_song ? LK_SEL_SONG : w.sel - w.first, now);
+        if (w.n) add(&f, sh, UI_KEY_A, !w.on_song && w.it[w.sel - w.first].enabled & UI_ITEM_DOES ? "START" : "OPEN");
+        if (w.fn) add(&f, sh, UI_KEY_FN, w.fn);
+    } else if (w.eq) {
+        lk_sc_eq(sc, u, w.val[0], w.val[1], ui_eq_labels, w.eq_g, w.eq - 1);
+        add(&f, sh, UI_KEY_FN, "HOME");
         add(&f, sh, UI_KEY_B, "BACK");
-        if (w.msg == 2) add(&f, sh, UI_KEY_A, "TRY AGAIN");
+        add(&f, sh, UI_KEY_A, "PRESET");
     } else if (w.az) {
         const struct ui_item *i = w.n ? &w.it[0] : 0;
         (void)ui_put(az, sizeof az, ui_put(az, sizeof az - 4u, 0, name), " A-Z");
@@ -75,18 +83,33 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         add(&f, sh, UI_KEY_B, "CLOSE");
         if (i) add(&f, sh, UI_KEY_A, "GO");
     } else {
-        lk_sc_list(sc, u, w.it, w.n, w.sel - w.first, w.first, marked(&w), now);
-        if (w.can_az) add(&f, sh, UI_KEY_LEFT, "A-Z");     /* (then no room for Back, which is the same everywhere) */
-        else add(&f, sh, UI_KEY_B, "BACK");
+        const char *help[2];
+        if (sh->scr == UI_SCR_TRACK) {
+            if (now->title && now->title[0]) name = now->title;
+            lk_sc_options(sc, u, w.it, w.n, w.sel - w.first, now);
+        } else if (ui_shell_help(sh, help)) lk_sc_help(sc, u, w.it, w.n, w.sel - w.first, w.first, help);
+        else lk_sc_list(sc, u, w.it, w.n, w.on_song ? LK_SEL_SONG : w.sel - w.first, w.first, marked(&w), now);
+        if (w.can_az) add(&f, sh, UI_KEY_LEFT, "A-Z");     /* (four names don't fit: Back goes, B is one step back everywhere) */
+        else if (!w.home) add(&f, sh, UI_KEY_B, "BACK");
+        if (w.on_song) add(&f, sh, UI_KEY_A, "OPEN");
         if (w.sel >= w.first && !(sh->scr == UI_SCR_SETTINGS && sh->sub == UI_SUB_ABOUT)) {
-            const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
             const char *t[2];
-            int no = l && l->why && w.total && l->why(l->ctx, w.sel, t);
+            int no = w.total && ui_shell_why(sh, t);
             unsigned ic = w.it[w.sel - w.first].icon;
-            int song = (sh->scr == UI_SCR_LIB || sh->scr == UI_SCR_FOLDERS) && (ic == UI_ICON_NOTE || ic == UI_ICON_PLAY);
-            add(&f, sh, UI_KEY_A, no ? "WHY" : song ? "PLAY" : sh->scr == UI_SCR_SETTINGS || (sh->scr == UI_SCR_TRACK && w.val[w.sel - w.first][0]) ? "CHANGE" : "OPEN");
+            int song = (sh->scr == UI_SCR_LIB || sh->scr == UI_SCR_FOLDERS) && (ic == UI_ICON_NOTE || ic == UI_ICON_PLAY) &&
+                       !(w.it[w.sel - w.first].enabled & UI_ITEM_OPENS);
+            int set = sh->scr == UI_SCR_SETTINGS && !sh->sub ? ui_shell_setting_at(sh, w.sel) : -1;
+            const char *act = no ? "WHY" : song ? "PLAY" : "OPEN";
+            if (sh->scr == UI_SCR_SETTINGS && sh->sub) act = sh->sub == UI_SUB_THEME ? "USE" : "CHANGE";
+            else if (set == UI_SET_READ) act = w.it[w.sel - w.first].enabled & UI_ITEM_DOES ? "START" : 0;       /* (it reads already) */
+            else if (set == UI_SET_POWER) act = "OFF";
+            else if (set >= 0 && !w.it[w.sel - w.first].enabled) act = 0;                /* (the line below says why) */
+            else if (set >= 0 && set != UI_SET_THEME && set != UI_SET_EQ && set != UI_SET_EQB && set != UI_SET_KEYS && set != UI_SET_LONG && set != UI_SET_ABOUT) act = "CHANGE";
+            else if (sh->scr == UI_SCR_TRACK && !no && w.val[w.sel - w.first][0]) act = "CHANGE";
+            if (act) add(&f, sh, UI_KEY_A, act);
         }
-        add(&f, sh, UI_KEY_FN, "SONG");
+        if (!w.home) add(&f, sh, UI_KEY_FN, "HOME");
+        else if (w.fn) add(&f, sh, UI_KEY_FN, w.fn);
     }
     if (count) {                                 /* one key answers: the one that means Back */
         char say[] = "Music plays in 0 s";
@@ -100,8 +123,14 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
             f.n = 0;
             add(&f, sh, UI_KEY_B, "CLOSE");
         }
+        if (w.adj) {                             /* a level on its sheet: OK is done; the question of a loud one: yes or no */
+            f.n = 0;
+            if (sh->asked) add(&f, sh, UI_KEY_B, "NO");
+            add(&f, sh, UI_KEY_A, sh->asked ? "YES" : "DONE");
+        }
         lk_sc_bands(sc, u, name, now, f.h, f.n);
         if (w.popup) lk_sc_volume(sc, u, w.popup);
+        else if (w.adj) lk_sc_level(sc, u, w.adj, w.adj_text, w.adj_level);
         else if (sh->say) lk_sc_note(sc, u, sh->say, sh->say_why);
         else if (w.near_n) lk_sc_letters(sc, u, w.near, w.near_n, w.near_at);
     }

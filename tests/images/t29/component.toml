@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
 #
-# T29: apps from the card (architecture.md § 6.8): a home app from the slot opens apps in MUNIX/APPS and comes back.
+# T29: apps from the card (architecture.md § 6.8): a home app from the slot opens apps in .munix/apps and comes back.
 [component]
 name = "t29"
 layer = "test"

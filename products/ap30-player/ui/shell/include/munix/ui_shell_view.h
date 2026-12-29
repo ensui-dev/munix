@@ -17,8 +17,19 @@ struct ui_shell_view {
     char lab[UI_VIEW_ROWS][64], val[UI_VIEW_ROWS][UI_VAL_MAX];
     int n, total, first, sel;                    /* sel < first: none */
     const char *title;
-    struct ui_now m;                             /* with msg: the message in place of the list */
-    int msg;                                     /* 0, or ui_lib_ops.msg's: 2 it can be tried again, 3 only Back */
+    struct ui_now m;                             /* with msg: the message */
+    int msg;                                     /* ui_lib_ops.msg's: the text stands above the rows */
+    int done;                                    /* with msg: ui_lib_ops.done's */
+    int wait;                                    /* with msg: the waiting sign's lit piece + 1; 0: nothing to wait for */
+    int home;                                    /* this is the home; the key for home goes to the song from here */
+    int song;                                    /* there is a song to go to */
+    int on_song;                                 /* the home: its last row, the playing song's line, is the one selected */
+    const char *fn;                              /* at home: what the key for home does from here; NULL: nothing */
+    const char *adj;                             /* a level is being set: its name, adj_text and adj_level (0 to 100); or NULL */
+    char adj_text[UI_VAL_MAX];
+    int adj_level;
+    int eq;                                      /* the equaliser: the band chosen + 1 (name in val[0], gains in eq_g); 0: not here */
+    int8_t eq_g[5];
     unsigned popup;                              /* UI_VOL_*: the volume or the countdown over the screen; 0 none */
     /* A-Z (sh->az): it[0] is the first name at the letter chosen (n 0: none there) */
     int az, az_kana;                             /* az: as sh->az; the kana rows are shown */
@@ -41,7 +52,23 @@ const char *ui_az_text(int letter, char b[4]);
 
 /* a look: ui_shell_draw_scene (munix/ui_shell.h), and */
 int ui_shell_rows(struct ui_shell *sh);          /* the rows of a list in view */
-unsigned ui_shell_fixed(void);                   /* 1: one row size and one place for the cover, not to be chosen */
-int ui_shell_has_az(void);                       /* it draws A-Z */
+/* ui_shell_fixed: bit 0: one row size and one place for the cover, not to be chosen; bit 1: OK on the song opens its
+   options (Play has its own key); bit 2: Settings in groups. ui_shell_has_az: it draws A-Z. A look with the header
+   munix/ui_shell_fixed.h says so there, and the shell is built for it alone */
+#if __has_include("munix/ui_shell_fixed.h")
+#include "munix/ui_shell_fixed.h"
+static inline unsigned ui_shell_fixed(void) { return UI_SHELL_FIXED; }
+static inline int ui_shell_has_az(void) { return UI_SHELL_HAS_AZ; }
+#else
+unsigned ui_shell_fixed(void);
+int ui_shell_has_az(void);
+#endif
+
+/* the equaliser's bands as they are written */
+extern const char *const ui_eq_labels[UI_EQ_NB];
+/* Settings in groups: what the selected setting is for, two lines (the second may be empty); 0: not here */
+int ui_shell_help(struct ui_shell *sh, const char *t[2]);
+/* why the selected row is off: what and why, as the note says it; 0: it isn't off */
+int ui_shell_why(struct ui_shell *sh, const char *w[2]);
 
 #endif

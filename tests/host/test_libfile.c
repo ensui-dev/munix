@@ -176,7 +176,7 @@ static uint32_t lost(void)
         int r;
         while ((r = fs_readdir(&d, &e)) > 0) {
             if (e.attr & FS_ATTR_DIR) {
-                if (e.name[0] == '.') continue;
+                if (!strcmp(e.name, ".") || !strcmp(e.name, "..")) continue;
                 CHECK(!in && !have_sub);
                 sub = e; have_sub = 1; own_dir(&e);
                 continue;
@@ -259,10 +259,10 @@ static void costs(void)
             CHECK(fsw_open(&w, &v, d_write, 0, 0) == 0);
             static struct fs_entry sub;
             CHECK(!fs_opendir(&v, &dir, 0));
-            while (fs_readdir(&dir, &sub) > 0 && strcmp(sub.name, "MUNIX")) { }
+            while (fs_readdir(&dir, &sub) > 0 && strcmp(sub.name, FS_HOME)) { }
             char name[13];
             snprintf(name, sizeof name, "%08X.IDX", (unsigned)(l.serial ^ l.vsectors * 0x9E3779B1u));
-            if (!strcmp(sub.name, "MUNIX")) (void)fsw_delete_steps(&w, &sub, name);
+            if (!strcmp(sub.name, FS_HOME)) (void)fsw_delete_steps(&w, &sub, name);
         }
         start();
         writes = 0;

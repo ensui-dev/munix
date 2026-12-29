@@ -40,25 +40,32 @@ class GlyphCacheHost(unittest.TestCase):
         rnd = random.Random(3)
         lines = ["".join(rnd.choice(chars) for _ in range(14)) for _ in range(120)]
         lines += ["Mixed ASCII " + "".join(rnd.choice(chars) for _ in range(6)) + " \xe9 end" for _ in range(10)]
+        # letters the image's own font has where its tokens name the marks; and one it has not, from the card's file
+        lines += ["D\xe9collet\xe9 S\xe3o \u0160kol\u0101 \xdf\xe6\xf8 don\u2019t \u0239 " + rnd.choice(chars) for _ in range(4)]
         # with stored: the sizes the tokens keep only in the image's file, then an image that links them
         def one(case):
-            order, stored = case
+            order, stored, marks = case
             with tempfile.TemporaryDirectory() as tmp:
                 board = os.path.join(tmp, "board.toml")
                 with open(board, "w") as f:
                     f.write(f'[board]\ndisplay = {{ w = 296, h = 40, fb = "{order}" }}\n')
+                with open(os.path.join(ROOT, "ui", "theme", "tokens.toml")) as f:
+                    text = f.read()
+                tokens = os.path.join(tmp, "tokens.toml")
+                with open(tokens, "w") as f:
+                    f.write(text.replace("[font]\n", '[font]\nmarks = "ui/fonts/munix-sans.marks"\n', 1) if marks else text)
                 gen = os.path.join(tmp, "gen")
                 r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "strokefont.py"), "cgen", *stored,
-                                    "--tokens", os.path.join(ROOT, "ui", "theme", "tokens.toml"), "--board", board,
+                                    "--tokens", tokens, "--board", board,
                                     "--out-c", os.path.join(gen, "fonts_gen.c"),
                                     "--out-h", os.path.join(gen, "include", "munix", "ui_fonts_gen.h")],
                                    capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 hexp = os.path.join(tmp, "u.hex")
-                synthetic_hex(hexp, chars + ["\xe9"])
+                synthetic_hex(hexp, chars + ["\xe9", "\u0239"])
                 keep = os.path.join(tmp, "chars.txt")
                 with open(keep, "w", encoding="utf-8") as fh:
-                    fh.write("".join(chars) + "\xe9")
+                    fh.write("".join(chars) + "\xe9\u0239")
                 font = os.path.join(tmp, "f.mfnt")
                 args = [sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build", "--board", board,
                         "--out", font, "--unifont", hexp, "--chars", keep]
@@ -79,7 +86,7 @@ class GlyphCacheHost(unittest.TestCase):
                 r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build",
                                     "--board", board, "--out", large, "--stroke",
                                     os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"), *stored, "--tokens",
-                                    os.path.join(ROOT, "ui", "theme", "tokens.toml")], capture_output=True, text=True)
+                                    tokens], cwd=ROOT, capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 for image in (None, large):            # the card's file alone, then with the image's in front
                     cmd = [exe, font, "1" if order == "columns-rtl" else "0"] + ([image] if image else [])
@@ -96,10 +103,11 @@ class GlyphCacheHost(unittest.TestCase):
                     self.assertEqual(out[-1], "changed 1 refetched 1 unchanged 1")
                     if image:
                         self.assertIn("metrics bad 0", out, r.stdout[-2000:])
+                        self.assertIn("letters own" if marks else "letters none", out, r.stdout[-2000:])
                         self.assertEqual("weights 1 linked requests 0" in out, bool(stored), r.stdout[-2000:])
 
         with ThreadPoolExecutor(3) as ex:             # (a build and two runs each: side by side)
-            list(ex.map(one, (("rows", ["--stored"]), ("columns-rtl", ["--stored"]), ("columns-rtl", []))))
+            list(ex.map(one, (("rows", ["--stored"], 0), ("columns-rtl", ["--stored"], 0), ("columns-rtl", [], 1))))
 
 
 if __name__ == "__main__":

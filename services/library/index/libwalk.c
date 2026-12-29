@@ -2,6 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /* The volume as the library's builder sees it: see munix/libwalk.h. */
 #include "munix/libwalk.h"
+#include "munix/pager.h"
 
 static const char *const exts[] = { "WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS",         /* LW_* - 1; AIFF and AIF are one */
                                     "M4A", "AAC", "OGG", "WMA", "APE", "AIFF", "AIF", "M3U", "M3U8" };
@@ -54,19 +55,16 @@ static int w_open(void *c, const struct li_folder *f)
 
 static int w_next(void *c, struct lb_ent *e)
 {
-    static const char *const others[] = { "MUNIX", "System Volume Information", "$RECYCLE.BIN" };
     struct lw *w = (struct lw *)c;
     const struct fs_entry *f = &w->ent;
     for (;;) {
         int r = fs_readdir(&w->dir, &w->ent);
         if (r < 0) return bad(w);
         if (!r) return LB_WALK_END;
-        if (f->name[0] == '.') continue;
+        if (pg_hidden(f, w->top)) continue;
         *e = (struct lb_ent){ .name = f->name, .cluster = f->cluster, .contiguous = f->contiguous };
         if (f->attr & FS_ATTR_DIR) {
-            unsigned i = 0;
-            while (w->top && i < sizeof others / sizeof *others && !same(f->name, others[i])) i++;
-            if (w->top && i < sizeof others / sizeof *others) continue;
+            if (w->top && pg_is(f->name, "Android")) continue;      /* (what apps keep: a card from such a player) */
             uint64_t n = (f->size + 511u) / 512u;
             if (f->contiguous && n > 0x7FFFFFu) continue;        /* (exFAT: 256 MB at most) */
             e->dir = 1;

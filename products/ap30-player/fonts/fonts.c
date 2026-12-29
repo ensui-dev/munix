@@ -3,7 +3,7 @@
 /* The player's font files, for the font service (services/appsrv/font), which runs in the folders' task:
    - the image's own (D-039, UI backlog F-5): large.mfnt in the slot, the Large text sizes as complete strikes; checked
      against its CRC once, then read a sector at a time. Missing or damaged: none, Large falls back to Normal;
-   - one on a volume (F-006): the first .mfnt in MUNIX/FONTS, the internal volume first, then the microSD. */
+   - one on a volume (F-006): the first .mfnt in FS_HOME/fonts, the internal volume first, then the microSD. */
 #include "config.h"
 #include "munix/hooks.h"
 #include "munix/kernel.h"
@@ -56,7 +56,7 @@ static int name_is(const char *a, const char *b)  /* without case (ASCII) */
         if ((*a | 0x20) != (*b | 0x20)) return 0;
     return !*a && !*b;
 }
-/* the first .mfnt in /MUNIX/FONTS of volume v: opened and given to the font service (1), else 0 */
+/* the first .mfnt in FS_HOME/fonts of volume v: opened and given to the font service (1), else 0 */
 static int look(struct fs_vol *v)
 {
     uint32_t gen = card_gen;
@@ -64,7 +64,7 @@ static int look(struct fs_vol *v)
     struct fs_dir *dp = ap30_dir();
     static struct fs_entry e;
     struct fs_entry at = { .cluster = 0 };
-    static const char *const path[2] = { "MUNIX", "FONTS" };
+    static const char *const path[2] = { FS_HOME, "FONTS" };
     for (unsigned k = 0; k < 2; k++) {
         int found = 0;
         if (fs_opendir(v, dp, &at)) return 0;

@@ -37,7 +37,7 @@ class AppsAppHost(unittest.TestCase):
                                        [("in.mapp", app("Inside", code=5000))])):
                 imgs.append(os.path.join(tmp, f"v{n}.img"))
                 f = fsimage.Fat32(imgs[-1], 80000)
-                d = f.add_dir(f.add_dir(f.root, "MUNIX"), "APPS", path="/MUNIX")
+                d = f.add_dir(f.add_dir(f.root, ".munix"), "APPS", path="/.munix")
                 for name, blob in files:
                     f.add_file(d, name, blob, gap=1, path="/A")
                 f.finish()

@@ -68,6 +68,7 @@ static const struct gc_io io = { io_info, io_glyphs };
 static uint8_t ref_buf[1024] __attribute__((aligned(4)));
 static struct ui_font ref_font;
 static struct ui_glyph ref_g;
+static int own;                                  /* letters drawn from the image's file */
 static int ref_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const struct ui_font **as,
                      const struct ui_glyph **g)
 {
@@ -85,7 +86,12 @@ static int ref_glyph(void *ctx, const struct ui_font *f, uint32_t cp, const stru
                 s = (int)k;
         src = &ffi;
     } else {
-        s = ff_find(&ff, f->bpp == 1 ? FF_PIXEL : FF_SMOOTH, f->size);
+        for (unsigned k = 0; k < ffi.nstrikes; k++)      /* a letter the image's own font has at this size (é) */
+            if ((ffi.strike[k].flags & FF_LETTERS) && ffi.strike[k].size == f->size && ffi.strike[k].weight == f->weight &&
+                ffi.strike[k].style == (f->bpp == 1 ? FF_PIXEL : FF_SMOOTH) &&
+                ff_glyph(&ffi, k, cp, ref_buf, sizeof ref_buf) > 0 &&
+                !(((const struct ff_glyph_hdr *)(const void *)ref_buf)->flags & FF_MISSING)) { s = (int)k; src = &ffi; own++; }
+        if (s < 0) s = ff_find(&ff, f->bpp == 1 ? FF_PIXEL : FF_SMOOTH, f->size);
         if (s < 0) s = ff_find(&ff, f->bpp == 1 ? FF_SMOOTH : FF_PIXEL, f->size);
     }
     if (s < 0) return 0;
@@ -154,13 +160,16 @@ int main(int argc, char **argv)
     int lines = 0, bad = 0;
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\n")] = 0;
-        for (int k = 0; k < nfonts; k++) {
+        int lettered = 0;
+        for (unsigned j = 0; j < ffi.nstrikes; j++) lettered |= ffi.strike[j].flags & FF_LETTERS;
+        for (int k = 0; k < nfonts + (lettered != 0); k++) {
+            const struct ui_font *font = k < nfonts ? fonts[k] : &ui_font_pixel_14b;
             memset(a, 0, sizeof a);
             memset(b, 0, sizeof b);
             ui_font_set_ext(&ref_ext);
-            int wa = ui_text(&ca, 2, 4, line, fonts[k], 0xFFFF);
+            int wa = ui_text(&ca, 2, 4, line, font, 0xFFFF);
             ui_font_set_ext(gc_ext(&gcache));
-            int wb = ui_text(&cb, 2, 4, line, fonts[k], 0xFFFF);
+            int wb = ui_text(&cb, 2, 4, line, font, 0xFFFF);
             if (wa != wb || memcmp(a, b, sizeof a)) { bad++; if (bad < 4) printf("differs: line %d font %d\n", lines, k); }
         }
         lines++;
@@ -245,6 +254,7 @@ int main(int argc, char **argv)
         printf("cardout kept %d same %d requests %d back %d\n", kept, same, asked, back);
         if (!kept || !same || asked || !back || gcache.failed) bad++;
     }
+    if (ffi.nstrikes) printf("letters %s\n", own ? "own" : "none");
     printf("lines %d bad %d hits %u misses %u fetches %u evicted %u requests %d\n", lines, bad, gcache.hits,
            gcache.misses, gcache.fetches, gcache.evicted, requests);
     /* a new font set: the cache starts over */

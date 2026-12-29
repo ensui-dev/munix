@@ -41,6 +41,7 @@ import strokefont  # noqa: E402
 BUILTIN = set(range(0x20, 0x7F)) | {0x00B7, 0x2026, 0x2212, 0x2013}   # the image's own (D-023)
 STYLE_SMOOTH, STYLE_PIXEL = 0, 1
 FLAG_COMPLETE = 1                                # strike flags (D-039)
+FLAG_LETTERS = 2                                 # letters with marks and other signs, drawn for this very size
 
 
 def unifont_glyphs(path):
@@ -120,6 +121,17 @@ def noto_glyphs(path, size, cps):
                 g[x, y] = px[x, y]
         out[cp] = (adv, g)
     return out, asc, desc
+
+
+def lower(g, n):
+    """the picture with n empty rows above it"""
+    if not n:
+        return g
+    out = strokefont.Gray(g.width, g.height + n)
+    for y in range(g.height):
+        for x in range(g.width):
+            out[x, y + n] = g[x, y]
+    return out
 
 
 def strike(entries, bpp, columns, base):
@@ -214,22 +226,38 @@ def build(args):
         f = strokefont.Font(args.stroke)
         if not args.tokens:
             raise SystemExit("--stroke needs --tokens (the sizes come from the type tokens)")
-        need = strokefont.stored_fonts(strokefont.ui_tokens(args.tokens, args.ui), args.stored)
-        for style, size, bold in need:
+        t = strokefont.ui_tokens(args.tokens, args.ui)
+        need = strokefont.stored_fonts(t, args.stored)
+        letters = set()                          # the pixel sizes that also get the letters beyond ASCII
+        if t["font"].get("marks"):
+            f.load_marks(t["font"]["marks"])
+            sizes = {k: r for lg in (False, True) for k, r in strokefont.role_fonts(t, lg).items()}
+            drawn = {size for _, size in f.marks}    # (the marks are drawn for the bold weight)
+            letters = {k for k, r in sizes.items() if k[0] == "pixel" and k[1] in drawn and k[2] and strokefont.made_chars(t, r) is None}
+        for style, size, bold in sorted(set(need) | letters):
             s, base, hgt = f.metrics(size)
             glyphs, gbase = {}, base
-            for ch in strokefont.CHARS:          # the built-in set, drawn as cgen draws the image's tables
+            full = (style, size, bold) in need
+            for ch in strokefont.CHARS if full else "":   # the built-in set, drawn as cgen draws the image's tables
                 adv, g, gbase = f.glyph(ch, size, style, bold)
                 glyphs[ord(ch)] = (adv, g)
-            missing = BUILTIN - set(glyphs)
+            if (style, size, bold) in letters:
+                made = {ch: f.marked(m, size, bold) if m else f.glyph(ch, size, style, bold)
+                        for ch, m in f.letters(size).items()}
+                low = max(gbase, *(b for _, _, b in made.values()))    # one baseline for all: the tallest letter's
+                glyphs = {cp: (adv, lower(g, low - gbase)) for cp, (adv, g) in glyphs.items()}
+                glyphs.update((ord(ch), (adv, lower(g, low - b))) for ch, (adv, g, b) in made.items())
+                gbase = low
+            missing = BUILTIN - set(glyphs) if full else set()
             if missing:
                 raise SystemExit(f"--stroke: no glyph for {sorted(missing)} (a complete strike covers the built-in set)")
             bpp = 4 if style == "smooth" else 1
             recs, mb = strike(glyphs, bpp, columns, gbase)
             strikes.append(({"size": size, "bpp": bpp, "style": STYLE_SMOOTH if style == "smooth" else STYLE_PIXEL,
                              "weight": int(bold), "ascent": base, "descent": round(f.descent * s), "line_h": hgt,
-                             "mask_bits": mb, "flags": FLAG_COMPLETE}, recs))
-            print(f"stroke {style} {size} px{' bold' if bold else ''}: {len(recs)} glyphs, complete")
+                             "mask_bits": mb, "flags": (FLAG_COMPLETE if full else 0) |
+                             (FLAG_LETTERS if (style, size, bold) in letters else 0)}, recs))
+            print(f"stroke {style} {size} px{' bold' if bold else ''}: {len(recs)} glyphs{', complete' if full else ''}")
     if not strikes:
         raise SystemExit("nothing to build: give --unifont, --noto and / or --stroke")
     if len(strikes) > 6:

@@ -2,8 +2,8 @@
 /* Copyright (c) the MUNIX contributors */
 /* The library's file: see munix/libfile.h. */
 #include "munix/libfile.h"
+#include "munix/pager.h"
 
-#define FOLDER "MUNIX"
 #define TEMP   "NEW.TMP"
 #define MARK   0x494C584Du              /* "MXLI" */
 #define SAVES  64u                      /* sectors at the scratch space's end that may hold a builder's saved state */
@@ -21,11 +21,6 @@ static int f_wr(void *c, uint32_t s, uint32_t n, const void *d)
     return l->f.sectors && l->gen == l->v->gen ? fsw_over(l->w, &l->f, s, n, d) : -1;
 }
 
-static int is(const char *a, const char *b)      /* b in capitals */
-{
-    for (; *b; a++, b++) if ((*a >= 'a' && *a <= 'z' ? *a - 32 : *a) != *b) return 0;
-    return !*a;
-}
 static void top(struct fs_entry *e) { e->cluster = 0; e->contiguous = 0; e->size = 0; e->attr = FS_ATTR_DIR; }
 /* in's entry of that name (in and e may be the same): 1 = *e is it, 0 = it isn't there */
 static int look(struct lf *l, struct fs_dir *d, const struct fs_entry *in, const char *name, unsigned dir, struct fs_entry *e)
@@ -33,7 +28,7 @@ static int look(struct lf *l, struct fs_dir *d, const struct fs_entry *in, const
     int r = fs_opendir(l->v, d, in);
     if (r) return r;
     while ((r = fs_readdir(d, e)) > 0)
-        if ((e->attr & FS_ATTR_DIR) == dir && is(e->name, name)) return 1;
+        if ((e->attr & FS_ATTR_DIR) == dir && pg_is(e->name, name)) return 1;
     return r;
 }
 
@@ -90,7 +85,7 @@ int lf_open(struct lf *l, struct fs_dir *dir, struct fs_entry *ent)
     l->gen = l->v->gen;
     name_of(l, name);
     top(ent);
-    int r = look(l, dir, ent, FOLDER, FS_ATTR_DIR, ent);
+    int r = look(l, dir, ent, FS_HOME, FS_ATTR_DIR, ent);
     if (r > 0) r = look(l, dir, ent, name, 0, ent);
     if (r <= 0) return r ? r : LF_NONE;
     if (ent->size > (uint64_t)LF_MAX * 512u || (uint32_t)ent->size % 512u || !sized(l, (uint32_t)(ent->size / 512u))) return LF_NONE;
@@ -121,9 +116,9 @@ int lf_make(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *wi
     if (e) return e;
     name_of(l, name);
     top(ent);
-    e = look(l, dir, ent, FOLDER, FS_ATTR_DIR, ent);
+    e = look(l, dir, ent, FS_HOME, FS_ATTR_DIR, ent);
     if (e < 0) return e;
-    if (!e && (e = fsw_mkdir(l->w, 0, FOLDER, ent)) != 0) return e;
+    if (!e && (e = fsw_mkdir(l->w, 0, FS_HOME, ent)) != 0) return e;
     e = fsw_find(l->w, ent, name, &l->f);
     int old = e == FSW_EPIECES || e == FSW_EPARAM || (!e && (!sized(l, l->f.sectors) || l->sectors < want));
     if (old || e == FSW_ENOENT) {

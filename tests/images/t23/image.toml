@@ -14,6 +14,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/appsrv/browser", "services/appsrv/settings", "services/appsrv/system",
               "products/ap30-player/ui", "tests/images/t23"]
 image = "T23.IMG"
+first_stage = "products/first-stage/image.toml"   # as the AP30 player: the code starts higher, for the app arena
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).
 mkimage_flags = "--storage-in mshc_"
 ui_tokens = "ui/theme/tokens.toml"
@@ -27,6 +28,7 @@ arena_reserve = 128           # main.c's two 64-byte guards
 
 # data + bss end below the sector buffer
 [image]
+code_base = 0x03052000                          # 8 KiB up: the app arena goes on behind SYSRAM0's end
 data_limit = 0x03011000                         # the data ends 6 KiB below; the rest is the app arena's
 code_limit = 0x03084000                         # t23_sectors lies above it
 

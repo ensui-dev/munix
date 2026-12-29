@@ -75,14 +75,17 @@ void sysapp_app(struct sysapp *a, const char *id, unsigned idlen)
     if (a->kept_id != a->app_id) a->kept_len = 0;   /* another app's state is not offered */
 }
 
-void sysapp_versions(struct sysapp *a, const char *kernel, const char *product)
+static void text16(char *d, const char *s)
 {
-    struct sys_status *g = &a->page;
     unsigned i = 0;
-    for (; kernel && kernel[i] && i + 1 < sizeof g->kernel; i++) g->kernel[i] = kernel[i];
-    g->kernel[i] = 0;
-    for (i = 0; product && product[i] && i + 1 < sizeof g->product; i++) g->product[i] = product[i];
-    g->product[i] = 0;
+    for (; s && s[i] && i < 15u; i++) d[i] = s[i];
+    d[i] = 0;
+}
+void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product)
+{
+    text16(a->page.kernel, kernel);
+    text16(a->page.name, name);
+    text16(a->page.product, product);
 }
 
 void sysapp_update(struct sysapp *a, const struct sysapp_now *n)

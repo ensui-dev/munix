@@ -717,8 +717,8 @@ static uint8_t app_type(uint8_t t)
 /* ---- power: the screen, the clock, the battery (services/power) -------------------------------------------------- */
 static int usb_present(void) { return board_usb_power(); }
 /* the backlight (peripherals.md § 1.6, UI backlog B-4): PWM0 channel 0 on GPIO2_A4 at 15 kHz, as stock. Its DUTY
-   is the off time (M4 DI-6: dark from 950 per mille on). The Backlight setting 5..100 % is an on-time of
-   10..100 %; 100 % is the pin high as a GPIO (no PWM clock), off the pin low. */
+   is the off time (M4 DI-6). The setting 0..100 % is even to the eye (munix/backlight.h), 0 and 1 the least light;
+   100 % is the pin high as a GPIO (no PWM clock), off the pin low. */
 static int bl_lit;
 static void bl_set(int on)
 {
@@ -1020,8 +1020,8 @@ static void base_entry(void *arg)
         int32_t w = input_wheel_take();
         if (w) key_t = t;
         if (w && pm_wheel(&power.pm, w, t) == PM_PASS) {
-            if (wheel_mode && app.running && !pm_is_off(&power.pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
-            else player_cmd(PLAYER_VOLUME, (int)w);  /* volume mode: the system turns it, UI or not (§ 4) */
+            if (wheel_mode && inapp_wheel(&ina) && app.running && !pm_is_off(&power.pm)) inapp_push(&ina, APP_KEY_WHEEL, APP_IN_TURN, (int16_t)w, t);
+            else player_cmd(PLAYER_VOLUME, (int)w);  /* the volume: the system's, but for an app that scrolls (§ 4) */
         }
         if (app.running) {                          /* the kill chord: Power + B held 1 s (§ 5.5) */
             if (input_power_down() && input_key_down() == KEY_B) {
@@ -1096,7 +1096,7 @@ void firmware_start(uint32_t core_hz)
     setapp_init(&seta, &srv, &set, now_ms, set_changed, 0);
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
     sysa.stay_paused = sys_stay_paused;
-    sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_VERSION);
+    sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_TITLE, MUNIX_PRODUCT_VERSION);
 
     k_task_create(&t_srv, &srv_def);
     k_task_create(&t_brs, &brs_def);

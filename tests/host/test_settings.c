@@ -35,15 +35,16 @@ int main(void)
     /* fresh: defaults, nothing written by loading */
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&s, &st);
-    CHECK(s.v.vol_level == 41 && s.v.vol_limit == 81 && s.v.vol_show == 0 && s.v.theme == 0 && s.v.wheel == 0 &&
+    CHECK(s.v.vol_level == 41 && s.v.vol_limit == 81 && s.v.vol_show == 0 && s.v.theme == 0 && s.v.wheel == 1 &&
           s.v.screen_off_s == 30 && s.fixed == 0);
     CHECK(s.v.np_layout == 0 && s.v.density == 1 && s.v.accent == 0);
     CHECK(settings_poll(&s, 100000, 0) == 0 && nwrites == 0);
     CHECK(settings_flush(&s, 100000) == CFG_OK && nwrites == 0);
 
     /* every field round trip */
-    s.v.vol_level = 55; s.v.vol_limit = 90; s.v.vol_show = 1; s.v.theme = 1; s.v.wheel = 1; s.v.backlight = 80; s.v.screen_off_s = 0;
-    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1;
+    s.v.vol_level = 55; s.v.vol_limit = 90; s.v.vol_show = 1; s.v.theme = 1; s.v.wheel = 0; s.v.backlight = 80; s.v.screen_off_s = 0;
+    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1; s.v.cover ^= 1u;
+    uint8_t cover = s.v.cover;
     memcpy(s.v.theme_file, "Amber", 6);
     s.v.nkeymap = 1; s.v.keymap[0][0] = 8; s.v.keymap[0][1] = 6;
     s.v.eq_on = 1; s.v.eq_n = 2; s.v.eq_preamp_db10 = -35;
@@ -53,10 +54,10 @@ int main(void)
     settings_resume(&s, 1000, 1, 0x1111, 0x2222, 44100, 1, 0);
     CHECK(settings_flush(&s, 1000) == CFG_OK && nwrites == 1);
     reopen();
-    CHECK(s.v.vol_level == 55 && s.v.vol_limit == 90 && s.v.vol_show == 1 && s.v.theme == 1 && s.v.wheel == 1 && s.v.backlight == 80 && s.v.screen_off_s == 0);
+    CHECK(s.v.vol_level == 55 && s.v.vol_limit == 90 && s.v.vol_show == 1 && s.v.theme == 1 && s.v.wheel == 0 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
     CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 &&
-          s.v.text_size == 1 && !strcmp(s.v.theme_file, "Amber"));
+          s.v.text_size == 1 && s.v.cover == cover && !strcmp(s.v.theme_file, "Amber"));
     for (unsigned id = 0; id < 256; id += 5) {   /* any theme's id is kept, a product's own too */
         uint8_t v = (uint8_t)id;
         CHECK(settings_put_key(&s, SET_K_THEME, &v, 1, 0) == 0 && s.v.theme == id);
@@ -94,7 +95,7 @@ int main(void)
     reopen();
     CHECK(s.fixed == 5 && s.v.vol_level == 41 && s.v.vol_limit == 90 && s.v.theme == 0 && s.v.eq_on == 0 && s.v.eq_n == 0 && s.v.nkeymap == 0);
     CHECK(s.v.accent == 0 && s.v.density == 2);
-    CHECK(s.v.wheel == 1 && s.v.backlight == 80 && s.v.res_name == 0x2222);  /* the valid ones kept */
+    CHECK(s.v.wheel == 0 && s.v.backlight == 80 && s.v.res_name == 0x2222);  /* the valid ones kept */
     settings_changed(&s, 0);
     CHECK(settings_flush(&s, 0) == CFG_OK);
     reopen();
@@ -151,7 +152,7 @@ int main(void)
     CHECK(settings_poll(&s, 45399, 0) == 0 && settings_poll(&s, 45400, 0) == 1);
 
     /* nothing during a transition; it waits and goes after */
-    s.v.wheel = 0; settings_changed(&s, 46000);
+    s.v.wheel = 1; settings_changed(&s, 46000);
     CHECK(settings_poll(&s, 50000, 1) == 0 && settings_poll(&s, 50100, 0) == 1);
 
     /* the play position: ticking alone writes once a minute; a pause writes at the next poll */
@@ -319,7 +320,8 @@ int main(void)
     CHECK(pl_vol_hdb(0) == PL_VOL_SILENT && pl_vol_hdb(1) == 160 && pl_vol_hdb(41) == 80 && pl_vol_hdb(100) == 2 &&
           pl_vol_hdb(255) == 2 && pl_vol_hdb(SET_VOL_LIMIT_DEF) == 40);
     CHECK(SET_VOL_MAX == PL_VOL_MAX && SET_VOL_LIMIT_DEF == PL_VOL_LIMIT_DEF && SETK_VOL_LEVEL == SET_K_VOL_LEVEL &&
-          SETK_VOL_LIMIT == SET_K_VOL_LIMIT && SETK_VOL_SHOW == SET_K_VOL_SHOW);
+          SETK_VOL_LIMIT == SET_K_VOL_LIMIT && SETK_VOL_SHOW == SET_K_VOL_SHOW &&
+          SETK_COVER == SET_K_COVER);
 
     /* key actions with the screen off */
     {

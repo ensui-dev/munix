@@ -8,7 +8,8 @@
 #   metrics em E ascent A descent D cap C x X tracking T   units; the font size in px covers the em (ascent +
 #                                                   descent); tracking is added to every advance
 #   weight regular R bold B                         stroke width in units
-#   glyph CH ADV                                    CH = the character, or U+XXXX; ADV = advance in units
+#   glyph CH ADV [of X]                             CH = the character, or U+XXXX; ADV = advance in units; X = a
+#                                                   glyph above whose strokes it begins with
 #     L x,y x,y ...                                 polyline
 #     A cx,cy rx,ry a0 a1                           elliptical arc, degrees, counter-clockwise from a0 to a1 (a1 > a0)
 #     O cx,cy rx,ry                                 full ellipse
@@ -318,3 +319,119 @@ glyph U+2212 8
   L 1.1,4.5 6.9,4.5
 glyph U+2013 7
   L 0.6,4 6.4,4
+
+# ---- letters beyond ASCII that aren't a letter and a mark (those: munix-sans.marks); "of X": with the strokes of X ----
+glyph U+0131 3
+  L 1.5,0 1.5,7
+glyph U+0237 4
+  L 2.5,7 2.5,-1.2
+  A 0.5,-1.2 2,1.8 270 360
+glyph æ 13.6
+  O 4,3.5 3,3.5
+  L 7,7 7,0
+  L 7,3.6 12.8,3.6
+  A 9.8,3.5 3,3.5 2 318
+glyph œ 13.6
+  O 4,3.5 3,3.5
+  L 6.9,3.6 12.8,3.6
+  A 9.8,3.5 3,3.5 2 318
+glyph ø 8 of o
+  L 1,-0.4 7,7.4
+glyph ß 8
+  L 1,0 1,7.8
+  A 3.6,7.8 2.6,2.7 0 180
+  L 6.2,7.8 4.2,5.6
+  A 4.2,2.8 2.8,2.8 -90 90
+  L 4.2,0 3.2,0
+glyph ð 8
+  O 4,3.2 3,3.2
+  L 7,3.2 6.6,6 3,10.3
+  L 2.4,7.6 6.2,9.6
+glyph þ 8
+  L 1,10.5 1,-3
+  O 4,3.5 3,3.5
+glyph đ 8.8 of d
+  L 4,8.6 8.8,8.6
+glyph ħ 8 of h
+  L 0,8.6 4,8.6
+glyph ł 4.5
+  L 2,0 2,10.5
+  L 0.2,4 4,6.6
+glyph ŧ 5.5 of t
+  L 0.6,3.8 4.8,3.8
+glyph ŋ 8 of n
+  L 7,4 7,-1.2
+  A 5,-1.2 2,1.8 270 360
+glyph Æ 13.5
+  L 0.6,0 5.5,10
+  L 12.5,10 5.5,10
+  L 6.8,10 6.8,0 12.5,0
+  L 6.8,5.1 11.5,5.1
+  L 2.6,3.4 6.8,3.4
+glyph Œ 15
+  A 5.25,5 4.25,5 90 270
+  L 13.8,10 5.25,10
+  L 13.8,0 5.25,0
+  L 7.8,10 7.8,0
+  L 7.8,5.1 12.8,5.1
+glyph Ø 10.5 of O
+  L 1.4,-0.4 9.1,10.4
+glyph Ð 9.5 of D
+  L 0,5.1 4.4,5.1
+glyph Đ 9.5 of D
+  L 0,5.1 4.4,5.1
+glyph Þ 8.5
+  L 1,0 1,10
+  L 1,8 4.6,8
+  A 4.6,5.3 2.7,2.7 -90 90
+  L 4.6,2.6 1,2.6
+glyph Ħ 9 of H
+  L 0,7.6 9,7.6
+glyph Ł 7 of L
+  L 0,3.6 4.4,6.8
+glyph Ŧ 8.5 of T
+  L 1.8,5.1 6.7,5.1
+glyph Ŋ 9.5 of N
+  L 8.5,2 8.5,-1.2
+  A 6.5,-1.2 2,1.8 270 360
+glyph U+00A1 3
+  L 1.5,-2 1.5,4.5
+  D 1.5,7
+glyph U+00BF 7.5
+  A 3.8,0.4 2.7,2.4 120 345
+  L 2.45,2.48 3.8,3.7 3.8,4.6
+  D 3.8,7
+glyph U+00AB 9
+  L 4,6.5 1,3.5 4,0.5
+  L 8,6.5 5,3.5 8,0.5
+glyph U+00BB 9
+  L 1,6.5 4,3.5 1,0.5
+  L 5,6.5 8,3.5 5,0.5
+glyph U+00B0 5
+  O 2.5,8.4 1.6,1.6
+glyph U+00D7 8
+  L 1,7 7,1
+  L 1,1 7,7
+glyph U+00F7 8
+  L 1,4 7,4
+  D 4,7
+  D 4,1
+glyph U+2018 3
+  L 1.8,10 1.2,9 1.2,7.6
+glyph U+2019 3
+  L 1.8,10 1.8,8.8 1,7.6
+glyph U+201C 6
+  L 1.8,10 1.2,9 1.2,7.6
+  L 4.8,10 4.2,9 4.2,7.6
+glyph U+201D 6
+  L 1.8,10 1.8,8.8 1,7.6
+  L 4.8,10 4.8,8.8 4,7.6
+glyph U+201E 6
+  L 1.8,0.6 1,-2
+  L 4.8,0.6 4,-2
+glyph U+2014 12
+  L 1,3.8 11,3.8
+glyph U+20AC 9
+  A 5.2,5 3.6,5 50 310
+  L 0.4,6 6,6
+  L 0.4,4 5.4,4

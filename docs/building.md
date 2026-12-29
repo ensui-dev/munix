@@ -60,10 +60,26 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
   `.incbin` (`soc/rknanod/coreb/exec_blob.S`). Pin, IRQ, DMA, buffer and option claims are
   not supported for core B yet.
 * **product `image.toml`**: board, component list, output image name, mkimage flags,
-  option overrides (`"t0.loader_reboot" = true`), optional shrinking of `[image]` limits.
+  option overrides (`"t0.loader_reboot" = true`), optional shrinking of `[image]` limits. An option is a `bool`, an
+  `int` or a `str`; a `str` may have a `pattern`, and `form` says it in words for the message when a value doesn't fit.
+  `[product] title` is the firmware's own name as its screens write it (up to 15 characters; `MUNIX_PRODUCT_TITLE`), and
+  `version` its version: MUNIX and `kernel/VERSION` are the kernel's.
   A product with a `first_stage` may also start its code higher (`code_base`, 256-byte aligned): `mkimage.py`
   writes the address into reserved word 7 of the main image's vector table, where the first stage reads it.
   The room below goes to a NOLOAD buffer marked `across = true`, which may run on into the next memory.
+
+## The folder on the card
+A firmware keeps its fonts, themes, apps and the library's index in one folder in the root of the card and of the internal
+volume. It is hidden (its name starts with a dot, and it has the hidden attribute for Windows), so nobody comes into it
+by accident, and a visible folder of the same name is somebody's own. The name is `.munix`; a firmware chooses another in
+its `image.toml`:
+```toml
+[options]
+"storage.folder" = ".myplayer"      # a dot and 1 to 12 small letters, digits, _ or -
+```
+Firmwares with the same name share the folder: the fonts are there once, and a card's index is not made again. With a
+name of its own a firmware has its own. After a change the old folder stays on the card, unused. In code it is `FS_HOME`
+([munix/fs.h](../services/storage/include/munix/fs.h)); don't write the name out.
 
 ## Checks done by `gen.py` (build fails on any)
 * a pin claimed twice (by two components, or a component and a board role), a pin that is

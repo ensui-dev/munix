@@ -13,6 +13,7 @@ preview sheets."""
 import math
 import os
 import sys
+import unicodedata
 
 
 class Gray:
@@ -169,7 +170,8 @@ class Font:
                     ch = chr(int(tok[1][2:], 16)) if tok[1].startswith("U+") else tok[1]
                     if len(ch) != 1 or ch in self.glyphs:
                         raise ValueError(f"bad or duplicate glyph {tok[1]!r}")
-                    cur = self.glyphs[ch] = {"adv": float(tok[2]), "strokes": []}
+                    like = self.glyphs[tok[4]]["strokes"] if len(tok) > 3 and tok[3] == "of" else []
+                    cur = self.glyphs[ch] = {"adv": float(tok[2]), "strokes": list(like)}
                 elif tok[0] in "LAOD" and cur is not None:
                     nums = [float(v) for t in tok[1:] for v in t.split(",")]
                     cur["strokes"].append((tok[0], nums))
@@ -198,6 +200,67 @@ class Font:
                 cur["rows"].append(line.strip())
             else:
                 raise SystemExit(f"{path}:{n}: bad line: {line}")
+
+    # what Unicode's table says otherwise than letters are drawn: the Czech and Slovak ď ľ ť with an apostrophe, the
+    # Latvian ones with a comma below, ģ with one above
+    DRAWN = {**{c: (c0, "\u0315") for c, c0 in zip("\u010f\u013e\u0165\u013d", "dltL")},
+             **{c: (c0, "\u0326") for c, c0 in zip("\u0122\u0136\u0137\u013b\u013c\u0145\u0146\u0156\u0157", "GKkLlNnRr")},
+             "\u0123": ("g", "\u0312")}
+
+    def load_marks(self, path):
+        """the marks over and under letters (ui/fonts/munix-sans.marks): {(mark, size): (where, gap, rows)}"""
+        self.marks, cur = {}, None
+        for n, raw in enumerate(open(path, encoding="utf-8"), 1):
+            tok = raw.split()
+            if not tok or raw.startswith("#"):
+                cur = None if not tok else cur
+            elif tok[0] == "mark" and len(tok) == 5 and tok[3] in ("over", "under", "right"):
+                cur = []
+                for size in tok[2].split(","):
+                    self.marks[(chr(int(tok[1][2:], 16)), int(size))] = (tok[3], int(tok[4]), cur)
+            elif cur is not None and set(tok[0]) <= set(".X"):
+                cur.append(tok[0])
+            else:
+                raise SystemExit(f"{path}:{n}: bad line: {raw.strip()}")
+
+    def letters(self, size):
+        """the characters beyond the built-in set this font has at a pixel size: its own, and a letter with one mark"""
+        out = {c: None for c in self.glyphs if c not in CHARS}
+        for cp in [*range(0xC0, 0x250), *range(0x1E00, 0x1F00)]:
+            made = self.DRAWN.get(chr(cp)) or unicodedata.normalize("NFD", chr(cp))
+            if chr(cp) not in out and len(made) == 2 and made[0] in self.glyphs and (made[1], size) in self.marks:
+                out[chr(cp)] = tuple(made)
+        return out
+
+    def marked(self, made, size, bold):
+        """(advance, Gray, baseline row) of a letter with a mark, in pixels"""
+        letter, mark = made
+        where, gap, rows = self.marks[(mark, size)]
+        if where == "over":                              # (without their dots)
+            letter = {"i": "\u0131", "j": "\u0237"}.get(letter, letter)
+        adv, g, base = self.glyph(letter, size, "pixel", bold)
+        x0, y0, x1, y1 = g.getbbox()
+        mw, up = len(rows[0]), 0
+        if where == "right":
+            left, mx, my = 0, x1 + gap, y0
+            adv = max(adv, mx + mw)
+        else:                                            # centred on the letter's ink; a wider mark moves the letter
+            mx = (x0 + x1 - mw + 1) // 2
+            left = max(0, 1 - mx)
+            mx += left
+            adv = max(adv + left, mx + mw)
+            my = y0 - gap - len(rows) if where == "over" else base + 1 + gap
+            up = max(0, -my)
+        img = Gray(max(g.width + left, mx + mw + 1), max(g.height + up, my + up + len(rows)))
+        for y in range(g.height):
+            for x in range(g.width):
+                if g[x, y]:
+                    img[x + left, y + up] = 255
+        for j, row in enumerate(rows):
+            for i, c in enumerate(row):
+                if c == "X":
+                    img[mx + i, my + up + j] = 255
+        return adv, img, base + up
 
     @staticmethod
     def paths(strokes):

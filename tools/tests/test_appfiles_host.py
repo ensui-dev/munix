@@ -51,7 +51,7 @@ class AppFilesHost(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp)
 
-    def fat32(self, files, folder="APPS", top="MUNIX"):
+    def fat32(self, files, folder="APPS", top=".munix"):
         img = os.path.join(self.tmp, "v.img")
         f = fsimage.Fat32(img, 80000)
         d = f.add_dir(f.add_dir(f.root, top), folder, path="/" + top)
@@ -106,11 +106,11 @@ class AppFilesHost(unittest.TestCase):
     def test_no_folder(self):
         self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], folder="GAMES"), [])
         self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], top="OTHER"), [])
-        self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], folder="apps", top="Munix"), [(OK, "Snake", app("Snake"))])
+        self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], folder="apps", top=".Munix"), [(OK, "Snake", app("Snake"))])
         self.run_on(self.fat32([]), [])
         img = os.path.join(self.tmp, "f.img")           # a file where the folder should be
         f = fsimage.Fat32(img, 80000)
-        f.add_file(f.add_dir(f.root, "MUNIX"), "APPS", app("Snake"), path="/MUNIX")
+        f.add_file(f.add_dir(f.root, ".munix"), "APPS", app("Snake"), path="/.munix")
         f.finish()
         self.run_on(img, [])
 
@@ -127,7 +127,7 @@ class AppFilesHost(unittest.TestCase):
         inner, outer = x.alloc(1, chain=False), x.alloc(1, chain=False)
         x.put(inner, raw)
         x.put(outer, fsimage._file_set("Apps", 0x10, inner[0], size, True))
-        x.finish([fsimage._file_set("MUNIX", 0x10, outer[0], size, True)])
+        x.finish([fsimage._file_set(".munix", 0x10, outer[0], size, True)])
         img = os.path.join(self.tmp, "x.img")
         with open(img, "wb") as fh:
             fh.write(x.img)

@@ -15,7 +15,7 @@ _Static_assert(sizeof(struct fnt_glyph) == sizeof(struct ff_glyph_hdr) &&
                FNT_MISSING == FF_MISSING && (int)FNT_SMOOTH == (int)FF_SMOOTH && (int)FNT_PIXEL == (int)FF_PIXEL,
                "fnt_glyph is ff_glyph_hdr");
 
-_Static_assert(FNT_COMPLETE == FF_COMPLETE, "the strike flags are the reader's");
+_Static_assert(FNT_COMPLETE == FF_COMPLETE && FNT_LETTERS == FF_LETTERS, "the strike flags are the reader's");
 
 /* strike s: with FNT_ALL, of the whole list (the image's file first, then the volume's), else of the volume's file
    alone (an app that does not ask for the image's complete strikes sees what it always saw); its file and its index

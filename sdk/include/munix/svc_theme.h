@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Theme files for apps (UI backlog S-1): the .mthm files (munix/ui_themefile.h) in /MUNIX/THEMES of the internal user
+ * Theme files for apps (UI backlog S-1): the .mthm files (munix/ui_themefile.h) in /.munix/themes of the internal user
  * volume and the microSD. Requests of the folder browser's capability (APP_CAP_MUSIC, permission MAPP_P_MUSIC: files
  * of the same volumes), without a session; an image without theme files answers SYS_EINVAL. A file is named by the
  * theme's short name, which is also what the setting SETK_THEME_FILE holds; a name on both volumes is the internal

@@ -46,11 +46,12 @@ class ThemeAppHost(unittest.TestCase):
             for n, (files, song) in enumerate(((card, True), (inner, False))):
                 imgs.append(os.path.join(tmp, f"v{n}.img"))
                 f = fsimage.Fat32(imgs[-1], 80000)
-                mx = f.add_dir(f.root, "Munix" if n else "MUNIX")
-                th = f.add_dir(mx, "THEMES" if n else "Themes", path="/MUNIX")
+                mx = f.add_dir(f.root, ".Munix" if n else ".munix")
+                th = f.add_dir(mx, "THEMES" if n else "Themes", path="/.munix")
                 for name, blob, gap in files:
                     f.add_file(th, name, blob, gap=gap, path="/T")
-                if song:
+                if song:                          # (a person's own folder with a name like ours is one like any other)
+                    f.add_file(f.add_dir(f.root, "MUNIX"), "b.flac", fsimage.data(2, 100), path="/MUNIX")
                     f.add_file(f.root, "a.flac", fsimage.data(1, 2000))
                 f.finish()
             exp = os.path.join(tmp, "expected")

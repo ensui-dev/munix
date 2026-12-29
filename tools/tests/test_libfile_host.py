@@ -22,10 +22,10 @@ def fat32(path, state, sectors=80000):
     f = fsimage.Fat32(path, sectors)
     f.add_file(f.root, "song.flac", fsimage.data(1, 70000), gap=1)
     if state:
-        d = f.add_dir(f.root, "MUNIX")
+        d = f.add_dir(f.root, ".munix")
         size = SIZE if state == "pieces" else SIZE - 512
-        f.add_file(d, NAME, bytes(size), gap=1 if state == "pieces" else 0, path="/MUNIX")
-        for where, short in ((d, NAME.replace(".", "").encode()), (f.root, b"MUNIX      ")):     # as a computer names them
+        f.add_file(d, NAME, bytes(size), gap=1 if state == "pieces" else 0, path="/.munix")
+        for where, short in ((d, NAME.replace(".", "").encode()), (f.root, b"MUNIX~1    ")):     # as a computer names them
             f.dirs[where] = [e for e in f.dirs[where][:-1] if where == f.root or e[11] != 0x0F] + [short + f.dirs[where][-1][11:]]
             while f.dirs[where][-2][11] == 0x0F and where != d:
                 del f.dirs[where][-2]
@@ -45,7 +45,7 @@ def exfat(path, state, sectors=60000, dirty=False):
         raw = fsimage._file_set(NAME, 0x20, cs[0], size, False)
         d = x.alloc(1, chain=False)
         x.put(d, raw)
-        root.append(fsimage._file_set("MUNIX", 0x10, d[0], x.spc * 512, True))
+        root.append(fsimage._file_set(".munix", 0x10, d[0], x.spc * 512, True))
     x.finish(root)
     if dirty:
         x.img[106] |= 2
@@ -65,7 +65,8 @@ class LibfileHost(unittest.TestCase):
     def build(exe, *flags):
         subprocess.run([HOSTCC, "-std=c11", "-O2", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-clobbered", *flags,
                         "-Iservices/library/include", "-Iservices/library/index/include", "-Iservices/storage/include",
-                        "-Isoc/rknanod/include", "services/library/index/libfile.c", "services/library/index/idxfile.c", "services/storage/fs.c",
+                        "-Isoc/rknanod/include", "services/library/index/libfile.c", "services/library/pager.c", "services/library/index/idxfile.c",
+                        "services/storage/fs.c",
                         "services/storage/fsw.c", "soc/rknanod/src/crc32.c", "tests/host/test_libfile.c", "-o", exe], cwd=ROOT, check=True)
 
     @classmethod

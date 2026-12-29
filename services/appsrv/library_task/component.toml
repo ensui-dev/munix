@@ -14,6 +14,11 @@ requires = ["kernel", "appsrv", "appsrv-library", "lend", "sdk-headers"]
 sources = ["library_task.c"]
 include = ["include"]
 
+[options.times]
+type = "bool"
+default = false
+doc = "Measure how long the library reads, sorts, looks and writes, and how much of its task's stack is used (library_times, munix/library_task.h). For a trial on a device."
+
 [about]
 title = "Library in the background"
 text = "Reads new music while the device does other things. It belongs to the music library."
@@ -22,5 +27,5 @@ text = "Reads new music while the device does other things. It belongs to the mu
 [[buffer]]
 name = "library_ram"
 region = "PMUSRAM"
-base = 0x03094400
-size = 0x900
+base = 0x03094200
+size = 0xB00

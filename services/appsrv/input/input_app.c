@@ -10,6 +10,10 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct inapp *a = ctx;
     if (!appsrv_is_front(c)) return SYS_ESTATE;
+    if (m->w[0] == APP_IN_WHEEL && m->w[1] <= 1u) {
+        a->wheel = (uint8_t)m->w[1];
+        return APP_OK;
+    }
     if (m->w[0] != APP_IN_GET) return SYS_EINVAL;
     uint32_t k = port_crit_enter();
     if (a->head != a->tail) {
@@ -36,6 +40,7 @@ void inapp_clear(struct inapp *a)
     uint32_t k = port_crit_enter();
     a->head = a->tail = 0;
     a->mute = a->down;
+    a->wheel = 0;
     port_crit_exit(k);
 }
 

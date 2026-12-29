@@ -6,6 +6,7 @@
 
 [font]
 source = "ui/fonts/munix-sans.strokes"   # MUNIX Sans (D-027); both styles are rendered from it
+marks = "ui/fonts/munix-sans.marks"      # letters with marks (é, ã, ö), in the image's font file at every text size
 
 [grid]
 unit = 4                       # every size and position below is a multiple of it, except type sizes and hairlines

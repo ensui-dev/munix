@@ -112,6 +112,31 @@ class FontFileHost(unittest.TestCase):
             got = {ln.split()[0]: ln.split()[1] for ln in lines if ln[:4] in ("0041", "007e", "2026", "3042")}
             self.assertEqual((got["0041"], got["007e"], got["2026"], got["3042"]), ("0", "0", "0", "1"))   # 3042: not in it
 
+    def test_letters_with_marks(self):
+        """a letter with a mark is its letter's own pixels and the mark's, nothing touching between them, and the letters
+        stand on the same line"""
+        f = fontfile.strokefont.Font(os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"))
+        f.load_marks(os.path.join(ROOT, "ui", "fonts", "munix-sans.marks"))
+        for size in (12, 14, 16):
+            have = f.letters(size)
+            for ch in "\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\xdf" \
+                      "\u0142\u0159\u0165\u0171\u011f\u0131\u0219\u0123\u2019\u201c\u201d\u20ac":
+                self.assertIn(ch, have)
+                self.assertIn(ch.upper() if len(ch.upper()) == 1 else ch, [*have, *fontfile.strokefont.CHARS])
+            for ch, made in have.items():
+                if not made or made[0] in "ij":
+                    continue
+                adv, g, base = f.marked(made, size, True)
+                a0, l, b0 = f.glyph(made[0], size, "pixel", True)
+                ink = {(x, y - base) for y in range(g.height) for x in range(g.width) if g[x, y]}
+                letter = {(x, y - b0) for y in range(l.height) for x in range(l.width) if l[x, y]}
+                rows = f.marks[(made[1], size)][2]
+                shift = [d for d in range(8) if {(x + d, y) for x, y in letter} <= ink]
+                self.assertTrue(shift, (ch, size))
+                self.assertEqual(len(ink), len(letter) + sum(r.count("X") for r in rows), (ch, size))
+                self.assertGreaterEqual(adv, a0)
+                self.assertLess(max(x for x, _ in ink), adv + 1)
+
     def test_font_service(self):
         """the font service for apps (services/appsrv/font) over the image's file and a volume's: without FNT_ALL
         the volume's alone, as before; with it one list, the image's first and marked complete, each glyph from its

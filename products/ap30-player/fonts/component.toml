@@ -2,7 +2,7 @@
 # Copyright (c) the MUNIX contributors
 #
 # The player's font files: the image's own (large.mfnt, the resource of that name in image.toml) and one on a volume, in
-# MUNIX/FONTS. Off the product's list, the apps have the letters built into them, in Normal size.
+# .munix/fonts. Off the product's list, the apps have the letters built into them, in Normal size.
 [component]
 name = "ap30-player-fonts"
 layer = "product"

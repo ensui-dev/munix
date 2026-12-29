@@ -20,8 +20,8 @@ enum {
                            w2 = the first index and w3 = the count of the chunk holding `first` (2026-12-24, F-005:
                            a large folder is read a chunk at a time, up to 64 entries; the copy stops at the chunk's
                            end, so w1 may be fewer than asked: ask again from first + w1) */
-    BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes: the folder's name; at the root the volume's name, or
-                           "microSD" / "Internal" without one) -> w1 = depth, w2 = entries, w3 = folders,
+    BRS_INFO = 5,       /* w1 = title buffer (BRS_NAMEC bytes: the folder's name; at the root a card's own name,
+                           "microSD" without one, or "Internal") -> w1 = depth, w2 = entries, w3 = folders,
                            w4 = entries left out (past BRS_MAX), w5 = the last file-system error (0: none) */
     /* the playing track's embedded picture (its cover): a UI decodes it itself, reading its bytes here */
     BRS_PIC = 6,        /* -> w1 = BRS_PIC_* (0: none), w2 = its length in bytes, w3 = the track's token (its

@@ -51,10 +51,12 @@ static const char *const br_exts[] = { "WAV", "FLAC", "MP3", "DSF", "DFF", "OPUS
 
 static int keep(const struct fs_entry *e)
 {
-    if (e->name[0] == '.') return 0;            /* hidden names */
+    if (pg_hidden(e, 0)) return 0;
     if (e->attr & FS_ATTR_DIR) return PG_FOLDER;
     return e->size ? 1 : 0;                      /* the filter (br_exts) passed only what the player plays */
 }
+
+static int keep_top(const struct fs_entry *e) { return pg_hidden(e, 1) ? 0 : keep(e); }     /* of a volume's top folder */
 
 static int list(struct browser *b)
 {
@@ -72,7 +74,7 @@ static int list(struct browser *b)
        the ranges are counted when a row past the top is first read */
     b->pg.exts = br_exts;                        /* (set before every open: the struct may have been cleared) */
     b->pg.nexts = sizeof br_exts / sizeof br_exts[0];
-    int n0 = pg_open_first(&b->pg, b->vol, &d, keep, BR_PAGE, BR_MAX, b->samp, b->count, BR_SAMP, b->heap, &b->dir,
+    int n0 = pg_open_first(&b->pg, b->vol, &d, b->depth ? keep : keep_top, BR_PAGE, BR_MAX, b->samp, b->count, BR_SAMP, b->heap, &b->dir,
                            &b->ent, b->ch[0]->item);
     b->err = n0 < 0 ? n0 : 0;
     if (b->err)

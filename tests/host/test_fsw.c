@@ -229,7 +229,9 @@ int main(int argc, char **argv)
     struct fsw_file f0;
     static const char *const wrong[] = { "", ".", "A.", ".A", "ab", "A B", "ABCDEFGHI", "A.BCDE", "A/B", "A.B.C" };
     for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) CHECK(fsw_create(&w, 0, wrong[i], 1, &f0) == FSW_EPARAM);
-    for (int i = 1; i < 4; i++) snprintf(dr[i].name, 13, "DIR%d", i & 7);
+    for (int i = 1; i < 4; i++) { if (i == 2) strcpy(dr[i].name, FS_HOME); else snprintf(dr[i].name, 13, "DIR%d", i & 7); }     /* (one hidden) */
+    static const char *const odd[] = { ".", "..", ".Ab", ".a.b", ".a b", ".abcdefghijklm" };
+    for (unsigned i = 0; i < sizeof odd / sizeof odd[0]; i++) CHECK(fsw_mkdir(&w, 0, odd[i], 0) == FSW_EPARAM);
     for (int i = 0; i < NF; i++) { fl[i].dir = i % 4; snprintf(fl[i].name, 13, i % 3 ? "F%d_X.IDX" : "FILE%d", i & 63); }
     int full = 0, deleted = 0;
     for (step = 0; step < 90; step++) {

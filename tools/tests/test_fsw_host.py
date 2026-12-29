@@ -31,7 +31,7 @@ class FswHost(unittest.TestCase):
             subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g",
                             "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                             "-I", os.path.join(ROOT, "services/storage/include"), "-o", exe]
-                           + [os.path.join(ROOT, s) for s in ("services/storage/fs.c", "services/storage/fsw.c", source)],
+                           + [os.path.join(ROOT, s) for s in ("services/storage/fs.c", "services/storage/fsw.c", "services/storage/fswcheck.c", source)],
                            check=True)
 
             def one(vol):
@@ -74,6 +74,13 @@ class FswHost(unittest.TestCase):
 
     def test_limits_shared(self):
         self.judge("tests/host/test_fsw_edge.c", EDGE, 2048, FSW_SHARED="1", FSW_WIN="8")
+
+    def test_check(self):
+        """volumes marked as not cleanly removed: the sound ones are found safe, each kind of damage is not"""
+        self.judge("tests/host/test_fswcheck.c", EDGE, 2048)
+
+    def test_check_shared(self):
+        self.judge("tests/host/test_fswcheck.c", EDGE, 2048, FSW_SHARED="1")
 
 
 if __name__ == "__main__":

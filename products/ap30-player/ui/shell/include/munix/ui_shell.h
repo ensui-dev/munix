@@ -53,6 +53,7 @@ struct ui_prefs {
     uint8_t keylong[8];                          /* per key, as keymap: the action of its long press (UI backlog B-7),
                                                     0 = as at first (ui_key_long: Function's opens the track menu, the
                                                     others none) */
+    uint8_t cover_full;                          /* covers: 0 in the look's own shades, 1 in their colours */
 };
 /* the volume's limit at first, the loudest level before there was a limit: raising it past this needs a second OK */
 #define UI_VOL_LIMIT_ASK 81u
@@ -61,7 +62,7 @@ struct ui_prefs {
    controls, the sound, the keys and their long presses, About, and Power off (only with ui_shell_ops.power_off) */
 enum ui_set_row {
     UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_VSHOW, UI_SET_VLIMIT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
-    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_LONG, UI_SET_ABOUT,
+    UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_LONG, UI_SET_READ, UI_SET_COVERS, UI_SET_ABOUT,
     UI_SET_POWER, UI_SET_ROWS
 };
 /* a list row's value, bytes with its NUL: the EQ row with its note (L-13), "Loudness \u00b7 off (DSD)", with room for a
@@ -99,7 +100,7 @@ static inline unsigned ui_key_long(const struct ui_prefs *p, unsigned k)
     unsigned a = k >= 1u && k <= UI_KEYS ? p->keylong[k - 1u] : 0u;
     return a == UI_ACT_NONE ? 0u : a ? a : k == UI_KEY_FN ? UI_ACT_TRACK : 0u;
 }
-#define UI_BL_MIN 5u
+#define UI_BL_MIN 0u
 
 /* EQ presets and the band editor (UI backlog B-1). The EQ's own form is the settings
  * key's block (SETK_EQ = what PL_DSP_SET takes for the EQ: u8 on, u8 n, i16 preamp in 0.1 dB, n x {u8 type, u32 f0,
@@ -136,19 +137,24 @@ struct ui_lib_ops {
     const char *(*title)(void *ctx);
     int (*count)(void *ctx);
     void (*item)(void *ctx, int i, struct ui_item *it, char *label, unsigned lsz, char *value, unsigned vsz);
-    int (*open)(void *ctx, int i);               /* i < 0: "Try again" (msg's 2). 0 nothing, 1 entered a list, 2 started playing, 3 the same list with
-                                                    other rows (the other storage) */
+    int (*open)(void *ctx, int i);               /* 0 nothing, 1 entered a list, 2 started playing, 4 Folders, 5 Settings */
     int (*up)(void *ctx);                        /* 0 = at the first screen, else 1 + the row to select */
     /* a list sorted by name: for each of UI_LETTERS letters (# for digits and signs, A to Z, the ten kana rows, everything
        else) how many names come before it, then in *names how many there are, in *off the rows above the first of them, in
        *unit what one is ("song"). NULL: not sorted by name (a held key then moves by pages) */
     const uint32_t *(*letters)(void *ctx, int *names, int *off, const char **unit);
     const char *(*empty)(void *ctx);             /* what an empty list says */
-    int (*msg)(void *ctx, const char *t[3]);     /* there are no lists, and why: a heading and two lines. 1: only
-                                                    that, 2: A tries again, 3: only the way back; both with key hints */
+    int (*msg)(void *ctx, const char *t[3]);     /* 1: there are no lists, and why: a heading and a line; the rows of the
+                                                    first screen stand under it */
     /* may be NULL. 1: row i can't be opened, t says what and why in a few words each (t[1] may be 0). OK then shows
        them until the next key, instead of open() */
     int (*why)(void *ctx, int i, const char *t[2]);
+    /* the first screen is the player's home. 0: it is open, else 1 + the row to select there; go 1: open it */
+    int (*home)(void *ctx, int go);              /* (go 2: from there back to the lists that were open; 0: they aren't any more) */
+    int (*done)(void *ctx);                      /* with msg: how much is read, 0 to 1000; -1: nothing to show */
+    int (*waits)(void *ctx);                     /* with msg: it works on it, and the screen shows that */
+    /* Settings' row for reading the card again: its value; 1: it can be asked for. go 1: ask */
+    int (*again)(void *ctx, int go, char *val, unsigned vsz);
 };
 /* what UI_TRK_FAV answers: -1 no favourites in this image, else UI_FAV_YES when the track is one, UI_FAV_NONE with no
    track to ask about, and why the last change was not made (or not kept) in UI_FAV_WHY: 1 the list is full, 2 busy,
@@ -173,7 +179,8 @@ struct ui_shell_ops {
        (screen-off time, backlight, ...); may be NULL */
     void (*apply)(void *ctx, const struct ui_prefs *p);
     /* Settings > About, row i: its label and value (ls / vs 0: only whether the row is there); 0 past the last row
-       (may be NULL: About is a plain row) */
+       (may be NULL: About is a plain row). Row UI_ABOUT_NAME: val = the firmware's own name; 0: it has none */
+#define UI_ABOUT_NAME (-1)
     int (*about)(void *ctx, int i, char *lab, unsigned ls, char *val, unsigned vs);
     /* the theme files (S-6; both may be NULL: only the built-in themes): file i's name (ls >= UI_THEME_NAMEC) and its
        two colours, 0 past the last; ls 0: only whether it is there */
@@ -190,10 +197,14 @@ struct ui_shell_ops {
        folder can be shown. go 1: UI_TRK_REPEAT: the other way round; UI_TRK_SHOW: list its folder; returns 1 + its row,
        0: it could not (the listed folder may have changed) */
     int (*track)(void *ctx, int row, int go);
-    const struct ui_lib_ops *lib;                /* the library (L-7); NULL: its tile says "soon" */
+    const struct ui_lib_ops *lib;                /* the library (L-7), whose first screen is then the home; NULL: the home is
+                                                    the menu */
     /* ends the countdown of a pause at a plug-in: the music stays paused (L-15); 1 done, 0 the system can't (it goes on
        counting); NULL: likewise */
     int (*stay_paused)(void *ctx);
+    /* back from the song to a list: 1 + the playing song's row in it (lib: the library's list, else the folder), 0: it isn't
+       in it; NULL: the list stays where it was */
+    int (*song_row)(void *ctx, int lib);
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
@@ -209,16 +220,23 @@ struct ui_shell {
     const struct ui_shell_ops *ops;
     struct ui_now *now;
     int scr, prev;
+    uint8_t ret, ret_prev, ret_lib;              /* Function brought the home here from this screen + 1 (0: it didn't), that
+                                                    one's prev, and the library's lists were open; ret_sel, ret_first: the row */
+    int ret_sel, ret_first;
+    uint8_t adj;                                 /* the setting + 1 whose level is being set on a sheet, 0: none */
+    int8_t own_g[5];                             /* the listener's own bands while a preset is in use */
     int trk_from, trk_prev;                      /* the screen under the track menu, and that one's prev */
     int sel[UI_SCRS], first[UI_SCRS];
     int asked;                                   /* the Settings row whose question is open: the next OK says yes (Power
                                                     off; Max volume, to go past UI_VOL_LIMIT_ASK). 0: none */
+    uint8_t grp, grp_sel;                        /* Settings in groups: the one open + 1; the row it is on in Settings */
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint8_t key_wait;                            /* a key with a long action is down and has done nothing yet, 0: none */
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
+    uint8_t wait_at;                             /* the waiting sign's lit piece */
     int az;                                      /* A-Z is open over a library list: the letter chosen (0..) + 1; 0: closed */
     unsigned letter;                             /* the letter overlay (L-7) shows this one until letter_until, 0: none */
     uint32_t letter_t, letter_until;             /* letter_t: the last jump */
@@ -268,6 +286,13 @@ void ui_shell_set_prefs(struct ui_shell *sh, const struct ui_prefs *p);
 #define UI_LETTER_MS 180u
 #define UI_LETTER_SHOW_MS 600u
 void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms);
+/* the waiting sign: lights its next piece when it is time (draw then); returns the ms until the next, SYS_FOREVER's value
+   (all ones) while nothing waits. Only while the screen is on */
+#define UI_WAIT_STEPS 5
+#define UI_WAIT_MS 120u
+uint32_t ui_shell_waits(struct ui_shell *sh, uint32_t now_ms);
+/* something that scrolls is showing: the wheel's turns are for it, not for the volume */
+int ui_shell_scrolls(struct ui_shell *sh);
 /* the library's lists are others now (L-7): select row */
 void ui_shell_lib_row(struct ui_shell *sh, int row);
 /* a key (UI_KEY_*, by its place on the device) with the preferences' actions (B-7): type 1 pressed, 2 long, 3 repeat,

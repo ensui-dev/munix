@@ -39,27 +39,26 @@ enum lk_key { LK_FN, LK_LEFT, LK_RIGHT, LK_PLAY, LK_B, LK_A };
 struct lk_hint { uint8_t key; const char *act; };
 void lk_foot(struct ui *u, const struct lk_hint *h, int n);
 
-/* a row's flags. LK_MARKS: the list has a column for the triangle; LK_MORE: the selected row has more to offer */
+/* a row's flags. LK_MARKS: the list has a column for the triangle */
 #define LK_ON 1u
 #define LK_PLAYING 2u
 #define LK_MARKS 4u
 #define LK_OFF 8u                                /* not to be had now: it can be selected, and says why */
-#define LK_MORE 16u
 #define LK_FOLDER 32u                           /* (with LK_MARKS) it holds more, it is no song */
 void lk_row(struct ui *u, int x0, int y, const char *label, const char *value, unsigned flags);
 /* the playing song, the last row, but for its time, time_w wide, which its caller draws; playing as in ui_now */
 #define LK_SONG_Y(u) ((u)->c->h - LK_BAND - LK_ROW)
-void lk_song_row(struct ui *u, const char *title, int playing, int time_w);
+void lk_song_row(struct ui *u, const char *title, int playing, int time_w, int on);   /* on: it is the row chosen */
 void lk_rule(struct ui *u, int y);               /* a line from edge to edge */
 
-#define LK_DIGIT_W 14
-#define LK_DIGIT_H 24
+#define LK_DIGIT_W 16
+#define LK_DIGIT_H 28
 int lk_digits_w(const char *s);
 void lk_digits(struct ui *u, int x, int y, const char *s);   /* digits and ':' in segments, the dark ones showing */
 void lk_state(struct ui *u, int x, int y, int playing);      /* the play or pause sign, 16 px high */
 /* the progress: whole cells, the first `on` of LK_PROGRESS filled, from row y, 6 px high */
 #define LK_PROGRESS 37
-int lk_progress_on(unsigned elapsed, unsigned length);
+int lk_progress_on(unsigned elapsed, unsigned length, int of);   /* of so many cells */
 void lk_progress(struct ui *u, int y, int from, int to, int on);     /* cells from..to-1 */
 
 /* the volume while it turns: a sheet from the bottom edge in the bands' shade, over the last row and the
@@ -85,20 +84,31 @@ void lk_letters(struct ui *u, const char (*s)[4], int n, int at);
 struct ui_box lk_az_box(int rows, int row, int col);
 void lk_az_cell(struct ui *u, struct ui_box b, const char *s, int on, int has);
 
-/* a cover in the four shades: each picture spread over all of them, from its darkest part to its lightest, so that dark
-   and pale ones are seen too. It is decoded twice: lk_cover_count takes how often each brightness is there, then
-   lk_cover_row draws. Both are a jpeg_row_fn (munix/jpeg.h) and hold no picture. */
+/* the equaliser: five bands side by side round a line, each piece a dB; the chosen one turned round */
+#define LK_EQ_BANDS 5
+#define LK_EQ_MAX 12
+#define LK_EQ_W 48
+#define LK_EQ_Y0 (LK_BAND + 25)
+#define LK_EQ_Y1 (LK_EQ_Y0 + 142)
+int lk_eq_x(const struct ui *u, int band);
+void lk_eq_band(struct ui *u, int band, int gain, int on);
+/* a level being set, 0 to 100, on a sheet that stands on the foot */
+void lk_level(struct ui *u, const char *say, const char *text, int level);
+
+/* a cover, kept packed (4 bits a pixel) and in colour: the song's screen is drawn from it at once, each time it comes back.
+   The decoder's rows go in through lk_pack_row (a jpeg_row_fn, munix/jpeg.h). In the four shades each picture is spread
+   over all of them, from its darkest part to its lightest, so that dark and pale ones are seen too */
+#define LK_COVER 112                             /* the box, square; a smaller picture stands in its middle */
 #define LK_TONES 64
-struct lk_cover {
-    struct ui *u;
-    int x0, y0, w, h;                            /* the picture, centred in its box */
-    uint8_t tone[LK_TONES];                      /* brightness -> 0..48: a shade and how far to the next, in 16ths */
+struct lk_pack {
+    uint8_t w, h, lo, hi;                        /* the picture; its own dark and light */
+    uint32_t block[LK_COVER / 4 * (LK_COVER / 4)][2];
 };
-struct lk_count { uint16_t n[LK_TONES]; };       /* zeroed by its owner */
-int lk_cover_count(void *count, uint32_t row, const uint16_t *px, uint32_t w);
-/* a picture of w x h in the box s x s at (x, y); count NULL: as bright as it is */
-void lk_cover_start(struct ui *u, struct lk_cover *cv, int x, int y, int s, int w, int h, const struct lk_count *count);
-int lk_cover_row(void *cover, uint32_t row, const uint16_t *px, uint32_t w);
+struct lk_packer { struct lk_pack *to; uint16_t n[LK_TONES], line[4 * LK_COVER]; };
+void lk_pack_start(struct lk_packer *k, struct lk_pack *to, int w, int h);
+int lk_pack_row(void *packer, uint32_t row, const uint16_t *px, uint32_t w);
+void lk_pack_end(struct lk_packer *k);           /* after the last row */
+void lk_cover(struct ui *u, int x, int y, const struct lk_pack *pk, int full);   /* full: in its own colours */
+void lk_cover_wait(struct ui *u, int x, int y);  /* not decoded yet: the empty box */
 void lk_cover_none(struct ui *u, int x, int y, int s);       /* no picture (yet) */
-void lk_cover_edge(struct ui *u, int x, int y, int s);       /* one pixel round the box: a picture may end in the ground's shade */
 #endif

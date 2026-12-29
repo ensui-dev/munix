@@ -972,6 +972,11 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                 errors.append(f"option {key}: expected bool, got {val!r}")
             if typ == "int" and (isinstance(val, bool) or not isinstance(val, int)):
                 errors.append(f"option {key}: expected int, got {val!r}")
+            if typ == "str":                       # with "form": what it has to look like, in words, for the message
+                if not isinstance(val, str) or not re.fullmatch(r'[ !#-\[\]-~]*', val):
+                    errors.append(f"option {key}: expected a text of printable ASCII (no quotes, no backslash), got {val!r}")
+                elif "pattern" in spec and not re.fullmatch(spec["pattern"], val):
+                    errors.append(f"option {key}: {val!r} isn't {spec.get('form', 'of the form ' + spec['pattern'])}")
             options[key] = val
     for key in overrides:
         errors.append(f"product: option {key!r} matches no component option")
@@ -1101,12 +1106,21 @@ def product_version(cfg: "Config") -> str:
     return v
 
 
+def product_title(cfg: "Config") -> str:
+    """the firmware's own name as its screens write it: [product] title, up to 15 printable ASCII characters; "" without one"""
+    t = cfg.product["product"].get("title", "")
+    if not isinstance(t, str) or not re.fullmatch(r'(?:[!#-\[\]-~](?:[ !#-\[\]-~]{0,13}[!#-\[\]-~])?)?', t):
+        raise SystemExit(f"product: title {t!r} is not 1 to 15 printable ASCII characters (no quotes, no backslash)")
+    return t
+
+
 def emit_config_h(cfg: Config) -> str:
     b = cfg.board.get("board", {})
     out = [HDR_C, GEN_NOTE, "#ifndef MUNIX_GEN_CONFIG_H\n#define MUNIX_GEN_CONFIG_H\n\n"]
     out.append(f'#define MUNIX_PRODUCT "{cfg.product["product"]["name"]}"\n')
     out.append(f'#define MUNIX_KERNEL_VERSION "{kernel_version()}"\n')
     out.append(f'#define MUNIX_PRODUCT_VERSION "{product_version(cfg)}"\n')
+    out.append(f'#define MUNIX_PRODUCT_TITLE "{product_title(cfg)}"\n')
     out.append(f'#define MUNIX_BOARD "{b.get("name", "?")}"\n')
     out.append(f'#define MUNIX_SOC "{cfg.soc["soc"]["name"]}"\n\n')
     disp = b.get("display")
@@ -1172,7 +1186,7 @@ def emit_config_h(cfg: Config) -> str:
         out.append(f"#define CFG_BUF_{ident}_SIZE {buf.size:#x}u\n")
     out.append("\n/* Options */\n")
     for key, val in cfg.options.items():
-        v = (1 if val else 0) if isinstance(val, bool) else val
+        v = (1 if val else 0) if isinstance(val, bool) else f'"{val}"' if isinstance(val, str) else val
         out.append(f"#define CFG_{c_ident(key)} {v}\n")
     out.append("\n#endif\n")
     return "".join(out)

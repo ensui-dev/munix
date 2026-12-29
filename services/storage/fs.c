@@ -9,6 +9,12 @@
 
 #define END_OF_CHAIN 0xFFFFFFFFu
 
+#ifdef CFG_STORAGE_FOLDER
+const char fs_home[] = CFG_STORAGE_FOLDER;
+#else
+const char fs_home[] = ".munix";
+#endif
+
 static uint32_t le16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
 static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 static uint64_t le64(const uint8_t *p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
@@ -52,13 +58,14 @@ static int put16(char *name, uint32_t *n, uint16_t *hi, uint32_t u)
     return 1;
 }
 
-/* 11 characters, one byte (w = 1) or UTF-16LE (w = 2) each, trailing spaces dropped; FAT32's "NO NAME" = none */
+/* up to 11 characters, one byte (w = 1) or UTF-16LE (w = 2) each, to the first 0, trailing spaces dropped; FAT32's
+   "NO NAME" = none, and so is a field of zeros (some formatters leave it empty) */
 static void set_label(struct fs_vol *v, const uint8_t *s, int w)
 {
     int n = 0;
     for (int i = 0; i < 11; i++) {
         uint32_t c = w == 1 ? s[i] : (uint32_t)(s[2 * i] | s[2 * i + 1] << 8);
-        if (w == 2 && !c) break;
+        if (!c) break;
         v->label[i] = ascii(c);
         if (c != ' ') n = i + 1;
     }

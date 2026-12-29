@@ -43,6 +43,8 @@ struct sys_status {
                                            the system paused it and goes on by itself in this many seconds (0: no such
                                            pause). Play or another song in that time changes what plays then, not when.
                                            c_usb moves with it (appended 2026-12-27) */
+    char name[16];                      /* the firmware's own name ([product] title), NUL-terminated; "" without one: show
+                                           its version alone. The kernel's name is MUNIX (appended 2026-12-28) */
 };
 #define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 

@@ -72,7 +72,7 @@ static int put(struct fsw *w, uint32_t lba)
 }
 
 /* ---- opening --------------------------------------------------------------------------------------------------- */
-void fsw_close(struct fsw *w) { w->v = 0; w->gen++; }
+void fsw_close(struct fsw *w) { w->v = w->sound = 0; w->gen++; }
 
 int fsw_open(struct fsw *w, struct fs_vol *v, fsw_write_fn write, uint32_t *win, uint32_t nwin)
 {
@@ -84,12 +84,12 @@ int fsw_open(struct fsw *w, struct fs_vol *v, fsw_write_fn write, uint32_t *win,
     w->win = win && nwin ? win : w->buf;
     w->nwin = win && nwin ? nwin : 1u;
     w->nmap = w->nfats = w->info_lba = 0;
-    int e = fs_state(v) != FS_READY ? FSW_ESTALE : rd(w, v->start, 1, w->buf);
+    int dirty = 0, e = fs_state(v) != FS_READY ? FSW_ESTALE : rd(w, v->start, 1, w->buf);
     if (!e && !write) e = FSW_EROFS;
     if (!e && v->type == FS_EXFAT) {
         uint32_t flags = g16(b + 106);
         if (b[110] != 1u || (flags & 5u)) e = FSW_EROFS;      /* two FATs (TexFAT), or a failing medium */
-        else if (flags & 2u) e = FSW_EDIRTY;
+        dirty = (flags & 2u) != 0;
         uint32_t c = v->root;
         while (!e && !w->nmap) {                 /* the root's bitmap record */
             for (uint32_t s = 0; !e && !w->nmap && s < v->spc; s++) {
@@ -116,8 +116,9 @@ int fsw_open(struct fsw *w, struct fs_vol *v, fsw_write_fn write, uint32_t *win,
         if (info && info != 0xFFFFu && info < g16(b + 14)) w->info_lba = v->start + info;
         if (g16(b + 40) & 0x80u) e = FSW_EROFS;  /* only one of the FATs is kept up to date */
         if (!e) e = rd(w, v->fat_lba, 1, w->buf);
-        if (!e && (w->buf[1] & 0x0C000000u) != 0x0C000000u) e = FSW_EDIRTY;   /* clean, and no disk error */
+        if (!e && (w->buf[1] & 0x0C000000u) != 0x0C000000u) dirty = 1;   /* clean, and no disk error */
     }
+    if (!e && dirty && (w->sound != v || w->sound_gen != v->gen)) e = FSW_EDIRTY;        /* (or found safe: fswcheck.h) */
     if (e) w->v = 0;
     return e;
 }
@@ -214,7 +215,7 @@ static int find_run(struct fsw *w, uint32_t n, uint32_t *c)
 
 /* ---- folders --------------------------------------------------------------------------------------------------- */
 /* "NAME.EXT" into the 11 bytes of a FAT entry; 0 if it is no such name */
-static int name_ch(char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; }
+static int name_ch(char c) { return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '~'; }
 static int short11(const char *name, uint8_t *o)
 {
     unsigned i = 0, k = 0;
@@ -231,6 +232,28 @@ static int short11(const char *name, uint8_t *o)
     }
     return k > 8u;
 }
+
+/* a hidden folder's name: a dot and 1 to 12 small letters, digits, '_' or '-' (FAT32: one long-name record). Its length,
+   or 0 */
+static unsigned dotted(const char *name)
+{
+    unsigned n = 1;
+    if (name[0] != '.') return 0;
+    for (; name[n]; n++)
+        if (n == 13u || !((name[n] >= 'a' && name[n] <= 'z') || (name[n] >= '0' && name[n] <= '9') || name[n] == '_' ||
+                          name[n] == '-'))
+            return 0;
+    return n > 1u ? n : 0u;
+}
+/* the checksum a long-name record has of its short name */
+static uint32_t short_sum(const uint8_t *s)
+{
+    uint32_t h = 0;
+    for (unsigned i = 0; i < 11u; i++) h = ((h << 7 | h >> 1) + s[i]) & 0xFFu;
+    return h;
+}
+/* where character i of a long-name record lies */
+static unsigned long_at(unsigned i) { return i < 5u ? 1u + 2u * i : i < 11u ? 14u + 2u * (i - 5u) : 28u + 2u * (i - 11u); }
 
 struct walk { uint32_t c, s, left; int nofat; };              /* a place in a folder: cluster, sector in it */
 static int walk_start(const struct fsw *w, const struct fs_entry *dir, struct walk *k)
@@ -270,8 +293,9 @@ static int find(struct fsw *w, const struct fs_entry *dir, const char *name, str
     const uint8_t *b = (const uint8_t *)w->buf;
     struct walk k;
     int e, m, ex = w->v->type == FS_EXFAT;
-    unsigned len = 0;
-    if (!short11(name, want)) return FSW_EPARAM;
+    unsigned len = 0, dot = dotted(name);
+    uint32_t mark_of = 0x100u;                   /* FAT32, a dotted name: the checksum in the record before, if it fits */
+    if (!dot && !short11(name, want)) return FSW_EPARAM;
     while (name[len]) len++;
     if ((e = walk_start(w, dir, &k))) return e;
     unsigned need = 0, pos = 0;                  /* exFAT: records of the set still to come, letters compared */
@@ -282,10 +306,21 @@ static int find(struct fsw *w, const struct fs_entry *dir, const char *name, str
             const uint8_t *r = b + 32u * i;
             if (!r[0]) return FSW_ENOENT;
             if (!ex) {
-                if (r[0] == 0xE5u || (r[11] & 0x08u)) continue;
                 unsigned j = 0;
-                while (j < 11u && r[j] == want[j]) j++;
-                if (j < 11u) continue;
+                if (dot) {
+                    uint32_t was = mark_of;
+                    mark_of = 0x100u;
+                    if (r[0] == 0x41u && r[11] == 0x0Fu) {   /* a name of one record */
+                        while (j < dot && upper(g16(r + long_at(j))) == upper((uint8_t)name[j])) j++;
+                        if (j == dot && (j == 13u || !g16(r + long_at(j)))) mark_of = r[13];
+                        continue;
+                    }
+                    if (r[0] == 0xE5u || (r[11] & 0x08u) || was != short_sum(r)) continue;
+                } else {
+                    if (r[0] == 0xE5u || (r[11] & 0x08u)) continue;
+                    while (j < 11u && r[j] == want[j]) j++;
+                    if (j < 11u) continue;
+                }
                 *f = (struct found){ .at = k, .slot = i, .recs = 1,
                                      .e = { .attr = r[11], .cluster = g16(r + 20) << 16 | g16(r + 26), .size = g32(r + 28) } };
                 return 0;
@@ -305,7 +340,7 @@ static int find(struct fsw *w, const struct fs_entry *dir, const char *name, str
                 f->e.size = (uint64_t)g32(r + 28) << 32 | g32(r + 24);
             } else if (r[0] == 0xC1u) {
                 for (unsigned j = 0; j < 15u && pos < len; j++, pos++)
-                    if (upper(g16(r + 2 + 2 * j)) != (uint8_t)name[pos]) same = 0;
+                    if (upper(g16(r + 2 + 2 * j)) != upper((uint8_t)name[pos])) same = 0;
             }
             if (!need && same && pos == len) return 0;
         }
@@ -348,18 +383,19 @@ static int insert(struct fsw *w, const struct fs_entry *dir, const uint8_t *rec,
                     if ((e = rd(w, lba, 1, w->buf))) return e;
                 }
             }
-            /* An exFAT entry is several records. First all of it with every record marked unused, then their type bytes
-               with one write: a cut in between leaves nothing a computer would call an error. The records behind an
-               end mark hold anything: they are made ends of their own first, or a torn write could show them. */
-            if (ex && end) {
+            /* An exFAT entry is several records, and so is a dotted name on FAT32. First all of it with every record
+               marked unused, then their type bytes with one write: a cut in between leaves nothing a computer would
+               call an error. The records behind an end mark hold anything: they are made ends of their own first, or a
+               torn write could show them. */
+            if (n > 1u && end) {
                 uint32_t old = 0;
                 for (unsigned j = at + 1u; j < at + n; j++) { old |= b[32u * j]; b[32u * j] = 0; }
                 if (old && (e = put(w, lba))) return e;
-                b[32u * at] = 0x05u;
+                b[32u * at] = ex ? 0x05u : 0xE5u;
             }
             for (unsigned j = 0; j < 32u * n; j++)
                 if (j & 31u) b[32u * at + j] = rec[j];
-                else if (j) b[32u * at + j] = rec[j] & 0x7Fu;        /* (FAT32: one record, its first byte stays) */
+                else if (j) b[32u * at + j] = ex ? rec[j] & 0x7Fu : 0xE5u;      /* (one record: its first byte stays) */
             if ((e = put(w, lba))) return e;
             for (unsigned j = 0; j < n; j++) b[32u * (at + j)] = rec[32u * j];
             if ((e = put(w, lba))) return e;
@@ -372,24 +408,35 @@ static int insert(struct fsw *w, const struct fs_entry *dir, const uint8_t *rec,
     return m < 0 ? m : FSW_EDIRFULL;
 }
 
-/* the records of an entry; returns how many */
-static unsigned make_rec(const struct fs_vol *v, uint8_t *r, const char *name, uint32_t attr, uint32_t c, uint32_t bytes)
+/* the records of an entry; returns how many. as: a dotted name's short one (FAT32) */
+static unsigned make_rec(const struct fs_vol *v, uint8_t *r, const char *name, const char *as, uint32_t attr, uint32_t c,
+                         uint32_t bytes)
 {
     for (unsigned i = 0; i < 96u; i++) r[i] = 0;
     if (v->type == FS_FAT32) {
-        (void)short11(name, r);
+        unsigned dot = dotted(name);
+        if (dot) {
+            (void)short11(as, r + 32);
+            for (unsigned i = 0; i < 13u; i++) s16(r + long_at(i), i < dot ? (uint8_t)name[i] : i == dot ? 0u : 0xFFFFu);
+            r[0] = 0x41;
+            r[11] = 0x0F;
+            r[13] = (uint8_t)short_sum(r + 32);
+            r += 32;
+        } else {
+            (void)short11(name, r);
+        }
         r[11] = (uint8_t)attr;
         s16(r + 16, DATE); s16(r + 18, DATE); s16(r + 24, DATE);
         s16(r + 20, c >> 16);
         s16(r + 26, c);
         s32(r + 28, attr & FS_ATTR_DIR ? 0u : bytes);
-        return 1;
+        return dot ? 2u : 1u;
     }
     unsigned len = 0;
     uint32_t h = 0, k = 0;
     for (; name[len]; len++) {
         s16(r + 64 + 2 + 2 * len, (uint8_t)name[len]);
-        h = ((h << 15 | h >> 1) + (uint8_t)name[len]) & 0xFFFFu;
+        h = ((h << 15 | h >> 1) + upper((uint8_t)name[len])) & 0xFFFFu;
         h = (h << 15 | h >> 1) & 0xFFFFu;        /* the high byte is 0 */
     }
     r[0] = 0x85; r[1] = 2;
@@ -417,11 +464,11 @@ static __attribute__((noinline)) int there(struct fsw *w, const struct fs_entry 
 }
 
 /* n clusters used and named by an entry; on an error after the marking they are given back where that is safe */
-static int add(struct fsw *w, const struct fs_entry *dir, const char *name, uint32_t attr, uint32_t c, uint32_t n,
-               uint32_t bytes)
+static int add(struct fsw *w, const struct fs_entry *dir, const char *name, const char *as, uint32_t attr, uint32_t c,
+               uint32_t n, uint32_t bytes)
 {
     uint8_t rec[96];
-    int e = insert(w, dir, rec, make_rec(w->v, rec, name, attr, c, bytes));
+    int e = insert(w, dir, rec, make_rec(w->v, rec, name, as, attr, c, bytes));
     if (e) {                                     /* (after an I/O error the entry may be there all the same) */
         if (e == FSW_EDIRFULL && there(w, dir, name) == FSW_ENOENT) (void)mark(w, c, n, 0);
         return e;
@@ -437,6 +484,20 @@ int fsw_mkdir(struct fsw *w, const struct fs_entry *dir, const char *name, struc
     if (!v) return FSW_ESTALE;
     int e = there(w, dir, name);
     if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
+    uint32_t attr = FS_ATTR_DIR;
+    char as[9];
+    if (dotted(name)) {
+        attr |= FS_ATTR_HIDDEN;                  /* (Windows shows names with a dot) */
+        unsigned n = 0;
+        for (; n < 6u && name[n + 1u]; n++) as[n] = (char)upper((uint8_t)name[n + 1u]);
+        as[n] = '~';
+        as[n + 2u] = 0;
+        for (char d = '1'; v->type == FS_FAT32; d++) {       /* a short name nobody has */
+            as[n + 1u] = d;
+            if ((e = there(w, dir, as)) == FSW_ENOENT) break;
+            if (e || d == '9') return e ? e : FSW_EEXIST;
+        }
+    }
     if ((e = find_run(w, 1, &c))) return e;
     for (unsigned i = 0; i < 128u * w->nwin; i++) w->win[i] = 0;     /* emptied while still free: the folder is never
                                                                         seen with old bytes */
@@ -451,14 +512,14 @@ int fsw_mkdir(struct fsw *w, const struct fs_entry *dir, const char *name, struc
         for (unsigned i = 0; i < 128u; i++) w->buf[i] = 0;
         for (unsigned k = 0; k < 2u; k++) {
             uint8_t *r = b + 32u * k;
-            (void)make_rec(v, r, "X", FS_ATTR_DIR, k ? up : c, 0);
+            (void)make_rec(v, r, "X", 0, FS_ATTR_DIR, k ? up : c, 0);
             r[0] = '.';
             if (k) r[1] = '.';
         }
         if ((e = put(w, clus_lba(v, c)))) return e;
     }
-    if ((e = mark(w, c, 1, 1)) || (e = add(w, dir, name, FS_ATTR_DIR, c, 1, v->spc * 512u))) return e;
-    if (made) *made = (struct fs_entry){ .attr = FS_ATTR_DIR, .contiguous = v->type == FS_EXFAT, .cluster = c,
+    if ((e = mark(w, c, 1, 1)) || (e = add(w, dir, name, as, attr, c, 1, v->spc * 512u))) return e;
+    if (made) *made = (struct fs_entry){ .attr = (uint8_t)attr, .contiguous = v->type == FS_EXFAT, .cluster = c,
                                          .size = v->type == FS_EXFAT ? v->spc * 512u : 0u };
     return 0;
 }
@@ -468,11 +529,12 @@ int fsw_create(struct fsw *w, const struct fs_entry *dir, const char *name, uint
     struct fs_vol *v = w->v;
     uint32_t c, n;
     if (!v) return FSW_ESTALE;
+    if (name[0] == '.') return FSW_EPARAM;
     if (!sectors || sectors >= 0x800000u) return FSW_EPARAM;         /* below 4 GiB */
     int e = there(w, dir, name);
     if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
     n = (sectors + v->spc - 1u) / v->spc;
-    if ((e = find_run(w, n, &c)) || (e = mark(w, c, n, 1)) || (e = add(w, dir, name, 0x20u, c, n, sectors * 512u))) return e;
+    if ((e = find_run(w, n, &c)) || (e = mark(w, c, n, 1)) || (e = add(w, dir, name, 0, 0x20u, c, n, sectors * 512u))) return e;
     *o = (struct fsw_file){ clus_lba(v, c), sectors, w->gen };
     return 0;
 }
@@ -499,6 +561,7 @@ int fsw_delete(struct fsw *w, const struct fs_entry *dir, const char *name)
     uint8_t *b = (uint8_t *)w->buf;
     int e;
     if (!v) return FSW_ESTALE;
+    if (name[0] == '.') return FSW_EPARAM;
     if ((e = find(w, dir, name, &f))) return e;
     if (f.e.attr & FS_ATTR_DIR) return FSW_EPARAM;
     struct walk k = f.at;                        /* the entry first; an exFAT set may reach into the next sector */
@@ -603,13 +666,14 @@ int fsw_create_steps(struct fsw *w, const struct fs_entry *dir, const char *name
     struct place p;
     uint32_t c, n, k;
     if (!v) return FSW_ESTALE;
+    if (name[0] == '.') return FSW_EPARAM;
     if (!sectors || sectors >= 0x800000u) return FSW_EPARAM;
     int e = there(w, dir, name);
     if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
     n = (sectors + v->spc - 1u) / v->spc;
     if ((e = find_run(w, n, &c))) return e;
     k = piece(v, c, n);
-    if ((e = mark(w, c, k, 1)) || (e = add(w, dir, name, 0x20u, c, k, (k < n ? k * v->spc : sectors) * 512u))) return e;
+    if ((e = mark(w, c, k, 1)) || (e = add(w, dir, name, 0, 0x20u, c, k, (k < n ? k * v->spc : sectors) * 512u))) return e;
     if (k < n && (e = locate(w, dir, name, &p))) return e;
     for (uint32_t done = k; done < n; done += k) {
         k = piece(v, c + done, n - done);        /* marked, then linked, then said */
@@ -626,11 +690,12 @@ int fsw_rename(struct fsw *w, const struct fs_entry *dir, const char *name, cons
     struct place p;
     uint8_t rec[96], *r = (uint8_t *)w->buf;
     if (!w->v) return FSW_ESTALE;
+    if (name[0] == '.') return FSW_EPARAM;
     int e = there(w, dir, to);
     if (e != FSW_ENOENT) return e ? e : FSW_EEXIST;
     if ((e = locate(w, dir, name, &p)) || (e = rd(w, p.lba, 1, w->buf))) return e;
     r += 32u * p.slot;
-    (void)make_rec(w->v, rec, to, 0, 0, 0);
+    (void)make_rec(w->v, rec, to, 0, 0, 0, 0);
     if (w->v->type == FS_FAT32) {
         for (unsigned i = 0; i < 11u; i++) r[i] = rec[i];
         r[12] = 0;                               /* (how a computer shows a short name's letters) */
@@ -663,6 +728,7 @@ int fsw_delete_steps(struct fsw *w, const struct fs_entry *dir, const char *name
     struct fs_vol *v = w->v;
     struct place p;
     if (!v) return FSW_ESTALE;
+    if (name[0] == '.') return FSW_EPARAM;
     int e = locate(w, dir, name, &p);
     if (e) return e;
     uint32_t n = (p.bytes + (v->spc * 512u - 1u)) / (v->spc * 512u), c = p.c, bytes = p.bytes;

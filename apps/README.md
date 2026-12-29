@@ -4,7 +4,7 @@
 
 Sample MUNIX apps (M10b), built on the SDK only (`sdk/include`, `sdk/src`, `sdk/app.ld`) into `.mapp` containers by
 `sdk/tools/mkapp.py`; a product that lists them builds them to `build/<product>/apps/`. Copy them to `/APPS/` on the
-microSD (M10b, M11a, M11b) or to `/MUNIX/APPS/` (firmwares that open apps from the card, [T29](../docs/t29.md)). MIT, like the SDK, so they can serve as templates.
+microSD (M10b, M11a, M11b) or to `/.munix/apps/` (firmwares that open apps from the card, [T29](../docs/t29.md)). MIT, like the SDK, so they can serve as templates.
 
 | App | File | What it shows |
 |---|---|---|

@@ -58,7 +58,7 @@ int main(void)
     CHECK(!made(t->hero, 'Q') && ui_text_width(t->hero, "Q") > 5 && ink(t->hero, "Q") > 0);
     CHECK(!made(t->heading, 'a') && made(t->body, 'Q') && ink(t->body, "Anything else") > 100);
     CHECK(!row_named(&sh, "Theme") && !row_named(&sh, "Font") && !row_named(&sh, "Text size"));
-    CHECK(row_named(&sh, "Row size") == 1 && all == UI_SET_ROWS - 4);
+    CHECK(row_named(&sh, "Row size") == 1 && all == UI_SET_ROWS - 6);
 #else
     CHECK(!strcmp(ui_tab->name, "MUNIX") && ui_tab->nthemes == 4 && !ui_tab->lacks);
     static const char *const by_id[4] = { "dark", "light", "retro", "retro lcd" };    /* (kept in settings: never renumbered) */
@@ -66,7 +66,7 @@ int main(void)
     CHECK(ui_theme_by_id(4) == &ui_themes[0] && ui_theme_by_id(255) == &ui_themes[0]);
     CHECK(made(t->hero, 'Q') && made(t->heading, 'a') && ink(t->hero, "Q") > 50);
     CHECK(row_named(&sh, "Theme") == 1 && row_named(&sh, "Font") == 1 && row_named(&sh, "Text size") == 1);
-    CHECK(all == UI_SET_ROWS - 1);               /* (Power off: the owner has none) */
+    CHECK(all == UI_SET_ROWS - 3);               /* (no Power off and no library here) */
 #endif
     /* every row that is there can be stepped, drawn and left, whatever is missing above it */
     sh.scr = UI_SCR_SETTINGS;

@@ -24,7 +24,7 @@ static struct lib_status st;
 static int vol, stale;                           /* stale: a request found the lists changed */
 static uint32_t seen_id[2];                      /* the selected row's identity */
 static int seen_row;
-static char m1[48], m2[48];
+static char m1[48];
 
 static void cat(char *d, unsigned n, const char *s)      /* whole characters only */
 {
@@ -64,7 +64,14 @@ static void cat_year(char *d, unsigned n, uint32_t y)
 static struct level *top(void) { return &lv[n_lv - 1]; }
 /* "All songs" stands above an artist's albums and a genre's artists */
 #define NOT_NOW (LIB_F_MISSING | LIB_F_CANT)      /* a song listed that can't be played now */
-static int has_all(const struct level *v) { return v->l.list == LIB_L_ARTIST_ALBUMS || v->l.list == LIB_L_GENRE_ARTISTS; }
+static uint8_t no_favs;
+void ul_no_favs(int none) { no_favs = none != 0; }
+static int favs(void) { return !no_favs && st.c_favs; }  /* (0: the service has no list of them) */
+/* rows above the service's: "All songs", and Favourites above the playlists */
+static int has_all(const struct level *v)
+{
+    return v->l.list == LIB_L_ARTIST_ALBUMS || v->l.list == LIB_L_GENRE_ARTISTS || (v->l.list == LIB_L_PLAYLISTS && favs());
+}
 static uint16_t gen_of(unsigned list, unsigned v) { return list == LIB_L_FAVS ? st.c_favs : st.vol[v].c_lists; }
 void ul_drop(void) { win_n = 0; letters_n = -1; }
 static void drop(void) { ul_drop(); known = 0; }
@@ -75,6 +82,11 @@ static int load(uint32_t i)
 {
     struct level *v = top();
     if (i >= win_first && i < win_first + win_n) return 1;
+    if (v->l.list == LIB_L_PLAYLISTS && !st.vol[vol].playlists) {    /* (without any the service has no such list) */
+        v->len = 0;
+        known = 1;
+        return 0;
+    }
     uint32_t f = i, len = 0;
     if (win_n && i == win_first + win_n && i >= LIB_ROWS - 2u) f = i - (LIB_ROWS - 2u);
     else if (win_n && i < win_first && i + 3u > win_first) f = i > 2u ? i - 2u : 0;
@@ -100,9 +112,11 @@ static const char *text_of(const struct lib_row *r)
     return r->kind == LIB_R_ALBUM ? "Unknown album" : r->kind == LIB_R_GENRE ? "Unknown genre" : "Unknown artist";
 }
 
+static int left;                                 /* how many lists were open when the home was asked for, still as they were */
 static int enter(unsigned list, uint32_t a, uint32_t b, const uint32_t *id, uint32_t row, uint32_t songs, const char *title)
 {
     if (n_lv == LEVELS) return 0;
+    left = 0;
     struct level *v = &lv[n_lv];
     *v = (struct level){ .l = { (uint8_t)list, (uint8_t)(list == LIB_L_FAVS ? 0 : vol), gen_of(list, (unsigned)vol), a, b },
                          .id = { id ? id[0] : 0, id ? id[1] : 0 }, .row = row, .songs = songs };
@@ -113,23 +127,22 @@ static int enter(unsigned list, uint32_t a, uint32_t b, const uint32_t *id, uint
     return 1;
 }
 
-/* ---- the first screen ------------------------------------------------------------------------------------------- */
-enum { R_FAVS, R_ARTISTS, R_ALBUMS, R_SONGS, R_GENRES, R_LISTS, R_STORAGE, R_LEFT, R_UPDATE, R_N };
-static const char *const root_name[R_N] = { "Favourites", "Artists", "Albums", "Songs", "Genres", "Playlists", "Storage",
-                                            "Only in Folders", "Read music again" };
-static const uint8_t root_list[R_STORAGE] = { LIB_L_FAVS, LIB_L_ARTISTS, LIB_L_ALBUMS, LIB_L_SONGS, LIB_L_GENRES,
-                                              LIB_L_PLAYLISTS };
-static uint8_t no_favs;
-void ul_no_favs(int none) { no_favs = none != 0; }
+/* ---- the first screen: the player's home ------------------------------------------------------------------------- */
+enum { R_ARTISTS, R_ALBUMS, R_SONGS, R_GENRES, R_LISTS, R_FOLDERS, R_AGAIN, R_SETTINGS, R_N };
+static const char *const root_name[R_N] = { "Artists", "Albums", "Songs", "Genres", "Playlists", "Folders", "Try again", "Settings" };
+static const uint8_t root_list[R_FOLDERS] = { LIB_L_ARTISTS, LIB_L_ALBUMS, LIB_L_SONGS, LIB_L_GENRES, LIB_L_PLAYLISTS };
+static int seen_root;                            /* R_*: the row selected there */
+static uint8_t asked;                            /* a new reading was asked for and the service hasn't begun (it may wait for
+                                                    memory): shown as begun from the key on */
 static int ready(int v) { return st.vol[v].state == LIB_ST_READY; }
 static int root_has(int r)
 {
     const struct lib_vol *v = &st.vol[vol];
-    if (r == R_FAVS) return !no_favs && st.c_favs;          /* (0: the service has no list of them) */
-    if (r == R_LISTS) return v->playlists != 0;
-    if (r == R_STORAGE) return ready(0) && ready(1) && st.vol[0].songs && st.vol[1].songs;
-    if (r == R_LEFT) return v->left_out != 0;
-    return 1;
+    if (r == R_LISTS) return ready(vol) && (favs() || v->playlists);
+    if (r < R_FOLDERS) return ready(vol);
+    /* (the storage itself failed: asking again changes nothing) */
+    if (r == R_AGAIN) return v->state == LIB_ST_FAILED && v->problem != LIB_P_HOME && !asked;
+    return 1;                                    /* (Folders: the lists have one volume's music, the folders both's) */
 }
 static int root_row(int i)                       /* the i-th row that is there: R_*, -1 past the last */
 {
@@ -137,45 +150,58 @@ static int root_row(int i)                       /* the i-th row that is there: 
         if (root_has(r) && i-- == 0) return r;
     return -1;
 }
+static int root_at(int r)                        /* the place of R_* r; the first row when it isn't there */
+{
+    int i = 0;
+    for (int k = 0; k < r; k++) i += root_has(k);
+    return root_has(r) ? i : 0;
+}
 /* every song is read, its place in the lists is being worked out: some time with many songs, and no count moves */
 #define SORTING(v) ((v)->to_read && (v)->read == (v)->to_read)
-/* a new reading was asked for and the service hasn't begun (it may wait for memory): shown as begun from the key on */
-static uint8_t asked;
 static void ask(void) { if (lib_update((uint32_t)vol) == APP_OK) asked = 1; }
 
 static void root_item(int i, struct ui_item *it, char *l, unsigned ls, char *val, unsigned vs)
 {
     const struct lib_vol *v = &st.vol[vol];
-    const uint32_t n[R_STORAGE] = { st.favs, v->artists, v->albums, v->songs, v->genres, v->playlists };
+    const uint32_t n[R_FOLDERS] = { v->artists, v->albums, v->songs, v->genres, v->playlists + (uint32_t)favs() };
     int r = root_row(i);
     if (r < 0) return;
     cat(l, ls, root_name[r]);
-    if (r < R_STORAGE) {
+    if (r < R_FOLDERS) {
         cat_n(val, vs, n[r]);
-    } else if (r == R_STORAGE) {
-        cat(val, vs, vol ? "Internal" : "microSD");
-    } else if (r == R_LEFT) {                    /* (news, not a list: dimmed) */
-        it->enabled = 0;
+    } else if (r == R_FOLDERS && ready(vol) && v->left_out) {    /* (songs that didn't fit in the lists) */
         cat_n(val, vs, v->left_out);
-    } else if (!v->busy && !asked) {                       /* the last reading failed: the old lists are still there, and why */
-        if (!v->problem || v->problem == LIB_P_LEFT_OUT) return;
-        l[0] = 0;
-        cat(l, ls, "Read again");                /* (short: the reason needs the room in every theme) */
+        cat(val, vs, " more");
+    } else if (r == R_AGAIN) {
+        it->enabled |= UI_ITEM_DOES;
+    }
+}
+/* Settings' row "Read the card again": how far a reading is, or why the last one failed; go: asks for one */
+static int l_again(void *c, int go, char *val, unsigned vs)
+{
+    const struct lib_vol *v = &st.vol[vol];
+    (void)c;
+    int can = (v->state == LIB_ST_READY || v->state == LIB_ST_EMPTY || v->state == LIB_ST_FAILED) && !v->busy && !asked;
+    if (go) {
+        if (can) ask();
+        return can;
+    }
+    if (!vs) return can;
+    if (v->state == LIB_ST_NONE) cat(val, vs, "No card");
+    else if (can && v->problem && v->problem != LIB_P_LEFT_OUT)
         cat(val, vs, v->problem == LIB_P_ROOM || v->problem == LIB_P_PIECES ? "Storage full" : "Failed");
-    } else {                                     /* while it reads, the same row says how far it is */
-        it->enabled = 0;
-        l[0] = 0;
-        cat(l, ls, "Updating");
-        if (!v->busy) return;
-        if (v->busy == LIB_B_PAUSE) { cat(val, vs, "When paused"); return; }
-        if (SORTING(v)) { cat(val, vs, "Sorting"); return; }
+    else if (asked) cat(val, vs, "Starting");
+    else if (v->busy == LIB_B_PAUSE) cat(val, vs, "When paused");
+    else if (!can && v->state != LIB_ST_USB && v->state != LIB_ST_OPENING) {
+        if (SORTING(v)) { cat(val, vs, "Sorting"); return can; }
         cat_n(val, vs, v->read);
         if (v->to_read) { cat(val, vs, " of "); cat_n(val, vs, v->to_read); }
     }
+    return can;
 }
 
 /* ---- the shell's callbacks -------------------------------------------------------------------------------------- */
-static const char *l_title(void *c) { (void)c; return n_lv ? top()->title : "Library"; }
+static const char *l_title(void *c) { (void)c; return n_lv ? top()->title : "Home"; }
 static int l_count(void *c)
 {
     (void)c;
@@ -193,8 +219,9 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
     if (!n_lv) { root_item(i, it, l, ls, v, vs); return; }
     const struct level *t = top();
     if (has_all(t) && i-- == 0) {
-        cat(l, ls, "All songs");
-        cat_n(v, vs, t->songs);
+        int fav = t->l.list == LIB_L_PLAYLISTS;
+        cat(l, ls, fav ? "Favourites" : "All songs");
+        cat_n(v, vs, fav ? st.favs : t->songs);
         return;
     }
     const struct lib_row *r = row_at((uint32_t)i);
@@ -243,16 +270,17 @@ static int l_why(void *c, int i, const char *t[2])
 static int l_open(void *c, int i)
 {
     (void)c;
-    if (i < 0) { ask(); return 0; }   /* "Try again" under l_msg's text */
     if (!n_lv) {
         int r = root_row(i);
-        if (r >= 0 && r < R_STORAGE) return enter(root_list[r], 0, 0, 0, (uint32_t)i, 0, root_name[r]);
-        if (r == R_STORAGE) { vol ^= 1; return 3; }
-        if (r == R_UPDATE && !st.vol[vol].busy && !asked) ask();   /* (its status says the rest) */
+        if (r == R_FOLDERS) return 4;
+        if (r == R_SETTINGS) return 5;
+        if (r == R_AGAIN) ask();                 /* (its status says the rest) */
+        if (r >= 0 && r < R_FOLDERS) return enter(root_list[r], 0, 0, 0, (uint32_t)i, 0, root_name[r]);
         return 0;
     }
     const struct level *t = top();
-    if (has_all(t) && i-- == 0)
+    if (has_all(t) && i-- == 0 && t->l.list == LIB_L_PLAYLISTS) return enter(LIB_L_FAVS, 0, 0, 0, 0, 0, "Favourites");
+    if (i < 0)
         return enter(t->l.list == LIB_L_ARTIST_ALBUMS ? LIB_L_ARTIST_SONGS : LIB_L_GENRE_SONGS, t->l.a, 0, t->id, 0, 0, t->title);
     const struct lib_row *p = row_at((uint32_t)i);
     if (!p) return 0;
@@ -284,6 +312,22 @@ static int l_up(void *c)
     drop();
     return 1 + r;
 }
+/* 0: the first screen is open, else 1 + the row to select there; go 1: leaves the opened lists for it, 2: back to them */
+static int l_home(void *c, int go)
+{
+    (void)c;
+    if (go == 2) {                               /* (nothing was opened and no list changed since: the levels are still there) */
+        if (n_lv || !left) return 0;
+        n_lv = left;
+        left = 0;
+        drop();
+        return 1;
+    }
+    if (!n_lv) return 0;
+    int r = (int)lv[0].row;
+    if (go) { left = n_lv; n_lv = 0; drop(); }
+    return 1 + r;
+}
 _Static_assert(LIB_LETTERS_N == UI_LETTERS, "the shell's letters are the service's");
 static const uint32_t *l_letters(void *c, int *names, int *off, const char **unit)
 {
@@ -311,66 +355,89 @@ static const char *l_empty(void *c)
 }
 static int l_msg(void *c, const char *t[3])
 {
-    static const char *const why[][2] = {        /* LIB_P_*: about the internal storage, where the lists are kept */
-        [LIB_P_NONE] = { "", "Folders still works" },
-        [LIB_P_ROOM] = { "Internal storage is full", m2 },
-        [LIB_P_PIECES] = { "Free space is in small pieces", m2 },
-        [LIB_P_READONLY] = { "Internal storage is read-only", "Folders still works" },
-        [LIB_P_EJECT] = { "Internal storage not ejected", "Eject it on a computer" },
-        [LIB_P_WRITE] = { "Saving the lists failed", "Folders still works" },
-        [LIB_P_LEFT_OUT] = { "", "" },
-        [LIB_P_FOLDER] = { "The library's folder is full", "Folders still works" },
-        [LIB_P_HOME] = { "Internal storage failed", "Folders still works" },
+    static const char unsaved[] = "Your lists can't be saved.";
+    static const char *const why[][2] = {        /* LIB_P_*: about the player's own storage, where the lists are kept */
+        [LIB_P_NONE] = { unsaved, "" },
+        [LIB_P_ROOM] = { "No room for your lists.", m1 },
+        [LIB_P_PIECES] = { "No room in one piece.", m1 },
+        [LIB_P_READONLY] = { unsaved, "The player's storage is locked." },
+        [LIB_P_EJECT] = { "The player wasn't ejected.", "Eject it on the computer." },
+        [LIB_P_WRITE] = { unsaved, "Writing to the player failed." },
+        [LIB_P_LEFT_OUT] = { unsaved, "" },
+        [LIB_P_FOLDER] = { unsaved, "The library's folder is full." },
+        [LIB_P_HOME] = { unsaved, "The player's storage failed." },
     };
     (void)c;
     const struct lib_vol *v = &st.vol[vol];
-    if (n_lv && top()->l.list == LIB_L_FAVS) return 0;   /* (both volumes': there with either) */
-    m1[0] = m2[0] = 0;
-    t[0] = ""; t[1] = m1; t[2] = m2;
+    if (n_lv) return 0;                          /* (lists that go are left at once: ul_news) */
+    m1[0] = 0;
+    t[0] = ""; t[1] = m1; t[2] = 0;
     switch (v->state) {
     case LIB_ST_READY: return 0;
     case LIB_ST_FIRST:
-        t[0] = SORTING(v) ? "Sorting your music" : "Reading your music";
+        if (!v->to_read) {                       /* (its folders are being counted) */
+            t[0] = "Looking for your music";
+            t[1] = "You can play from Folders.";
+            return 1;
+        }
+        t[0] = SORTING(v) ? "Sorting your music" : v->busy == LIB_B_PAUSE ? "Waiting for a pause" : "Reading your music";
         cat_n(m1, sizeof m1, v->read);
-        if (v->to_read && !SORTING(v)) { cat(m1, sizeof m1, " of "); cat_n(m1, sizeof m1, v->to_read); }
+        if (!SORTING(v)) { cat(m1, sizeof m1, " of "); cat_n(m1, sizeof m1, v->to_read); }
         cat(m1, sizeof m1, " songs");
-        /* (LIB_B_PAUSE: the count stands still, so why comes before what else can be done) */
-        t[2] = v->busy == LIB_B_PAUSE ? "Continues when the music pauses" : "You can play from Folders meanwhile";
         return 1;
-    case LIB_ST_USB: t[0] = "Connected to a computer"; t[1] = "Eject the player there first"; return 1;
-    case LIB_ST_NONE: t[0] = "No microSD card"; t[1] = "Put in a card with music"; return 1;
-    case LIB_ST_EMPTY: t[0] = "No music found"; t[1] = "Copy music to the player"; return 1;
+    case LIB_ST_USB: t[0] = "Connected to a computer."; t[1] = "Eject the player there first."; return 1;
+    case LIB_ST_NONE: t[0] = "No card."; t[1] = "Put one in, or play from Folders."; return 1;
+    case LIB_ST_EMPTY: t[0] = "No music on this card."; t[1] = "Copy some to it with a computer."; return 1;
     case LIB_ST_FAILED:
-        if (asked) { t[0] = "Reading your music"; t[2] = "You can play from Folders meanwhile"; return 1; }
-        t[0] = "Can't build the library";
-        if (v->problem < sizeof why / sizeof why[0]) { t[1] = why[v->problem][0]; t[2] = why[v->problem][1]; }
-        cat(m2, sizeof m2, "Needs ");            /* (the lists' whole file, not what is missing) */
-        cat_n(m2, sizeof m2, v->need_mb);
-        cat(m2, sizeof m2, v->problem == LIB_P_PIECES ? " MB in one piece" : " MB free");
-        return v->problem == LIB_P_HOME ? 3 : 2;   /* (the storage itself failed: asking again changes nothing) */
+        if (asked) { t[0] = "Looking for your music"; t[1] = "You can play from Folders."; return 1; }
+        if (v->problem < sizeof why / sizeof why[0]) { t[0] = why[v->problem][0]; t[1] = why[v->problem][1]; }
+        cat(m1, sizeof m1, "They need ");        /* (the lists' whole file, not what is missing) */
+        cat_n(m1, sizeof m1, v->need_mb);
+        cat(m1, sizeof m1, " MB inside the player.");
+        return 1;
     default: return 1;                           /* its index is being looked for: nothing yet */
     }
 }
+static int l_done(void *c)                       /* how much of a first reading is done, in 1/1000; -1: no such thing */
+{
+    const struct lib_vol *v = &st.vol[vol];
+    (void)c;
+    if (n_lv || v->state != LIB_ST_FIRST || !v->to_read) return -1;
+    return v->read >= v->to_read ? 1000 : (int)(v->read * 1000u / v->to_read);   /* (32 bits: up to four million songs) */
+}
+
+static int l_waits(void *c)                      /* the lists are being made */
+{
+    (void)c;
+    return !n_lv && (st.vol[vol].state == LIB_ST_FIRST || (st.vol[vol].state == LIB_ST_FAILED && asked));
+}
 
 /* ---- changes ---------------------------------------------------------------------------------------------------- */
-/* a volume without lists gives way to one that has them; both without: the one that will have some, else the card */
+/* a volume without lists gives way to one that has more to show; with nothing on either it is the card's to say so */
+static int worth(int v)
+{
+    static const uint8_t w[] = { [LIB_ST_NONE] = 0, [LIB_ST_EMPTY] = 0, [LIB_ST_FAILED] = 1, [LIB_ST_USB] = 2,
+                                 [LIB_ST_OPENING] = 3, [LIB_ST_FIRST] = 4, [LIB_ST_READY] = 5 };
+    unsigned s = st.vol[v].state;
+    return s < sizeof w ? w[s] : 0;
+}
 static void pick_volume(void)
 {
-    if (ready(vol)) return;
-    int o = vol ^ 1, r = st.vol[vol].state, q = st.vol[o].state;
-    if (q == LIB_ST_READY || (q == LIB_ST_FIRST && r != LIB_ST_FIRST && r != LIB_ST_OPENING)) vol = o;
-    else if (r == LIB_ST_NONE && q != LIB_ST_NONE) vol = o;
+    if (worth(vol ^ 1) > worth(vol) || (vol && !worth(1))) vol ^= 1;
 }
 
 /* the opened lists in the library's new state, each found again in the one above; returns the row to select */
 static int resync(int v0)
 {
-    int keep = 0, r = seen_row, cut = 0;
+    int keep = 0, r = seen_row, cut = 0, first = !n_lv;
+    left = 0;
     uint32_t row = LIB_NOROW;
     drop();
     for (; keep < n_lv && !cut; keep++) {
         struct level *v = &lv[keep];
-        if (v->l.list != LIB_L_FAVS && (vol != v0 || !ready(vol))) { cut = 1; r = 0; break; }
+        /* (the favourites are both volumes', so they stay open, and the list of playlists above them) */
+        int stays = v->l.list == LIB_L_FAVS || (v->l.list == LIB_L_PLAYLISTS && keep + 1 < n_lv && lv[keep + 1].l.list == LIB_L_FAVS);
+        if (!stays && (vol != v0 || !ready(vol))) { cut = 1; r = 0; break; }
         v->l.gen = gen_of(v->l.list, v->l.volume);
         v->len = 0;
         if (!v->id[0] && !v->id[1]) continue;
@@ -396,6 +463,8 @@ static int resync(int v0)
         if (!cut && (seen_id[0] || seen_id[1]) &&
             lib_find(&top()->l, seen_id, (uint32_t)(seen_row - has_all(top())), &row) == APP_OK && row != LIB_NOROW)
             r = (int)row + has_all(top());
+    } else if (first) {
+        r = root_at(seen_root);
     }
     int n = l_count(0);
     return r >= n ? (n ? n - 1 : 0) : r < 0 ? 0 : r;
@@ -411,10 +480,13 @@ int ul_news(int *row)
     int any = lists || n.c_state != st.c_state || n.vol[vol].read != st.vol[vol].read ||
               n.vol[vol].to_read != st.vol[vol].to_read;
     if (n.c_state != st.c_state) asked = 0;      /* (it has begun, or something else is new) */
+    int was = !n_lv && ready(vol), at0 = !n_lv ? root_row(seen_row) : 0, rows = !n_lv ? l_count(0) : 0;
     st = n;
-    if (!lists) return any;
+    seen_root = at0 > 0 ? at0 : 0;
+    if (!lists && (n_lv || l_count(0) == rows)) return any;      /* (the first screen's rows come and go with the state) */
     stale = 0;
     pick_volume();
+    if (!was && !n_lv && ready(vol) && seen_root != R_SETTINGS) seen_root = 0;   /* (the lists are there: at the first) */
     *row = resync(v0);
     return 2;
 }
@@ -431,16 +503,22 @@ void ul_seen(int row)
     }
 }
 void ul_track(void) { win_n = 0; }
-int ul_reading(void) { return st.vol[vol].state == LIB_ST_FIRST || (!n_lv && st.vol[vol].busy); }
+int ul_song_row(int at, int n)
+{
+    int i = n_lv ? (int)top()->len - n + at : -1;
+    const struct lib_row *r = i >= 0 ? row_at((uint32_t)i) : 0;
+    return r && r->kind == LIB_R_SONG && r->flags & LIB_F_PLAYING ? 1 + i + has_all(top()) : 0;
+}
+int ul_reading(int upkeep) { return st.vol[vol].state == LIB_ST_FIRST || (upkeep && st.vol[vol].busy); }
 
 int ul_init(struct ui_lib_ops *o)
 {
     page = lib_status_page();
     if (!page) return 0;
-    n_lv = vol = stale = seen_row = asked = 0;
+    n_lv = left = vol = stale = seen_row = seen_root = asked = 0;
     drop();
     (void)app_page_read(page, &st, sizeof st);
     pick_volume();
-    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why };
+    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again };
     return 1;
 }

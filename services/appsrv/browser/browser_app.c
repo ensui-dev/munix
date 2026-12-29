@@ -160,8 +160,8 @@ static int32_t serve_one(struct brapp *b, const struct appsrv_caller *c, k_msg_t
         if (m->w[1]) {
             if (!appsrv_range(c, m->w[1], BRS_NAMEC)) return SYS_EFAULT;
             char *t = (char *)(uintptr_t)m->w[1];
-            const char *s = br_title(br);           /* at the root: the volume's name, else what it is */
-            if (!br->depth) s = br->vol->label[0] ? br->vol->label : b->cur ? "Internal" : "microSD";
+            const char *s = br_title(br);           /* at the root: a card's own name, else what it is */
+            if (!br->depth) s = b->cur ? "Internal" : br->vol->label[0] ? br->vol->label : "microSD";
             int k = 0;
             for (; s[k] && k < BRS_NAMEC - 1; k++) t[k] = s[k];
             t[k] = 0;

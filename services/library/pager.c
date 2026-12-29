@@ -16,6 +16,18 @@ uint32_t pg_name_hash(const char *name)
     return h ? h : 1u;
 }
 
+int pg_is(const char *a, const char *b)
+{
+    while (*a && up((unsigned char)*a) == up((unsigned char)*b)) { a++; b++; }
+    return !*a && !*b;
+}
+int pg_hidden(const struct fs_entry *e, int top)
+{
+    if (e->name[0] == '.' || (e->attr & (FS_ATTR_HIDDEN | FS_ATTR_SYSTEM))) return 1;
+    return top && (e->attr & FS_ATTR_DIR) &&
+           (pg_is(e->name, FS_HOME) || pg_is(e->name, "System Volume Information") || pg_is(e->name, "$Recycle.Bin"));
+}
+
 static unsigned slen(const char *s) { unsigned n = 0; while (s[n]) n++; return n; }
 
 /* ---- keys ---------------------------------------------------------------------------------------------------- */

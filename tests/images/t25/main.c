@@ -35,7 +35,8 @@
 #include "munix/sdcard.h"
 #include "munix/part.h"
 #include "munix/fs.h"
-#include "munix/fsw.h"
+#include "munix/fswcheck.h"
+#include "writespeed.h"
 #include "munix/blk.h"
 
 #if !MSHC_WRITES
@@ -75,6 +76,10 @@ static struct fs_entry ent, home;                /* home: MUNIXT25 */
 static struct fsw w;
 static struct blk_srv blk;
 static uint32_t sec[128 * 8], back[128 * 8];
+#define WIDE MSHC_WRITE_MAX                      /* as large as a write can be */
+#define wide ((uint32_t *)CFG_BUF_T25_WIDE_BASE)
+_Static_assert(CFG_BUF_T25_WIDE_SIZE >= 512u * WIDE && WIDE >= 17u && KEEP_SECT % WIDE == 0, "wide");
+#define win back
 
 enum { S_START, S_READY, S_PLAN, S_LOOP, S_KEEP, S_STOP };
 static volatile int phase;
@@ -186,6 +191,31 @@ static void plan(void)
 }
 
 static uint32_t s_blk[256] __attribute__((aligned(8)));
+/* the volume opened for writing; one marked as not cleanly removed is looked at first (munix/fswcheck.h). home: the folder
+   that is there already, or a cluster of 0. The files in it are ours too */
+static struct fsw_check chk;
+static volatile int marked;                      /* 1: marked, and found safe */
+static volatile uint32_t ms_check, met;
+static int open_volume(fsw_write_fn wr, const struct fs_entry *in, uint32_t *room, uint32_t n)
+{
+    static struct fs_dir d;
+    static struct fs_entry x;
+    int e = fsw_open(&w, &vol, wr, win, 8);
+    if (e != FSW_EDIRTY) return e;
+    k_time_t t0 = port_now();
+    e = fsw_check_start(&chk, &w, &vol, room, n);
+    if (!e && in->cluster) {
+        e = fsw_check_own(&chk, in);
+        int r = e ? e : fs_opendir(&vol, &d, in);
+        while (!r && (r = fs_readdir(&d, &x)) > 0) r = x.attr & FS_ATTR_DIR ? 0 : fsw_check_own(&chk, &x);
+        if (r < 0) e = r;
+    }
+    while (!e && (e = fsw_check_step(&chk, 4)) > 0) e = 0;
+    ms_check = us_since(t0) / 1000u;
+    met = chk.seen;
+    marked = !e;
+    return e;
+}
 static const char *start(void)
 {
     if (sd_identify(&card, MSHC_SDMMC)) return "NO CARD";
@@ -202,12 +232,44 @@ static const char *start(void)
         if ((ent.attr & FS_ATTR_DIR) && !__builtin_memcmp(ent.name, "MUNIXT25", 9)) { home = ent; found = 1; break; }
     }
     if (!found) return "NO FOLDER MUNIXT25 ON THIS CARD";
-    r = fsw_open(&w, &vol, io_write, back, 8);
-    if (r) return r == FSW_EDIRTY ? "CARD WAS NOT EJECTED FROM THE COMPUTER" : "THIS VOLUME CAN'T BE WRITTEN";
+    r = open_volume(io_write, &home, wide, 17);
+    if (r) return r == FSW_EDIRTY ? "MARKED, AND NOT SAFE: CHECK IT ON A PC" : "THIS VOLUME CAN'T BE WRITTEN";
     mshc_set_write_guard(MSHC_SDMMC, guard, &pmap);
     if (fsw_delete(&w, &home, LOOP) == 0) left_over++;
     if (fsw_delete(&w, &home, PLAN) == 0) left_over++;
     return 0;
+}
+
+/* KEEP.BIN: made in steps as the library's index is, written in pieces of WIDE sectors, read back; then reads and writes of
+   several sizes are timed on it, which leave anything in it */
+static volatile uint32_t us_keep, ms_wide, us_wide;
+static struct wspeed speed[WSPEED_N] = WSPEED_ROWS;
+static struct fsw_file kept;
+static uint32_t now_us(void) { return (uint32_t)(port_now() / K_TICKS_PER_US); }
+static int speed_io(int write, uint32_t s, uint32_t n) { return write ? fsw_over(&w, &kept, s, n, wide) : dev_read(0, kept.lba + s, n, wide); }
+static int keep(void)
+{
+    static struct fsw_file f;
+    k_time_t t0 = port_now();
+    int e = fsw_create_steps(&w, &home, KEEP, KEEP_SECT, &f);
+    us_keep = us_since(t0);
+    if (e) return e;
+    uint32_t all = 0, top = 0;
+    for (uint32_t s = 0; s < f.sectors; s += WIDE) {
+        for (uint32_t i = 0; i < 128u * WIDE; i++) wide[i] = pattern((s + i / 128u) & ~7u, ((s + i / 128u) & 7u) << 7 | (i & 127u), 3);
+        t0 = port_now();
+        e = fsw_over(&w, &f, s, WIDE, wide);
+        uint32_t us = us_since(t0);
+        if (e) return e;
+        all += us;
+        if (us > top) top = us;
+    }
+    ms_wide = all / 1000u;
+    us_wide = top;
+    if ((e = check(&f, 3)) != 0) return e;
+    kept = f;
+    for (int i = 0; i < WSPEED_N && !e; i++) { wspeed_run(&speed[i], KEEP_SECT, speed_io, now_us); e = speed[i].rc; }
+    return e;
 }
 
 static void test_entry(void *arg)
@@ -241,8 +303,7 @@ static void test_entry(void *arg)
             key_cmd = 0;
         } else if (c == KEY_DOWN) {
             phase = S_KEEP;
-            keep_rc = fsw_create(&w, &home, KEEP, KEEP_SECT, &f);
-            if (!keep_rc) keep_rc = fill(&f, 3);
+            keep_rc = keep();
         }
         phase = S_READY;
     }
@@ -294,6 +355,7 @@ static void step(const char *name, int i, const char *what, uint32_t us)
     row(&l, rc[i] == 99 ? GREY : rc[i] ? RED : GREEN);
 }
 
+static volatile int page;                        /* 1: the times by size. LEFT, RIGHT */
 static void draw(void)
 {
     struct line l;
@@ -306,9 +368,28 @@ static void draw(void)
         return;
     }
     if (phase == S_START) return;
+    if (page) {
+        l_init(&l); l_str(&l, WSPEED_HEAD); row(&l, GREY);
+        for (int i = 0; i < WSPEED_N; i++) {
+            const struct wspeed *r = &speed[i];
+            if (!r->done) continue;
+            char t[49];
+            wspeed_text(r, t);
+            l_init(&l); l_str(&l, t);
+            row(&l, r->rc ? RED : WHITE);
+            if (!r->late) continue;
+            l_init(&l); l_str(&l, "  PAUSE AT");
+            for (uint32_t k = 0; k < r->late && k < 8u; k++) { l_str(&l, " "); l_dec(&l, r->at[k], 0); }
+            row(&l, GREY);
+        }
+        if (!speed[0].done) { l_init(&l); l_str(&l, "DOWN MEASURES THIS"); row(&l, GREY); }
+        return;
+    }
     l_init(&l); l_str(&l, vol.type == FS_EXFAT ? "EXFAT" : "FAT32"); l_str(&l, "  CLUSTER KB "); l_dec(&l, vol.spc / 2u, 0);
     l_str(&l, "  SERIAL "); l_hex(&l, vol.serial, 8); row(&l, WHITE);
-    l_init(&l); l_str(&l, "LEFT FROM LAST TIME, DELETED: "); l_dec(&l, left_over, 0); row(&l, left_over ? YELLOW : WHITE);
+    l_init(&l); l_str(&l, "LEFT FROM LAST TIME, DELETED: "); l_dec(&l, left_over, 0);
+    if (marked) { l_str(&l, "  CHECKED MS "); l_dec(&l, ms_check, 0); }
+    row(&l, left_over ? YELLOW : WHITE);
     row_y += 4;
     step("CREATE 2 MB     ", 0, "  US ", t_create);
     step("WRITE + READ    ", 1, 0, 0);
@@ -326,14 +407,22 @@ static void draw(void)
     row(&l, bad_sectors ? RED : WHITE);
     row_y += 4;
     l_init(&l); l_str(&l, "LOOP ROUNDS "); l_dec(&l, loop_n, 0); l_str(&l, "  "); l_rc(&l, loop_rc); row(&l, loop_rc ? RED : CYAN);
-    l_init(&l); l_str(&l, "KEPT FILE "); l_rc(&l, keep_rc); row(&l, keep_rc && keep_rc != 99 ? RED : CYAN);
+    l_init(&l); l_str(&l, "KEPT FILE "); l_rc(&l, keep_rc);
+    if (!keep_rc) { l_str(&l, "  MADE US "); l_dec(&l, us_keep, 0); }
+    row(&l, keep_rc && keep_rc != 99 ? RED : CYAN);
+    l_init(&l);
+    if (!keep_rc) {
+        l_str(&l, " 8 MB MS "); l_dec(&l, ms_wide, 0); l_str(&l, "  SLOWEST "); l_dec(&l, WIDE / 2u, 0);
+        l_str(&l, " KB US "); l_dec(&l, us_wide, 0);
+    }
+    row(&l, GREY);
     l_init(&l); l_str(&l, "SECTORS WRITTEN "); l_dec(&l, mshc_writes_done(), 0); l_str(&l, "  REFUSED "); l_dec(&l, mshc_refused(), 0);
     row(&l, WHITE);
     l_init(&l); l_str(&l, "SERVER STACK UNUSED BYTES "); l_dec(&l, k_stack_unused(&blk.task), 0); row(&l, WHITE);
     l_init(&l); l_str(&l, "TOP FOLDER LISTED "); l_dec(&l, lists, 0); l_str(&l, "  DIFFERENT "); l_dec(&l, lists_bad, 0);
     l_str(&l, "  "); l_rc(&l, list_rc); row(&l, lists_bad || list_rc ? RED : WHITE);
     row_y += 4;
-    l_init(&l); l_str(&l, "A PLAN  UP POWER-CUT LOOP  DOWN KEEP A FILE"); row(&l, GREY);
+    l_init(&l); l_str(&l, "A PLAN  UP CUT LOOP  DOWN KEEP  RIGHT TIMES"); row(&l, GREY);
 }
 
 static struct k_task t_test, t_ui, t_list;
@@ -355,6 +444,9 @@ static void ui_entry(void *arg)
                 continue;
             if (phase == S_LOOP) {                    /* any other key ends the loop */
                 key_cmd = e.key;
+            } else if (e.key == KEY_LEFT || e.key == KEY_RIGHT) {
+                page = !page;
+                panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
             } else if (phase == S_READY && !key_cmd) {
                 key_cmd = e.key;
                 k_signal(&t_test, BIT_CMD);

@@ -3,7 +3,7 @@
 /*
  * T30: files written on the internal volume (services/storage/fsw.c through services/inflash with its option files, as the
  * library will; decision D-017). Nothing is written before A or UP is pressed.
- *   A     the plan: every sector of the storage read (a checksum for each 128 KB); a folder MUNIX, a file of 2 MiB written and
+ *   A     the plan: every sector of the storage read (a checksum for each 128 KB); the folder FS_HOME, a file of 2 MiB written and
  *         read back, written over, single sectors of it; one of 8 MiB made and deleted in steps, as the library's; both deleted;
  *         every sector read again. What changed must lie in those files, in the folder or in the entries for them.
  *   UP    power-cut loop: make a file, write, delete, over and over until a key. Cut the power during it, then compare
@@ -22,6 +22,8 @@
 #include "munix/input.h"
 #include "munix/rk_mshc.h"
 #include "munix/inflash.h"
+#include "munix/fswcheck.h"
+#include "writespeed.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -38,7 +40,7 @@
 _Static_assert(CFG_BUF_T30_FB_SIZE >= DISP_FB_BYTES, "frame buffer");
 
 static struct k_task t_test, t_ui, t_list;
-static uint32_t sect[128] __attribute__((aligned(8))), buf[128 * 64] __attribute__((aligned(8))), win[128 * 8] __attribute__((aligned(8)));
+static uint32_t sect[128] __attribute__((aligned(8))), buf[128 * 128] __attribute__((aligned(8))), win[128 * 8] __attribute__((aligned(8)));
 static int dma_ok(const void *p) { uintptr_t a = (uintptr_t)p; return a >= 0x03000000u && a < 0x03090000u; }
 static const char *volatile said = "";
 static void log_msg(const char *s) { said = s; }
@@ -65,6 +67,9 @@ static uint32_t us_since(k_time_t t0) { return (uint32_t)((port_now() - t0) / K_
 static uint32_t sum[BLOCKS], tab[TABLE];
 static uint8_t own[BLOCKS / 8u];                 /* blocks with something of ours: files, the folder, the tables */
 static volatile uint32_t ch_own, ch_else, ch_tab, first_else, tab_own;
+static volatile uint32_t ch_2nd;                 /* on a marked volume: sectors of the second FAT, which may have been behind and is
+                                                    brought up to date for the clusters used here */
+static volatile int is_marked;                   /* marked as not cleanly removed, and found safe */
 static uint32_t vol0;                            /* the volume's boot sector on the storage */
 static void ours(uint32_t lba, uint32_t n)
 {
@@ -78,7 +83,8 @@ static int scan(int after)
     uint32_t n = f.card.sectors, tables = vol.data_lba - vol0;
     k_time_t t0 = port_now();
     if (n > BLOCK * BLOCKS || tables > TABLE) return -90;
-    ch_own = ch_else = ch_tab = 0;
+    ch_own = ch_else = ch_tab = ch_2nd = 0;
+    uint32_t second = vol.type == FS_FAT32 ? vol.fat_lba + vol.fat_sectors : 0u;
     for (uint32_t b = 0; b * BLOCK < n; b++) {
         uint32_t h = 2166136261u;
         for (uint32_t s = b * BLOCK; s < (b + 1u) * BLOCK && s < n; s += 64u) {
@@ -88,7 +94,10 @@ static int scan(int after)
                 h = mix(h, buf + 128u * i);
                 if (s + i < vol0 || s + i - vol0 >= tables) continue;
                 uint32_t *t = &tab[s + i - vol0], v = mix(2166136261u, buf + 128u * i);
-                if (after && *t != v) ch_tab++;
+                if (after && *t != v) {
+                    if (is_marked && second && s + i >= second && s + i - second < vol.fat_sectors) ch_2nd++;
+                    else ch_tab++;
+                }
                 *t = v;
             }
         }
@@ -145,26 +154,58 @@ static int singles(const struct fsw_file *q, uint32_t round)
     return check(q, round);
 }
 
+/* the volume opened for writing; one marked as not cleanly removed is looked at first (munix/fswcheck.h). home: the folder
+   that is there already, or a cluster of 0. The files in it are ours too */
+static struct fsw_check chk;
+static volatile uint32_t ms_check, met;
+static int open_volume(fsw_write_fn wr, const struct fs_entry *in, uint32_t *room, uint32_t n)
+{
+    static struct fs_dir d;
+    static struct fs_entry x;
+    int e = fsw_open(&w, &vol, wr, win, 8);
+    if (e != FSW_EDIRTY) return e;
+    k_time_t t0 = port_now();
+    e = fsw_check_start(&chk, &w, &vol, room, n);
+    if (!e && in->cluster) {
+        e = fsw_check_own(&chk, in);
+        int r = e ? e : fs_opendir(&vol, &d, in);
+        while (!r && (r = fs_readdir(&d, &x)) > 0) r = x.attr & FS_ATTR_DIR ? 0 : fsw_check_own(&chk, &x);
+        if (r < 0) e = r;
+    }
+    while (!e && (e = fsw_check_step(&chk, 4)) > 0) e = 0;
+    ms_check = us_since(t0) / 1000u;
+    met = chk.seen;
+    is_marked = !e;
+    return e;
+}
+static int same(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
+/* the folder, if it is there: 1, else 0 */
+static int find_home(void)
+{
+    static struct fs_dir d;
+    static struct fs_entry x;
+    int r = fs_opendir(&vol, &d, 0);
+    home.cluster = 0;
+    while (!r && (r = fs_readdir(&d, &x)) > 0) {
+        r = 0;
+        if ((x.attr & FS_ATTR_DIR) && same(x.name, FS_HOME)) { home = x; return 1; }
+    }
+    return r;
+}
 /* the first write key: what a cut left is deleted, the folder is made. In scan's marks */
 static int open_folder(void)
 {
     fsw_write_fn wr = inflash_writer(&f);
-    int e = wr ? fsw_open(&w, &vol, wr, win, 8) : -92;
+    int e = find_home();
+    e = e < 0 ? e : wr ? open_volume(wr, &home, buf, 17) : -92;
     tab_own = 0;
     if (!e) {
-        e = fsw_mkdir(&w, 0, "MUNIX", &home);
-        if (!e) tab_own = w.nfats + (w.info_lba != 0);     /* its cluster in every table, the count of free ones */
+        e = fsw_mkdir(&w, 0, FS_HOME, &home);
+        if (!e) tab_own = (is_marked ? 1u : w.nfats) + (w.info_lba != 0);     /* its cluster in every table, the count of free ones */
         if (e == FSW_EEXIST) e = 0;
     }
     if (e) return e;
-    static struct fs_dir d;
-    static struct fs_entry x;
-    int r = fs_opendir(&vol, &d, 0), found = 0;
-    while (!r && (r = fs_readdir(&d, &x)) > 0) {
-        r = 0;
-        if ((x.attr & FS_ATTR_DIR) && !__builtin_memcmp(x.name, "MUNIX", 6)) { home = x; found = 1; break; }
-    }
-    if (!found) return -93;
+    if (find_home() != 1) return -93;
     ours_cluster(home.cluster);
     if (vol.type == FS_FAT32) {
         uint32_t c = vol.root;
@@ -174,6 +215,18 @@ static int open_folder(void)
     left += fsw_delete(&w, &home, "T30.BIN") == 0;
     left += fsw_delete_steps(&w, &home, "T30BIG.BIN") == 0;
     return 0;
+}
+/* reads and writes of several sizes, timed on the large file */
+static struct wspeed speed[WSPEED_N] = WSPEED_ROWS;
+static struct fsw_file big;
+static uint32_t now_us(void) { return (uint32_t)(port_now() / K_TICKS_PER_US); }
+static int speed_io(int write, uint32_t s, uint32_t n) { return write ? fsw_over(&w, &big, s, n, buf) : inflash_read(&f, big.lba + s, n, buf); }
+static int speeds(const struct fsw_file *q)
+{
+    int e = 0;
+    big = *q;
+    for (int i = 0; i < WSPEED_N && !e; i++) { wspeed_run(&speed[i], LARGE, speed_io, now_us); e = speed[i].rc; }
+    return e;
 }
 static void plan(void)
 {
@@ -204,6 +257,7 @@ static void plan(void)
     if (!rc[STEPS]) {
         ours(q.lba, q.sectors);
         rc[STEPS] = fill(&q, 3);
+        if (!rc[STEPS]) rc[STEPS] = speeds(&q);
         rc[STEPS_DEL] = fsw_delete_steps(&w, &home, "T30BIG.BIN");
     }
     phase = S_AFTER;
@@ -248,7 +302,7 @@ static void test_entry(void *arg)
     }
 }
 
-/* somebody else reads all the time: the volume's top folder. Only MUNIX may appear */
+/* somebody else reads all the time: the volume's top folder. Only our own may appear */
 static volatile uint32_t lists, lists_bad;
 static uint32_t top_sum;
 static void list_entry(void *arg)
@@ -263,7 +317,7 @@ static void list_entry(void *arg)
         int r = fs_opendir(&vol, &d, 0);
         while (!r && (r = fs_readdir(&d, &e)) > 0) {
             r = 0;
-            if (!__builtin_memcmp(e.name, "MUNIX", 6)) continue;
+            if (same(e.name, FS_HOME)) continue;
             for (const char *c = e.name; *c; c++) h = (h ^ (uint8_t)*c) * 16777619u;
             h = (h ^ (uint32_t)e.size ^ e.cluster) * 16777619u;
         }
@@ -294,6 +348,25 @@ static void step(const char *name, int i, uint32_t v, const char *unit)
     if (!rc[i] && unit) { put(&l, "  "); num(&l, v); put(&l, unit); }
     out(&l, rc[i] == 99 ? GREY : rc[i] ? RED : GREEN);
 }
+static void times(void)
+{
+    struct line l = { { 0 }, 0 };
+    put(&l, WSPEED_HEAD); out(&l, GREY);
+    for (int i = 0; i < WSPEED_N; i++) {
+        const struct wspeed *r = &speed[i];
+        if (!r->done) continue;
+        char t[49];
+        wspeed_text(r, t);
+        put(&l, t);
+        out(&l, r->rc ? RED : WHITE);
+        if (!r->late) continue;
+        put(&l, "  PAUSE AT");
+        for (uint32_t k = 0; k < r->late && k < 8u; k++) { put(&l, " "); num(&l, r->at[k]); }
+        out(&l, GREY);
+    }
+    if (!speed[0].done) { put(&l, "THE PLAN (A) MEASURES THIS"); out(&l, GREY); }
+}
+static volatile int page;                        /* 1: the times by size. LEFT, RIGHT */
 static void draw(void)
 {
     static const char *const at[] = { "STARTING", "READY", "READING ALL, BEFORE", "WRITING", "READING ALL, AFTER", "LOOP: B ENDS IT", "STOPPED" };
@@ -306,11 +379,15 @@ static void draw(void)
     if (p == S_BEFORE || p == S_AFTER) { put(&l, " "); num(&l, done / 10u); put(&l, "%"); }
     out(&l, p == S_READY ? GREEN : AMBER);
     if (p == S_STOP) { put(&l, said); out(&l, RED); put(&l, "NOTHING WAS WRITTEN"); out(&l, WHITE); }
+    else if (page) times();
     else if (p != S_START) {
         put(&l, vol.type == FS_EXFAT ? "EXFAT " : "FAT32 "); put(&l, vol.label); put(&l, "  MB "); num(&l, f.user.sectors / 2048u);
         put(&l, "  CLUSTER BYTES "); num(&l, vol.spc * 512u); out(&l, WHITE);
         y += 4;
-        step("FOLDER MUNIX", FOLDER, 0, 0);
+        step("HIDDEN FOLDER", FOLDER, 0, 0);
+        put(&l, is_marked ? "NOT EJECTED ONCE; CHECKED, SAFE. MS " : "NOT MARKED, OR NOT LOOKED AT YET");
+        if (is_marked) { num(&l, ms_check); put(&l, " CL "); num(&l, met); }
+        out(&l, is_marked ? AMBER : GREY);
         step("MAKE 2 MB", MAKE, us_make, " US");
         step("WRITE + READ", FILL, 0, 0);
         step("WRITE OVER", OVER, us_fill / 1000u, " MS");
@@ -323,6 +400,7 @@ static void draw(void)
         put(&l, "WRONG SECTORS "); num(&l, wrong); put(&l, "  SLOWEST WRITE US "); num(&l, us_slow); out(&l, wrong ? RED : WHITE);
         if (!rc[READ]) {
             put(&l, "CHANGED: OURS "); num(&l, ch_own); put(&l, "  TABLES "); num(&l, ch_tab); put(&l, " OF "); num(&l, tab_own);
+            if (ch_2nd) { put(&l, "  2ND FAT "); num(&l, ch_2nd); }
             out(&l, ch_tab > tab_own ? RED : WHITE);
             put(&l, "CHANGED ELSEWHERE "); num(&l, ch_else);
             if (ch_else) { put(&l, "  FIRST AT "); num(&l, first_else); }
@@ -333,7 +411,7 @@ static void draw(void)
         put(&l, "TOP FOLDER LISTED "); num(&l, lists); put(&l, "  DIFFERENT "); num(&l, lists_bad); out(&l, lists_bad ? RED : WHITE);
         put(&l, "LOOP "); num(&l, rounds); put(&l, " "); result(&l, loop_rc); out(&l, loop_rc ? RED : WHITE);
         y += 4;
-        put(&l, "A: THE PLAN (KEEP THE POWER)   UP: LOOP TO CUT"); out(&l, GREY);
+        put(&l, "A: PLAN (KEEP POWER)  UP: CUT LOOP  RIGHT: TIMES"); out(&l, GREY);
     }
     disp_flush();
 }
@@ -352,7 +430,8 @@ static void ui_entry(void *arg)
         struct input_event e;
         while (input_get(&e)) {                  /* Power is left alone: held for 8 s it cuts the power */
             if (e.type != INPUT_PRESS || e.key == INPUT_KEY_POWER) continue;
-            if (phase == S_LOOP) key = KEY_B;
+            if (e.key == KEY_LEFT || e.key == KEY_RIGHT) page = !page;
+            else if (phase == S_LOOP) key = KEY_B;
             else if (phase == S_READY && !key && (e.key == KEY_A || e.key == KEY_UP)) { key = e.key; k_signal(&t_test, BIT_CMD); }
         }
         draw();

@@ -136,7 +136,8 @@ enum { APP_KEY_UP = 1, APP_KEY_DOWN, APP_KEY_LEFT, APP_KEY_RIGHT, APP_KEY_A, APP
        APP_KEY_WHEEL };                /* ABI 1.3: the wheel, when its setting is scroll (services.md § 4) */
 enum { APP_IN_PRESS = 1, APP_IN_LONG, APP_IN_REPEAT, APP_IN_RELEASE,
        APP_IN_TURN };                  /* APP_KEY_WHEEL turned: app_event.detents */
-enum { APP_IN_GET = 1 };                /* -> w1 = 1 and w2 = key, w3 = type, w4 = time (ms), w5 = detents; or w1 = 0 */
+enum { APP_IN_GET = 1,                  /* -> w1 = 1 and w2 = key, w3 = type, w4 = time (ms), w5 = detents; or w1 = 0 */
+       APP_IN_WHEEL };                  /* w1 = 1: something that scrolls is on the screen; 0: no longer */
 
 struct app_event { uint8_t key, type; int16_t detents; uint32_t t_ms; };   /* detents (ABI 1.3, in what was
                                                                           padding): APP_IN_TURN only, + = up */
@@ -161,6 +162,16 @@ static inline int32_t app_input_get(struct app_event *e)
     e->t_ms = m.w[4];
     e->detents = (int16_t)m.w[5];
     return 1;
+}
+
+/* The wheel is the volume, which the system turns itself. An app that shows something that scrolls asks for its turns
+   (APP_KEY_WHEEL) with on = 1, and gives them back with 0 as soon as nothing does. It gets them only while the screen is
+   on and the user's setting of the wheel allows it; the system forgets the wish when the app ends. APP_OK, or < 0 (a
+   system that doesn't know the call): the volume stays the system's. */
+static inline int32_t app_input_wheel(int on)
+{
+    sys_msg m = { { APP_IN_WHEEL, on != 0, 0, 0, 0, 0 } };
+    return app_req(APP_CAP_INPUT, &m);
 }
 /* the lease (ABI 1.3): the frame buffer and its page; 0 = granted */
 struct app_lease { uint16_t *fb; uint32_t format; int w, h; uint32_t board_id; const struct app_display_page *page; };

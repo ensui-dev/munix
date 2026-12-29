@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fsimage  # noqa: E402
 
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
+NOT_MUSIC = ("system volume information", "$recycle.bin")    # folders, at the top only (M-081)
 PLAY = (".wav", ".flac", ".mp3", ".dsf", ".dff", ".opus")
 
 
@@ -40,7 +41,7 @@ def expected(stored):
 
     def walk(path, depth):
         items = [(n, d, b) for n, d, b in tree.get(path, []) if not n.startswith(".") and
-                 (d or (n.lower().endswith(PLAY) and len(b)))]
+                 (d or (n.lower().endswith(PLAY) and len(b))) and not (d and path == "/" and n.lower() in NOT_MUSIC)]
         items.sort(key=lambda x: (not x[1], x[0].upper()))
         for n, d, _ in items:
             out.append(f"{depth} {'D' if d else 'F'} {fnv(n):08x} {n[:39]}")   # PG_NAME - 1 (ASCII names here)
@@ -82,6 +83,20 @@ class BrowserHost(unittest.TestCase):
             f.add_file(bonus, "Live take.mp3", fsimage.data(9, 4000), path="/Ambient/Bonus")
             f.add_dir(f.root, "jazz")
             f.add_dir(f.root, ".hidden")
+            for where, path in ((f.root, ""), (amb, "/Ambient")):    # marked as hidden, as the system's
+                for n, attr in (("veiled", 0x12), ("sys.flac", 0x24), ("AlbumArt.mp3", 0x26)):
+                    if attr & 0x10:
+                        f.add_dir(where, n, path=path)
+                    else:
+                        f.add_file(where, n, fsimage.data(33, 2000), path=path)
+                    e = bytearray(f.dirs[where][-1])
+                    e[11] = attr
+                    f.dirs[where][-1] = bytes(e)
+                    f.stored.pop(path + "/" + n + ("/" if attr & 0x10 else ""))
+            for n in ("System Volume Information", "MUNIX", "$Recycle.Bin", "Android", "System"):
+                f.add_file(f.add_dir(f.root, n), "in.flac", fsimage.data(30, 2000), path="/" + n)
+            f.add_file(f.add_dir(amb, "MUNIX", path="/Ambient"), "in.flac", fsimage.data(31, 2000), path="/Ambient/MUNIX")
+            f.add_file(f.root, "MUNIX.wav", fsimage.data(32, 2000))
             f.add_file(f.root, "b song.mp3", fsimage.data(20, 2000))
             f.add_file(f.root, "A song.dsf", fsimage.data(21, 2000))
             f.add_file(f.root, "readme.txt", b"x")
@@ -154,6 +169,17 @@ class BrowserHost(unittest.TestCase):
             f.add_file(f.root, "a.mp3", fsimage.data(1, 2000))
             f.finish()
             self.run_on(img, f.stored)               # the boot sector's NO NAME counts as none
+
+    @unittest.skipUnless(shutil.which("mkfs.fat"), "needs mkfs.fat")
+    def test_fat32_label_zeros(self):
+        # some formatters leave the boot sector's name field at zeros: no name, not eleven question marks
+        with tempfile.TemporaryDirectory() as tmp:
+            img = os.path.join(tmp, "f.img")
+            f = fsimage.Fat32(img, 80000)
+            f.add_file(f.root, "a.mp3", fsimage.data(1, 2000))
+            f.img[71:82] = bytes(11)
+            f.finish()
+            self.run_on(img, f.stored)
 
     def test_exfat(self):
         with tempfile.TemporaryDirectory() as tmp:

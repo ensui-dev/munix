@@ -22,6 +22,9 @@ static uint8_t inset[62];
 static int fails, checks;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
+/* the last rows' places: reading the card again is only there with a library, the covers' shades in the player's look */
+#define AT_ABOUT (UI_SET_ABOUT - 2)
+#define AT_POWER (UI_SET_POWER - 2)
 /* a fake library: the root has 3 folders, each folder 20 tracks */
 static int root_n = 3, depth, folder, played = -1, plays, skips, vol;
 static const char *ftitle(void *c) { (void)c; return depth ? "Ambient" : "MUSIC"; }
@@ -74,7 +77,9 @@ static int track(void *c, int row, int go)
     if (go) { shown++; depth = 1; folder = 2; return 13; }
     return 1;
 }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay };
+static int song_at;                              /* 1 + the playing song's row in the folder */
+static int song_row(void *c, int lib) { (void)c; return lib ? 0 : song_at; }
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay, song_row };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -158,7 +163,7 @@ int main(void)
     ui_canvas_rows(&cb, fb, W, H, W);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
-                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0 };
+                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     set.v.theme = 2;                             /* the AP30 product's default: retro */
@@ -324,8 +329,16 @@ int main(void)
         CHECK(step() >= 1);
         ev(UI_EV_TRACK, 0);
         CHECK(step() == 0);                      /* the same track: nothing differs, nothing drawn */
+        int sel0 = sh.sel[UI_SCR_FOLDERS];
+        song_at = 17;                            /* another song since: back at that one, in view */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS);
+        CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS && sh.sel[UI_SCR_FOLDERS] == 16 && sh.first[UI_SCR_FOLDERS] <= 16);
+        CHECK(sh.sel[UI_SCR_FOLDERS] != sel0);
+        ev(UI_EV_NOW, 0);
+        step();
+        song_at = 0;                             /* it isn't in this list: as it was left */
+        ev(UI_EV_BACK, 0);
+        CHECK(step() == 2 && sh.scr == UI_SCR_FOLDERS && sh.sel[UI_SCR_FOLDERS] == 16);
         ev(UI_EV_BACK, 0);                       /* up a level */
         step();
         ev(UI_EV_BACK, 0);                       /* at the top: the menu */
@@ -351,7 +364,10 @@ int main(void)
         ev(UI_EV_OK, 0);                         /* screen off: one row */
         CHECK(step() == 1 && set.v.screen_off_s != so);
         ev(UI_EV_UP, 0); step();
-        ev(UI_EV_OK, 0);                         /* the wheel: lists scroll with it now */
+        ev(UI_EV_OK, 0);                         /* the wheel: volume only, and back to lists as at first */
+        step();
+        CHECK(set.v.wheel == 0);
+        ev(UI_EV_OK, 0);
         step();
         CHECK(set.v.wheel == 1);
         ev(UI_EV_WHEEL, -2);                     /* in a list: two rows down */
@@ -363,8 +379,8 @@ int main(void)
         CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_DENSITY);
         ev(UI_EV_OK, 0);                         /* row size: large */
         CHECK(step() == 2 && set.v.density == 2);
-        for (int i = UI_SET_DENSITY; i < UI_SET_ABOUT; i++) { ev(UI_EV_DOWN, 0); step(); }
-        set.v.wheel = 0;
+        for (int i = UI_SET_DENSITY; i < AT_ABOUT; i++) { ev(UI_EV_DOWN, 0); step(); }
+        set.v.wheel = 1;
         set.v.density = 1;
         set.v.theme = 0;                         /* the second pass in dark, smooth */
         set.v.font = 0;
@@ -679,26 +695,26 @@ int main(void)
         step();
         menu_go(3);                              /* Settings */
         ev(UI_EV_OK, 0); step();
-        for (int i = 0; i < UI_SET_ABOUT; i++) { ev(UI_EV_DOWN, 0); step(); }
-        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
+        for (int i = 0; i < AT_ABOUT; i++) { ev(UI_EV_DOWN, 0); step(); }
+        CHECK(sh.sel[UI_SCR_SETTINGS] == AT_ABOUT);
         ev(UI_EV_OK, 0);
         CHECK(step() == 1 && sh.sub && sh.sel[UI_SCR_SETTINGS] == 0);
         for (int i = 0; i < 5; i++) { ev(UI_EV_DOWN, 0); step(); }
         CHECK(sh.sel[UI_SCR_SETTINGS] < 3);      /* three rows (the list wraps) */
         ev(UI_EV_RIGHT, 0); step();              /* nothing to change */
         ev(UI_EV_BACK, 0);
-        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
+        CHECK(step() == 1 && !sh.sub && sh.sel[UI_SCR_SETTINGS] == AT_ABOUT);
         /* Power off, the last row: two presses of OK with nothing between; any other key takes the question back */
         char b[UI_VAL_MAX];
         ev(UI_EV_DOWN, 0); step();
-        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_POWER);
+        CHECK(sh.sel[UI_SCR_SETTINGS] == AT_POWER);
         static const struct { uint8_t e; int8_t arg; } no[] = { { UI_EV_UP, 0 }, { UI_EV_DOWN, 0 }, { UI_EV_LEFT, 0 },
             { UI_EV_RIGHT, 0 }, { UI_EV_BACK, 0 }, { UI_EV_PLAY, 0 },
             { UI_EV_NOW, 0 }, { UI_EV_WHEEL, 1 } };
         for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++) {
             sh.scr = UI_SCR_SETTINGS;
-            sh.sel[UI_SCR_SETTINGS] = UI_SET_POWER;
-            sh.first[UI_SCR_SETTINGS] = UI_SET_POWER - 2;
+            sh.sel[UI_SCR_SETTINGS] = AT_POWER;
+            sh.first[UI_SCR_SETTINGS] = AT_POWER - 2;
             sh.dirty = UI_DIRTY_ALL;
             step();
             ev(UI_EV_OK, 0);
@@ -712,7 +728,7 @@ int main(void)
             CHECK(!b[0] && !sh.asked && !offs);
         }
         sh.scr = UI_SCR_SETTINGS;
-        sh.sel[UI_SCR_SETTINGS] = UI_SET_POWER;
+        sh.sel[UI_SCR_SETTINGS] = AT_POWER;
         ev(UI_EV_RIGHT, 0);
         CHECK(!sh.asked);
         ev(UI_EV_OK, 0); step();
@@ -769,7 +785,7 @@ int main(void)
         sh.ops = &none;
         sh.sel[UI_SCR_SETTINGS] = 0;
         ev(UI_EV_UP, 0); step();
-        CHECK(sh.sel[UI_SCR_SETTINGS] == UI_SET_ABOUT);
+        CHECK(sh.sel[UI_SCR_SETTINGS] == AT_ABOUT);
         sh.ops = &ops;
     }
     {   /* the track menu (B-8): Function held, over every screen, and back with everything as it was */
@@ -1026,7 +1042,7 @@ int main(void)
                         if (need > g.ra - ui_m.pad - tx)
                             fprintf(stderr, "CUT th %d set %d: %s | %s by %d\n", th, k2, l, b, need - (g.ra - ui_m.pad - tx));
                     }
-                if (i == UI_SET_ABOUT || i == UI_SET_POWER || i == UI_SET_KEYS || i == UI_SET_LONG || i == UI_SET_EQB) break;
+                if (i == UI_SET_ABOUT || i == UI_SET_READ || i == UI_SET_COVERS || i == UI_SET_POWER || i == UI_SET_KEYS || i == UI_SET_LONG || i == UI_SET_EQB) break;
                 sh.sel[UI_SCR_SETTINGS] = i;
                 ev(UI_EV_RIGHT, 0);
                 step();

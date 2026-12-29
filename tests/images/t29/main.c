@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * T29: apps from the card. The home app (apps/appmenu) comes from the firmware's slot; it lists MUNIX/APPS on the card and
+ * T29: apps from the card. The home app (apps/appmenu) comes from the firmware's slot; it lists .munix/apps on the card and
  * the internal volume and opens one, which runs in its place (services/appsrv/apps). FN goes home, Power + B held for 1 s
  * stops whatever runs, Power held for 2 s switches off. Reads only: the driver has no write code in this image. No sound.
  */

@@ -102,6 +102,9 @@ def _crc_table():
 
 
 _CRC_TABLE = _crc_table()
+_CRC_TABLES = [_CRC_TABLE]                       # [k][b]: the byte b with k more bytes after it, for eight bytes at a time
+for _ in range(7):
+    _CRC_TABLES.append([((c << 8) & 0xFFFFFFFF) ^ _CRC_TABLE[c >> 24] for c in _CRC_TABLES[-1]])
 
 
 def _mul(a: int, b: int) -> int:
@@ -122,13 +125,18 @@ for _ in range(8 * len(_ZERO_BLOCK)):
 
 
 def rkcrc32(data: bytes, crc: int = 0) -> int:
-    t = _CRC_TABLE
+    t, t1, t2, t3, t4, t5, t6, t7 = _CRC_TABLES
     for i in range(0, len(data), len(_ZERO_BLOCK)):
         block = data[i:i + len(_ZERO_BLOCK)]
         if block == _ZERO_BLOCK:                 # (an image with --reach-fw2 is mostly zeros)
             crc = _mul(crc, _ZERO_STEP)
             continue
-        for b in block:
+        whole = len(block) & ~7
+        for a, b in struct.iter_unpack(">II", block[:whole]):
+            a ^= crc
+            crc = (t7[a >> 24] ^ t6[a >> 16 & 0xFF] ^ t5[a >> 8 & 0xFF] ^ t4[a & 0xFF]
+                   ^ t3[b >> 24] ^ t2[b >> 16 & 0xFF] ^ t1[b >> 8 & 0xFF] ^ t[b & 0xFF])
+        for b in block[whole:]:
             crc = ((crc << 8) & 0xFFFFFFFF) ^ t[((crc >> 24) ^ b) & 0xFF]
     return crc
 

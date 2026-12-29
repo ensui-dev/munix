@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Apps that lie as files on a volume (specs services.md § 12.1): the list of the .mapp files in MUNIX/APPS with, for each,
+ * Apps that lie as files on a volume (specs services.md § 12.1): the list of the .mapp files in FS_HOME/apps with, for each,
  * why it can't run, and one of them into its arena, for apprun_start_from (munix/apprun.h). Only reads. The apps' view of it: munix/svc_apps.h.
  *
  * The list trusts the file's first 128 bytes and says so: whether the app is whole is known when it is loaded

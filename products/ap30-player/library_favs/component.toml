@@ -19,5 +19,5 @@ text = "Shows the tracks you marked as a list in the music library. Without it y
 [[buffer]]
 name = "ap30_library_favs"
 region = "PMUSRAM"
-base = 0x03094200
+base = 0x0309F900
 size = 0x200

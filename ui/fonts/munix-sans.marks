@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# MUNIX Sans: the marks over and under letters, drawn by hand for the pixel sizes (bold). A letter with a mark is its
+# letter and these, by Unicode's own table of what each is made of; tools/fontfile.py puts them into an image's font file.
+#   mark U+XXXX SIZE[,SIZE] over|under|right GAP    then rows of '.' and 'X', ended by a blank line
+#     over: centred, GAP empty rows above the letter; under: the first row GAP rows below the baseline row, centred;
+#     right: beside the letter, from its top down
+
+mark U+0300 12 over 1
+XX..
+.XX.
+
+mark U+0300 14,16 over 1
+XX..
+.XX.
+..XX
+
+mark U+0301 12 over 1
+..XX
+.XX.
+
+mark U+0301 14,16 over 1
+..XX
+.XX.
+XX..
+
+mark U+0302 12 over 1
+..XX..
+XX..XX
+
+mark U+0302 14,16 over 1
+..XX..
+.XXXX.
+XX..XX
+
+mark U+030C 12 over 1
+XX..XX
+..XX..
+
+mark U+030C 14,16 over 1
+XX..XX
+.XXXX.
+..XX..
+
+mark U+0303 12,14,16 over 1
+.XXX.XX
+XX.XXX.
+
+mark U+0308 12,14,16 over 1
+XX.XX
+XX.XX
+
+mark U+0307 12,14,16 over 1
+XX
+XX
+
+mark U+030A 12,14,16 over 0
+.XX.
+X..X
+.XX.
+
+mark U+0304 12,14,16 over 1
+XXXXXX
+XXXXXX
+
+mark U+0306 12,14,16 over 1
+XX..XX
+.XXXX.
+
+mark U+030B 12,14,16 over 1
+.XX.XX
+XX.XX.
+
+mark U+0327 12,14,16 under 0
+.XX.
+..XX
+XXX.
+
+mark U+0328 12,14,16 under 0
+.XX
+XX.
+.XX
+
+mark U+0326 12,14,16 under 1
+XX
+XX
+X.
+
+mark U+0315 12,14,16 right 1
+XX
+XX
+X.
+
+mark U+0312 12,14,16 over 1
+.XX
+XX.
+XX.

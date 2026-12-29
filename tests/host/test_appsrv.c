@@ -327,6 +327,21 @@ int main(int argc, char **argv)
     inapp_push(&inp, APP_KEY_UP, APP_IN_RELEASE, 0, 320);
     inapp_clear(&inp);
 
+    /* the wheel: the system's until the front app asks for its turns; given back, refused and forgotten */
+    CHECK(!inapp_wheel(&inp));
+    m = msg(APP_IN_WHEEL, 1, 0, 0, 0, 0);
+    CHECK(call(&srv, &other, APP_CAP_INPUT, &m) == SYS_ESTATE && !inapp_wheel(&inp));
+    m = msg(APP_IN_WHEEL, 1, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK && inapp_wheel(&inp));
+    m = msg(APP_IN_WHEEL, 2, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == SYS_EINVAL && inapp_wheel(&inp));
+    m = msg(APP_IN_WHEEL, 0, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK && !inapp_wheel(&inp));
+    m = msg(APP_IN_WHEEL, 1, 0, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK);
+    inapp_clear(&inp);                           /* the next app has to ask itself */
+    CHECK(!inapp_wheel(&inp));
+
     /* browser: a session per app, opened at a volume's root */
     m = msg(BRS_READ, 0, 1, (uint32_t)(uintptr_t)region, 60, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == SYS_ESTATE);      /* no session yet */
@@ -353,6 +368,15 @@ int main(int argc, char **argv)
     char *title = (char *)region + 1024;
     m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);     /* the root: the volume has no name */
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 0 && strcmp(title, "microSD") == 0);
+    struct fs_vol *rv = bra.br.vol;
+    strcpy(rv->label, "MY MUSIC");                                 /* a card's own name; the inside storage keeps its row's */
+    m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && strcmp(title, "MY MUSIC") == 0);
+    bra.cur = 1;
+    m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);
+    CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && strcmp(title, "Internal") == 0);
+    bra.cur = 0;
+    rv->label[0] = 0;
     m = msg(BRS_ENTER, 0, 0, 0, 0, 0);
     CHECK(call(&srv_io, &app, APP_CAP_MUSIC, &m) == APP_OK && m.w[1] == 1 && m.w[2] == 2);
     m = msg(BRS_INFO, (uint32_t)(uintptr_t)title, 0, 0, 0, 0);
@@ -683,11 +707,11 @@ int main(int argc, char **argv)
     sn.resume_in_s = 0;
     sysapp_update(&sya, &sn);
     CHECK(signalled == APP_EV_SYSTEM && ss->resume_in_s == 0);
-    sysapp_versions(&sya, "0.1.0-dev", "0.2.3-alpha.1");
+    sysapp_versions(&sya, "0.1.0-dev", "my player", "0.2.3-alpha.1");
     CHECK(SYSI_STATUS_HAS(ss->size, read_errs) && ss->read_errs == 3 && strcmp(ss->kernel, "0.1.0-dev") == 0 &&
-          strcmp(ss->product, "0.2.3-alpha.1") == 0);
-    sysapp_versions(&sya, "0.1.0-a-very-long-pre-release", 0);   /* cut to fit, NUL-terminated */
-    CHECK(strlen(ss->kernel) == 15 && ss->product[0] == 0);
+          strcmp(ss->product, "0.2.3-alpha.1") == 0 && SYSI_STATUS_HAS(ss->size, name) && strcmp(ss->name, "my player") == 0);
+    sysapp_versions(&sya, "0.1.0-a-very-long-pre-release", 0, 0);   /* cut to fit, NUL-terminated */
+    CHECK(strlen(ss->kernel) == 15 && ss->product[0] == 0 && ss->name[0] == 0);
     m = msg(SYSI_POLICY, 60, 80, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
     m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);

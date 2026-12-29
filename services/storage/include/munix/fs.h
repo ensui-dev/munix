@@ -23,6 +23,8 @@
 #define FS_EXFAT 2
 
 #define FS_ATTR_DIR  0x10u
+#define FS_ATTR_HIDDEN 0x02u
+#define FS_ATTR_SYSTEM 0x04u
 #define FS_NAME_MAX  255                         /* bytes of UTF-8 (whole characters; an 8.3 name: ASCII, others as ?), NUL */
 
 typedef int (*fs_read_fn)(void *ctx, uint32_t lba, uint32_t n, void *buf);
@@ -46,6 +48,10 @@ struct fs_share {
 #include "config.h"
 #endif
 #endif
+/* the firmware's own folder in a volume's root (the image option storage.folder), hidden: fonts, themes, apps, the
+ * library's index. Compared without case, as all names on these volumes. */
+extern const char fs_home[];                     /* (one string, in fs.c) */
+#define FS_HOME fs_home
 /* directory sectors read at a time (storage.dir_window, default 8, within one cluster): listing a folder of many
  * long-named files costs a card command per 128 entries instead of per 16 */
 #ifndef FS_DIR_WINDOW

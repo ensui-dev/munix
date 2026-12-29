@@ -51,4 +51,16 @@ static inline void library_chain(struct library *l, appsrv_fn next, void *ctx) {
 /* an appsrv_fn, ctx = the struct library: in the task that serves APP_CAP_MUSIC */
 int32_t library_serve(void *l, const struct appsrv_caller *c, k_msg_t *m);
 
+/* What a firmware on trial wants to know, all since the start; only with the option library-task.times (off by default).
+   A look for changes or a reading that something interrupted counts from where it went on; its rests are in it */
+struct library_times {                           /* 28 bytes */
+    uint32_t ended;                              /* goes up when one of either has ended, also in a failure */
+    uint32_t songs;                              /* in the lists then */
+    uint32_t look_ms;                            /* the last look that found nothing changed */
+    uint32_t read_ms, sort_ms;                   /* the last reading that wrote the lists, and its part from the last song on */
+    uint32_t write_ms;                           /* the longest single write to the home */
+    uint32_t stack;                              /* bytes of the task's stack that were never used */
+};
+void library_times(struct library_times *t);     /* from any task; not from an interrupt */
+
 #endif

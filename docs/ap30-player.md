@@ -25,7 +25,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     hardware's own cut comes at about 8 s and saves nothing);
   * the screen goes off after the screen-off setting (30 s by default, `SYSI_POLICY` changes it);
   * while off, keys reach the player directly (pocket control) and the wheel sets the volume: Play, Left and Right
-    are play / pause, previous and next, or what Settings > Keys and Long press give them; any other key works only
+    are play / pause, previous and next, or what Settings > Buttons > Keys and Long press give them; any other key works only
     when the user gave it an action of the player (play / pause, next, previous, 10 s forward or back, mute). A key
     with a long press does its short action when it is let go, as with the screen on; one that went down before the
     screen went off does nothing. The decision is `settings_key_off()`. The panel sleeps and core A drops to 50 MHz;
@@ -69,11 +69,15 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   volumes are there and a change counter; nothing is read), asked once a second while the list or a volume's root
   is on the screen.
 * **Cover art (phase 3):** the UI app decodes the playing track's embedded picture itself (services/image's JPEG
-  decoder, compiled into the app), row by row straight into the cover box through `ui_cover_row`, masked or dithered
-  per theme. The base only hands out the picture's bytes: `BRS_PIC` (its kind, length and a token per track, from
+  decoder, compiled into the app). The base only hands out the picture's bytes: `BRS_PIC` (its kind, length and a token per track, from
   the tag reader's note of where the picture is) and `BRS_PIC_READ` (512 bytes at a time) on the browser server,
-  whose task may block on the card. No whole picture is held anywhere: the app keeps the decoder's tables (5.1 KB)
-  and a 6 KB work buffer; the base gave up its own FAT volume (4 KB) and keeps 12 bytes per track.
+  whose task may block on the card. The app needs the decoder's tables (5.1 KB) and a 6 KB work buffer; the base gave
+  up its own FAT volume (4 KB) and keeps 12 bytes per track. **Kept since 2026-12-28:** a picture is decoded once and
+  stays packed in the app, two colours and two steps between them for each 4 x 4 pixels (6.1 KB for 112 x 112). The song's
+  screen is drawn from it at once when it comes back, in the four shades or in full colour. After a skip the box is empty
+  until the new cover is there, and an album's one cover stays. Back to
+  the song from home in ap30emu, with a JPEG of 600 x 600 (27 KB): the cover is whole about
+  0.04 s after Function is let go; decoded again each time, it was 0.24 s.
 * **USB storage mode (phase 2,** M13a's driver and class**):** with USB power the device starts. A computer then sees
   LUN 0 "AP30 INTERNAL" (the internal user volume) and LUN 1 "AP30 MICROSD" (the whole card), both **read-only**:
   writes fail as write-protected. The player and the browser go on reading the same media: two readers, no writer,
@@ -97,15 +101,33 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   after the start-up card is sent (M-058). ap30emu: the menu is drawn 0.40 s after the first stage begins; the
   loader's own time is not in that. On the device, from a restart to the player's USB in the computer's log: 1.53 s with a
   build that has this start and more (one restart), 2.71 to 2.74 s before; device_queue.md row 35 has the rest.
-* **Track menu (UI backlog B-8):** holding Function (400 ms) opens a menu for the track playing, over any screen. It holds
-  Repeat track (On / Off), EQ (the preset, as in Settings) and Show in Folders, which lists the track's folder with the
-  track selected. Show in Folders is dimmed while no track is open or its card is out. OK acts; Left and Right step the
-  first two rows. Back, or Function held again, closes it, and the screen under it is as it was left.
-  * Because Function now has a long press, its short press (Now playing) acts when the key is let go.
-  * A key's own setting comes first: an action chosen for Function in Settings > Long press stays, and the menu then has no
-    key until Track menu is chosen there for one. The same with Nothing. "Reset to default" in that list gives it back to
-    Function.
-  * With the screen off the menu does not open.
+* **Home:** with the library switched on, the player's home is the library's first screen: Artists, Albums, Songs, Genres,
+  Playlists (Favourites is its first row), Folders and Settings. Function goes there from anywhere, and pressed again
+  there it returns to the place it came from: the screen, its list and the row. When home was reached another way, it goes to
+  the song. The playing song's line under the rows can be chosen like a row, and OK opens the song. After switching on the player goes to the song it was at, or stays at home without one. While the music is read for
+  the first time, home says so with the waiting sign, how many songs of how many, and Folders works meanwhile. Without the
+  library, as in the image today, home is the menu.
+* **The song's options (UI backlog B-8):** OK on the song, or holding Function (400 ms) anywhere, opens them beside the song:
+  Favourite, Repeat (On / Off), Equaliser (the preset, as in Settings) and Show folder, which lists the song's folder with the
+  song selected. A row that can't be used now is dimmed, and OK on it says why. Left and Right step the others. Back, or
+  Function held again, closes them, and the screen under them is as it was left.
+  * Because Function has a long press, its short press acts when the key is let go.
+  * A key's own setting comes first: an action chosen for Function in Settings > Buttons > Long press stays, and the
+    options then have no key until Options is chosen there for one. The same with Nothing. "Reset to default" in that list
+    gives it back to Function.
+  * With the screen off the options do not open.
+* **Settings** has five groups: Sound (Equaliser, Highest volume, Volume unit), Screen (Colours, Covers, Text
+  size, Brightness, Screen off, Battery %), Buttons (Wheel, Keys, Long press), Music (Read card again) and System (About,
+  Switch off). Under a group's rows stands what the selected setting is for. Covers: drawn in the screen's four shades, or in
+  full colour.
+  * **Equaliser** is one screen with the five bands side by side, 60 Hz to 12 kHz, each from -12 to +12 dB round a middle
+    line, so its shape shows what it does. Left and Right choose a band, Up and Down change it by 1 dB, OK goes to the next
+    preset and after the last to your own bands. A preset shows what its filters do at the five bands; changing a band there
+    begins with that and makes it your own.
+  * **Brightness** goes from 0 to 100 % on a sheet at the foot, by the wheel or the arrows, in steps of 5 and below 10 in
+    steps of 1; the screen follows at once. Highest volume has the same sheet.
+* **The wheel** scrolls whatever is a list and is the volume everywhere else; Settings > Buttons > Wheel makes it the volume
+  only.
 * **Settings on the internal flash (since 2026-12-27, after M12b passed):** everything the user sets, the volume, the
   key actions and the place in the music are kept through a switch-off, an empty battery and an update.
   * Saved 3 s after the last change (a lowered volume or limit after about 0.5 s), the place every 60 s and on a pause
@@ -146,28 +168,34 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   main image's vector table. The letters of the large sizes are no longer linked into the main program (23 KB less):
   they are read from the image's font file as they are needed, with a cache of 10 KB in the UI app. "MUNIX", the digits
   and % stay built in, and without the file the titles are drawn in a built-in size.
+  **121 KB on 2026-12-28** (124 032 bytes): the main program starts at 0x03053000, and the arena takes the 8 KB more
+  below it. The base keeps 200 704 bytes for its code.
+* **Letters beyond ASCII:** the image's font file also has the Latin letters with marks (é, ã, š, ł) and signs such as ’ “ €
+  in the player's own letters, at each text size. Japanese and everything else comes from a font file on the card or the
+  internal storage.
 * **The volume, 0 to 100 (F-011):** 0 is silent; 1 to 41 are -80 to -40 dB and 81 to 100 are -20 to -1 dB in 1 dB
   steps, 41 to 81 are -40 to -20 dB in 0.5 dB steps. The wheel stops at the highest level the user allows (Settings >
-  Max volume, 81 at first; above it the setting asks). A lowered limit brings a louder volume down at once, and an app
+  Sound > Highest volume, 81 at first; above it the setting asks). A lowered limit brings a louder volume down at once, and an app
   can only ask for steps, never for a level. A volume stored before the levels is taken over at the same loudness.
   A lowered volume or limit is stored about half a second after the last change, a raised one after 3 s, so a cut soon
   after turning it down does not bring the louder one back.
-* **Key actions (F-010, UI backlog B-7):** Settings > Keys and Long press give each key an action of the UI or the player
+* **Key actions (F-010, UI backlog B-7):** Settings > Buttons > Keys and Long press give each key an action of the UI or the player
   (`SETK_KEYMAP`), short and long. With the screen off, Play, Left and Right keep play / pause, previous and next.
-* **Favourites (F-001, UI backlog B-8):** the track menu (Function held) starts with Favourite, Yes or No, for the playing
+* **Favourites (F-001, UI backlog B-8):** the song's options start with Favourite, Yes or No, for the playing
   track; OK, Left and Right change it. When a change can't be made or kept, the row says why. The list of all
   favourites is one of the library's; it shows once the library is switched on.
 * **Playlists (`products/ap30-player/playlists`):** the `.m3u` and `.m3u8` files on the card are lists of the library, by
   name, once it is switched on. They are read when the library is, and only read. An entry is the song at its path; if
   there is none, the one song with that file name in a folder of that name. Others are left out. At most 256 lists.
   With 4,010 songs in ap30emu, three lists, one of 2,000 songs, add 3 s to the 21 s of a first reading.
-* **Theme files (UI backlog S-1):** `.mthm` files in `MUNIX/THEMES` on the internal volume and the card, at most 32,
+* **Theme files (UI backlog S-1):** `.mthm` files in `.munix/themes` on the internal volume and the card, at most 32,
   listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
   (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
   files on an exFAT card during playback: 26 ms for the first list, then from RAM, and about 1 ms to read a theme. The
   chosen name is a setting (0x010A), kept like the others. **Not usable with the player's own look:** a theme file
-  builds on the kit's dark or light theme, and this image has neither. The player's two colourings are blue and pale
-  (`products/ap30-player/ui/look`); Settings > Colours lists them, and a theme file chosen there says "Damaged".
+  builds on the kit's dark or light theme, and this image has neither, so its UI app is built without the code that reads
+  them. The player's two colourings are blue and pale
+  (`products/ap30-player/ui/look`); Settings > Screen > Colours lists only them.
 * **Folders:** up to 4096 playable files, 128 of them held at a time (F-005), names cut at 39 characters.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
@@ -245,17 +273,23 @@ part of the boost at the test tone).
 reads "Remapped") and playback went on.
 
 **The backlight (same day):** the Backlight setting drives PWM0 channel 0 (GPIO2_A4 at 15 kHz, as stock; the duty
-is the off time, M4 DI-6): 5..100 % is an on-time of 10..100 % (100 % is the pin high as a GPIO, so the PWM's clock
-stays off). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emulator read 0x00; fixed in ap30emu d529e8a):
+is the off time, M4 DI-6): 5..100 % was an on-time of 10..100 % (100 % is the pin high as a GPIO, so the PWM's clock
+stays off; since 2026-12-28 as below). ap30emu's frame log, with its GPIO2_A4 mux read at GRF 0x40 (the emulator read 0x00; fixed in ap30emu d529e8a):
 622 per mille at 60 % (the default), 811 at 80 %, 1000 at 100 %; 0 with the screen off by Power, 811 again on
 (the period counted again for the restored clock).
+
+**Even steps and a darker low end (2026-12-28):** used on the player, 20 % was still bright, and nothing went below it. An eye sees a
+quarter of the light as about half as bright, so the percentage now follows the eye (`boards/ap30/base`, `munix/backlight.h`): 60 % is
+an on-time of 33 % (it was 62 %), 20 % is 5 % (it was 24 %), 0 is 1 %: the least light, not dark. At 15 kHz the light goes out
+below 10 % (M4 R10), as its driver doesn't pass such short pulses. So below that the pulse keeps its 6.7 us and comes less often, down
+to 1.65 kHz. **To be seen on the device:** is the light steady and visible at 0, and is anything heard from it in headphones.
 
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
 played. It now names the coming track at once: the title 0.15 s after Play. Fixed the same day (found by review): in that window a skip, seek or resume reported frame 0, not its target, so a second seek or a Previous would have started from 0 and the resume point could have been saved as 0; it now reports the target (after a reset the now-bar shows the resume time at once). A noise track showed that nothing of
 the track is lost to that wait but the DAC's 37 ms ramp-in.
 
-**Fonts beyond ASCII (same day, F-006, D-035):** at boot the base looks for the first `.mfnt` file in `MUNIX/FONTS` on
+**Fonts beyond ASCII (same day, F-006, D-035):** at boot the base looks for the first `.mfnt` file in `MUNIX/FONTS` (since 2026-12-28 `.munix/fonts`, a hidden folder) on
 the internal user volume, then on the microSD, maps it through its extents and reads it through that volume's block
 server; the font service (on the browser's server task, so every volume read stays in one task) serves the UI app's
 glyphs. A card holding the font file can be pulled: the service drops it and looks again when the card is back. The
@@ -281,7 +315,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 8749d69990133bb4ebd22d4bb90765a29792c74b08b697284d7f7204cb3524d5.
+Image sha256 c140cb2b6d0d2443f3d1ae349429a91b532b6e36aaa5c8e168dde524d851884c.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

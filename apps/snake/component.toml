@@ -17,3 +17,7 @@ id = "org.munix.snake"
 version = "1.0.1"
 perms = ["display", "input"]
 stack = 2048
+
+[about]
+title = "Snake"
+text = "The classic game. Steer with the arrows; every bite makes you longer."

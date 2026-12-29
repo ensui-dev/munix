@@ -12,3 +12,11 @@ requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "pane
 sources = ["main.c"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# KEEP.BIN is written in pieces of this size
+[[buffer]]
+name = "t25_wide"
+region = "SYSRAM0"
+base = 0x03010000
+size = 0x10000
+align = 8

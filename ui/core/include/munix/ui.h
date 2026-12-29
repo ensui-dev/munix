@@ -126,6 +126,8 @@ struct ui {
 #define UI_ITEM_ON 1u
 #define UI_ITEM_YIELD 2u                             /* a list row's label gets the room first; what is left is the value's,
                                                         and none is drawn when that is only a scrap (L-7) */
+#define UI_ITEM_OPENS 8u                             /* OK opens it, whatever its icon says (the folder that plays) */
+#define UI_ITEM_DOES 4u                              /* OK does it at once, it opens nothing */
 struct ui_item {
     uint8_t icon;                                /* enum ui_icon or UI_ICON_NONE */
     uint8_t enabled;                             /* 0 dimmed, UI_ITEM_ON; | UI_ITEM_YIELD: the value gives way */

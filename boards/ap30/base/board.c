@@ -8,6 +8,7 @@
 #include "rknanod/grf.h"
 #include "munix/rk_clk.h"
 #include "munix/rk_pwm.h"
+#include "munix/backlight.h"
 #include "munix/board.h"
 
 void board_early_init(void)
@@ -32,9 +33,8 @@ void board_early_init(void)
 
 void board_backlight(unsigned percent)
 {
-    unsigned pct = percent > 100u ? 100u : percent < 5u ? 5u : percent;
-    uint32_t off_pm = percent ? 1000u - (100u + (pct - 5u) * 900u / 95u) : 1000u;
-    if (percent && off_pm && rk_pwm_start(0, 0, rk_clk_pclk_hz(), 15000u, off_pm, 0)) {
+    uint32_t on = backlight_on_pm(percent);
+    if (percent && on < 1000u && rk_pwm_start(0, 0, rk_clk_pclk_hz(), backlight_hz(on), 1000u - on, 0)) {
         GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0300u, 0x0100u);   /* GPIO2_A4 = pwm0_out (after the start) */
         return;
     }

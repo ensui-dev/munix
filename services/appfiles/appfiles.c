@@ -60,7 +60,7 @@ static void add(struct appfiles *a, struct fs_vol *v, unsigned vol, uint32_t gen
 
 int appfiles_scan(struct appfiles *a, struct fs_vol *v, unsigned vol)
 {
-    static const char *const path[2] = { "MUNIX", "APPS" };
+    static const char *const path[2] = { FS_HOME, "APPS" };
     static const char *const ext[1] = { "MAPP" };
     struct fs_entry *e = a->ent;
     uint32_t gen = v->gen, changes = v->changes;

@@ -94,8 +94,8 @@ size = 0x22B00
 name = "ap30_player_arena"
 region = "SYSRAM0"
 base = 0x03034B00
-size = 0x1C500
-across = true                                   # its last 4 KiB lie in SYSRAM1, below the code
+size = 0x1E500
+across = true                                   # its last 12 KiB lie in SYSRAM1, below the code
 
 # the browser's second folder chunk (F-004: a screen across a chunk border reads nothing), in the boot loader's data
 # area (NOLOAD; the browser writes it before it reads it)

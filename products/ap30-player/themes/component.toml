@@ -14,7 +14,7 @@ include = []
 
 [about]
 title = "Theme files"
-text = "Finds theme files on the card and the internal storage. Without it only the built-in themes remain."
+text = "Finds theme files on the card and the internal storage. They don't work with this player's new look yet, so you can leave this out."
 
 # the theme files' list (UI backlog S-1): 32 themes of 28 bytes, read again after each change of the volumes
 [[buffer]]

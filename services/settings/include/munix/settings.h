@@ -38,6 +38,7 @@
 #define SET_K_VOL_LEVEL   0x010Bu                /* u8: the volume, 0 (silent) .. 100 (munix/svc_player.h pl_vol_hdb) */
 #define SET_K_VOL_LIMIT   0x010Cu                /* u8: the highest level the wheel reaches, 1..100 */
 #define SET_K_VOL_SHOW    0x010Du                /* u8: the volume shown as 0 its level, 1 dB, 2 its level with a % sign */
+#define SET_K_COVER       0x010Eu                /* u8: covers 0 in the look's own shades, 1 in full colour */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
@@ -53,7 +54,7 @@
 #define SET_THEME_NAMEC   16u                    /* with its end */
 #define SET_KEYMAP_MAX    16u                    /* a short and a long press per key */
 #define SET_EQ_BANDS      10u
-#define SET_BL_MIN        5u
+#define SET_BL_MIN        0u
 #define SET_ACCENTS       6u
 #define SET_RESUME_PLAYING 1u                    /* flags: it was playing (not paused) */
 #define SET_SRC_WORDS     7u
@@ -70,7 +71,7 @@ struct set_values {
     uint8_t vol_level, vol_limit, vol_show;      /* vol_level <= vol_limit, after a load and after a new limit */
     uint8_t theme, wheel, backlight;
     uint8_t np_layout, density, accent, font;
-    uint8_t batt_pct, text_size;
+    uint8_t batt_pct, text_size, cover;
     uint16_t screen_off_s;
     uint8_t nkeymap, keymap[SET_KEYMAP_MAX][2];
     uint8_t eq_on, eq_n;

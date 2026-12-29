@@ -49,7 +49,7 @@ static inline unsigned ui_eq_block_of(const struct set_values *v, uint8_t b[4u +
 static inline struct ui_prefs ui_prefs_from(const struct set_values *v)
 {
     struct ui_prefs p = { v->theme, v->font, v->density, v->np_layout, v->wheel, v->backlight, v->screen_off_s, 0,
-                          { 0 }, { 0 }, v->batt_pct, v->text_size, { 0 }, v->vol_show, v->vol_limit, { 0 } };
+                          { 0 }, { 0 }, v->batt_pct, v->text_size, { 0 }, v->vol_show, v->vol_limit, { 0 }, v->cover };
     __builtin_memcpy(p.theme_file, v->theme_file, sizeof p.theme_file);
     uint8_t b[4u + SET_EQ_BANDS * 9u];
     ui_eq_from_block(b, ui_eq_block_of(v, b), &p);
@@ -66,6 +66,7 @@ static inline void ui_prefs_keep(struct settings *s, const struct ui_prefs *p, u
     s->v.density = p->density;
     s->v.np_layout = p->np_layout;
     s->v.wheel = p->wheel;
+    s->v.cover = p->cover_full;
     s->v.batt_pct = p->batt_pct;
     s->v.text_size = p->text_size;
     s->v.vol_show = p->vol_show;
