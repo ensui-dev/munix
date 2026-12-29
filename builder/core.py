@@ -126,6 +126,17 @@ def _tool(root, name):
     return mod
 
 
+def fit_args(entry):
+    """One entry of GEN_RES_FITS, "name:app:bytes" or "name:app:bytes:pool:guard" (tools/gen.py): the app, and what
+    tools/appfit.py is asked about it. The Makefile's RES_FIT_CMDS asks the same."""
+    name, app, room, *pool = entry.split(":")
+    args = [room, "--name", name]
+    if pool:
+        kib, guard = pool
+        args += ["--pool", kib, "--guard", guard]
+    return app, args
+
+
 # ---- a small TOML writer: what a product manifest holds -----------------------------------------------------------
 
 def _value(v):
@@ -475,10 +486,10 @@ class Builder:
                 os.remove(stamp)
             raise TooLarge(over)
         for r in v["GEN_RES_FITS"].split():      # an app that names its arena has to fit there (the Makefile's RES_FIT_CMDS)
-            n, a, room = r.split(":")
+            app, args = fit_args(r)
             said = io.StringIO()
             with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
-                code = self.appfit.main([self.path("build", name, "apps", a + ".mapp"), room, "--name", n])
+                code = self.appfit.main([self.path("build", name, "apps", app + ".mapp"), *args])
             if code:
                 raise Refused(said.getvalue().splitlines())
         with open(stamp, "w") as f:

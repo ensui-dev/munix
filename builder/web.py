@@ -16,6 +16,34 @@ import core
 MOST = 10                                        # parts linked in that can be chosen: 2^10 combinations at most
 
 
+def _goes(b, base, without):
+    try:
+        b.resolve(core.Choice(base, "figures", without), full=False)
+    except core.Refused:
+        return False
+    return True
+
+
+def choosable(b, base, names, can):
+    """`can`, the parts that can be left out alone, and those that can be left out together with every part that needs
+    them; and for each part the ones it needs among these"""
+    can, needs = set(can), {}
+    while True:
+        found = False
+        for q in (n for n in names if n not in can):
+            users = [n for n in names if n in can]
+            if not _goes(b, base, [q, *users]):
+                continue
+            for w in users:                     # (all others stay out: only w can be the one that wants q)
+                if not _goes(b, base, [q, *(n for n in users if n != w)]):
+                    needs.setdefault(w, []).append(q)
+            can.add(q)
+            found = True
+            break
+        if not found:
+            return can, needs
+
+
 def figures(b, base):
     base = b.find_base(base)
     res = b.resolve(core.Choice(base, "figures"))
@@ -25,19 +53,8 @@ def figures(b, base):
     stored = {n for n, _, _ in b._store(v, "x")}
     parts = [p for p in res.parts if not p.follows]
     alone = b.optional(base)
-    # a part another choosable one needs can be left out together with that one
     names = [p.name for p in parts if p.layer not in ("app", "codec-module") and p.dir.rstrip("/") != os.path.dirname(base)]
-    needs, can = {}, {p.name for p in parts if alone[p.name] is None}
-    for q in names:
-        if q in can:
-            continue
-        for w in sorted(can & set(names)):
-            try:
-                b.resolve(core.Choice(base, "figures", [q, w]), full=False)
-            except core.Refused:
-                continue
-            needs.setdefault(w, []).append(q)
-    can |= {q for n in needs.values() for q in n}
+    can, needs = choosable(b, base, names, {p.name for p in parts if alone[p.name] is None})
     linked = [n for n in names if n in can]
     if len(linked) > MOST:
         raise core.Refused([f"{len(linked)} parts to choose from: too many to work out every combination"])

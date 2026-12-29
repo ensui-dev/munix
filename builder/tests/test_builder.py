@@ -7,6 +7,7 @@ also real builds: the choice compiled and joined must be the same file, and the 
 """
 import hashlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -191,6 +192,16 @@ class ThisRepository(unittest.TestCase):
             r = b.resolve(core.Choice(base))
             self.assertEqual(r.product, b.gen.load_toml(os.path.join(ROOT, base)))
 
+    def test_app_fits_are_asked_as_the_build_asks(self):
+        """every app that names its arena: the entry gen.py writes for it is understood, with the memory it borrows"""
+        self.assertEqual(core.fit_args("x.mapp:x:3968"), ("x", ["3968", "--name", "x.mapp"]))
+        self.assertEqual(core.fit_args("x.mapp:x:3968:2:128"), ("x", ["3968", "--name", "x.mapp", "--pool", "2", "--guard", "128"]))
+        b = core.Builder(ROOT)
+        fits = [e for base in b.bases() for e in b._vars(b.resolve(core.Choice(base)), "x")["GEN_RES_FITS"].split()]
+        self.assertTrue(fits)
+        for e in fits:
+            self.assertEqual(core.fit_args(e)[0], e.split(":")[1])
+
     def test_no_product_board_or_part_is_named(self):
         b = core.Builder(ROOT)
         text = ""
@@ -201,6 +212,20 @@ class ThisRepository(unittest.TestCase):
             product = b.gen.load_toml(os.path.join(ROOT, base))
             for n in [product["product"]["name"]] + [p.name for p in b.parts(product) if "-" in p.name and p.name not in b.gen.LAYERS]:
                 self.assertNotIn(n, text)
+
+
+def addresses(data):
+    """web addresses in a file, as plain and as 16-bit text: a site can move, a firmware on a device keeps what it says"""
+    pat = rb"(?i)https?:/|www\.|[a-z0-9-]{3,}\.(?:dev|com|org|net)\b"
+    wide = b"\n".join(m[0][::2] for m in re.finditer(rb"(?:[\x20-\x7e]\0){6,}", data))
+    return sorted({m[0] for d in (data, wide) for m in re.finditer(pat, d)})
+
+
+class NoAddress(unittest.TestCase):
+    def test_found(self):
+        self.assertEqual(addresses(b"\1\2see https://example.org/x\0"), [b"example.org", b"https:/"])
+        self.assertEqual(addresses("\u4e00 at example.org \u4e00".encode("utf-16-le")), [b"example.org"])
+        self.assertEqual(addresses(b"Search online for MUNIX apps. SONG.FLAC, main.c"), [])
 
 
 @unittest.skipUnless(os.environ.get("BUILDER_BUILD"), "real builds only with BUILDER_BUILD=1")
@@ -228,7 +253,10 @@ class Real(unittest.TestCase):
                 before = [(x.name, x.used) for x in b.limits(r)]
                 with tempfile.TemporaryDirectory() as d:
                     j = self.sha(b.join(r, os.path.join(d, "j")))
-                c = self.sha(b.build(r))         # (each into the same folder: an image left from the last one shows)
+                image = b.build(r)               # (each into the same folder: an image left from the last one shows)
+                c = self.sha(image)
+                with open(image, "rb") as f:
+                    self.assertEqual(addresses(f.read()), [], part)
                 self.assertEqual(j, c, part)
                 self.assertEqual(before, [(x.name, x.used) for x in b.limits(r)], part)
 

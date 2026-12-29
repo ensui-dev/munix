@@ -130,6 +130,34 @@ class Pick(unittest.TestCase):
             self.assertIsNone(pick(m, rest, made))
 
 
+class Choosable(unittest.TestCase):
+    """which parts the page offers, on a made-up firmware: who needs whom is all that counts"""
+    def offered(self, wants, names, base=()):
+        class Fake:
+            @staticmethod
+            def resolve(choice, full=True):
+                out = set(choice.without)
+                for part, needed in {**wants, "base": base}.items():
+                    if part not in out and out & set(needed):
+                        raise core.Refused([part])
+        alone = {n for n in names if web._goes(Fake, "x", [n])}
+        return web.choosable(Fake, "x", names, alone)
+
+    def test_needed_by_several(self):
+        can, needs = self.offered({"lists": ["songs"], "search": ["songs"]}, ["songs", "lists", "search", "sound"])
+        self.assertEqual(can, {"songs", "lists", "search", "sound"})
+        self.assertEqual(needs, {"lists": ["songs"], "search": ["songs"]})
+
+    def test_one_behind_the_other(self):
+        can, needs = self.offered({"a": ["b"], "b": ["c"]}, ["a", "b", "c"])
+        self.assertEqual(can, {"a", "b", "c"})
+        self.assertEqual({k: sorted(v) for k, v in needs.items()}, {"a": ["b", "c"], "b": ["c"]})
+
+    def test_needed_by_the_firmware(self):
+        can, needs = self.offered({"a": ["b"]}, ["a", "b"], base=["b"])
+        self.assertEqual((can, needs), ({"a"}, {}))
+
+
 @unittest.skipUnless(os.environ.get("BUILDER_BUILD"), "real builds only with BUILDER_BUILD=1")
 class Real(unittest.TestCase):
     """every firmware, and each part that can be left out: joined from the pack, with no compiler to be found, and compiled"""
