@@ -56,7 +56,7 @@ struct ap30_lists {                              /* playing from lists (munix/pl
     int (*open)(const struct player_src *s, uint32_t *row, uint32_t *total);
     int (*rows)(uint32_t first, unsigned n, struct pg_slot *out);
     int32_t (*request)(const struct appsrv_caller *c, const k_msg_t *m);
-    int (*kept)(const uint32_t **w);
+    int (*kept)(const uint32_t **w);             /* < 0: not about the song that plays yet */
     int (*waiting)(void);
 };
 void ap30_play_lists(const struct ap30_lists *l);        /* PART_READY or PART_LATE; copied */

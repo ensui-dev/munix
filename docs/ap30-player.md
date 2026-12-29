@@ -334,7 +334,8 @@ song before it for a moment; the page has the chosen title at once now, and the 
 the library's files switched on, the page after a start first gave the song's place in its folder and then its place in the list
 it was played from; the player says that the place is about to change (`pl_status.place_soon`, 3 s at most), and the page leaves
 it out until then. While the folders are looked through, the library counts the songs found, so that the screen shows something
-is happening.
+is happening. Next and Previous pressed before the list is there wait for it, and what is stored for the next start is
+always of one song (M-097, M-098).
 
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
@@ -367,7 +368,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 118ebf913984dc40989cb85e167e4e58dc624d11dd84113a7b55cfcc2356c9b6.
+Image sha256 83e89615f862633392b62a48409516e65f1cd24b99770b4cd0ca6c9151987121.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and
@@ -400,7 +401,7 @@ skipped files and 0 read errors (About).
 2026-12-27, the image of munix de5b026 (sha256 ced58204...), further use: the card pulled during playback pauses, and
 the song goes on at the same time once it is back.
 
-2026-12-26, the image of munix de5b026 (sha256 ced58204...), used by its owner with a card of 134 and more tracks:
+2026-12-26, the image of munix de5b026 (sha256 ced58204...), used by its owner with their own card:
 * **As expected:** the battery level after a start on USB power (M-033); the wheel before the first track (M-034); the
   time after a pause (M-035); Function to Now playing and back; About's values while scrolled (M-036, by the user's
   impression); track 128 into 129 without a gap, as far as heard.

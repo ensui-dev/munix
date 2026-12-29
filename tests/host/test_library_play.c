@@ -27,6 +27,8 @@ int player_track(int t, struct player_track *x) { memset(x, 0, sizeof *x); x->ha
 int player_base(void) { return 0; }
 int player_count(void) { return 5; }
 int player_turn(void) { return 0; }
+static int hold;
+void player_hold(int on) { hold = on; }
 int player_adopting(void) { return adopting; }
 void player_adopt_list(const struct player_src *s) { (void)s; adopted++; adopting = 1; }
 void player_open_list(unsigned v, const struct player_src *s) { (void)v; (void)s; }
@@ -94,11 +96,12 @@ static void settled(int n, int row)
     CHECK(folder == (uint32_t)(n * 100 + row) && song_at == row && player_st.folder_id == folder_id);
     CHECK(library_play_kept(&w) == 1 && w && (w[0] & 255u) == 3 && w[0] >> 16 == (uint32_t)row && w[1] == (uint32_t)n && w[5] == (uint32_t)row);
 }
+static int known(void) { const uint32_t *w; return library_play_kept(&w); }
 static void rest(void) { for (int i = 0; i < 4; i++) { loop(); task(); } }
 
 /* ---- the wait for the list from before a restart */
 static void ms(uint32_t n) { now += (k_time_t)n * K_TICKS_PER_MS; }
-static int waits(void) { loop(); return library_play_waiting(); }
+static int waits(void) { loop(); int w = library_play_waiting(); CHECK(hold == w); return w; }
 static void state(int s) { lib.app.st.vol[0].state = (uint8_t)s; view.x.cur = s == LIB_ST_READY ? 0 : -1; }
 static void never_again(void)
 {
@@ -186,6 +189,24 @@ int main(int argc, char **argv)
     open_list(1, 2); rest(); settled(1, 2);
     { uint32_t id = player_st.folder_id; open_list(2, 2); player_st.folder_id = id; }
     rest(); settled(2, 2);
+
+    /* what is stored for the next start is of one song: nothing until the answer about the one that plays was looked at */
+    what = "nothing to store in between";
+    open_list(8, 0); rest(); settled(8, 0);
+    CHECK(known() == 1);
+    at = 1; player_st.folder_id = 0; CHECK(known() == -1);
+    loop(); CHECK(known() == -1);
+    task(); CHECK(known() == -1);
+    loop(); CHECK(known() == 1); settled(8, 1);
+    for (int i = 0; i < 9; i++) {                /* songs that change before their answer: still nothing of two */
+        at = 2 + i % 3; player_st.folder_id = 0; CHECK(known() == -1);
+        loop(); CHECK(known() == -1); task();
+    }
+    rest(); settled(8, at);
+    open_list(9, at); CHECK(known() == -1); rest(); settled(9, at);        /* the same place in another list */
+    silent = 1; CHECK(known() == 1); silent = 0;
+    listing = 0; at = 3; CHECK(known() == 1);    /* a folder: as ever */
+    listing = 1;
 
     what = "the song changes before the answer is looked at";
     open_list(6, 0); loop(); task(); at = 1; loop();

@@ -1719,6 +1719,8 @@ static void dsp_send(uint32_t fs)
 }
 
 /* ---- commands ----------------------------------------------------------------------------------- */
+static volatile int8_t moves;                    /* songs forward (< 0: back) that wait: player_hold */
+static volatile uint8_t hold;
 static volatile int cmd_next, cmd_prev, cmd_seek, cmd_pause, cmd_mute = -1, cmd_repeat, cmd_limit;
 static uint32_t seek_ms;                         /* when cmd_seek's first press came */
 #define SEEK_KEEP_MS 2000u                       /* it waits this long for a track just opened (its rate) */
@@ -1756,6 +1758,7 @@ static void open_post(unsigned vol, const struct fs_entry *d, uint32_t name_hash
     open_hash = name_hash;
     open_frame = frame;
     open_how = (uint8_t)(how | (d ? 0u : OPEN_CFG));
+    moves = 0;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;      /* (those were for the song before; what comes from now on is
                                                             for the one asked for) */
     cmd_open = 1;
@@ -1782,6 +1785,22 @@ void player_adopt_list(const struct player_src *s)
     if (me) k_signal(me, EV_CMD);
 }
 int player_adopting(void) { return adopt; }
+void player_hold(int on)
+{
+    if (hold == !!on) return;
+    hold = !!on;
+    if (me && !on) k_signal(me, EV_CMD);
+}
+/* the presses that waited, one after another as if they came now */
+static void held_back(void)
+{
+    uint32_t k = port_crit_enter();
+    if (!hold && moves && !cmd_next && !cmd_prev) {
+        if (moves > 0) { moves--; cmd_next = 1; } else { moves++; cmd_prev = 1; }
+        if (moves) k_signal(me, EV_CMD);
+    }
+    port_crit_exit(k);
+}
 int player_turn(void) { return vol_turn(); }
 int player_listing(void) { return listing; }
 void player_song_folder(int place, uint32_t folder_id)
@@ -1798,8 +1817,8 @@ void player_cmd(enum player_cmd c, int arg)
 {
     uint32_t k = port_crit_enter();
     switch (c) {
-    case PLAYER_NEXT: cmd_next = 1; break;
-    case PLAYER_PREV: cmd_prev = 1; break;
+    case PLAYER_NEXT: if (!hold) cmd_next = 1; else if (moves < 99) moves++; break;
+    case PLAYER_PREV: if (!hold) cmd_prev = 1; else if (moves > -99) moves--; break;
     case PLAYER_SEEK:                            /* presses add up: each one is 10 s */
         if (!cmd_seek) seek_ms = now_ms();
         if (arg > 0 ? cmd_seek < 60 : cmd_seek > -60) cmd_seek += arg > 0 ? 1 : -1;
@@ -2209,6 +2228,7 @@ static void commands(void)
         open_folder();
     }
     if (adopt && !take_list()) adopt = 0;
+    held_back();
     if (cmd_next || cmd_prev || cmd_seek)
         (void)paused_move();                     /* while paused: consumes them */
     if (cmd_next) { cmd_next = 0; if (player_head(&t, &f)) jump(step_track(t, 1), 0); }
@@ -2323,6 +2343,7 @@ static void card_in(void)
     player_st.scan_ms = (uint32_t)((k_now() - ts0) / K_TICKS_PER_MS);
     for (int i = 0; i < ntrk; i++) tk[i].flags &= (uint8_t)~TK_BAD;   /* (the scan cleared bad_tracks) */
     s->card_out = 0;
+    moves = 0;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;   /* presses while it was out are void */
     if (!listing) t = find_hash(resume_hash_c);
     uint32_t f = resume_frame_c;

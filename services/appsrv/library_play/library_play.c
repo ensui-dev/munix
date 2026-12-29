@@ -45,9 +45,20 @@ int32_t library_play_request(const struct appsrv_caller *c, const k_msg_t *m)
     player_open_list(0, &s);
     return e;
 }
+static struct player_track x;                    /* the main loop's, of a moment: off the stack */
+static int last = -1;                            /* the song handed over (follow), of the list `of` */
+static uint8_t of;
+/* the song has changed: kept and the folder are the old one's until its answer has come */
+static int behind(void)
+{
+    int at = -1;
+    uint32_t f;
+    return player_listing() && player_now(&at, &f, &x) && !(at == last && of == opened && player_st.folder_id);
+}
 int library_play_kept(const uint32_t **w)
 {
     *w = player_listing() && kept[0] ? kept : 0;
+    if (behind()) return -1;
     return player_listing() || over;
 }
 
@@ -88,10 +99,7 @@ static void again(void)
 /* the folder of the song playing from a list, and the list as it is kept */
 static void follow(void)
 {
-    static int last = -1;                        /* the song handed over, of the list `of` */
-    static uint8_t of;
     static uint16_t lists;
-    static struct player_track x;                /* off the stack */
     uint32_t f = 0;
     int at = -1;
     if (!player_listing()) { last = -1; kept[0] = 0; again(); return; }
@@ -119,7 +127,6 @@ static void follow(void)
 /* what plays, for the mark in the lists: before the page that makes an app read them again */
 static void mark(void)
 {
-    static struct player_track x;                /* off the stack */
     static uint32_t hash, folder;
     uint32_t own, f;
     unsigned n;
@@ -162,6 +169,7 @@ static void status(void *ctx)
     (void)ctx;
     follow();
     mark();
+    player_hold(library_play_waiting());         /* (a song further now would be the folder's, and the list lost) */
 }
 
 void library_play_start(const struct library_play_conf *c)

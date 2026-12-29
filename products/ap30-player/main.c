@@ -372,14 +372,18 @@ const uint32_t *ap30_playing_where(uint32_t *own, unsigned *depth)
     *depth = player_st.folder_name[0] != 0;
     return own;
 }
-/* every half second, while something is (or was) playing: the place and the state */
-static void resume_track(uint32_t t)
+/* every half second, while something is (or was) playing: the place and the state. All of one song: 0 = the list's part
+   isn't there yet, nothing is stored */
+static int resume_track(uint32_t t)
 {
     static int last_t = -1, last_paused = -1;
     int tr = -1;                                 /* its place in the folder */
     uint32_t f = 0;
     static struct player_track x;                /* off the stack */
-    if (player_st.state != 1 || player_now(&tr, &f, &x) <= 0) return;
+    if (player_st.state != 1 || player_now(&tr, &f, &x) <= 0) return 1;
+    const uint32_t *list = 0;                    /* (without the part: none, and an old one is forgotten) */
+    int kept = lists.kept ? lists.kept(&list) : 1;
+    if (kept < 0) return 0;
     int event = tr != last_t || player_st.paused != last_paused;     /* a track change or pause: written soon */
     last_t = tr;
     last_paused = player_st.paused;
@@ -387,10 +391,10 @@ static void resume_track(uint32_t t)
     unsigned depth;
     const uint32_t *path = ap30_playing_where(&own, &depth);
     settings_resume_path(&set, t, path, depth);
-    const uint32_t *list = 0;                    /* (without the part: none, and an old one is forgotten) */
-    if (!lists.kept || lists.kept(&list)) settings_resume_src(&set, t, list);
+    if (kept) settings_resume_src(&set, t, list);
     settings_resume(&set, t, player_st.vol ? 0u : 1u,        /* settings: 0 the internal user volume, 1 the microSD */
                     depth ? path[depth - 1] : player_name_hash(""), x.hash, f, !player_st.paused, event);
+    return 1;
 }
 
 /* a card that came after a start without one, while the player has nothing on the internal volume (M-059): the resume
@@ -868,8 +872,11 @@ static void keep_all(void)
 {
     uint32_t t = now_ms();
     hooks_stopping();                            /* the services start no new writes */
+    for (int i = 0; !resume_track(t) && i < 30; i++) {       /* a song just begun; else the one before it stays stored */
+        k_sleep(10u * MS);
+        hooks_status();
+    }
     volume_track(t);                             /* a turn of the wheel since the last look */
-    resume_track(t);
     if (set.v.res_flags & SET_RESUME_PLAYING) {
         set.v.res_flags &= (uint8_t)~SET_RESUME_PLAYING;
         set.resume_dirty = 1;
@@ -1189,7 +1196,7 @@ static void base_entry(void *arg)
         if (t - last_sys >= 500u || plug_resume_in_s(&plug, t) != resume_in) {
             resume_in = plug_resume_in_s(&plug, t);
             system_page(t, resume_in);
-            resume_track(t);
+            (void)resume_track(t);
             (void)settings_poll(&set, t, keys_in_use(t));
             last_sys = t;
         }

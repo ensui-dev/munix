@@ -225,6 +225,9 @@ void player_open_list(unsigned vol, const struct player_src *s);
    follow the list. For a start-up, where the music comes before the library */
 void player_adopt_list(const struct player_src *s);
 int player_adopting(void);                       /* it still waits for a moment to do so */
+/* 1: a list is about to be taken up in place of the folder; Next and Previous wait, and are done in it (in the folder,
+   when it didn't come) after the 0 that must follow. Opening something else voids them */
+void player_hold(int on);
 /* the own folder of the song at `place` in the list, for player_stats.folder_id (0 until then); nothing if another plays */
 void player_song_folder(int place, uint32_t folder_id);
 int player_listing(void);                        /* a list plays, not a folder */
