@@ -682,21 +682,19 @@ static void now_from_page(void)
    is read again for it.
    A decode takes 0.2 s to seconds, so it never runs inside a frame (M-039): the box stays empty and the main loop decodes a
    slice (one MCU row) a pass, with keys, the time and track changes served in between. */
-/* memory used by one of these at a time: the decoder's, between jpeg_begin and the last slice; the library's rows on show;
-   the theme files' list with a file being read. Each can start over: mem_take() tells the one that had it */
-enum { MEM_NONE, MEM_COVER, MEM_LIB, MEM_THEMES };
-static union {
-    struct { struct jpeg_dec jd; struct lk_packer pack; uint8_t work[6144] __attribute__((aligned(4))); } cover;
-    struct ul_mem lib;
-    struct { struct { char name[THM_NAME]; uint16_t sw[2]; } item[THM_MAX]; uint32_t file[UI_THM_APP_MAX / 4u]; } themes;
-} mem;
-static uint8_t mem_who;
-static void mem_take(unsigned who);
-struct ul_mem *ul_mem(void) { mem_take(MEM_LIB); return &mem.lib; }
-/* characters beyond the built-in font (F-006): the font service's glyphs through a cache; no service: boxes. Its own
-   memory: text is drawn between the slices of a cover */
+/* memory beside the app's own (munix/sys.h), each piece only while it is of use:
+     the decoder's         from the first slice of a cover to its last
+     the packed cover      from the first cover on; it is a cache then: given back when memory is wanted and no cover is shown
+     the glyphs' ring      from the first text that needs it; given back when memory is wanted and nothing on the screen uses it
+   Without them: the empty box; titles in a built-in size, and boxes for characters. Asked for again after MEM_AGAIN_MS */
+struct dec { struct jpeg_dec jd; uint16_t line[LK_PACK_LINE]; uint8_t work[12288u - sizeof(struct jpeg_dec) - 2u * LK_PACK_LINE] __attribute__((aligned(4))); };
+_Static_assert(sizeof(struct dec) == 12288u, "whole KiB");
+struct cov { struct lk_pack pack; struct lk_packer to; };
+static struct dec *dec;
+static struct cov *cov;
+static uint8_t mem_asked;                        /* somebody wants memory (APP_EV_MEMORY) and hasn't got it yet, as far as is known */
+/* characters beyond the built-in font (F-006): the font service's glyphs through a cache; no service: boxes */
 static struct gc gcache;
-static uint8_t gring[10240] __attribute__((aligned(4)));
 static int gc_on;
 static uint32_t gc_seen_ms;
 static uint32_t pic_pos;
@@ -705,9 +703,11 @@ static uint32_t pic_kind;
 #define COV_ID(p) ((uint32_t)(uintptr_t)(p) & ~3u)
 #define COV_WAITS 1u
 #define COV_HERE 2u
-static struct lk_pack cov_pack;
 static uint32_t cov_id;                          /* whose it is; 0: nobody's (yet) */
 static uint8_t cov_run;                          /* a decode is under way */
+#define MEM_AGAIN_MS 500u
+static uint8_t cov_late;                         /* no memory for it at cov_late_ms: again after MEM_AGAIN_MS */
+static uint32_t cov_late_ms;
 static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
 {
     (void)ctx;
@@ -724,33 +724,43 @@ static uint32_t pic_read(void *ctx, uint8_t *dst, uint32_t n)
 static int cover_paint(void *ctx, struct ui *u, int x, int y, int s)
 {
     (void)s;
-    if ((uint32_t)(uintptr_t)ctx & COV_HERE) lk_cover(u, x, y, &cov_pack, sh.p.cover_full);
+    if (cov && ((uint32_t)(uintptr_t)ctx & COV_HERE)) lk_cover(u, x, y, &cov->pack, sh.p.cover_full);
     else lk_cover_wait(u, x, y);
     return 0;
 }
 static int cover_due(void) { return now.cover && !((uint32_t)(uintptr_t)now.cover_ctx & COV_HERE); }
+/* no decode (any more): its memory is free */
+static void cover_drop(void)
+{
+    cov_run = 0;
+    if (dec) (void)sys_mem_put(dec, sizeof *dec);
+    dec = 0;
+}
 /* the next slice; after the last the box is drawn. A picture that cannot be decoded: the empty box's icon */
 static void cover_step(void)
 {
     struct jpeg_info in;
     int e;
     if (!cov_run) {
+        if (!cov) cov = sys_mem_get(sizeof *cov, SYS_MEM_ASK);
+        if (cov && !dec) dec = sys_mem_get(sizeof *dec, SYS_MEM_ASK | SYS_MEM_BRIEF);
+        cov_late = !dec;
+        if (cov_late) { cov_late_ms = sys_time_ms(); return; }
         pic_pos = 0;
         cov_id = 0;
-        mem_take(MEM_COVER);
-        e = jpeg_begin(&mem.cover.jd, pic_read, 0, LK_COVER, LK_COVER, mem.cover.work, sizeof mem.cover.work, &in);
+        e = jpeg_begin(&dec->jd, pic_read, 0, LK_COVER, LK_COVER, dec->work, sizeof dec->work, &in);
         if (e == JPEG_OK) {
-            lk_pack_start(&mem.cover.pack, &cov_pack, in.out_w, in.out_h);
+            lk_pack_start(&cov->to, &cov->pack, dec->line, in.out_w, in.out_h);
             cov_run = 1;
             return;
         }
     } else {
-        e = jpeg_slice(&mem.cover.jd, lk_pack_row, &mem.cover.pack);
+        e = jpeg_slice(&dec->jd, lk_pack_row, &cov->to);
     }
     if (e == JPEG_MORE) return;
-    cov_run = 0;
+    cover_drop();
     if (e == JPEG_OK) {
-        lk_pack_end(&mem.cover.pack);
+        lk_pack_end(&cov->to);
         cov_id = COV_ID(now.cover_ctx);
         now.cover_ctx = (void *)(uintptr_t)(cov_id | COV_HERE);
     } else {
@@ -784,23 +794,12 @@ static void pic_refresh(void)
 
 /* ---- theme files (UI backlog S-1, S-6): munix/svc_theme.h, munix/ui_themefile.h ------------------------------- */
 #if THEME_FILES
-static int th_n = -1;                            /* files listed (mem.themes); -1: not read since the volumes last changed,
-                                                    or its memory went to another */
+static struct { struct { char name[THM_NAME]; uint16_t sw[2]; } item[THM_MAX]; uint32_t file[UI_THM_APP_MAX / 4u]; } themes;
+static int th_n = -1;                            /* files listed (themes.item); -1: not read since the volumes last changed */
 static uint32_t th_buf[UI_THM_APP_MAX / 4u];     /* the app part of the file in use */
 static struct ui_thm th_file;
 static struct ui_theme th_theme;
 #endif
-
-static void mem_take(unsigned who)
-{
-    if (mem_who == who) return;
-    if (mem_who == MEM_COVER) cov_run = 0;       /* (a cover still due starts over) */
-    if (mem_who == MEM_LIB) ul_drop();
-#if THEME_FILES
-    if (mem_who == MEM_THEMES) th_n = -1;
-#endif
-    mem_who = (uint8_t)who;
-}
 
 #if THEME_FILES
 static uint32_t crc32(uint32_t crc, const void *p, uint32_t n)   /* (a nibble at a time: 2 KB, once a theme) */
@@ -821,15 +820,14 @@ static void themes_read(void)
 {
     struct thm_item it;
     uint32_t gen;
-    mem_take(MEM_THEMES);
     th_n = 0;
     for (uint32_t i = 0; i < THM_MAX && thm_list(i, &it, &gen) == 1; i++) {
         struct ui_thm_file h;                    /* its header, for the two colours */
         if (thm_read(it.name, 0, &h, sizeof h, &gen) != (int32_t)sizeof h) continue;
-        for (unsigned k = 0; k < THM_NAME; k++) mem.themes.item[th_n].name[k] = it.name[k];
-        mem.themes.item[th_n].name[THM_NAME - 1u] = 0;
-        mem.themes.item[th_n].sw[0] = h.col[UI_THC_BG];
-        mem.themes.item[th_n].sw[1] = h.col[UI_THC_BOOT_FIELD];
+        for (unsigned k = 0; k < THM_NAME; k++) themes.item[th_n].name[k] = it.name[k];
+        themes.item[th_n].name[THM_NAME - 1u] = 0;
+        themes.item[th_n].sw[0] = h.col[UI_THC_BG];
+        themes.item[th_n].sw[1] = h.col[UI_THC_BOOT_FIELD];
         th_n++;
     }
 }
@@ -839,20 +837,19 @@ static int t_item(void *c, int i, char *l, unsigned ls, uint16_t sw[2])
     if (th_n < 0) themes_read();
     if (i < 0 || i >= th_n) return 0;
     if (!ls) return 1;
-    scpy(l, ls, mem.themes.item[i].name);
-    sw[0] = mem.themes.item[i].sw[0];
-    sw[1] = mem.themes.item[i].sw[1];
+    scpy(l, ls, themes.item[i].name);
+    sw[0] = themes.item[i].sw[0];
+    sw[1] = themes.item[i].sw[1];
     return 1;
 }
 /* the file of this name as the theme: 1, or 0 when it is not there or not sound (the theme shown stays). It is read
-   into the shared memory (a cover under way starts over), and taken only once it is sound */
-_Static_assert(sizeof mem.themes.file >= sizeof th_buf, "a theme file's app part");
+   beside the one in use, and taken only once it is sound */
+_Static_assert(sizeof themes.file >= sizeof th_buf, "a theme file's app part");
 static int theme_use(const char name[THM_NAME])
 {
     struct ui_thm f;
     uint32_t gen;
-    void *file = mem.themes.file;
-    mem_take(MEM_THEMES);
+    void *file = themes.file;
     int32_t n = thm_read(name, 0, file, sizeof th_buf, &gen);
     int base = -1;
     if (n > 0 && !ui_thm_open(&f, file, (uint32_t)n, ui_tab->columns_rtl, crc32))
@@ -870,7 +867,7 @@ static int theme_use(const char name[THM_NAME])
 static int t_load(void *c, int i)
 {
     (void)c;
-    return i >= 0 && i < th_n && theme_use(mem.themes.item[i].name);
+    return i >= 0 && i < th_n && theme_use(themes.item[i].name);
 }
 /* the volumes changed: the list is read again when it is next shown; a chosen theme whose file was away is used once
    it is back (one in use stays: it is in RAM) */
@@ -1119,18 +1116,56 @@ static void parts_news(void)
     ul_no_favs(!(can & SYSI_CAN_FAVS));
 }
 
+/* somebody wants memory: what nothing on the screen needs goes back, the least missed first, until they have enough */
+static void mem_spare(int on)
+{
+    struct sys_mem_info i;
+    if (!(mem_asked = sys_mem_info(&i) == SYS_OK && i.wanted)) return;
+    if (cov && !cov_run && !(on && (sh.scr == UI_SCR_NOW || sh.scr == UI_SCR_TRACK))) {
+        (void)sys_mem_put(cov, sizeof *cov);     /* (decoded again when the song is next shown) */
+        cov = 0;
+        cov_id = 0;
+        if (now.cover) now.cover_ctx = (void *)(uintptr_t)(COV_ID(now.cover_ctx) | COV_WAITS);
+        if (!(mem_asked = sys_mem_info(&i) == SYS_OK && i.wanted)) return;
+    }
+    if (gcache.ring && (!on || !gcache.nrec)) {
+        uint8_t *p = gcache.ring;
+        uint32_t n = gcache.ring_size;
+        gc_lend(&gcache, 0, 0);
+        (void)sys_mem_put(p, n);
+    }
+}
+
+static uint8_t ring_late;                        /* no memory for the glyphs' ring at ring_late_ms: again after MEM_AGAIN_MS */
+static uint32_t ring_late_ms;
 static void fonts_news(void)                     /* (at start, and when the font set changed) */
 {
     static uint8_t said;
     int ok = large_ok();
     if (!ok && !said) { said = 1; logs("UI: NO IMAGE FONT, TITLES IN A BUILT-IN SIZE"); }
-    ui_shell_large_ok(&sh, ok);
+    ui_shell_large_ok(&sh, ok && !ring_late);
+}
+/* the glyphs' ring: a text just drawn needs it (gc.wants), or it was late. Smaller is better than none. 1: draw again */
+static int ring_take(void)
+{
+    int was = ring_late;
+    uint8_t *p = 0;
+    uint32_t kb = 10;                            /* 8: more than the cache's 128 characters take at 16 px */
+    while (!p && kb > 6u) { kb -= 2u; p = sys_mem_get(kb * 1024u, kb == 6u ? SYS_MEM_ASK : 0u); }
+    if (p) gc_lend(&gcache, p, kb * 1024u);
+    ring_late = !p;
+    ring_late_ms = sys_time_ms();
+    if (!p && was) return 0;
+    fonts_news();
+    ui_font_changed();                           /* (the same names, other glyphs) */
+    sh.dirty = UI_DIRTY_ALL;
+    return 1;
 }
 
 int app_main(const struct app_start *st)
 {
     if (lease_take()) { logs("UI: NO LEASE"); return 1; }
-    gc_on = gc_init(&gcache, 0, gring, sizeof gring) == 0;   /* none: boxes */
+    gc_on = gc_init(&gcache, 0, 0, 0) == 0;   /* none: boxes */
     if (gc_on) ui_font_set_ext(gc_ext(&gcache));
     plp = pl_status_page();
     ssp = sysi_status_page();
@@ -1199,6 +1234,7 @@ int app_main(const struct app_start *st)
             draw_lo = 0x7fffffff;
             draw_hi = -1;
             ui_shell_draw_scene(&sh, &scene);
+            if (gcache.wants && !ring_late && ring_take()) ui_shell_draw_scene(&sh, &scene);   /* (nothing was sent yet) */
             draw_lazy = 0;
             (void)flush_rects();
         }
@@ -1213,15 +1249,21 @@ int app_main(const struct app_start *st)
         state_save();
         if (sh.scr != UI_SCR_TRACK) fav_known = 0;   /* (asked again when the track menu opens) */
         if (ops.lib) ul_seen(sh.sel[UI_SCR_LIB]);   /* (drawn above: found again when the lists change) */
-        /* the cover, a slice a pass: only on the song and its options (the lists need the same memory) */
-        int cover = cover_due() && (sh.scr == UI_SCR_NOW || sh.scr == UI_SCR_TRACK) && (!ssp || ss.screen_on);
-        if (cover) {
-            cover_step();
-            cover = cover_due() || sh.dirty;
-        }
-        /* sleep until news, or the next second of the play position */
         uint32_t wait = SYS_FOREVER;
-        if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on)) wait = 1000u - pl.pos_ms % 1000u + 5u;
+        /* the cover, a slice a pass: only on the song and its options */
+        int cover = cover_due() && (sh.scr == UI_SCR_NOW || sh.scr == UI_SCR_TRACK) && (!ssp || ss.screen_on);
+        if (!cover) {
+            cover_drop();
+        } else {
+            uint32_t late = cov_late ? sys_time_ms() - cov_late_ms : MEM_AGAIN_MS;
+            if (late >= MEM_AGAIN_MS) { cover_step(); late = 0; }
+            cover = !cov_late && (cover_due() || sh.dirty);
+            if (cov_late) wait = MEM_AGAIN_MS - late;
+        }
+        if (mem_asked) mem_spare(!ssp || ss.screen_on);
+        /* sleep until news, or the next second of the play position */
+        if (pl.state == PL_ST_PLAYING && (!ssp || ss.screen_on) && wait > 1000u - pl.pos_ms % 1000u + 5u)
+            wait = 1000u - pl.pos_ms % 1000u + 5u;
         /* the folder screen: the volumes looked at again each second (an empty one: no card yet) */
         int folders = sh.scr == UI_SCR_FOLDERS && (!ssp || ss.screen_on);
         if (sh.scr == UI_SCR_FOLDERS && !was_folders && bad_folder) again_n = AGAIN_BAD;   /* (the screen opened again) */
@@ -1252,20 +1294,25 @@ int app_main(const struct app_start *st)
             sh.dirty = UI_DIRTY_ALL;
             continue;
         }
+        if (ring_late && (!ssp || ss.screen_on)) {
+            if (sys_time_ms() - ring_late_ms >= MEM_AGAIN_MS && ring_take()) continue;
+            if (wait > MEM_AGAIN_MS) wait = MEM_AGAIN_MS;
+        }
         if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;
-        (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE | APP_EV_LIBRARY, wait, &got);
+        (void)sys_wait(APP_EV_INPUT | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LEASE | APP_EV_LIBRARY | APP_EV_MEMORY, wait, &got);
         uint32_t ms = sys_time_ms();
         if (got & APP_EV_LEASE) {               /* the system took the screen back, or has it for us again */
             held = 0;
             got |= APP_EV_SYSTEM;                /* (whether the screen is on) */
         }
+        if (got & APP_EV_MEMORY) mem_asked = 1;
         if (got & APP_EV_INPUT) input(ms);
         (void)ui_shell_time(&sh, ms);
         if (ms - gc_seen_ms >= 1000u) {          /* a new font set (a card swap): the cache starts over */
             gc_seen_ms = ms;
             if (!gc_on) {
-                gc_on = gc_init(&gcache, 0, gring, sizeof gring) == 0;
+                gc_on = gc_init(&gcache, 0, 0, 0) == 0;
                 if (gc_on) { ui_font_set_ext(gc_ext(&gcache)); parts_news(); sh.dirty = UI_DIRTY_ALL; }
                 fonts_news();
             } else if (gc_check(&gcache)) {

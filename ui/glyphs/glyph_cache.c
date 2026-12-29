@@ -199,6 +199,7 @@ static uint8_t fetch_buf[512] __attribute__((aligned(4)));   /* a request's repl
 /* the records for cps (n <= FNT_MAX) of strike s into the cache */
 static void fetch(struct gc *c, unsigned s, const uint32_t *cps, uint32_t n)
 {
+    if (!c->ring) { c->wants = 1; return; }
     while (n) {
         uint32_t bytes = 0, done = 0;
         int32_t r = c->io->glyphs(s, cps, n, fetch_buf, sizeof fetch_buf, &bytes, &done);
@@ -291,10 +292,17 @@ int gc_complete(const struct gc *c, const struct ui_font *f)
 
 static struct ui_font_ext ext;
 
-int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size)
+void gc_lend(struct gc *c, uint8_t *ring, uint32_t size)
 {
     c->ring = ring;
-    c->ring_size = size & ~3u;
+    c->ring_size = ring ? size & ~3u : 0;
+    c->wants = 0;
+    reset(c);
+}
+
+int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size)
+{
+    gc_lend(c, ring, size);
 #if defined(GC_HOST)
     c->io = io;
 #else
@@ -302,7 +310,6 @@ int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size)
 #endif
     c->hits = c->misses = c->fetches = c->evicted = 0;
     c->failed = c->due = c->tries = 0;
-    reset(c);
     ext = (struct ui_font_ext){ glyph, c, prefetch };
     int r = read_strikes(c);
     c->kept_gen = c->gen;                        /* (this set is the cache's own) */
@@ -362,5 +369,3 @@ int gc_again(struct gc *c, uint32_t ms, uint32_t *wait)
 }
 
 const struct ui_font_ext *gc_ext(struct gc *c) { (void)c; return &ext; }
-
-void gc_flush(struct gc *c) { reset(c); }

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The system settings for apps (app ABI 1.3, permission MAPP_P_SETTINGS, capability APP_CAP_SETTINGS; specs
+ * The system settings for apps (since app ABI 1.3, permission MAPP_P_SETTINGS, capability APP_CAP_SETTINGS; specs
  * services.md § 7). Keys 0x0100-0x0FFF are the system's (storage.md § Settings keys); a value is at most
  * SET_VALUE_MAX bytes. A put is stored by the settings service's write policy (quiet time, minimum gap), not at once.
  */

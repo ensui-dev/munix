@@ -196,9 +196,29 @@ int main(int argc, char **argv)
         printf("weights %d linked requests %d\n", two, requests - r0);
         if (!two || requests != r0) bad++;
     }
+    {   /* the ring taken away and given back: boxes and no request meanwhile, a note only of what needed it; then as before */
+        static const char kana[] = "\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86";   /* あいう */
+        gc_lend(&gcache, 0, 0);
+        int r0 = requests, ok;
+        memset(a, 0, sizeof a);
+        memset(b, 0, sizeof b);
+        ui_font_set_ext(&ref_ext);
+        (void)ui_text(&ca, 2, 4, kana, fonts[0], 0xFFFF);
+        ui_font_set_ext(gc_ext(&gcache));
+        (void)ui_text(&cb, 2, 4, "Low Water", fonts[0], 0xFFFF);
+        ok = !gcache.wants;
+        (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
+        ok = ok && gcache.wants && requests == r0 && !gcache.failed;
+        gc_lend(&gcache, ring + 1024, 4096);     /* (another place, and smaller) */
+        memset(b, 0, sizeof b);
+        (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
+        ok = ok && !gcache.wants && requests > r0 && !memcmp(a, b, sizeof a);
+        printf("lent %d\n", ok);
+        if (!ok) bad++;
+    }
     {   /* reads that fail for a while (M-069): boxes, then the text drawn again until it is whole; the gaps grow */
         static const char kana[] = "\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86";   /* あいう */
-        gc_flush(&gcache);
+        gc_lend(&gcache, ring, sizeof ring);
         memset(a, 0, sizeof a);
         ui_font_set_ext(&ref_ext);
         (void)ui_text(&ca, 2, 4, kana, fonts[0], 0xFFFF);

@@ -15,7 +15,7 @@ struct level {
 };
 static struct level lv[LEVELS];
 static int n_lv;                                 /* 0: the first screen */
-static struct ul_mem *mem;                       /* the rows win_first.. (win_n of them) and the letters: the app's, shared */
+static struct { struct lib_row row[LIB_ROWS]; uint32_t letter[LIB_LETTERS_N]; } mem;    /* the rows win_first.. (win_n of them) and the letters on show */
 static uint32_t win_first, win_n;
 static int letters_n;                            /* -1: not read for this list yet */
 static int known;                                /* the open list was read since it was opened or changed */
@@ -73,8 +73,7 @@ static int has_all(const struct level *v)
     return v->l.list == LIB_L_ARTIST_ALBUMS || v->l.list == LIB_L_GENRE_ARTISTS || (v->l.list == LIB_L_PLAYLISTS && favs());
 }
 static uint16_t gen_of(unsigned list, unsigned v) { return list == LIB_L_FAVS ? st.c_favs : st.vol[v].c_lists; }
-void ul_drop(void) { win_n = 0; letters_n = -1; }
-static void drop(void) { ul_drop(); known = 0; }
+static void drop(void) { win_n = 0; letters_n = -1; known = 0; }
 
 /* rows into the window so that row i is in it. A list screen shows up to 10 rows, asked for from the top one down: one
    row further down keeps the 10 above it, one further up starts just before it, so scrolling reads every third row */
@@ -90,8 +89,7 @@ static int load(uint32_t i)
     uint32_t f = i, len = 0;
     if (win_n && i == win_first + win_n && i >= LIB_ROWS - 2u) f = i - (LIB_ROWS - 2u);
     else if (win_n && i < win_first && i + 3u > win_first) f = i > 2u ? i - 2u : 0;
-    mem = ul_mem();
-    int32_t n = lib_rows(&v->l, f, LIB_ROWS, mem->row, &len);
+    int32_t n = lib_rows(&v->l, f, LIB_ROWS, mem.row, &len);
     if (n < 0) {
         win_n = 0;
         if (n == SYS_ESTATE) stale = 1;
@@ -103,7 +101,7 @@ static int load(uint32_t i)
     known = 1;
     return i < f + win_n;
 }
-static const struct lib_row *row_at(uint32_t i) { return load(i) ? &mem->row[i - win_first] : 0; }
+static const struct lib_row *row_at(uint32_t i) { return load(i) ? &mem.row[i - win_first] : 0; }
 
 static const char *text_of(const struct lib_row *r)
 {
@@ -334,8 +332,7 @@ static const uint32_t *l_letters(void *c, int *names, int *off, const char **uni
     (void)c;
     if (!n_lv) return 0;
     if (letters_n < 0) {
-        mem = ul_mem();
-        int32_t n = lib_letters(&top()->l, mem->letter);
+        int32_t n = lib_letters(&top()->l, mem.letter);
         if (n == SYS_ESTATE) stale = 1;
         if (n < 0) return 0;
         letters_n = n;
@@ -345,7 +342,7 @@ static const uint32_t *l_letters(void *c, int *names, int *off, const char **uni
     *names = (int)top()->len;
     *off = has_all(top());
     *unit = l == LIB_L_SONGS ? "song" : l == LIB_L_ALBUMS ? "album" : l == LIB_L_GENRES ? "genre" : "artist";
-    return mem->letter;
+    return mem.letter;
 }
 static const char *l_empty(void *c)
 {
@@ -498,8 +495,8 @@ void ul_seen(int row)
     seen_row = row;
     seen_id[0] = seen_id[1] = 0;
     if (in) {
-        seen_id[0] = mem->row[i - win_first].id[0];
-        seen_id[1] = mem->row[i - win_first].id[1];
+        seen_id[0] = mem.row[i - win_first].id[0];
+        seen_id[1] = mem.row[i - win_first].id[1];
     }
 }
 void ul_track(void) { win_n = 0; }

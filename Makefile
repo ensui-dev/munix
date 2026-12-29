@@ -203,8 +203,11 @@ RES_ARGS = $(foreach r,$(GEN_RES_APPS),--res $(call res_name,$(r))=$(APP_DIR)/$(
 
 # an app that names its arena ([[resource]] arena = "<buffer>"): it must fit there, or the build stops (not the boot)
 res_bytes = $(word 3,$(subst :, ,$(1)))
+res_pool = $(word 4,$(subst :, ,$(1)))
+res_guard = $(word 5,$(subst :, ,$(1)))
 RES_FIT_CMDS = $(foreach r,$(GEN_RES_FITS),$(PYTHON) tools/appfit.py $(APP_DIR)/$(call res_file,$(r)).mapp \
-               $(call res_bytes,$(r)) --name $(call res_name,$(r)) &&) true
+               $(call res_bytes,$(r)) --name $(call res_name,$(r)) \
+               $(if $(call res_pool,$(r)),--pool $(call res_pool,$(r)) --guard $(call res_guard,$(r))) &&) true
 
 # a product with first_stage: the loader copies that small program, which reads the main image from the store
 ifneq ($(strip $(GEN_FIRST)),)

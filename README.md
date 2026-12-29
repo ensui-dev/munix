@@ -11,7 +11,7 @@ theme, an app) is a separate component that a product's manifest chooses.
 
 Status (2026-12-27): **every milestone up to M7 has passed on a device** (build tooling, kernel core, core B, display, input,
 storage, audio out), and so have M10 (apps from the microSD), M11 (protection without an MPU) and M12b (the settings
-store). The [AP30 player](docs/ap30-player.md) puts it together: folders, WAV, FLAC, MP3, DSD and Opus without gaps, covers, an EQ,
+store). [namix](docs/ap30-player.md), the AP30 player, puts it together: folders, WAV, FLAC, MP3, DSD and Opus without gaps, covers, an EQ,
 themes. It has been in daily use on a device since 2026-12-26. Still to run on the device in full:
 M8a, M8b, M12a and the last part of M13a; [docs/device_queue.md](docs/device_queue.md) lists them in order, and the
 records are in [tests/results/](tests/results/).
@@ -165,7 +165,7 @@ tests/images/t13/   T13: the display service against direct drawing (free CPU, f
 tests/images/t14/   T14: core A at 200 / 100 / 50 MHz while the music plays
 tests/images/t15/   T15: the power manager (screen off, pocket control)
 tests/images/t16/   T16: cover art
-products/ap30-player/  the "AP30 player" preset: the base, the UI app, the codec modules, the EQ, the power manager
+products/ap30-player/  namix, the "AP30 player" preset: the base, the UI app, the codec modules, the EQ, the power manager
                     (the alpha's image; docs/ap30-player.md)
 products/stopwatch/ a small complete firmware that is not a player: where to start (docs/new-firmware.md)
 tests/host/         kernel core unit tests on a fake port, core-B ring tests (run by `make test`)

@@ -150,27 +150,8 @@ static struct ui_scene sc;
 static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
 static uint32_t t_ms = 1000;
 
-/* the rows' memory is the app's and shared (a cover, the theme files): with taken it goes to another after every step and
-   comes back as rubbish, and each picture must still be the one of the run in which nobody took it */
-static struct ul_mem shared;
 static int chosen;                               /* songs chosen: the app is told of each one that starts */
 void ui_chosen(void) { chosen++; }
-struct ul_mem *ul_mem(void) { return &shared; }
-static int taken;
-static uint32_t pic[4096];
-static unsigned npic, npic0;
-static void take(void)
-{
-    uint32_t h = 2166136261u;
-    for (unsigned i = 0; i < sizeof pa / sizeof pa[0]; i++) h = (h ^ ((const uint16_t *)pa)[i]) * 16777619u;
-    CHECK(npic < sizeof pic / sizeof pic[0]);
-    if (!taken) pic[npic] = h;
-    CHECK(pic[npic] == h);
-    npic++;
-    if (!taken) return;
-    memset(&shared, 0xA5, sizeof shared);
-    ul_drop();
-}
 static void draw(void)                           /* through the scene, against the full redraw */
 {
     ui_shell_draw_scene(&sh, &sc);
@@ -181,7 +162,6 @@ static void draw(void)                           /* through the scene, against t
     ui_shell_draw(&ref);
     CHECK(!memcmp(pa, pb, sizeof pa));
     ul_seen(sh.sel[UI_SCR_LIB]);
-    take();                                      /* (as the app: a cover's slice comes after it) */
 }
 static void key(unsigned k) { ui_shell_key(&sh, k, 1, t_ms); ui_shell_key(&sh, k, 4, t_ms += 50); draw(); }
 static void hold(unsigned k, unsigned ms)
@@ -320,7 +300,7 @@ static void run(int theme)
         row(SEL(), &it, l, v);
         CHECK(!strcmp(l, want) && SEL() == i + 1);
     }
-    CHECK(calls <= 60 || taken);                          /* (a move reads at most one page) */
+    CHECK(calls <= 60);                          /* (a move reads at most one page) */
     for (int i = 0; i < 61; i++) key(UI_KEY_UP);
     CHECK(SEL() == 299);                         /* (wrapped at the top) */
     row(299, &it, l, v);
@@ -604,11 +584,6 @@ int main(void)
     CHECK(ul_init(&lops) == 0);
     have = 1;
     for (int th = 0; th < 4; th++) run(th);
-    npic0 = npic;
-    npic = 0;
-    taken = 1;
-    for (int th = 0; th < 4; th++) run(th);
-    CHECK(npic == npic0 && npic > 100);
     if (fails) return 1;
     fprintf(stderr, "ok library screens\n");
     return 0;

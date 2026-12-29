@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * What a MUNIX app sees at run time (app ABI 1.0-1.3; specs architecture.md § 5.2-5.5, services.md): the start block
+ * What a MUNIX app sees at run time (app ABI 1.0-1.4; specs architecture.md § 5.2-5.5, services.md): the start block
  * its main() gets, the capability slots its permissions fill, and the display and input protocols with inline
  * wrappers over sys_ipc(). The other services (ABI 1.3) are in munix/svc_*.h.
  *

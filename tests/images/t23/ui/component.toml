@@ -24,6 +24,7 @@ version = "1.0.0"
 perms = ["display", "input", "player", "music", "settings", "system", "font"]
 fullscreen = true
 stack = 6144
+pool = true                     # what the arena has left: the cover decoder, the packed cover, the letters of a font file
 
 [about]
 title = "The player's screens"

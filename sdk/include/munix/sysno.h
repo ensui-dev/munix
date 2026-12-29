@@ -51,6 +51,7 @@ enum {
 #define SYS_ENOMEM      (-6)
 
 #define SYS_MEM_ASK     0x1u            /* no room: others are asked to give back (APP_EV_MEMORY); try again later */
+#define SYS_MEM_BRIEF   0x2u            /* given back soon: from the other end, so that it leaves no hole between pieces kept longer */
 struct sys_mem_info {
     uint32_t free, largest;             /* bytes nobody has, and the largest piece of them */
     uint32_t held;                      /* the app's own pieces */

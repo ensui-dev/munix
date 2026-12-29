@@ -19,8 +19,8 @@ static uint32_t still_wanted(uint32_t largest)
 static int get(struct k_task *t, uint32_t bytes, uint32_t flags, uintptr_t *piece)
 {
     if (!mine(t)) return K_ENOSYS;
-    if (!bytes || (flags & ~SYS_MEM_ASK)) return K_EINVAL;
-    void *p = mem_get(&am->pool, APPMEM_APP, bytes, MEM_NEEDED);
+    if (!bytes || (flags & ~(SYS_MEM_ASK | SYS_MEM_BRIEF))) return K_EINVAL;
+    void *p = mem_get(&am->pool, APPMEM_APP, bytes, flags & SYS_MEM_BRIEF ? MEM_SPARE : MEM_NEEDED);
     if (!p) {
         if (flags & SYS_MEM_ASK) mem_ask(&am->pool, APPMEM_APP);
         return K_ENOMEM;

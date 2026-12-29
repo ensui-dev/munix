@@ -1,9 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 <!-- Copyright (c) the MUNIX contributors -->
-# The AP30 player (preset, phases 1 and 2)
+# namix, the AP30 player (preset, phases 1 and 2)
 
-The "AP30 player" preset (specs architecture.md § 6.6, order of work step 4; D-031 to D-033) is the first product
-that is not a test image: `products/ap30-player`. It is the integrated alpha image (gate A-2) under construction,
+**namix** is the name of the music player for the AP30 that is built with MUNIX; **namixOS** is its firmware (D-046). In this
+repository it is the preset `products/ap30-player`, and most pages call it "the AP30 player".
+
+This preset (specs architecture.md § 6.6, order of work step 4; D-031 to D-033) is the first product
+that is not a test image. It is the integrated alpha image (gate A-2) under construction,
 grown from T23 (the UI as an app), which stays the test of the app path.
 
 ## What it has (phase 1)
@@ -320,6 +323,12 @@ borrower that wrote noise into it: 40 times off and on, switching off, and the U
 Pictures and sound were the same as before; the light comes on up to 20 ms later, as it waits for the first new picture
 (100 ms at most).
 
+**The interface borrows memory instead of keeping it (2026-12-29; ap30emu, not on the device yet):** what the UI app doesn't declare is a
+pool behind it (`services/appmem`, app ABI 1.4), 29 KiB today. It takes 27 of them at most: 12 while a cover is decoded, 7 for
+the song page's packed cover, 8 for letters from a font file. The first goes back at once; the other two are caches, given
+back when somebody asks for memory and nothing on the screen needs them. Nobody asks yet. The build stops when the app
+leaves less than those 27 (`arena_pool` in `image.toml`).
+
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
 played. It now names the coming track at once: the title 0.15 s after Play. Fixed the same day (found by review): in that window a skip, seek or resume reported frame 0, not its target, so a second seek or a Previous would have started from 0 and the resume point could have been saved as 0; it now reports the target (after a reset the now-bar shows the resume time at once). A noise track showed that nothing of
@@ -351,7 +360,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 bdb2aa115a5046b4c421faac994984c346dbd5397228e7117b91df99a3dff096.
+Image sha256 7c9783885962ac8afa0f1979afeca2055435120057f64b0cf5672565c38de218.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

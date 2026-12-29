@@ -6,9 +6,12 @@ the header, code, data and bss (rounded up to 8), the start block, then the stac
 and the file itself, which is read whole into the arena first. Prints the need and the margin; exit 1 if it does not
 fit, so the build fails instead of the boot ("UI APP REFUSED: TOO BIG").
 
-    tools/appfit.py FILE.mapp ARENA_BYTES [--name NAME]
+    tools/appfit.py FILE.mapp ARENA_BYTES [--name NAME] [--pool KIB --guard BYTES]
 
-ARENA_BYTES is what the product hands app_place_ex (its buffer less any guard bytes; [[resource]] arena_reserve)."""
+ARENA_BYTES is what the product hands app_place_ex (its buffer less any guard bytes; [[resource]] arena_reserve).
+--pool: the KiB that must be left behind the app for sys_mem_get() ([[resource]] arena_pool), so that an app that has
+grown stops the build and doesn't quietly run without what it wanted the memory for. Counted for the arena address that
+leaves least: the pool starts on a whole KiB, after the app's guard zone."""
 import argparse
 import struct
 import sys
@@ -37,6 +40,8 @@ def main(argv=None):
     ap.add_argument("mapp")
     ap.add_argument("arena", type=lambda s: int(s, 0))
     ap.add_argument("--name", default=None, help="the resource's name, for the message")
+    ap.add_argument("--pool", type=int, default=0, help="KiB that must be left for sys_mem_get()")
+    ap.add_argument("--guard", type=int, default=0, help="bytes between the app and its pool, at most")
     a = ap.parse_args(argv)
     name = a.name or a.mapp
     with open(a.mapp, "rb") as f:
@@ -52,6 +57,12 @@ def main(argv=None):
               file=sys.stderr)
         return 1
     print(f"appfit: {name} needs {n} of {top} bytes in its arena, {top - n} left")
+    if a.pool:
+        kib = max(0, top - n - a.guard - 1023) // 1024
+        if kib < a.pool:
+            print(f"appfit: {name} leaves {kib} KiB for its pool, {a.pool} are wanted", file=sys.stderr)
+            return 1
+        print(f"appfit: {name}: {kib} KiB for its pool, {a.pool} wanted")
     return 0
 
 

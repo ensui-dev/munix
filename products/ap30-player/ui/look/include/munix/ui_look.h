@@ -107,8 +107,9 @@ struct lk_pack {
     uint8_t w, h, lo, hi;                        /* the picture; its own dark and light */
     uint32_t block[LK_COVER / 4 * (LK_COVER / 4)][2];
 };
-struct lk_packer { struct lk_pack *to; uint16_t n[LK_TONES], line[4 * LK_COVER]; };
-void lk_pack_start(struct lk_packer *k, struct lk_pack *to, int w, int h);
+struct lk_packer { struct lk_pack *to; uint16_t *line, n[LK_TONES]; };
+#define LK_PACK_LINE (4 * LK_COVER)              /* pixels: four rows, only needed until lk_pack_end */
+void lk_pack_start(struct lk_packer *k, struct lk_pack *to, uint16_t line[LK_PACK_LINE], int w, int h);
 int lk_pack_row(void *packer, uint32_t row, const uint16_t *px, uint32_t w);
 void lk_pack_end(struct lk_packer *k);           /* after the last row */
 void lk_cover(struct ui *u, int x, int y, const struct lk_pack *pk, int full);   /* full: in its own colours */

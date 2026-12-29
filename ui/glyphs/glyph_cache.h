@@ -6,8 +6,8 @@
  * a time (the prefetch). The records are kept as they arrive (the 16-byte struct fnt_glyph and its lines) in a ring,
  * found through a small hash index; when the ring is full, the oldest go first. The font set's change counter
  * (FNT_INFO) is checked once a second (gc_check): a new font set empties the cache. The ring is memory the app gives
- * it (the UI app: 6 KB of its own, since text is drawn while a cover is being decoded: M-039); gc_flush empties the
- * cache, so the memory can be used for something else between two uses.
+ * it, at the start or later, and can take back between two drawings (gc_lend). Without one the characters are boxes, and
+ * `wants` says that a text needed it.
  */
 #ifndef MUNIX_GLYPH_CACHE_H
 #define MUNIX_GLYPH_CACHE_H
@@ -38,6 +38,7 @@ struct gc {
     uint32_t wrap_at, nrec;                      /* where the ring wraps (all ones: it doesn't), its records */
     struct ui_glyph g;                           /* the glyph ui_glyph_lookup gets (until the next lookup) */
     uint32_t hits, misses, fetches, evicted;     /* for the measurements */
+    uint8_t wants;                               /* a character was looked for and there is no ring */
     uint8_t failed;                              /* a request failed since text was last asked to be drawn again */
     uint8_t due, tries;                          /* gc_again: again_ms holds; how often in a row it was in vain */
     uint32_t again_ms;
@@ -45,11 +46,11 @@ struct gc {
     uint32_t ring_size;
 };
 
-/* the service's strikes; ring: size bytes the cache may use (word-aligned, under 64 KiB); 0, or < 0: no font
+/* the service's strikes; ring: size bytes the cache may use (word-aligned, under 64 KiB), NULL: none yet (gc_lend). 0, or < 0: no font
    service or no font file (the UI then draws boxes) */
 int gc_init(struct gc *c, const struct gc_io *io, uint8_t *ring, uint32_t size);
-/* the ring's memory is needed elsewhere for a while: the cache is empty until it is used again */
-void gc_flush(struct gc *c);
+/* another ring for the cache, which is empty then, or none (NULL): its memory is free for something else from here on */
+void gc_lend(struct gc *c, uint8_t *ring, uint32_t size);
 /* about once a second: a new font set empties the cache (and reads the strikes again); 1 when it changed */
 int gc_check(struct gc *c);
 /* After drawing: the service could not read some of the characters just now, so boxes were drawn (M-069). 1 when it is

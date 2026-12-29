@@ -1039,7 +1039,7 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"region {rname}: buffers use {used:#x} of {m['size']:#x}")
 
     # ---- the resource store (mkimage --res; specs architecture.md § 8.1): built apps and modules by name
-    app_files = {c["app"]["file"] for c in components if c.get("component", {}).get("layer") == "app" and "app" in c}
+    app_files = {c["app"]["file"]: c["app"] for c in components if c.get("component", {}).get("layer") == "app" and "app" in c}
     mod_names = {c["module"]["name"] for c in components
                  if c.get("component", {}).get("layer") in ("codec-module", "dsp-module") and "module" in c}
     seen = set()
@@ -1064,8 +1064,9 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         elif "module" in r and r["module"] not in mod_names:
             errors.append(f"product: resource {name!r}: no module {r['module']!r} in this product")
         # arena: the buffer the product places this app into (tools/appfit.py checks the fit at build time);
-        # arena_reserve: the bytes of it the product keeps for itself (its guards)
-        if "arena" in r or "arena_reserve" in r:
+        # arena_reserve: the bytes of it the product keeps for itself (its guards); arena_pool: the KiB that must be left
+        # there for sys_mem_get() (an app with pool = true)
+        if "arena" in r or "arena_reserve" in r or "arena_pool" in r:
             buf = next((b for b in buffers if b.name == r.get("arena")), None)
             reserve = r.get("arena_reserve", 0)
             if "app" not in r:
@@ -1074,6 +1075,11 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                 errors.append(f"product: resource {name!r}: no buffer {r.get('arena')!r} for its arena")
             elif not isinstance(reserve, int) or isinstance(reserve, bool) or not 0 <= reserve < buf.size:
                 errors.append(f"product: resource {name!r}: arena_reserve must be 0 to the buffer's size")
+            pool = r.get("arena_pool", 0)
+            if not isinstance(pool, int) or isinstance(pool, bool) or pool < 0:
+                errors.append(f"product: resource {name!r}: arena_pool is a number of KiB")
+            elif pool and "app" in r and r["app"] in app_files and not app_files[r["app"]].get("pool"):
+                errors.append(f"product: resource {name!r}: arena_pool is for an app with pool = true")
     if errors:
         raise GenError(errors)
     return Config(product=product, soc=soc, board=board, components=components,
@@ -1347,6 +1353,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     out.append("GEN_RES_GENS := " + " ".join(gens) + "\n")
     bsize = {b.name: b.size for b in cfg.buffers}
     out.append("GEN_RES_FITS := " + " ".join(f"{r['name']}:{r['app']}:{bsize[r['arena']] - r.get('arena_reserve', 0)}"
+                                             + (f":{r['arena_pool']}:{r.get('arena_reserve', 0)}" if r.get("arena_pool") else "")
                                              for r in res if "app" in r and "arena" in r) + "\n")
     out.append("GEN_VENDOR_STAMPS := " + " ".join(stamps) + "\n")
     out.append("GEN_GENERATED := " + " ".join(generated) + "\n")

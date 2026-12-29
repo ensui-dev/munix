@@ -12,16 +12,7 @@
 #include "munix/ui_shell.h"
 #include "munix/svc_library.h"
 
-/* the rows and letters on show: a copy that can be read again, so it lives in memory the app shares with what is never on
-   the screen together with it. ul_mem() is the app's: it hands the memory to the library and tells who had it; who takes
-   it from the library calls ul_drop() */
-struct ul_mem {
-    struct lib_row row[LIB_ROWS];
-    uint32_t letter[LIB_LETTERS_N];
-};
-struct ul_mem *ul_mem(void);
 void ui_chosen(void);                            /* (ui_app.c) a song was chosen: its file may turn out not to play */
-void ul_drop(void);
 
 /* the service is there: 1, and *o filled; 0: this image has none (the menu is its home) */
 int ul_init(struct ui_lib_ops *o);

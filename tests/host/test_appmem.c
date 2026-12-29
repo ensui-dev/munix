@@ -97,7 +97,7 @@ static void calls(void)
     CHECK(all >= 50 * KB && r0(sys((uintptr_t)i, 0, SYS_MEM_INFO)) == SYS_OK);
     CHECK(i->free == all && i->largest == all && !i->held && !i->wanted);
     CHECK(r0(sys((uintptr_t)i + 1, 0, SYS_MEM_INFO)) == SYS_EFAULT && r0(sys(img.pool_base, 0, SYS_MEM_INFO)) == SYS_EFAULT);
-    CHECK(r0(sys(0, 0, SYS_MEM_GET)) == SYS_EINVAL && r0(sys(KB, 2, SYS_MEM_GET)) == SYS_EINVAL);
+    CHECK(r0(sys(0, 0, SYS_MEM_GET)) == SYS_EINVAL && r0(sys(KB, 4, SYS_MEM_GET)) == SYS_EINVAL);
     CHECK(r0(sys(0xFFFFFFFFu, 0, SYS_MEM_GET)) == SYS_ENOMEM && r0(sys(all + 1, 0, SYS_MEM_GET)) == SYS_ENOMEM);
 
     /* a piece is the app's to pass to a call, and nothing beside it is */
@@ -157,8 +157,29 @@ static void asks(void)
     CHECK(m.pool.steps == 8);
 }
 
+/* three pieces of 12, 7 and 10 KiB in a pool of 29, got and given back in any order: with the first one taken as brief,
+   each always finds its room; without, some orders leave a hole that is too small */
+static unsigned any_order(uint32_t brief)
+{
+    static const uint32_t size[3] = { 12 * KB, 7 * KB, 10 * KB };
+    uint8_t *at[3] = { 0, 0, 0 };
+    unsigned refused = 0;
+    start(MAPP_F_POOL);
+    appmem_start(&m, &img, &app, own, 29);
+    for (int i = 0; i < 20000; i++) {
+        unsigned k = rnd() % 3u;
+        uint64_t v = at[k] ? sys((uintptr_t)at[k], size[k], SYS_MEM_PUT) : sys(size[k], k ? 0 : brief, SYS_MEM_GET);
+        if (at[k]) CHECK(r0(v) == SYS_OK);
+        if (r0(v) == SYS_OK) at[k] = at[k] ? 0 : piece(v);
+        else refused++;
+    }
+    return refused;
+}
+
 int main(void)
 {
+    CHECK(any_order(SYS_MEM_BRIEF) == 0);
+    CHECK(any_order(0) > 0);
     layout();
     calls();
     asks();

@@ -46,6 +46,7 @@
 #include "munix/blk.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
+#include "munix/appmem.h"
 #include "munix/apprun.h"
 #include "munix/coreclk.h"
 #include "munix/rk_coreb.h"
@@ -653,6 +654,9 @@ static void iflash_up(void)
     else { l_dec(&l, infl.files.count); l_str(&l, " BLOBS"); }
     log_line(&l);
 }
+/* what the arena has left behind the UI: it gets pieces while it needs them and gives them back (munix/appmem.h) */
+static uint8_t arena_own[(ARENA_SIZE + MEM_STEP - 1u) / MEM_STEP];
+static struct appmem amem;
 static void app_clear(void) { inapp_clear(&ina); }
 static uint32_t app_started(const struct app_image *img, struct k_task *t)
 {
@@ -663,6 +667,7 @@ static uint32_t app_started(const struct app_image *img, struct k_task *t)
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img->h.flags & MAPP_F_FULLSCREEN) ? t : 0);
     brapp_reset(&bra);
     sysapp_app(&sysa, img->h.id, MAPP_ID_LEN);
+    appmem_start(&amem, img, t, arena_own, sizeof arena_own);
     return g;
 }
 static int served(void) { return srv.busy || srv_brs.busy; }
@@ -764,6 +769,7 @@ static void recovery_screen(void)
 static void app_ended(void)
 {
     int go = apprun_ended(&app, now_ms());
+    appmem_end(&amem);
     appsrv_set_front(&srv, 0);
     appsrv_set_front(&srv_brs, 0);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, 0);

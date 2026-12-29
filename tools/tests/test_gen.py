@@ -240,11 +240,17 @@ class GenChecks(unittest.TestCase):
         p["resource"] = [{"name": "x.mapp", "app": "x", "arena": "arena", "arena_reserve": 128}]
         mk = gen.emit_sources_mk(self.resolve([base, app], product=p), ["apps/x"], ".")
         self.assertIn("GEN_RES_FITS := x.mapp:x:3968\n", mk)
+        p["resource"][0]["arena_pool"] = 2
+        self.assertGenError([base, app], "pool = true", product=p)
+        app["app"]["pool"] = True
+        self.assertIn("GEN_RES_FITS := x.mapp:x:3968:2:128\n",
+                      gen.emit_sources_mk(self.resolve([base, app], product=p), ["apps/x"], "."))
         p["resource"] = [{"name": "x.mapp", "app": "x"}]
         self.assertIn("GEN_RES_FITS := \n", gen.emit_sources_mk(self.resolve([base, app], product=p), ["apps/x"], "."))
         for bad, needle in (({"arena": "nope"}, "no buffer 'nope'"),
                             ({"arena": "arena", "arena_reserve": 0x1000}, "arena_reserve"),
                             ({"arena": "arena", "arena_reserve": -1}, "arena_reserve"),
+                            ({"arena": "arena", "arena_pool": "2"}, "a number of KiB"),
                             ({"arena_reserve": 8}, "no buffer None")):
             p["resource"] = [dict({"name": "x.mapp", "app": "x"}, **bad)]
             self.assertGenError([base, app], needle, product=p)

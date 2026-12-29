@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The player service for apps (app ABI 1.3, permission MAPP_P_PLAYER, capability APP_CAP_PLAYER; specs services.md
+ * The player service for apps (since app ABI 1.3, permission MAPP_P_PLAYER, capability APP_CAP_PLAYER; specs services.md
  * § 5). Commands are one call each; everything the player shows is on its status page, read without a call
  * (app_page_read). APP_EV_PLAYER is set on a change of the track, state, tags, volume or DSP chain, not of the
  * position: a UI reads the position when it redraws its progress.

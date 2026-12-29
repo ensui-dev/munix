@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * libsys: the calls a MUNIX app makes (app ABI 1.2, munix/sysno.h). Inline wrappers around SVC #0: the number goes
+ * libsys: the calls a MUNIX app makes (app ABI 1.4, munix/sysno.h). Inline wrappers around SVC #0: the number goes
  * in r12, arguments in r0-r3, results come back in r0 (status or value) and r1. r2, r3, r12 and the flags are
  * clobbered, as for any function call.
  *
@@ -66,7 +66,8 @@ static inline void sys_sleep(uint32_t ms) { sys_call4(SYS_SLEEP, ms, 0, 0, 0); }
 static inline uint64_t sys_time_us(void) { return sys_call4(SYS_TIME, 0, 0, 0, 0); }
 static inline uint32_t sys_time_ms(void) { return (uint32_t)sys_call4(SYS_TIME_MS, 0, 0, 0, 0); }   /* ABI 1.1 */
 /* memory beside the app's own, got and given back while it runs (ABI 1.4; munix/sysno.h). NULL: no room, or a system without
-   it; run on without. SYS_MEM_ASK asks others to make room: a later try may work */
+   it; run on without. SYS_MEM_ASK asks others to make room: a later try may work. SYS_MEM_BRIEF for a piece
+   that goes back soon: pieces kept longer then lie together, and what is free stays in one piece */
 static inline void *sys_mem_get(uint32_t bytes, uint32_t flags)
 {
     uint64_t v = sys_call4(SYS_MEM_GET, bytes, flags, 0, 0);

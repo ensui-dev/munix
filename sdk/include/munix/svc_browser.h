@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The folder browser for apps (app ABI 1.3, permission MAPP_P_MUSIC, capability APP_CAP_MUSIC; specs services.md
+ * The folder browser for apps (since app ABI 1.3, permission MAPP_P_MUSIC, capability APP_CAP_MUSIC; specs services.md
  * § 6). One session per app: the current folder of a music volume, listed in system RAM (folders first, then
  * playable files, each sorted without case as the player sorts). An app copies only the rows it shows, and plays a
  * file of the listed folder through PL_OPEN by its hash.

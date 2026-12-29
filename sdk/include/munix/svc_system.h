@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * The system service for apps (app ABI 1.3, permission MAPP_P_SYSTEM, capability APP_CAP_SYSTEM; specs services.md
+ * The system service for apps (since app ABI 1.3, permission MAPP_P_SYSTEM, capability APP_CAP_SYSTEM; specs services.md
  * § 8): battery, USB and screen state on a status page, the power-off path, the screen policy, and a small state blob
  * the base keeps across the app's restarts (the UI app's screen and selection after a crash).
  */

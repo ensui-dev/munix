@@ -5,8 +5,8 @@
 Two projects are released from this repository, each with its own goals and its own version number:
 * **MUNIX**: the kernel, its SDK, the services and modules, and the builder that makes a firmware out of them. It is
   for everyone who wants a firmware of their own;
-* **the AP30 player**: a firmware built with MUNIX, the proof that the parts are good enough for a complete product. It
-  will get a name of its own.
+* **namix**, the AP30 player: a firmware built with MUNIX, the proof that the parts are good enough for a complete product.
+  The firmware itself is called **namixOS** (D-046).
 
 What a second firmware could use belongs to MUNIX; what only this player needs stays in `products/ap30-player/`.
 The milestones (M0-M14) are engineering steps and are counted separately. What alpha, beta and v1 mean for the
@@ -36,7 +36,7 @@ the player does.
 
 | # | Gate | State |
 |---|---|---|
-| K-1 | The player's beta in use long enough, and a firmware by somebody else, to show what the ABIs miss; then the freeze: app ABI (now 1.3), module ABI (now 1.5), containers, settings and library on-disk formats | **open** |
+| K-1 | The player's beta in use long enough, and a firmware by somebody else, to show what the ABIs miss; then the freeze: app ABI (now 1.4), module ABI (now 1.5), containers, settings and library on-disk formats | **open** |
 | K-2 | The updater proven repeatedly: power cuts at random points during updates (dozens of runs), failed trial boots rolling back, the return to the official firmware | **open** (after A-13) |
 | K-3 | Robustness: multi-day soaks, power cuts during writes, a real battery rundown (the thresholds use stock's figures now), fuzzing of every card-data parser (FAT32 / exFAT, tags, JPEG; the codec modules are fuzzed already) | **open** |
 | K-4 | More than one AP30 unit (flash, panel and DAC may differ between batches) | **waits** for N11 |
@@ -44,7 +44,7 @@ the player does.
 | K-7 | The service interfaces versioned and frozen with the ABIs (D-031): player (commands, DSP chain, status page), settings, browser data, power, USB; a UI app built only against them | **open** |
 | K-6 | Reproducible release images with published hashes (GitHub releases, D-024); recovery documentation for users | **open**; builds are already reproducible (`SOURCE_DATE_EPOCH`) |
 
-# The AP30 player
+# namix, the AP30 player
 ## Player alpha: a complete player
 For the developer and a few people who know the recovery path (D-019). Since 2026-12-27 the alpha has everything the
 finished player is to have (D-040); before, it was a read-only player without a library. What follows it is wider and

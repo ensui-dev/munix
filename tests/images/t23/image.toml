@@ -3,7 +3,7 @@
 [product]
 name = "t23"
 board = "boards/ap30/board.toml"
-components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "sdk",
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "sdk",
               "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac",
               "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",
               "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "services/player",
@@ -12,7 +12,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/power", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/appsrv/browser", "services/appsrv/settings", "services/appsrv/system",
-              "tests/images/t23/ui", "tests/images/t23"]
+              "services/appmem", "tests/images/t23/ui", "tests/images/t23"]
 image = "T23.IMG"
 first_stage = "products/first-stage/image.toml"   # as the AP30 player: the code starts higher, for the app arena
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).
@@ -25,6 +25,7 @@ name = "ui.mapp"
 app = "ui"
 arena = "t23_arena"            # it is placed there: the build checks that it fits (tools/appfit.py)
 arena_reserve = 128           # main.c's two 64-byte guards
+arena_pool = 27               # KiB the UI borrows from the rest
 
 # data + bss end below the sector buffer
 [image]

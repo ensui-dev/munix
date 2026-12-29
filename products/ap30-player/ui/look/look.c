@@ -272,9 +272,10 @@ static uint32_t pack_block(const uint16_t *line, unsigned w, unsigned bx, uint32
     return steps;
 }
 
-void lk_pack_start(struct lk_packer *k, struct lk_pack *to, int w, int h)
+void lk_pack_start(struct lk_packer *k, struct lk_pack *to, uint16_t line[LK_PACK_LINE], int w, int h)
 {
     k->to = to;
+    k->line = line;
     to->w = (uint8_t)(w > LK_COVER ? LK_COVER : w);
     to->h = (uint8_t)(h > LK_COVER ? LK_COVER : h);
     for (unsigned i = 0; i < LK_TONES; i++) k->n[i] = 0;

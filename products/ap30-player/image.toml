@@ -5,6 +5,7 @@
 # the EQ stage and the power manager. Phase 1 of the integrated alpha image (gate A-2).
 [product]
 name = "ap30-player"
+title = "namixOS"                                # its own name, as Settings > About writes it (D-046)
 version = "0.1.0-dev"                            # the product's version (D-024: SemVer; kernel/VERSION is the kernel's)
 board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "sdk",
@@ -15,7 +16,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "coreb/modules/opus", "third_party/rfc6716-celt-tables",
               "coreb/dsp/peq", "services/player", "services/eq",
               "services/library", "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/storage",
-              "services/apps", "services/apprun", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
+              "services/apps", "services/apprun", "services/appmem", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
               "services/cfgstore", "services/power", "services/powerloop", "services/hooks", "services/lend", "services/light", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/library/index", "services/appsrv/library", "services/appsrv/library_task", "services/appsrv/library_play", "services/appsrv/library_favs", "services/library/playlists", "services/library/search",
@@ -40,6 +41,7 @@ name = "ui.mapp"
 app = "ui"
 arena = "ap30_player_arena"   # it is placed there: the build checks that it fits (tools/appfit.py)
 arena_reserve = 128           # main.c's two 64-byte guards
+arena_pool = 27               # KiB the UI borrows from the rest: cover decoder 12, packed cover 7, letters 8
 
 # the codec modules too: read on demand into core B's code slots, not linked into the base
 [[resource]]

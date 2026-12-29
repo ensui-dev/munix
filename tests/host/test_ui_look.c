@@ -320,10 +320,11 @@ static void a_to_z(void)
 /* ---- covers ---- */
 static struct lk_pack pk;
 static struct lk_packer pr;
+static uint16_t pr_line[LK_PACK_LINE];
 static uint16_t pic[LK_COVER][LK_COVER];
 static void pack(int w, int h)
 {
-    lk_pack_start(&pr, &pk, w, h);
+    lk_pack_start(&pr, &pk, pr_line, w, h);
     for (int y = 0; y < h; y++) CHECK(lk_pack_row(&pr, (uint32_t)y, pic[y < LK_COVER ? y : 0], (uint32_t)(w < LK_COVER ? w : LK_COVER)) == 0);
     lk_pack_end(&pr);
 }

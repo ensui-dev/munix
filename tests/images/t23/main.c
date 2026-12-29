@@ -54,6 +54,7 @@
 #include "munix/cfgstore.h"
 #include "munix/battery.h"
 #include "munix/ui.h"
+#include "munix/appmem.h"
 #include "munix/appsrv.h"
 #include "munix/appsrv_disp.h"
 #include "munix/appsrv_input.h"
@@ -227,6 +228,8 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir) { 
 #define GUARD 64u
 #define ARENA ((uint8_t *)CFG_BUF_T23_ARENA_BASE + GUARD)
 #define ARENA_SIZE (CFG_BUF_T23_ARENA_SIZE - 2u * GUARD)
+static uint8_t arena_own[(ARENA_SIZE + MEM_STEP - 1u) / MEM_STEP];     /* what the UI leaves of it is lent to it (munix/appmem.h) */
+static struct appmem amem;
 /* the internal flash: the UI app is read from the resource store of the slot the loader booted (services/res) */
 #define IFLASH_DMA_CH 2u
 static struct sd_card iflash;
@@ -287,7 +290,7 @@ static int start_app(void)
     if (got < 0) { log_msg(got == RES_ESIZE ? "UI APP TOO BIG" : "UI APP: READ ERROR"); return -1; }
     uint32_t len = (uint32_t)got;
     struct app_image img;
-    int e = app_place(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img);
+    int e = app_place_ex(ARENA, ARENA_SIZE, len, SYS_ABI_VERSION, &img, APP_PLACE_GUARD(GUARD));
     load_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
     struct line l; l_init(&l);
     l_str(&l, "UI APP "); l_dec(&l, len); l_str(&l, " B READ + PLACED IN "); l_dec(&l, load_us); l_str(&l, " US");
@@ -296,10 +299,10 @@ static int start_app(void)
     img.start->win_w = PANEL_W;
     img.start->win_h = PANEL_H;
     img.start->perms = img.h.perms;
-    if (!bench_done && img.start->heap_size >= 8u) {   /* T23 part 1, once per boot */
-        char *a = (char *)img.start->heap_base;
+    if (!bench_done && img.pool_size) {          /* T23 part 1, once per boot; read before the app gets anything from its pool */
+        char *a = (char *)img.pool_base;
         a[0] = 'b'; a[1] = 'e'; a[2] = 'n'; a[3] = 'c'; a[4] = 'h'; a[5] = 0;
-        img.start->arg = img.start->heap_base;
+        img.start->arg = img.pool_base;
         img.start->arg_len = 5;
         bench_done = 1;
     }
@@ -315,6 +318,7 @@ static int start_app(void)
     dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
     brapp_reset(&bra);
     sysapp_app(&sysa, img.h.id, MAPP_ID_LEN);
+    appmem_start(&amem, &img, &t_app, arena_own, sizeof arena_own);
     l_init(&l); l_str(&l, "UI APP STARTED, GRANTED "); l_hex(&l, g); log_line(&l);
     app_running = 1;
     starts++;
@@ -346,6 +350,7 @@ static void app_ended(void)
 {
     app_running = 0;
     k_cap_revoke_all(&t_app);
+    appmem_end(&amem);
     appsrv_set_front(&srv, 0);
     appsrv_set_front(&srv_brs, 0);
     dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, 0);
