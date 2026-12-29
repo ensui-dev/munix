@@ -194,6 +194,7 @@ static int l_again(void *c, int go, char *val, unsigned vs)
         if (SORTING(v)) { cat(val, vs, "Sorting"); return can; }
         cat_n(val, vs, v->read);
         if (v->to_read) { cat(val, vs, " of "); cat_n(val, vs, v->to_read); }
+        else if (v->read) cat(val, vs, " found");
     }
     return can;
 }
@@ -289,7 +290,7 @@ static int l_open(void *c, int i)
         int32_t e = lib_play(&t->l, (uint32_t)i, &r);
         if (e == SYS_ESTATE) stale = 1;
         if (e != APP_OK) return 0;
-        ui_chosen();
+        ui_chosen(r.flags & LIB_F_PLAYING ? 0 : text_of(&r), 0);
         return 2;
     }
     case LIB_R_ARTIST:
@@ -375,6 +376,7 @@ static int l_msg(void *c, const char *t[3])
         if (!v->to_read) {                       /* (its folders are being counted) */
             t[0] = "Looking for your music";
             t[1] = "You can play from Folders.";
+            if (v->read) { cat_n(m1, sizeof m1, v->read); cat(m1, sizeof m1, v->read == 1 ? " song found" : " songs found"); t[1] = m1; }
             return 1;
         }
         t[0] = SORTING(v) ? "Sorting your music" : v->busy == LIB_B_PAUSE ? "Waiting for a pause" : "Reading your music";

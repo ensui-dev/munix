@@ -12,7 +12,9 @@
 #include "munix/ui_shell.h"
 #include "munix/svc_library.h"
 
-void ui_chosen(void);                            /* (ui_app.c) a song was chosen: its file may turn out not to play */
+/* (ui_app.c) a song was chosen: its file may turn out not to play. name: its row's, a file's name if file; NULL: it is the
+   one that plays */
+void ui_chosen(const char *name, int file);
 
 /* the service is there: 1, and *o filled; 0: this image has none (the menu is its home) */
 int ul_init(struct ui_lib_ops *o);

@@ -141,7 +141,7 @@ static __attribute__((noinline)) int count(struct lb *b, uint32_t *queued)
             h = sig_step(h, &t, name);
             r = 0;
             if (t.list) { f.run |= LI_HAS_LISTS; continue; }
-            if (!t.dir) { songs++; continue; }
+            if (!t.dir) { b->read = ++songs; continue; }
             if (li_depth(&f) + 1u >= LI_DEPTH || q.n >= cap) { b->m.left_folders++; continue; }
             uint64_t c = lib_folder_id(id, name);
             g = (struct li_folder){ .id = { (uint32_t)c, (uint32_t)(c >> 32) }, .name = name, .cluster = t.cluster,
@@ -157,6 +157,7 @@ static __attribute__((noinline)) int count(struct lb *b, uint32_t *queued)
     if (e) return e;
     b->m.folders = q.n;
     *queued = q.n / 16u + 1u;
+    b->read = 0;                                 /* (first: the two are equal only while the lists are sorted) */
     b->to_read = songs;
     b->total = songs;
     if (b->most && songs > b->most) return LB_ESMALL;

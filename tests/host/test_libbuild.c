@@ -43,9 +43,14 @@ static void volume(void)                         /* after a change */
     int k = 0;
     for (int d = 0; d <= ndirs; d++) { while (k < nfiles && files[l[k]].dir < d) k++; dir_files[d] = k; }
 }
+static struct lb b;
+static int building;                             /* (not lb_same) */
+static uint32_t given;                           /* songs handed out while they are counted: to_read isn't known */
 static int w_open(void *c, const struct li_folder *f)
 {
     (void)c;
+    if (!f->cluster) given = 0;
+    if (building && !b.to_read) CHECK(b.read == given);
     if (++calls == stop_at) return LB_WALK_STOP;
     if (appears_at && ++opens == appears_at) files[nfiles - 1].gone ^= 1;
     CHECK(f->cluster < (uint32_t)ndirs);
@@ -63,6 +68,7 @@ static int w_next(void *c, struct lb_ent *e)
     while (at_file < dir_files[cur_dir + 1]) {
         const struct file *f = &files[list[at_file++]];
         if (f->gone) continue;
+        if (building && !b.to_read) CHECK(b.read == given++);
         *e = (struct lb_ent){ .name = f->name, .size = f->size, .time = f->time, .cluster = f->cluster, .format = 3,
                               .contiguous = f->cluster & 1u };
         return 1;
@@ -81,7 +87,7 @@ static int w_tags(void *c, const struct lb_ent *e, struct lb_tags *t)
     (void)c;
     if (++calls == stop_at) return LB_WALK_STOP;
     const struct file *f = &files[list[at_file - 1]];
-    CHECK(e->name == f->name);
+    CHECK(e->name == f->name && b.read < b.to_read);     /* (the same: they are being sorted) */
     *t = f->t;
     tag_reads++;
     return 0;
@@ -109,7 +115,6 @@ static void clear(void) { nfiles = ndirs = 0; add_dir(0, ""); }
 static uint8_t disk[DISK * 512];
 static uint32_t copy, scr, scr_n, ops, fail_at, halt_at, cut_at, off, nrd, nwr, srd, swr, writes_ok, keep;
 static struct ix x;
-static struct lb b;
 static int rd(void *c, uint32_t s, uint32_t n, void *d)
 {
     (void)c;
@@ -157,8 +162,8 @@ static void setup(void)
     buf[(late > nbuf ? late : nbuf) * 128u] = 0xC0FFEE00u;
     keep = x.cur < 0 ? 9u : (uint32_t)x.cur;
 }
-static int same(void) { setup(); writes_ok = 0; return lb_same(&b); }
-static int build(int all) { setup(); writes_ok = 1; int r = lb_build(&b, all); CHECK(buf[(late > nbuf ? late : nbuf) * 128u] == 0xC0FFEE00u); return r; }
+static int same(void) { setup(); writes_ok = building = 0; return lb_same(&b); }
+static int build(int all) { setup(); writes_ok = building = 1; int r = lb_build(&b, all); CHECK(buf[(late > nbuf ? late : nbuf) * 128u] == 0xC0FFEE00u); return r; }
 
 /* ---- the index read back, whole */
 static uint8_t part[LI_PARTS][DISK * 256];

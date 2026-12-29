@@ -151,7 +151,7 @@ static const struct ui_scene_cost cost = UI_SCENE_COST_AP30;
 static uint32_t t_ms = 1000;
 
 static int chosen;                               /* songs chosen: the app is told of each one that starts */
-void ui_chosen(void) { chosen++; }
+void ui_chosen(const char *name, int file) { (void)name; (void)file; chosen++; }
 static void draw(void)                           /* through the scene, against the full redraw */
 {
     ui_shell_draw_scene(&sh, &sc);
@@ -486,6 +486,9 @@ static void run(int theme)
     news();
     CHECK(ul_reading(0) && lops.msg(0, t) && !strcmp(t[0], "Looking for your music") && lops.done(0) == -1);
     CHECK(ui_text_width(sh.u.ty->caption, t[1]) <= W - 2 * 16);
+    srv.vol[0].read = 214;                       /* counted while the folders are looked through (B-15) */
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[0], "Looking for your music") && !strcmp(t[1], "214 songs found") && lops.done(0) == -1);
     srv.vol[0].read = 1240; srv.vol[0].to_read = 5204;
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[0], "Reading your music") && !strcmp(t[1], "1,240 of 5,204 songs") && lops.done(0) == 238);

@@ -89,11 +89,15 @@ struct pl_status {
     uint8_t fav, c_fav, pad3[2];        /* fav: PL_FAV_* */
     uint32_t file_hash;                 /* of the file's whole name, as struct brs_item hash gives it (0: no song) */
     /* the song that follows by itself (since 2026-12-28: size tells a reader); c_next moves with it */
-    uint16_t c_next, pad4;
+    uint16_t c_next;
+    uint8_t place_soon, pad4;           /* 1: track and tracks are the folder's and will be replaced by those of the list
+                                           the song belongs to, in a moment; 3 s at most, after a start only. Better show
+                                           no place meanwhile. c_track moves with it. Always 0 from an older player */
     char next[32];                      /* its title, without one its file's name; cut at a character. Empty: none, or not
                                            known yet (a song just begun, the edge of the loaded part of a large folder) */
 };
 
+_Static_assert(sizeof(struct pl_status) == 296, "the player's page, as apps read it");
 #if !defined(__wasm__)
 static inline const volatile struct pl_status *pl_status_page(void)
 {

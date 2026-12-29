@@ -36,7 +36,8 @@ static void start(void)
 {
     static struct library_conf conf = { .prio = 5, .load = load, .computer = ap30_computer, .may_change = ap30_may_change, .cant = player_cant };
     static const struct library_play_conf play = { &lib, ap30_playing_where, ap30_playing_folder, before };
-    static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept };
+    static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept,
+                                             library_play_waiting };
     struct brapp *b = ap30_browser();
     conf.home = ap30_internal(&conf.write);      /* (a writer for one of the two is enough) */
     conf.card_write = ap30_card_write();         /* 0: the index stays on the internal volume */

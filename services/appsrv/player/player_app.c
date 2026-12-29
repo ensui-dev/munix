@@ -119,6 +119,7 @@ static uint32_t ms_of(uint32_t frames, uint32_t rate)
 void plapp_update(struct plapp *p)
 {
     struct pl_status *g = &p->page;
+    uint8_t soon = p->soon && p->soon();         /* (before the numbers: with 0, they are the list's already) */
     int n = player_count(), at = -1;             /* at: the track's place in the whole folder (F-005) */
     uint32_t f = 0;
     static struct player_track one;              /* 200 bytes: off the caller's stack */
@@ -139,6 +140,7 @@ void plapp_update(struct plapp *p)
     if (cur) ht = fnv(ht, cur->name, PLAYER_NAMEC);
     uint32_t dir = player_st.folder_id;
     ht = fnv(ht, &dir, sizeof dir);              /* the same place and name in another folder is another track */
+    ht = fnv(ht, &soon, sizeof soon);
     uint32_t hg = cur ? fnv(fnv(fnv(2166136261u, cur->title, 32), cur->artist, 32), cur->album, 32) : 0u;
     if (cur) { uint32_t pk[2] = { cur->tags, cur->pic_len }; hg = fnv(hg, pk, sizeof pk); }   /* tags read later */
     uint8_t swaps = (uint8_t)player_st.card_swaps;
@@ -190,6 +192,7 @@ void plapp_update(struct plapp *p)
     g->vol_refused = refused;
     g->track = (uint16_t)(at < 0 ? 0 : at);
     g->tracks = (uint16_t)n;
+    g->place_soon = soon;
     g->pos_ms = cur ? ms_of(f, cur->rate) : 0u;
     g->len_ms = cur ? ms_of(cur->frames, cur->rate) : 0u;
     g->fmt = cur ? cur->fmt : 0u;

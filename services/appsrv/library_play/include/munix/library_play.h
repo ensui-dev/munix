@@ -35,5 +35,8 @@ int32_t library_play_request(const struct appsrv_caller *c, const k_msg_t *m);
 /* what is to be kept for the next start: 1 = store *w (LIBRARY_PLAY_WORDS words, NULL: no list plays); 0 = leave what is
    stored, it hasn't been taken up yet. Main loop */
 int library_play_kept(const uint32_t **w);
+/* after a start: 1 = the song plays from its folder, and the list it played from before is expected in a moment (3 s at
+   most), with other numbers. Main loop; for struct plapp's soon */
+int library_play_waiting(void);
 
 #endif

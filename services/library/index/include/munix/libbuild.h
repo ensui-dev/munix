@@ -72,7 +72,7 @@ struct lb {
     uint32_t serial, sectors;           /* the volume's, for the header */
     uint32_t most;                      /* songs the file was made for. 0: take what fits, the others are counted (left_out) */
     volatile uint8_t stop;              /* not 0: end soon. The caller's to clear */
-    volatile uint32_t read, to_read;    /* songs, for a display */
+    volatile uint32_t read, to_read;    /* songs, for a display; to_read 0: `read` were found so far, none is read yet */
     /* the builder's */
     const struct ix_io *io;             /* the caller's */
     struct ix_io guard;

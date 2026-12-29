@@ -324,10 +324,17 @@ Pictures and sound were the same as before; the light comes on up to 20 ms later
 (100 ms at most).
 
 **The interface borrows memory instead of keeping it (2026-12-29; ap30emu, not on the device yet):** what the UI app doesn't declare is a
-pool behind it (`services/appmem`, app ABI 1.4), 29 KiB today. It takes 27 of them at most: 12 while a cover is decoded, 7 for
+pool behind it (`services/appmem`, app ABI 1.4), 30 KiB today. It takes 27 of them at most: 12 while a cover is decoded, 7 for
 the song page's packed cover, 8 for letters from a font file. The first goes back at once; the other two are caches, given
 back when somebody asks for memory and nothing on the screen needs them. Nobody asks yet. The build stops when the app
 leaves less than those 27 (`arena_pool` in `image.toml`).
+
+**No wrong picture between two songs (2026-12-29; ap30emu, not on the device yet):** a song chosen in a list opened the page of the
+song before it for a moment; the page has the chosen title at once now, and the cover and the rest as soon as they are there. With
+the library's files switched on, the page after a start first gave the song's place in its folder and then its place in the list
+it was played from; the player says that the place is about to change (`pl_status.place_soon`, 3 s at most), and the page leaves
+it out until then. While the folders are looked through, the library counts the songs found, so that the screen shows something
+is happening.
 
 **The first play (same day):** the title used to appear 0.9 s after Play from a 200-track folder: the player task
 waits 500 ms after the DAC's first output-on (as stock, design review A7) and named a track only once its audio
@@ -360,7 +367,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 7c9783885962ac8afa0f1979afeca2055435120057f64b0cf5672565c38de218.
+Image sha256 118ebf913984dc40989cb85e167e4e58dc624d11dd84113a7b55cfcc2356c9b6.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

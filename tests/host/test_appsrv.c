@@ -199,6 +199,8 @@ static struct appsrv srv, srv_io;               /* the quick services; the brows
 static struct dispapp dsp;
 static struct inapp inp;
 static struct plapp pla;
+static int soon;
+static int is_soon(void) { return soon; }
 static struct brapp bra;
 static struct setapp sta;
 static struct sysapp sya;
@@ -674,6 +676,23 @@ int main(int argc, char **argv)
         CHECK(!ps->next[0] && ps->c_next == (uint16_t)(cn + 3u));
         trk[1] = was1;
         player_st.next_t1 = 0;
+    }
+    /* the numbers are about to change: said, and taken back, also when they stay the same */
+    {
+        uint16_t c = ps->c_track, n = ps->tracks;
+        CHECK(!ps->place_soon);
+        pla.soon = is_soon;
+        for (int i = 0; i < 4; i++) {
+            soon = !(i & 1);
+            signalled = 0;
+            plapp_update(&pla);
+            CHECK(signalled == APP_EV_PLAYER && ps->place_soon == soon && ps->c_track == (uint16_t)(c + 1 + i) &&
+                  ps->track == 0 && ps->tracks == n);
+            signalled = 0;
+            plapp_update(&pla);
+            CHECK(!signalled && ps->c_track == (uint16_t)(c + 1 + i));
+        }
+        pla.soon = 0;
     }
     signalled = 0;
     player_st.paused = 1;

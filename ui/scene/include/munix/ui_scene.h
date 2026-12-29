@@ -36,12 +36,21 @@
 #endif
 /* The scene's size: the nodes of one screen and the bytes for their arguments and texts, twice each. An app (MUNIX_APP)
    is built apart from the product it runs on, so the product's [ui] scene has no effect on it: it has these, or what
-   its own build defines. */
+   its own build defines. The app's are smaller, 3.3 KB for 5.0, because its memory is the arena's: the player's fullest screens
+   take 18 nodes and 904 bytes (host tests, with pointers of 8 bytes). One that needs more is drawn whole. */
 #ifndef UI_SCENE_NODES
+#if defined(MUNIX_APP)
+#define UI_SCENE_NODES 32
+#else
 #define UI_SCENE_NODES 48
 #endif
+#endif
 #ifndef UI_SCENE_ARENA
+#if defined(MUNIX_APP)
+#define UI_SCENE_ARENA 1024
+#else
 #define UI_SCENE_ARENA 1536
+#endif
 #endif
 #define UI_SCENE_RECTS 4
 #define UI_SCENE_DAMAGE 32

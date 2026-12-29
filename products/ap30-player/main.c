@@ -1009,6 +1009,7 @@ void ap30_play_lists(const struct ap30_lists *l)
     pcfg.list_rows = l->rows;
     pcfg.list_open = l->open;                    /* last: what the player looks at */
     pla.library = l->request;
+    pla.soon = l->waiting;
 }
 int ap30_dsp_add(const struct player_dsp *stage)
 {

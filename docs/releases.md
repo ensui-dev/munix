@@ -41,7 +41,7 @@ the player does.
 | K-3 | Robustness: multi-day soaks, power cuts during writes, a real battery rundown (the thresholds use stock's figures now), fuzzing of every card-data parser (FAT32 / exFAT, tags, JPEG; the codec modules are fuzzed already) | **open** |
 | K-4 | More than one AP30 unit (flash, panel and DAC may differ between batches) | **waits** for N11 |
 | K-5 | Every [design review](design_review.md) experiment answered on the device; no release-blocking bug | **open** |
-| K-7 | The service interfaces versioned and frozen with the ABIs (D-031): player (commands, DSP chain, status page), settings, browser data, power, USB; a UI app built only against them | **open** |
+| K-7 | The service interfaces versioned and frozen with the ABIs (D-031): player (commands, DSP chain, status page), settings, browser data, power, USB; a UI app built only against them | **open**. Still growing, within the old sizes: since 2026-12-29 the player's page says when a song's place is about to change (`place_soon`), and the library's counts the songs found before it reads them |
 | K-6 | Reproducible release images with published hashes (GitHub releases, D-024); recovery documentation for users | **open**; builds are already reproducible (`SOURCE_DATE_EPOCH`) |
 
 # namix, the AP30 player

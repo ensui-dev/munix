@@ -136,6 +136,27 @@ static void mark(void)
     APP->now[1] = (uint32_t)(id >> 32);
     port_crit_exit(k);
 }
+/* true from the first look at the song on, until its list is taken up or won't be */
+#define WAIT_MS 3000u
+int library_play_waiting(void)
+{
+    static uint8_t begun, ended;
+    static k_time_t from;
+    if (ended) return 0;
+    mark();                                      /* (the first page is written before the first status) */
+    const uint32_t *w = conf->before();
+    unsigned s = APP->st.vol[0].state;
+    /* the song of the resume point, which is the list's (mark): so not with another one chosen meanwhile, nor on the
+       internal volume. And the index is about to be there, not built for the first time, failed or in a computer */
+    if (!over && !player_listing() && (w[0] & 0xFFu) && !player_st.card_out && (APP->now[0] | APP->now[1]) &&
+        APP->now[0] == w[5] && APP->now[1] == w[6] && (s == LIB_ST_NONE || s == LIB_ST_OPENING || s == LIB_ST_READY)) {
+        if (!begun) from = k_now();
+        begun = 1;
+        if (k_now() - from <= (k_time_t)WAIT_MS * K_TICKS_PER_MS) return 1;
+    }
+    ended = begun || over || player_listing();   /* once a start, whatever comes later */
+    return 0;
+}
 static void status(void *ctx)
 {
     (void)ctx;

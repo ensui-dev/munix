@@ -157,7 +157,9 @@ struct lib_vol {                        /* 36 bytes */
     uint16_t c_lists;                   /* moves when the lists change: at an update's end, with a card swap */
     uint8_t state, problem;             /* LIB_ST_*, LIB_P_*; a problem can come with LIB_ST_READY (old lists) */
     uint8_t busy, pad;                  /* LIB_B_* */
-    uint32_t read, to_read;             /* songs read, songs to read (0: not known yet); the same: the lists are being sorted */
+    uint32_t read, to_read;             /* songs read, songs to read; the same: the lists are being sorted. to_read 0: the
+                                           folders are looked through, and `read` songs were found so far (always 0 from an
+                                           older library); then it begins again at 0 */
     uint32_t songs, left_out;
     uint16_t artists, albums, genres, playlists;
     uint16_t need_mb;                   /* LIB_P_ROOM, LIB_P_PIECES: the size of the index's file */

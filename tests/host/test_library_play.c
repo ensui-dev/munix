@@ -2,11 +2,13 @@
 /* Copyright (c) the MUNIX contributors */
 /* Host test of services/appsrv/library_play/library_play.c, driven by tools/tests/test_library_play_host.py, with the
  * player, the library and the hooks played by this file: which folder and which list are handed over when songs and lists
- * change between the question, its answer and the main loop's next look. */
+ * change between the question, its answer and the main loop's next look; and, with an argument, how the wait for the list
+ * from before a restart ends (once a start, so a process for each). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "munix/hooks.h"
+#include "munix/libid.h"
 #include "munix/library_play.h"
 #include "munix/pager.h"
 
@@ -16,15 +18,17 @@ static const char *what = "";
 /* ---- the player: a list `open_list` (0: a folder), the song in place `at` ---- */
 struct player_stats player_st;
 volatile uint32_t player_tracks_seq;
-static int at, listing, adopted;
+static int at, listing, adopted, adopting, silent;
+static k_time_t now;
+k_time_t k_now(void) { return now; }
 int player_listing(void) { return listing; }
-int player_head(int *t, uint32_t *frame) { *t = at; if (frame) *frame = 0; return 1; }
+int player_head(int *t, uint32_t *frame) { *t = at; if (frame) *frame = 0; return !silent; }
 int player_track(int t, struct player_track *x) { memset(x, 0, sizeof *x); x->hash = 100u + (uint32_t)t; return 0; }
 int player_base(void) { return 0; }
 int player_count(void) { return 5; }
 int player_turn(void) { return 0; }
-int player_adopting(void) { return 0; }
-void player_adopt_list(const struct player_src *s) { (void)s; adopted++; }
+int player_adopting(void) { return adopting; }
+void player_adopt_list(const struct player_src *s) { (void)s; adopted++; adopting = 1; }
 void player_open_list(unsigned v, const struct player_src *s) { (void)v; (void)s; }
 static int song_at = -1;
 void player_song_folder(int place, uint32_t id) { song_at = place; player_st.folder_id = id; }
@@ -67,7 +71,8 @@ static void on_folder(const uint32_t *path, unsigned depth, uint32_t id)
     CHECK(depth == 2 && path[0] == 7 && id == pg_folder_id(0, path[1]));
     folder = path[1]; folder_id = id; folders++;
 }
-static const uint32_t *where(uint32_t *own, unsigned *depth) { *depth = 0; return own; }
+static unsigned deep;
+static const uint32_t *where(uint32_t *own, unsigned *depth) { *own = 9; *depth = deep; return own; }
 static uint32_t stored[LIBRARY_PLAY_WORDS];
 static const uint32_t *before(void) { return stored; }
 
@@ -91,13 +96,59 @@ static void settled(int n, int row)
 }
 static void rest(void) { for (int i = 0; i < 4; i++) { loop(); task(); } }
 
-int main(void)
+/* ---- the wait for the list from before a restart */
+static void ms(uint32_t n) { now += (k_time_t)n * K_TICKS_PER_MS; }
+static int waits(void) { loop(); return library_play_waiting(); }
+static void state(int s) { lib.app.st.vol[0].state = (uint8_t)s; view.x.cur = s == LIB_ST_READY ? 0 : -1; }
+static void never_again(void)
+{
+    static const uint8_t all[] = { LIB_ST_NONE, LIB_ST_OPENING, LIB_ST_FIRST, LIB_ST_READY };
+    player_st.card_out = 0; player_st.vol = 0; at = 2; deep = 0; silent = listing = 0;
+    for (unsigned i = 0; i < 8; i++) { state(all[i % 4u]); ms(5); CHECK(!waits()); }
+}
+static void waiting(const char *how)
+{
+    uint64_t id = lib_song_id(LIB_ROOT_ID, 102);
+    what = how;
+    at = 2;
+    now = 77;
+    stored[0] = 3 | 14u << 16; stored[1] = 1; stored[5] = (uint32_t)id; stored[6] = (uint32_t)(id >> 32);
+    state(LIB_ST_NONE);
+    if (!strcmp(how, "no list kept")) { stored[0] = 0; never_again(); return; }
+    if (!strcmp(how, "nothing plays")) { silent = 1; for (int i = 0; i < 9; i++) { ms(500); CHECK(!waits()); } return; }
+    if (!strcmp(how, "internal volume")) { player_st.vol = 1; state(LIB_ST_OPENING); CHECK(!waits()); return; }
+    if (!strcmp(how, "the list is of another song")) { stored[5]++; state(LIB_ST_OPENING); CHECK(!waits()); return; }
+    CHECK(library_play_waiting());               /* the first page: before the main loop's first round */
+    CHECK(waits()); ms(100);
+    if (!strcmp(how, "pulled before it opens")) { player_st.card_out = 1; CHECK(!waits()); never_again(); return; }
+    state(LIB_ST_OPENING);
+    CHECK(waits()); ms(100); CHECK(waits());
+    if (!strcmp(how, "fails")) { state(LIB_ST_FAILED); CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "built for the first time")) { state(LIB_ST_FIRST); CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "no music")) { state(LIB_ST_EMPTY); CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "a computer")) { state(LIB_ST_USB); CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "pulled while it opens")) { player_st.card_out = 1; CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "another song")) { at = 3; CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "another folder")) { deep = 1; player_st.folder_id = 5; CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "a list chosen")) { listing = 1; CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "hangs")) { ms(2800); CHECK(waits()); ms(1); CHECK(!waits()); never_again(); return; }
+    state(LIB_ST_READY);
+    CHECK(waits() && adopted == 1); ms(20); CHECK(waits());                /* the player waits for a moment to take it */
+    if (!strcmp(how, "not in the list")) { adopting = 0; CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "never taken")) { ms(2780); CHECK(waits()); ms(1); CHECK(!waits()); never_again(); return; }
+    CHECK(!strcmp(how, "taken up"));
+    listing = 1; adopting = 0;
+    CHECK(!waits()); never_again();
+}
+
+int main(int argc, char **argv)
 {
     static const struct library_play_conf conf = { &lib, where, on_folder, before };
     const uint32_t *w;
     lib.app.view = &view;
     view.x.cur = 0;
     library_play_start(&conf);
+    if (argc > 1) { waiting(argv[1]); puts("ok"); return 0; }
     what = "a folder plays";
     rest();
     CHECK(!folders && library_play_kept(&w) == 1 && !w);

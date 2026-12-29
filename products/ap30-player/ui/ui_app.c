@@ -296,8 +296,11 @@ static int f_open(void *c, int i)
         folder_info();
         return 1;
     }
+    int same = is_playing(b);
+    char name[BRS_NAMEC];
+    scpy(name, sizeof name, b->name);
     if (pl_open(hash) != APP_OK) return 0;
-    ui_chosen();
+    ui_chosen(same ? 0 : name, 1);
     return 2;
 }
 static int f_up(void *c)
@@ -582,15 +585,32 @@ static uint32_t bad_seen;                        /* the skipped files counted wh
 static int bad_known;
 static uint8_t chosen;                           /* 1: since a song was chosen the page still shows the one before it, */
 static uint16_t chosen_track;                    /* whose count says nothing about the new list; for CHOSEN_MS at most */
+static uint32_t chosen_hash, chosen_pos, chosen_text;    /* that song's file, position, and title and album */
 static uint32_t chosen_ms;
+static char n_pick[40];                          /* its name as its row had it: the page shows that meanwhile; "": as it was */
 #define CHOSEN_MS 3000u
-void ui_chosen(void)
+static uint32_t pick_hash;                       /* the file that came for it: n_pick is its title until its tags are read */
+static int picked(void) { return chosen && n_pick[0]; }
+static void now_from_page(void);
+static void pic_refresh(void);
+static uint32_t page_text(void) { return pl.title[0] ? ui_hash_str(ui_hash_str(UI_HASH_INIT, pl.title), pl.album) : 0u; }
+void ui_chosen(const char *name, int file)
 {
     bad_seen = 0;
     bad_known = chosen = 1;
     chosen_track = pl.c_track;
+    chosen_hash = pl.file_hash;
+    chosen_pos = pl.pos_ms;
+    chosen_text = page_text();
+    pick_hash = 0;
     chosen_ms = sys_time_ms();
     idle = 0;
+    n_pick[0] = 0;
+    if (!name) return;                           /* (the song that plays, from its start: its page is right) */
+    if (file) file_title(n_pick, sizeof n_pick, name);
+    else scpy(n_pick, sizeof n_pick, name);
+    now_from_page();
+    pic_refresh();
 }
 static struct ui_shell_ops ops;                  /* (below, with the callbacks) */
 static void now_from_page(void)
@@ -624,7 +644,7 @@ static void now_from_page(void)
     now.title = n_title;
     now.artist = n_artist;
     now.album = n_album;
-    now.track = pl.tracks ? pl.track + 1u : 0u;
+    now.track = pl.tracks && !pl.place_soon ? pl.track + 1u : 0u;   /* (after a start its place in the folder, then in the list: only that) */
     now.tracks = pl.tracks;
     now.elapsed = pl.pos_ms / 1000u;
     now.length = pl.len_ms / 1000u;
@@ -634,10 +654,24 @@ static void now_from_page(void)
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
     now.problem = now.fix = now.msg_head = 0;
     now.idle = 0;
-    if (chosen && (pl.c_track != chosen_track || sys_time_ms() - chosen_ms > CHOSEN_MS)) chosen = 0;
+    /* its file is there: another one, or one of the same name with other tags or from its start. (c_track alone moves for the
+       same song too, as when its list takes over.) */
+    if (chosen && pl.file_hash && (pl.file_hash != chosen_hash || (chosen_text && page_text() && page_text() != chosen_text) ||
+                                   (pl.c_track != chosen_track && pl.pos_ms < chosen_pos))) {
+        chosen = 0;
+        pick_hash = pl.file_hash;
+    }
+    if (chosen && sys_time_ms() - chosen_ms > CHOSEN_MS) chosen = 0;
+    if (!pl.title[0] && n_pick[0] && pick_hash && pl.file_hash == pick_hash) scpy(n_title, sizeof n_title, n_pick);
     if (plp && !chosen && (now.playing >= 0 || !bad_known)) { bad_seen = pl.skipped; bad_known = 1; }
     if (now.playing >= 0) idle = 0;
     else if (!idle) { idle = 1; idle_ms = sys_time_ms(); }
+    if (picked() && idle != 2 && pl.state != PL_ST_FAILED) {   /* its name now, all else with the player's word for it */
+        scpy(n_title, sizeof n_title, n_pick);
+        n_artist[0] = n_album[0] = n_format[0] = 0;
+        now.track = now.tracks = now.elapsed = now.length = 0;
+        now.playing = !ss.resume_in_s;
+    }
     if (idle == 2) {                             /* nothing loaded, and nothing on its way (L-16) */
         now.msg_head = "Nothing playing";
         now.problem = ops.lib ? "Choose a song at home" : "Choose a track in Folders";
@@ -669,7 +703,8 @@ static void now_from_page(void)
     now.format = n_format;
     now.levels = n_levels;
     n_next[0] = 0;                               /* what follows by itself (a repeated song is no news) */
-    if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && !pl.repeat) file_title(n_next, sizeof n_next, pl.next);
+    if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && !pl.repeat && !pl.place_soon && !picked())
+        file_title(n_next, sizeof n_next, pl.next);
     now.next = n_next;
     /* the volume, 0 to 100 or in dB (UI backlog L-9, L-14) */
     now.volume = UI_VOL_ON | pl.vol_level | UI_VOL_LIMIT(pl.vol_limit) | (pl.muted ? UI_VOL_MUTED : 0u)
@@ -728,7 +763,7 @@ static int cover_paint(void *ctx, struct ui *u, int x, int y, int s)
     else lk_cover_wait(u, x, y);
     return 0;
 }
-static int cover_due(void) { return now.cover && !((uint32_t)(uintptr_t)now.cover_ctx & COV_HERE); }
+static int cover_due(void) { return now.cover && !picked() && !((uint32_t)(uintptr_t)now.cover_ctx & COV_HERE); }
 /* no decode (any more): its memory is free */
 static void cover_drop(void)
 {
@@ -773,6 +808,11 @@ static void cover_step(void)
    of an album keeps the cover that is on the screen */
 static void pic_refresh(void)
 {
+    if (picked()) {                              /* (not the one before it) */
+        now.cover = cover_paint;
+        now.cover_ctx = (void *)(uintptr_t)COV_WAITS;
+        return;
+    }
     sys_msg m;
     if (brs_call(BRS_PIC, 0, 0, 0, 0, &m) != APP_OK) m.w[1] = m.w[2] = m.w[3] = 0;
     pic_kind = m.w[1];
@@ -1067,7 +1107,9 @@ static void player_news(uint32_t ms)
                                                     changes, an overlay would hide the row being set */
     pl = n;
     if (card) browser_reopen();
+    int was = picked();
     now_from_page();
+    track |= was && !picked();
     if (track || (card && pl.state != PL_ST_CARD_OUT)) {   /* (a card back: a cover its pull cut short) */
         pic_refresh();
         ui_shell_event(&sh, UI_EV_TRACK, 0, ms);
@@ -1297,6 +1339,16 @@ int app_main(const struct app_start *st)
         if (ring_late && (!ssp || ss.screen_on)) {
             if (sys_time_ms() - ring_late_ms >= MEM_AGAIN_MS && ring_take()) continue;
             if (wait > MEM_AGAIN_MS) wait = MEM_AGAIN_MS;
+        }
+        if (picked()) {                          /* (never begun: the page as the player has it) */
+            uint32_t d = sys_time_ms() - chosen_ms;
+            if (d > CHOSEN_MS) {
+                now_from_page();
+                pic_refresh();
+                ui_shell_event(&sh, UI_EV_TRACK, 0, sys_time_ms());
+                continue;
+            }
+            if (CHOSEN_MS - d < wait) wait = CHOSEN_MS - d + 1u;
         }
         if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;

@@ -57,6 +57,7 @@ struct ap30_lists {                              /* playing from lists (munix/pl
     int (*rows)(uint32_t first, unsigned n, struct pg_slot *out);
     int32_t (*request)(const struct appsrv_caller *c, const k_msg_t *m);
     int (*kept)(const uint32_t **w);
+    int (*waiting)(void);
 };
 void ap30_play_lists(const struct ap30_lists *l);        /* PART_READY or PART_LATE; copied */
 void ap30_log(const char *text);

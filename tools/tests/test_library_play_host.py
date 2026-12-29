@@ -26,8 +26,11 @@ class LibraryPlayHost(unittest.TestCase):
             subprocess.run([HOSTCC, "-std=gnu11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
                             "-fno-sanitize-recover=all", *("-I" + i for i in INC), "services/appsrv/library_play/library_play.c",
                             "tests/host/test_library_play.c", "-o", exe], cwd=ROOT, check=True)
-            r = subprocess.run([exe], capture_output=True, text=True, timeout=120)
-            self.assertEqual((r.returncode, r.stdout), (0, "ok\n"), r.stdout + r.stderr[-2000:])
+            for how in ([], ["taken up"], ["no list kept"], ["nothing plays"], ["internal volume"], ["the list is of another song"],
+                        ["pulled before it opens"], ["pulled while it opens"], ["fails"], ["built for the first time"], ["no music"],
+                        ["a computer"], ["another song"], ["another folder"], ["a list chosen"], ["hangs"], ["not in the list"], ["never taken"]):
+                r = subprocess.run([exe, *how], capture_output=True, text=True, timeout=120)
+                self.assertEqual((r.returncode, r.stdout), (0, "ok\n"), r.stdout + r.stderr[-2000:])
 
 
 if __name__ == "__main__":
