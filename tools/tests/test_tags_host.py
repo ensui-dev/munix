@@ -47,6 +47,29 @@ def text(enc, s):
     return b"\3" + s.encode("utf-8")
 
 
+def atom(kind, *body, wide=False):
+    b = b"".join(body)
+    k = kind.encode("latin-1")
+    return struct.pack(">I", 1) + k + struct.pack(">Q", 16 + len(b)) + b if wide else struct.pack(">I", 8 + len(b)) + k + b
+
+
+def item(kind, data, typ=1):
+    return atom(kind, atom("data", struct.pack(">II", typ, 0), data))
+
+
+def mvhd(rate, n, v=0):
+    t = struct.pack(">QQIQ", 0, 0, rate, n) if v else struct.pack(">IIII", 0, 0, rate, n)
+    return atom("mvhd", bytes([v, 0, 0, 0]), t, bytes(80))
+
+
+def m4a(items, head=mvhd(44100, 44100 * 200), qt=False, last=False, wide=False):
+    ver = b"" if qt else bytes(4)
+    moov = atom("moov", head, atom("trak", bytes(90)),
+                atom("udta", atom("name", b"x"), atom("meta", ver, atom("hdlr", bytes(25)), atom("ilst", *items))))
+    mdat = atom("mdat", b"\x21" * 3000, wide=wide)
+    return atom("ftyp", b"M4A \0\0\0\0") + (mdat + moov if last else moov + mdat)
+
+
 def id3v1(title, artist, album, year, track):
     def f(s, n):
         return s.encode("latin-1")[:n].ljust(n, b" ")
@@ -275,6 +298,99 @@ class TagsHost(unittest.TestCase):
         short = head + page(7, 1, b"OpusTags" + struct.pack("<II", 0, 5) + struct.pack("<I", 7) + b"TITLE=T")
         self.assertEqual(self.read(short + page(7, 2, struct.pack("<I", 8) + b"ARTIST=X"))[0][:3], (4, "T", ""))
         self.assertEqual(self.read(head + page(8, 1, b"OpusTags" + b"\0" * 8))[0][0], 0)       # not this stream's
+
+    def secs(self, *blobs):
+        """the length in seconds and the bytes read for it"""
+        paths = []
+        for i, b in enumerate(blobs):
+            paths.append(os.path.join(self.tmp, f"s{i}.bin"))
+            with open(paths[-1], "wb") as f:
+                f.write(b)
+        r = subprocess.run([self.exe, "-s", *paths], capture_output=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
+        return [tuple(int(x) for x in row.split("|")) for row in r.stdout.decode().split()]
+
+    def test_mp4(self):
+        items = [item("\xa9nam", "日本語".encode()), item("\xa9ART", b"A"), item("\xa9ART", b"Second"), item("----", b"no"),
+                 item("\xa9alb", "Café".encode("utf-16-be"), 2), item("aART", b"AA"), item("gnre", struct.pack(">H", 18), 0),
+                 item("trkn", struct.pack(">HHHH", 0, 7, 12, 0), 0), item("disk", struct.pack(">HHH", 0, 2, 3), 0),
+                 item("\xa9day", b"2019-05-01T07:00:00Z")]
+        forms = [m4a(items), m4a(items, last=True), m4a(items, qt=True), m4a(items, last=True, wide=True)]
+        for g in self.read(*forms):
+            self.assertEqual(g, (16, "日本語", "A", "Café", 7, 2019))
+        for g in self.lib(*forms):
+            self.assertEqual(g, ("日本語", "A", "Café", "AA", "Rock", 2))
+        self.assertEqual([x[0] for x in self.secs(*forms)], [200] * 4)
+        self.assertEqual(self.lib(m4a([item("\xa9gen", b"Dub"), item("gnre", b"\0\1", 0)]))[0][4], "Dub")
+        self.assertEqual(self.lib(m4a([item("gnre", b"\0\0", 0), item("\xa9nam", b"x" * 900)]))[0][:5:4], ("x" * 60 + "…", ""))
+        self.assertEqual(self.read(m4a([]), m4a([atom("\xa9nam"), item("\xa9nam", b"TT", 21), item("trkn", b"\0", 0)])),
+                         [(16, "", "", "", 0, 0)] * 2)
+        far = m4a(items, last=True, wide=True)      # a box said to be longer than 4 GB
+        k = far.index(b"mdat") + 7
+        self.assertEqual((self.secs(far[:k] + b"\1" + far[k + 1:])[0][0], self.read(far[:k] + b"\1" + far[k + 1:])[0][0]), (0, 0))
+        # the cover: its kind and its very bytes
+        for typ, kind in ((13, 1), (14, 2), (27, 3)):
+            pic = os.urandom(5000)
+            blob = m4a([item("covr", pic, typ)])
+            p = os.path.join(self.tmp, "cover.bin")
+            with open(p, "wb") as f:
+                f.write(blob)
+            c = [int(x) for x in subprocess.run([self.exe, p], capture_output=True).stdout.decode().split("|")[6:10]]
+            self.assertEqual((c[0], c[1], blob[c[2]:c[2] + c[3]]), (kind, 3, pic))
+        # lengths: 64-bit times; none known (cut into fragments, no rate, all ones, too long); a file cut short
+        heads = {200: mvhd(1000, 200999, 1), 0: mvhd(1000, 0), 1: mvhd(600, 1199)}
+        self.assertEqual([x[0] for x in self.secs(*[m4a([], h) for h in heads.values()])], list(heads))
+        none = [m4a([], h) for h in (mvhd(0, 5), mvhd(1000, 0xFFFFFFFF), mvhd(1000, 1 << 32, 1), atom("mvhd", bytes(12)))]
+        self.assertEqual([x[0] for x in self.secs(*none, m4a(items, last=True)[:-1], atom("ftyp", bytes(8)))], [0] * 6)
+
+    def test_opus_length(self):
+        def page(gran, data, serial=7, flags=0):
+            seg = bytes([255] * (len(data) // 255) + [len(data) % 255])
+            return b"OggS\0" + bytes([flags]) + struct.pack("<QIII", gran, serial, 0, 0) + bytes([len(seg)]) + seg + data
+        none = (1 << 64) - 1
+        head = page(0, b"OpusHead" + bytes([1, 2]) + struct.pack("<H", 312) + bytes(7), flags=2) + page(0, b"OpusTags" + bytes(8))
+        body = b"".join(page(48000 * k, os.urandom(16000)) for k in range(1, 9))
+        end = 48000 * 10 + 312
+        good = {"plain": head + body + page(end, bytes(400)), "large last page": head + body + page(end, os.urandom(65000)),
+                "a page in which no packet ends": head + body + page(end, bytes(300)) + page(none, bytes(255 * 9)),
+                "another stream behind": head + body + page(end, bytes(300)) + page(48000 * 99, bytes(300), 8),
+                "junk behind": head + body + page(end, bytes(300)) + b"OggS" * 50 + bytes(777),
+                "a page cut short behind": head + body + page(end, bytes(300)) + page(48000 * 20, bytes(9000))[:-1]}
+        for (what, b), g in zip(good.items(), self.secs(*good.values())):
+            with self.subTest(what):
+                self.assertEqual(g[0], 10)
+        for n in range(1, 260):                 # the page's mark at every place in a window
+            good[n] = head + body + page(48000 * 9, bytes(n)) + page(end, bytes(200))
+        self.assertEqual({g[0] for g in self.secs(*[good[n] for n in range(1, 260)])}, {10})
+        edge = head + body + page(end - 1, bytes(9))
+        long = head + b"".join(page(0, bytes(65000)) for _ in range(20))
+        self.assertEqual([g[0] for g in self.secs(edge, long + page((1 << 32) + 47999 + 312 - (1 << 32) % 48000, bytes(9)))], [9, 0])
+        day = head + b"".join(page(0, bytes(65000)) for _ in range(90)) + page((1 << 32) + 100, bytes(9))     # 24.9 hours
+        self.assertEqual(self.secs(day)[0][0], ((1 << 32) + 100 - 312) // 48000)
+        bad = [head, head + page(5, b"x"), head + body + page(48000 * 9000, b"x"), head + body + page(1 << 50, b"x"),
+               head + body + page(end, b"x", 8) + bytes(66000), head[:39], head.replace(b"OpusHead", b"OpusHeaD")]
+        self.assertEqual([g[0] for g in self.secs(*bad)], [0] * len(bad))
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "needs ffmpeg")
+    def test_lengths_of_real_files(self):
+        done = 0
+        for name, *opts in (("a.opus", "-c:a", "libopus", "-b:a", "128k"), ("b.opus", "-c:a", "libopus", "-b:a", "16k"),
+                            ("c.opus", "-c:a", "libopus", "-page_duration", "20000"), ("a.m4a", "-c:a", "aac"),
+                            ("b.m4a", "-c:a", "aac", "-movflags", "+faststart"), ("c.m4a", "-c:a", "alac")):
+            p = os.path.join(self.tmp, name)
+            r = subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:r=48000:d=33.5",
+                                "-ac", "2", *opts, "-metadata", "title=Tone", "-metadata", "artist=Test", "-metadata", "album=Tones",
+                                "-metadata", "track=3/9", "-metadata", "date=2001", "-metadata", "genre=Noise", p], capture_output=True)
+            if r.returncode:
+                continue                         # (an encoder this ffmpeg lacks)
+            with open(p, "rb") as f:
+                b = f.read()
+            with self.subTest(name):
+                self.assertEqual(self.secs(b)[0][0], 33)
+                self.assertEqual(self.read(b)[0][1:], ("Tone", "Test", "Tones", 3, 2001))
+                self.assertEqual(self.lib(b)[0][4], "Noise")
+            done += 1
+        self.assertGreater(done, 0)
 
     def test_dsf(self):
         def dsf(tag, at=None):
@@ -519,6 +635,7 @@ class TagsHost(unittest.TestCase):
             b"OggS\0\2" + bytes(8) + struct.pack("<III", 7, 0, 0) + b"\1\x13OpusHead" + bytes(11) +
             b"OggS\0\0" + bytes(8) + struct.pack("<III", 7, 1, 0) + b"\1\xff" + b"OpusTags" + struct.pack("<IIII", 0, 2, 240, 0x3D58) +
             bytes(231) + b"OggS\0\1" + bytes(8) + struct.pack("<III", 7, 2, 0) + b"\1\x20" + bytes(32),
+            m4a([item("\xa9nam", b"Seed"), item("covr", bytes(300), 13), item("trkn", bytes(8), 0), item("gnre", b"\0\5", 0)])[:900],
         ]
         rnd = random.Random(3)
         blobs = []

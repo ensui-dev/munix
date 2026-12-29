@@ -14,7 +14,7 @@
 
 #include <stdint.h>
 
-#define IX_VERSION 5u
+#define IX_VERSION 6u
 #define IX_BLOCK   8u                            /* sectors under one CRC */
 #define IX_PARTS   20u
 #define IX_META    128u                          /* bytes of the index's own in the header (counts, serial number) */

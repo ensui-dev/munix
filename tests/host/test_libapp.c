@@ -468,7 +468,7 @@ static uint32_t plays(unsigned kind, uint32_t a)
 static void sources(uint32_t songs)
 {
     cant = 0;
-    CHECK(plays(LIB_L_SONGS, 0) == songs && cant == 4);
+    CHECK(plays(LIB_L_SONGS, 0) == songs && cant == 6);     /* two M4A, one AIFF; by o_cant's rule: 32 kHz, 48 kHz (Opus), six channels */
     uint32_t few = cant;                         /* a firmware without the FLAC decoder, over the same index */
     no_flac = 1;
     cant = 0;

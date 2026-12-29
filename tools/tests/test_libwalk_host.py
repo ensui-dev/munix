@@ -34,6 +34,13 @@ def song(title, artist, album, genre="", track=0, disc=0, year=0, seconds=0, pad
     return b"fLaC\0" + struct.pack(">I", 34)[1:] + bytes(info) + tg.vorbis_block(c) + b"\xff\xf8" + b"\0" * pad, want
 
 
+def ogg(gran, data):
+    return b"OggS\0\0" + struct.pack("<QIII", gran, 7, 0, 0) + bytes([len(data) // 255 + 1]) + b"\xff" * (len(data) // 255) + bytes([len(data) % 255]) + data
+
+
+OPUS = (ogg(0, b"OpusHead\1\2" + bytes(9)) + ogg(0, b"OpusTags" + struct.pack("<III", 0, 1, 7) + b"TITLE=O") +
+        ogg(48000, bytes(9000)) + ogg(48000 * 77, bytes(300)))
+M4A = tg.m4a([tg.item("\xa9nam", b"Box"), tg.item("\xa9ART", b"Bo"), tg.item("\xa9alb", b"Two"), tg.item("\xa9gen", b"Rock")], last=True)
 FILES = [       # path, song or bytes; None: a folder. Those marked are not to be found
     ("/top.flac", song("Top", "Ann", "One", "Jazz", 3, 1, 1999, 200)),
     ("/.hidden.flac", b"x"), ("/readme.txt", b"hello"), ("/empty.flac", b""), ("/noext", b"x"), ("/a.flac.txt", b"x"),
@@ -48,6 +55,7 @@ FILES = [       # path, song or bytes; None: a folder. Those marked are not to b
     ("/Music/slow.flac", song("Slow", "Bo", "Two", "Rock", 2, seconds=9, rate=32000)),
     ("/Music/wide.flac", song("Wide", "Bo", "Two", "Rock", 3, seconds=9, ch=6)),
     ("/Music/MUNIX/", None), ("/Music/MUNIX/in.flac", song("In", "Ann", "One", "Jazz", 4)),
+    ("/Music/MUNIX/o.opus", (OPUS, ("O", "", "-", "-", 0, 0, 0, 77))), ("/Music/MUNIX/box.m4a", (M4A, ("Box", "Bo", "Two", "Rock", 0, 0, 0, 200))),
     ("/Music/.trash/", None), ("/Music/.trash/gone.flac", b"x"),
     ("/.munix/", None), ("/.munix/own.flac", b"x"),
     ("/Android/", None), ("/Android/data/", None), ("/Android/data/cache.flac", b"x"),
@@ -56,8 +64,8 @@ FILES = [       # path, song or bytes; None: a folder. Those marked are not to b
     ("/Empty/", None),
 ]
 HIDDEN = ("/.hidden", "/readme", "/empty.flac", "/noext", "/a.flac.txt", "/Music/.trash", "/.munix", "/Android", "/$recycle", "/System")
-FORMATS = {"wav": 1, "flac": 2, "mp3": 3, "m4a": 7, "aif": 12}
-SOUND = {"/Music/slow.flac": (32000, 2), "/Music/wide.flac": (44100, 3), "/Music/other.M4a": (0, 2), "/Music/some.Aif": (0, 2), "/Music/late.Mp3": (0, 2)}    # 3: more than two
+FORMATS = {"wav": 1, "flac": 2, "mp3": 3, "opus": 6, "m4a": 7, "aif": 12}
+SOUND = {"/Music/MUNIX/o.opus": (48000, 2), "/Music/MUNIX/box.m4a": (0, 2), "/Music/slow.flac": (32000, 2), "/Music/wide.flac": (44100, 3), "/Music/other.M4a": (0, 2), "/Music/some.Aif": (0, 2), "/Music/late.Mp3": (0, 2)}    # 3: more than two
 
 
 def crowd():                             # (more than fsimage's FAT32 folders hold: exFAT has all)

@@ -13,7 +13,7 @@
 #include "munix/libbuild.h"
 
 enum { LW_WAV = 1, LW_FLAC, LW_MP3, LW_DSF, LW_DFF, LW_OPUS,     /* lb_ent.format; stored in the index */
-       LW_M4A, LW_AAC, LW_OGG, LW_WMA, LW_APE, LW_AIFF,         /* listed for their names: no tags are read from these */
+       LW_M4A, LW_AAC, LW_OGG, LW_WMA, LW_APE, LW_AIFF,         /* listed, not played; only M4A's tags are read */
        LW_LIST };                                                /* a playlist: never in a song's record */
 
 #define LW_EXTENTS 32u                  /* a file in more pieces: tags at its end may be missed */

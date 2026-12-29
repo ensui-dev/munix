@@ -137,6 +137,10 @@ static int w_tags(void *c, const struct lb_ent *e, struct lb_tags *t)
             t->len_s = (uint16_t)(s > 0xFFFFu ? 0xFFFFu : s);
             t->sound = (uint8_t)lr_sound(fm.rate, fm.ch);
         }
+        if (!w->lost && (e->format == LW_OPUS || e->format == LW_M4A)) {
+            uint32_t s = tags_seconds(rd, w, e->size, w->text);
+            t->len_s = (uint16_t)(s > 0xFFFFu ? 0xFFFFu : s);
+        }
     }
     if (stopped(w)) return LB_WALK_STOP;
     if (!w->lost) return 0;

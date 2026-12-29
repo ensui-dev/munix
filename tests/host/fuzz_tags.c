@@ -37,5 +37,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     struct tags_format f;
     (void)tags_format(rd, &b, (uint32_t)size, &f);
+    uint8_t w[TAGS_WORK];
+    (void)tags_seconds(rd, &b, (uint32_t)size, w);
     return 0;
 }

@@ -6,13 +6,14 @@
  *                          picture's kind | type | offset | length | the skipped parts (offset+length ...) |
  *                          rate | frames | channels | bits | title, artist, album, album artist and genre as the
  *                          library gets them | disc
+ *   test_tags -s FILE...   the length in seconds, the bytes read for it (tags_seconds)
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "munix/tags.h"
 
-struct buf { const unsigned char *p; uint32_t n; };
+struct buf { const unsigned char *p; uint32_t n, got; };
 /* a field for the one-line output: '|' and control characters (mutated files have them) become '?' */
 static const char *clean(char *s)
 {
@@ -22,16 +23,18 @@ static const char *clean(char *s)
 }
 static int rd(void *ctx, uint32_t off, void *dst, uint32_t n)
 {
-    const struct buf *b = ctx;
+    struct buf *b = ctx;
     if (off >= b->n) return 0;
     uint32_t k = b->n - off < n ? b->n - off : n;
     memcpy(dst, b->p + off, k);
+    b->got += k;
     return (int)k;
 }
 
 int main(int argc, char **argv)
 {
-    for (int i = 1; i < argc; i++) {
+    int secs = argc > 1 && !strcmp(argv[1], "-s");
+    for (int i = 1 + secs; i < argc; i++) {
         FILE *f = fopen(argv[i], "rb");
         if (!f) { perror(argv[i]); return 2; }
         fseek(f, 0, SEEK_END);
@@ -40,8 +43,12 @@ int main(int argc, char **argv)
         unsigned char *p = malloc((size_t)n + 1);
         if (fread(p, 1, (size_t)n, f) != (size_t)n) return 2;
         fclose(f);
-        struct buf b = { p, (uint32_t)n };
+        struct buf b = { p, (uint32_t)n, 0 };
         struct tags t;
+        unsigned char work[TAGS_WORK];
+        unsigned sec = tags_seconds(rd, &b, (uint32_t)n, work);
+        if (b.got > 2u * TAGS_BUDGET) return 8;
+        if (secs) { printf("%u|%u\n", sec, (unsigned)b.got); free(p); continue; }
         int r = tags_read(rd, &b, (uint32_t)n, &t);
         printf("%d|%s|%s|%s|%u|%u|%u|%u|%u|%u|", r, clean(t.title), clean(t.artist), clean(t.album), t.track, t.year,
                t.pic_kind, t.pic_type, (unsigned)t.pic_off, (unsigned)t.pic_len);
@@ -57,7 +64,6 @@ int main(int argc, char **argv)
         printf("|%u|%u|%u|%u", (unsigned)q.rate, (unsigned)q.frames, q.ch, q.bits);
         struct tags t2;                         /* the library's reader: the same, and its own fields */
         struct tags_lib l;
-        unsigned char work[TAGS_WORK];
         memset(&l, 0xA5, sizeof l);
         if (tags_read_lib(rd, &b, (uint32_t)n, &t2, &l, work) != r) return 5;
         if (strcmp(clean(t2.title), t.title) || strcmp(clean(t2.artist), t.artist) || strcmp(clean(t2.album), t.album) ||

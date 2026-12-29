@@ -37,12 +37,18 @@ for t in $TARGETS; do
             -Iapps/wasmvm tests/host/fuzz_wasm.c apps/wasmvm/wasm.c -o "$W/fuzz"
         maxlen=65536
     elif [ "$t" = tags ]; then
-        for f in "$ROOT"/build/fuzz/seedsrc/*.mp3 "$ROOT"/build/fuzz/seedsrc/*.flac "$ROOT"/build/fuzz/seedsrc/*.wav; do
+        for f in "$ROOT"/build/fuzz/seedsrc/*.mp3 "$ROOT"/build/fuzz/seedsrc/*.flac "$ROOT"/build/fuzz/seedsrc/*.wav \
+                 "$ROOT"/build/fuzz/seedsrc/*.opus; do
             [ -f "$f" ] && cp -f "$f" "$W/seeds/" && found=1
         done
         [ "$found" = 1 ] || { echo "no seeds: run tools/fuzz_modules.sh once (it makes build/fuzz/seedsrc)" >&2; exit 2; }
+        for n in 0 1; do        # an M4A file with tags, its header at the end and at the start
+            ffmpeg -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=d=0.1" -ac 1 -b:a 16k -metadata title=T -metadata artist=A \
+                -metadata album=B -metadata genre=G -metadata track=3/9 -metadata disc=1/2 $([ $n = 0 ] || echo "-movflags +faststart") \
+                "$W/seeds/t$n.m4a"
+        done
         "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
-            -Iservices/library/include tests/host/fuzz_tags.c services/library/tags.c -o "$W/fuzz"
+            -Iservices/library/include tests/host/fuzz_tags.c services/library/tags.c services/library/index/tagslib.c -o "$W/fuzz"
         maxlen=262144
     elif [ "$t" = usb ]; then
         # event streams (tests/host/fuzz_usbmsc.c): SET_CONFIGURATION, then a READ, an INQUIRY and a refused WRITE

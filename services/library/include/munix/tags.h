@@ -6,11 +6,13 @@
  *    ISO-8859-1, UTF-16 (BOM), UTF-16BE and UTF-8 text encodings and unsynchronisation; ID3v1 at the end as fallback;
  *  - FLAC Vorbis comments (VORBIS_COMMENT block; keys case-insensitive);
  *  - WAV RIFF LIST/INFO (INAM, IART, IPRD, ITRK / IPRT, ICRD, IGNR);
- *  - Opus comment headers (keys as FLAC's), and the ID3v2 tag a DSF file's header points to.
+ *  - Opus comment headers (keys as FLAC's), and the ID3v2 tag a DSF file's header points to;
+ *  - the item list of MPEG-4 files (.m4a).
  * Written from the public format descriptions: the ID3 v2.2.0 / v2.3.0 / v2.4.0 informal standards and the ID3v1
  * layout (id3.org), the Vorbis comment specification and RFC 9639 (Xiph.Org, IETF), the RIFF INFO list of the
  * Multimedia Programming Interface and Data Specifications 1.0 (IBM / Microsoft, 1991), RFC 3533 (Ogg pages), RFC 7845
- * (Opus in Ogg), the DSF file format specification 1.01 (Sony, 2005).
+ * (Opus in Ogg), the DSF file format specification 1.01 (Sony, 2005), ISO/IEC 14496-12 (the boxes of MPEG-4 files) and
+ * Apple's description of the metadata item list (QuickTime File Format).
  *
  * Also where the embedded cover picture is (ID3v2 APIC / PIC, FLAC PICTURE; the front cover when there are
  * several): its byte range in the file and its kind, for services/image to decode in place. A picture inside
@@ -44,7 +46,7 @@ struct tags {
     uint8_t nskip;
 };
 enum { TAGS_PIC_JPEG = 1, TAGS_PIC_PNG = 2, TAGS_PIC_OTHER = 3 };
-enum { TAGS_ID3V2 = 1, TAGS_ID3V1 = 2, TAGS_VORBIS = 4, TAGS_RIFF = 8 };
+enum { TAGS_ID3V2 = 1, TAGS_ID3V1 = 2, TAGS_VORBIS = 4, TAGS_RIFF = 8, TAGS_MP4 = 16 };
 
 /* read n bytes at byte offset off of the file into dst; returns the bytes read (fewer at the end), < 0 on error */
 typedef int (*tags_read_fn)(void *ctx, uint32_t off, void *dst, uint32_t n);
@@ -72,8 +74,11 @@ int tags_read_more(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t, st
 
 /* what the file's header says about its sound, for a track not decoded yet (M-060). rate: the output's (DSD: the PCM
    made of it); 0 = not known. frames at that rate; 0 = not known. An MP3's length is Xing's count, else estimated from
-   its first frame's bitrate. FLAC, WAV, MP3, DSF, Opus (without its length). 1 = the rate is known. */
+   its first frame's bitrate. FLAC, WAV, MP3, DSF, Opus (without its length: tags_seconds). 1 = the rate is known. */
 struct tags_format { uint32_t rate, frames; uint8_t ch, bits; };
 int tags_format(tags_read_fn rd, void *ctx, uint32_t size, struct tags_format *f);
+/* the length in seconds of an Opus or MPEG-4 file; 0 = not known. Opus: from the file's end, up to 64 KB back, but as a
+   rule the last page's own length: for lists, not on the way to playing */
+uint32_t tags_seconds(tags_read_fn rd, void *ctx, uint32_t size, uint8_t work[TAGS_WORK]);
 
 #endif

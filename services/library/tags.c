@@ -533,6 +533,72 @@ static void dsf(struct src *s, struct tags *t)
     if (at >= 28u) (void)id3v2(s, at, t);
 }
 
+/* ---- MPEG-4 files (.m4a): boxes in boxes (ISO/IEC 14496-12 4.2); the tags are the items of moov / udta / meta / ilst ---- */
+struct box { uint32_t at, end; uint8_t id[4]; };     /* its contents */
+static int box(struct src *s, uint32_t p, uint32_t end, struct box *b)
+{
+    uint8_t h[8];
+    uint32_t head = 8;
+    if (p > end || end - p < 8u || get(s, p, h, 8)) return 0;
+    uint32_t n = be32(h);
+    for (unsigned i = 0; i < 4u; i++) b->id[i] = h[4 + i];
+    if (n == 1u) {                              /* a size of 64 bits */
+        if (end - p < 16u || get(s, p + 8u, h, 8) || be32(h)) return 0;
+        n = be32(h + 4);
+        head = 16;
+    } else if (!n) n = end - p;                 /* to the end */
+    if (n < head || n > end - p) return 0;
+    b->at = p + head;
+    b->end = p + n;
+    return 1;
+}
+static int box_in(struct src *s, uint32_t p, uint32_t end, const char *id, struct box *b)
+{
+    for (unsigned k = 0; k < 64u && box(s, p, end, b); k++, p = b->end)
+        if (same(b->id, id, 4)) return 1;
+    return 0;
+}
+
+static void mp4(struct src *s, struct tags *t)
+{
+    struct box b, d;
+    uint8_t h[8];
+    if (!box_in(s, 0, s->size, "moov", &b) || !box_in(s, b.at, b.end, "udta", &b) || !box_in(s, b.at, b.end, "meta", &b)) return;
+    /* (meta begins with a version, but not in QuickTime's own files) */
+    if (b.end - b.at < 8u || get(s, b.at, h, 8)) return;
+    if (!box_in(s, b.at + (same(h + 4, "hdlr", 4) ? 0u : 4u), b.end, "ilst", &b)) return;
+    t->found |= TAGS_MP4;
+    uint32_t p = b.at, end = b.end;
+    unsigned seen = 0;
+    for (unsigned k = 0; k < 128u && box(s, p, end, &b); k++, p = b.end) {
+        unsigned f = which(b.id, "\251nam\251ART\251albaART\251gentrkn\251daydisk", 4);
+        int genre = same(b.id, "gnre", 4), cover = same(b.id, "covr", 4);
+        if ((f == F_NONE && !genre && !cover) || !box_in(s, b.at, b.end, "data", &d) || d.end - d.at < 8u ||
+            get(s, d.at, h, 4)) continue;
+        uint32_t kind = be32(h) & 0xFFFFFFu, n = d.end - d.at - 8u;     /* (then the language, 4 bytes) */
+        d.at += 8u;
+        if (cover) {
+            picture(s, t, d.at, n, (const uint8_t *)(kind == 13u ? "JPG" : kind == 14u ? "PNG" : "---"), 3, 3);
+            continue;
+        }
+        if (genre) f = F_GENRE;                 /* ID3v1's number + 1 */
+        if (seen & 1u << f) continue;
+        if (genre || f == F_TRACK || f == F_DISC) {
+            uint32_t o = genre ? 0u : 2u;
+            if (n < o + 2u || get(s, d.at + o, h, 2)) continue;
+            uint32_t v = (uint32_t)h[0] << 8 | h[1];
+            if (f == F_TRACK) t->track = (uint16_t)v;
+            else if (s->lib && genre) { if (v) s->genre(s->lib->genre, (int)v - 1); }
+            else if (s->lib) s->lib->disc = v > 255u ? 0u : (uint8_t)v;
+        } else {
+            if (n > FRAME_MAX) n = FRAME_MAX;
+            if ((kind != 1u && kind != 2u) || get(s, d.at, s->text, n)) continue;
+            field(s, t, f, s->text, n, kind == 1u ? 3 : 2);
+        }
+        seen |= 1u << f;
+    }
+}
+
 int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t)
 {
     uint8_t work[TAGS_WORK];
@@ -569,6 +635,8 @@ int tags_read_more(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t, st
         opus(&s, t);
     else if (have_head && same(head, "DSD ", 4))
         dsf(&s, t);
+    else if (have_head && same(head + 4, "ftyp", 4))
+        mp4(&s, t);
     /* ID3v1 only fills what is still empty: with the three shown fields found, it is not worth a card read at the
        end of every file during a scan (the year and track it might add are rarely missing from ID3v2) */
     if (!t->title[0] || !t->artist[0] || !t->album[0])
@@ -691,4 +759,52 @@ int tags_format(tags_read_fn rd, void *ctx, uint32_t size, struct tags_format *f
     }
     if (!f->rate) *f = (struct tags_format){ .rate = 0 };
     return f->rate != 0;
+}
+
+/* ---- lengths that aren't in a header's reach -------------------------------------------------------------------- */
+/* Opus: the last page says how many samples there are up to its end (RFC 7845 4), at 48 kHz, those skipped at the start
+   included. A page has 65,307 bytes at most. Taken to begin at 0, as files do that aren't cut from a broadcast */
+static uint32_t opus_seconds(struct src *s, uint8_t *w)
+{
+    enum { WIN = 128 };                         /* w: a window, 3 bytes of the one behind it, and from 256 on a page's sizes */
+    uint8_t h[27];
+    if (get(s, 0, w, 40) || w[26] != 1 || !same(w + 28, "OpusHead", 8)) return 0;
+    uint32_t serial = le32(w + 14), skip = w[38] | (uint32_t)w[39] << 8;
+    uint32_t low = s->size > 65307u ? s->size - 65307u : 0u, p = s->size;
+    w[0] = w[1] = w[2] = 0;
+    while (p > low) {
+        uint32_t at = (p - 1u) & ~(uint32_t)(WIN - 1), n = p - at;      /* (aligned: no sector is needed twice) */
+        for (unsigned i = 3; i--; ) w[n + i] = w[i];
+        if (get(s, at, w, n)) return 0;
+        p = at;
+        for (uint32_t i = n; i--; ) {
+            if (w[i] != 'O' || !same(w + i, "OggS", 4) || get(s, at + i, h, 27) || h[4] || le32(h + 14) != serial) continue;
+            uint32_t all = 27u + h[26], lo = le32(h + 6), hi = le32(h + 10);
+            if (get(s, at + i + 27u, w + 256, h[26])) continue;
+            for (unsigned k = 0; k < h[26]; k++) all += w[256 + k];
+            if (all > s->size - at - i || (lo & hi) == 0xFFFFFFFFu) continue;    /* (no packet ends in it) */
+            if (hi > 127u || (!hi && lo < skip)) return 0;
+            hi -= lo < skip;
+            uint32_t sec = (hi << 25 | (lo - skip) >> 7) / 375u;
+            return sec > s->size / 64u ? 0u : sec;       /* (64 bytes a second: not from 0) */
+        }
+    }
+    return 0;
+}
+
+uint32_t tags_seconds(tags_read_fn rd, void *ctx, uint32_t size, uint8_t work[TAGS_WORK])
+{
+    struct src s = { .rd = rd, .ctx = ctx, .size = size, .budget = 2u * TAGS_BUDGET, .text = work };
+    struct box b;
+    if (get(&s, 0, work, 8)) return 0;
+    if (same(work, "OggS", 4)) return opus_seconds(&s, work);
+    if (!same(work + 4, "ftyp", 4) || !box_in(&s, 0, size, "moov", &b) || !box_in(&s, b.at, b.end, "mvhd", &b) ||
+        b.end - b.at < 20u || get(&s, b.at, work, 20)) return 0;
+    uint32_t rate = be32(work + 12), n = be32(work + 16);
+    if (work[0] == 1) {                         /* times of 64 bits */
+        if (b.end - b.at < 32u || get(&s, b.at + 20u, work, 12) || be32(work + 4)) return 0;
+        rate = be32(work);
+        n = be32(work + 8);
+    }
+    return rate && n != 0xFFFFFFFFu ? n / rate : 0u;
 }
