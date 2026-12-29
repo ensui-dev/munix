@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T31 on an AP30: does a store to the boot ROM end in a bus fault?
+[run]
+date = "2026-12-29"
+image = "t31"
+procedure = "docs/t31.md"
+result = "pass"
+
+[build]
+image_file = "T31.IMG"
+image_sha256 = "0da491c0b46ebf63853682f950c29f52d675560b305938870880e4f662a5365b"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t31/image.toml"
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+
+[method]
+readout = "photos of the page after three runs (A starts one more); once the text from its USB disk"
+
+[[check]]
+criterion = "the controls: a store that must fault, a store that must not"
+result = "BUS FAULT (precise, CFSR 0x8200, BFAR 0xE000E19C), NO FAULT"
+
+[[check]]
+criterion = "stores to the ROM at 0x0000, 0x008C, 0x3FFC as word, half word and byte, and one with the write buffer on"
+result = "NO FAULT in all ten; the whole ROM is THE SAME afterwards"
+
+[[check]]
+criterion = "reads behind the ROM, 0x4000 and 0xFFFC"
+result = "BUS FAULT, precise, BFAR the address"
+
+[[check]]
+criterion = "0x02000000, where there is no memory"
+result = "read and store: BUS FAULT, precise. Store with the write buffer on: imprecise (CFSR 0x0400, BFAR not valid), 6 instructions late in each of the three runs"

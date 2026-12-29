@@ -55,8 +55,18 @@ static int behind(void)
     uint32_t f;
     return player_listing() && player_now(&at, &f, &x) && !(at == last && of == opened && player_st.folder_id);
 }
+static void mark(void);
 int library_play_kept(const uint32_t **w)
 {
+    if (!over && !player_listing()) {            /* not taken up yet: it goes along with the song */
+        mark();
+        if (over || player_chosen() || player_st.card_swaps || !(APP->now[0] | APP->now[1])) return 0;
+        __builtin_memcpy(kept, conf->before(), sizeof kept);
+        kept[5] = APP->now[0];
+        kept[6] = APP->now[1];
+        *w = kept;
+        return 1;
+    }
     *w = player_listing() && kept[0] ? kept : 0;
     if (behind()) return -1;
     return player_listing() || over;
@@ -81,18 +91,28 @@ static void answer(void)
     q.turn = ANSWERED;
 }
 
-/* after a start, once the lists are there: the song of the resume point goes on in the list it played from */
+/* after a start, once the lists are there: the song goes on in the list played from before, if that has it. The song may be
+   a later one than the resume point's: reading a card anew takes a while, and the end of a song, Next and Previous go on in
+   its folder meanwhile. What the user opened is never changed, and after a card change only the very song counts */
 static void again(void)
 {
     static uint8_t asked;
-    if (over || APP->view->x.cur < 0) return;
-    if (asked) { over = !player_adopting(); return; }
-    asked = 1;
+    static uint32_t song[2];                     /* it was asked with */
+    if (over) return;
     const uint32_t *w = conf->before();
-    if (!(w[0] & 0xFFu) || !player_count() || player_listing()) return;
+    if (player_chosen() || !(w[0] & 0xFFu)) { over = 1; return; }
+    if (APP->view->x.cur < 0 || player_adopting()) return;
+    mark();                                      /* (after that look: the song it was, or a later one) */
+    if (over) return;
+    const uint32_t *now = (APP->now[0] | APP->now[1]) && !player_st.card_swaps ? APP->now : &w[5];
+    /* no list came of it, and not because the song changed at that moment */
+    if (!player_count() || (asked && song[0] == now[0] && song[1] == now[1])) { over = 1; return; }
+    asked = 1;
+    song[0] = now[0];
+    song[1] = now[1];
     struct player_src p;
     const struct libapp_src l = { .list = (uint8_t)w[0], .row = w[0] >> 16, .a = { w[1], w[2] }, .b = { w[3], w[4] },
-                                  .song = { w[5], w[6] } };
+                                  .song = { song[0], song[1] } };
     __builtin_memcpy(&p, &l, sizeof p);
     player_adopt_list(&p);
 }
@@ -142,6 +162,12 @@ static void mark(void)
     APP->now[0] = (uint32_t)id;
     APP->now[1] = (uint32_t)(id >> 32);
     port_crit_exit(k);
+    /* the first song after a start: the list kept counts only with its very song, an older firmware moves just the song on */
+    static uint8_t compared;
+    if (!id || compared) return;
+    compared = 1;
+    const uint32_t *w = conf->before();
+    if (w[5] != (uint32_t)id || w[6] != (uint32_t)(id >> 32)) over = 1;
 }
 /* true from the first look at the song on, until its list is taken up or won't be */
 #define WAIT_MS 3000u
@@ -153,10 +179,10 @@ int library_play_waiting(void)
     mark();                                      /* (the first page is written before the first status) */
     const uint32_t *w = conf->before();
     unsigned s = APP->st.vol[0].state;
-    /* the song of the resume point, which is the list's (mark): so not with another one chosen meanwhile, nor on the
-       internal volume. And the index is about to be there, not built for the first time, failed or in a computer */
+    /* a song of the card (mark), and nothing the user has opened meanwhile (over). And the index is about to be there, not built
+       for the first time, failed or in a computer */
     if (!over && !player_listing() && (w[0] & 0xFFu) && !player_st.card_out && (APP->now[0] | APP->now[1]) &&
-        APP->now[0] == w[5] && APP->now[1] == w[6] && (s == LIB_ST_NONE || s == LIB_ST_OPENING || s == LIB_ST_READY)) {
+        (s == LIB_ST_NONE || s == LIB_ST_OPENING || s == LIB_ST_READY)) {
         if (!begun) from = k_now();
         begun = 1;
         if (k_now() - from <= (k_time_t)WAIT_MS * K_TICKS_PER_MS) return 1;

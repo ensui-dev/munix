@@ -30,7 +30,10 @@ int player_turn(void) { return 0; }
 static int hold;
 void player_hold(int on) { hold = on; }
 int player_adopting(void) { return adopting; }
-void player_adopt_list(const struct player_src *s) { (void)s; adopted++; adopting = 1; }
+static struct libapp_src took;                   /* what was to be adopted */
+void player_adopt_list(const struct player_src *s) { memcpy(&took, s, sizeof took); adopted++; adopting = 1; }
+static int chosen;
+int player_chosen(void) { return chosen; }
 void player_open_list(unsigned v, const struct player_src *s) { (void)v; (void)s; }
 static int song_at = -1;
 void player_song_folder(int place, uint32_t id) { song_at = place; player_st.folder_id = id; }
@@ -109,9 +112,63 @@ static void never_again(void)
     player_st.card_out = 0; player_st.vol = 0; at = 2; deep = 0; silent = listing = 0;
     for (unsigned i = 0; i < 8; i++) { state(all[i % 4u]); ms(5); CHECK(!waits()); }
 }
+static uint64_t song_id(int place) { return lib_song_id(LIB_ROOT_ID, 100u + (uint32_t)place); }
+/* the list kept is asked for with the song in this place, for the n-th time */
+static void taken(int n, int place)
+{
+    CHECK(adopted == n && adopting && took.list == 3 && took.row == 14 && took.a[0] == 1);
+    CHECK(took.song[0] == (uint32_t)song_id(place) && took.song[1] == (uint32_t)(song_id(place) >> 32));
+}
+/* what is stored meanwhile: the list as it was, with the song in this place (and stored, as the main loop does) */
+static void stays(int place)
+{
+    const uint32_t *w = 0;
+    CHECK(library_play_kept(&w) == 1 && w && w[0] == (3u | 14u << 16) && w[1] == 1);
+    CHECK(w[5] == (uint32_t)song_id(place) && w[6] == (uint32_t)(song_id(place) >> 32));
+    memcpy(stored, w, sizeof stored);
+}
+/* reading the card takes longer than the wait: what becomes of the list when it is there at last */
+static void later(const char *how)
+{
+    const uint32_t *w;
+    state(LIB_ST_FIRST);
+    for (int i = 0; i < 40; i++) { ms(500); CHECK(!waits() && !adopted); stays(2); }
+    if (!strcmp(how, "later: opened something")) {
+        chosen = 1; CHECK(library_play_kept(&w) == 0);           /* nothing until the next look */
+        loop(); CHECK(library_play_kept(&w) == 1 && !w);
+        state(LIB_ST_READY); rest(); CHECK(!adopted && library_play_kept(&w) == 1 && !w);
+        return;
+    }
+    if (!strcmp(how, "later: opened at that moment")) {
+        state(LIB_ST_READY); loop(); taken(1, 2);
+        chosen = 1; adopting = 0; rest(); CHECK(adopted == 1 && library_play_kept(&w) == 1 && !w);
+        return;
+    }
+    if (!strcmp(how, "later: another card")) {
+        player_st.card_swaps = 1; at = 4; loop(); CHECK(library_play_kept(&w) == 0);
+        state(LIB_ST_READY); loop(); taken(1, 2);        /* the very song or none */
+        adopting = 0; rest(); CHECK(adopted == 1 && library_play_kept(&w) == 1 && !w);
+        return;
+    }
+    if (strcmp(how, "later: the same song")) { at = 4; stays(4); loop(); stays(4); }
+    state(LIB_ST_READY);
+    loop(); taken(1, at);
+    rest(); CHECK(adopted == 1); stays(at);                             /* it still waits for its moment */
+    if (!strcmp(how, "later: changed at that moment")) {
+        at = 1; adopting = 0; loop(); loop(); taken(2, 1);
+    }
+    if (!strcmp(how, "later: not in the list")) {
+        adopting = 0; rest(); CHECK(adopted == 1 && library_play_kept(&w) == 1 && !w);
+        at = 3; rest(); CHECK(adopted == 1);
+        return;
+    }
+    list_now = 1; listing = 1; adopting = 0; player_st.folder_id = 0;
+    rest(); CHECK(library_play_kept(&w) == 1 && w && w[1] == 1);
+}
 static void waiting(const char *how)
 {
-    uint64_t id = lib_song_id(LIB_ROOT_ID, 102);
+    const uint32_t *w;
+    uint64_t id = song_id(2);
     what = how;
     at = 2;
     now = 77;
@@ -120,7 +177,19 @@ static void waiting(const char *how)
     if (!strcmp(how, "no list kept")) { stored[0] = 0; never_again(); return; }
     if (!strcmp(how, "nothing plays")) { silent = 1; for (int i = 0; i < 9; i++) { ms(500); CHECK(!waits()); } return; }
     if (!strcmp(how, "internal volume")) { player_st.vol = 1; state(LIB_ST_OPENING); CHECK(!waits()); return; }
-    if (!strcmp(how, "the list is of another song")) { stored[5]++; state(LIB_ST_OPENING); CHECK(!waits()); return; }
+    if (!strcmp(how, "something opened")) { chosen = 1; state(LIB_ST_OPENING); CHECK(!waits()); return; }
+    if (!strcmp(how, "another song, known late")) {
+        silent = 1; at = 3; state(LIB_ST_FIRST); CHECK(!waits());
+        view.x.cur = 0; silent = 0; loop(); rest();
+        CHECK(!adopted && library_play_kept(&w) == 1 && !w);
+        return;
+    }
+    if (!strncmp(how, "later", 5)) { later(how); return; }
+    if (!strcmp(how, "the list is of another song")) {                     /* an older firmware moved only the song on */
+        stored[5]++; state(LIB_ST_OPENING); CHECK(!waits());
+        state(LIB_ST_READY); rest(); CHECK(!adopted && library_play_kept(&w) == 1 && !w);
+        return;
+    }
     CHECK(library_play_waiting());               /* the first page: before the main loop's first round */
     CHECK(waits()); ms(100);
     if (!strcmp(how, "pulled before it opens")) { player_st.card_out = 1; CHECK(!waits()); never_again(); return; }
@@ -131,15 +200,15 @@ static void waiting(const char *how)
     if (!strcmp(how, "no music")) { state(LIB_ST_EMPTY); CHECK(!waits()); never_again(); return; }
     if (!strcmp(how, "a computer")) { state(LIB_ST_USB); CHECK(!waits()); never_again(); return; }
     if (!strcmp(how, "pulled while it opens")) { player_st.card_out = 1; CHECK(!waits()); never_again(); return; }
-    if (!strcmp(how, "another song")) { at = 3; CHECK(!waits()); never_again(); return; }
-    if (!strcmp(how, "another folder")) { deep = 1; player_st.folder_id = 5; CHECK(!waits()); never_again(); return; }
+    if (!strcmp(how, "another song")) { at = 3; CHECK(waits()); }           /* the first one ended */
+    if (!strcmp(how, "another folder")) { chosen = 1; deep = 1; player_st.folder_id = 5; CHECK(!waits()); never_again(); return; }
     if (!strcmp(how, "a list chosen")) { listing = 1; CHECK(!waits()); never_again(); return; }
     if (!strcmp(how, "hangs")) { ms(2800); CHECK(waits()); ms(1); CHECK(!waits()); never_again(); return; }
     state(LIB_ST_READY);
-    CHECK(waits() && adopted == 1); ms(20); CHECK(waits());                /* the player waits for a moment to take it */
+    CHECK(waits()); taken(1, at); ms(20); CHECK(waits());                /* the player waits for a moment to take it */
     if (!strcmp(how, "not in the list")) { adopting = 0; CHECK(!waits()); never_again(); return; }
     if (!strcmp(how, "never taken")) { ms(2780); CHECK(waits()); ms(1); CHECK(!waits()); never_again(); return; }
-    CHECK(!strcmp(how, "taken up"));
+    CHECK(!strcmp(how, "taken up") || !strcmp(how, "another song"));
     listing = 1; adopting = 0;
     CHECK(!waits()); never_again();
 }

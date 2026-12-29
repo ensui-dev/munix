@@ -1729,6 +1729,7 @@ static volatile int cmd_open;
 static struct fs_entry open_dir;
 static struct player_src open_src, adopt_src;
 static volatile uint8_t adopt;                   /* adopt_src waits */
+static volatile uint8_t chosen;
 static uint32_t pause_ms;                        /* when cmd_pause came */
 static volatile uint32_t open_hash;
 static volatile unsigned open_vol;
@@ -1758,6 +1759,7 @@ static void open_post(unsigned vol, const struct fs_entry *d, uint32_t name_hash
     open_hash = name_hash;
     open_frame = frame;
     open_how = (uint8_t)(how | (d ? 0u : OPEN_CFG));
+    if (!(how & OPEN_AT)) chosen = 1;
     moves = 0;
     cmd_next = cmd_prev = cmd_seek = cmd_pause = 0;      /* (those were for the song before; what comes from now on is
                                                             for the one asked for) */
@@ -1785,6 +1787,7 @@ void player_adopt_list(const struct player_src *s)
     if (me) k_signal(me, EV_CMD);
 }
 int player_adopting(void) { return adopt; }
+int player_chosen(void) { return chosen; }
 void player_hold(int on)
 {
     if (hold == !!on) return;
@@ -2178,7 +2181,7 @@ static int take_list(void)                       /* 1: later again */
     struct player_src s = adopt_src;
     if (used + EARLY_IO > cfg->stage_sect || cfg->list_open(&s, &row, &n) || !n) return 0;
     struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
-    uint32_t first = row > LIST_BACK ? row - LIST_BACK : 0u;
+    uint32_t first = n > LIST_CHUNK && row > LIST_BACK ? row - LIST_BACK : 0u;
     io = cfg->stage + used * 512u;
     io_sect = cfg->stage_sect - used;
     early_on = !player_st.paused;

@@ -11,6 +11,7 @@
  *   UP    power-cut loop: create, write 8 sectors, delete, over and over until a key; cut the power during it, then
  *         start again (what is left of the file is reported and deleted) and check the card on a computer
  *   DOWN  one file of 8 MiB (as large as the library's index) is created and left there, for the computer to look at
+ *   B     100,000 writes into that file, as the index has them, and how many paused; any key ends it
  *
  * The volume is mounted as in the player: a block server's task owns it, and a second task lists the card's top folder
  * all the time, also during the writes. What it finds there must never change.
@@ -38,6 +39,7 @@
 #include "munix/fs.h"
 #include "munix/fswcheck.h"
 #include "writespeed.h"
+#include "writerow.h"
 #include "munix/blk.h"
 
 #if !MSHC_WRITES
@@ -82,7 +84,7 @@ static uint32_t sec[128 * 8], back[128 * 8];
 _Static_assert(CFG_BUF_T25_WIDE_SIZE >= 512u * WIDE && WIDE >= 17u && KEEP_SECT % WIDE == 0, "wide");
 #define win back
 
-enum { S_START, S_READY, S_PLAN, S_LOOP, S_KEEP, S_STOP };
+enum { S_START, S_READY, S_PLAN, S_LOOP, S_KEEP, S_ROW, S_STOP };
 static volatile int phase;
 static const char *volatile why = "";            /* S_STOP: what is missing */
 static volatile int rc[8];                       /* the plan's steps, 99 = not run */
@@ -261,6 +263,11 @@ static int keep(void)
     k_time_t t0 = port_now();
     int e = fsw_create_steps(&w, &home, KEEP, KEEP_SECT, &f);
     us_keep = us_since(t0);
+    if (e == FSW_EEXIST) {                       /* from an earlier run: used again */
+        us_keep = 0;
+        e = fsw_find(&w, &home, KEEP, &f);
+        if (!e && f.sectors != KEEP_SECT) e = FSW_EEXIST;
+    }
     if (e) return e;
     uint32_t all = 0, top = 0;
     for (uint32_t s = 0; s < f.sectors; s += WIDE) {
@@ -280,6 +287,32 @@ static int keep(void)
     k_sleep(300u * MS);                          /* a listing under way ends */
     for (int i = 0; i < WSPEED_N && !e; i++) { wspeed_run(&speed[i], KEEP_SECT, speed_io, now_us); e = speed[i].rc; }
     if (!e) { wspeed_run(&speed_old, pmap.sectors < OLD_SECT ? pmap.sectors : OLD_SECT, old_io, now_us); e = speed_old.rc; }
+    quiet = 0;
+    return e;
+}
+
+/* the long row (writerow.h) */
+static struct wrow row1, row8;
+static struct wrow_top longest[WROW_TOP];
+static volatile uint32_t row_s;
+static volatile int row_rc = 99;
+static int long_row(void)
+{
+    int e = fsw_find(&w, &home, KEEP, &kept);
+    if (e || kept.sectors != KEEP_SECT) return e ? e : FSW_ENOENT;
+    row1 = row8 = (struct wrow){ 0 };
+    for (uint32_t i = 0; i < WROW_TOP; i++) longest[i] = (struct wrow_top){ 0 };
+    quiet = 1;
+    k_sleep(300u * MS);
+    k_time_t all = port_now();
+    for (uint32_t i = 0; i < WROW_WRITES && !e && !key_cmd; i++) {
+        uint32_t n, s = wrow_place(i, KEEP_SECT, &n), t0 = now_us();
+        e = fsw_over(&w, &kept, s, n, wide);
+        if (e) break;
+        wrow_add(n == 1u ? &row1 : &row8, longest, i, now_us() - t0);
+        row_s = (uint32_t)((port_now() - all) / K_TICKS_PER_MS / 1000u);
+        if (i % WROW_REST == WROW_REST - 1u) k_sleep(1000u * MS);
+    }
     quiet = 0;
     return e;
 }
@@ -319,6 +352,11 @@ static void test_entry(void *arg)
         } else if (c == KEY_DOWN) {
             phase = S_KEEP;
             keep_rc = keep();
+        } else if (c == KEY_B) {
+            phase = S_ROW;
+            row_rc = 99;
+            row_rc = long_row();
+            key_cmd = 0;
         }
         phase = S_READY;
     }
@@ -370,12 +408,12 @@ static void step(const char *name, int i, const char *what, uint32_t us)
     row(&l, rc[i] == 99 ? GREY : rc[i] ? RED : GREEN);
 }
 
-static volatile int page;                        /* 1: the times by size. LEFT, RIGHT */
+static volatile int page;                        /* 1: the times by size, 2: the long row. LEFT, RIGHT */
 static void draw(void)
 {
     struct line l;
     row_y = 6;
-    static const char *const names[] = { "STARTING", "READY", "WRITING", "LOOP: ANY KEY ENDS IT", "WRITING", "STOPPED" };
+    static const char *const names[] = { "STARTING", "READY", "WRITING", "LOOP: ANY KEY ENDS IT", "WRITING", "LONG ROW: ANY KEY ENDS IT", "STOPPED" };
     l_init(&l); l_str(&l, "T25 CARD WRITES  "); l_str(&l, names[phase]); row(&l, phase == S_READY ? GREEN : YELLOW);
     if (phase == S_STOP) {
         l_init(&l); l_str(&l, why); row(&l, RED);
@@ -383,6 +421,24 @@ static void draw(void)
         return;
     }
     if (phase == S_START) return;
+    if (page == 2) {
+        char t[96];
+        l_init(&l); l_str(&l, WROW_HEAD); row(&l, GREY);
+        for (int i = 0; i < 2; i++) {
+            wrow_text(i ? &row8 : &row1, i ? 8u : 1u, t);
+            l_init(&l); l_str(&l, t); row(&l, WHITE);
+        }
+        l_init(&l); l_str(&l, "OF 100000, SECONDS "); l_dec(&l, row_s, 0); l_str(&l, "  "); l_rc(&l, row_rc);
+        row(&l, row_rc && row_rc != 99 ? RED : CYAN);
+        l_init(&l); l_str(&l, "THE LONGEST, US, AND WHICH WRITE"); row(&l, GREY);
+        for (uint32_t i = 0; i < WROW_TOP; i++) {
+            l_init(&l);
+            if (longest[i].us) { l_dec(&l, longest[i].us, 0); l_str(&l, "  NO. "); l_dec(&l, longest[i].at, 0); }
+            row(&l, WHITE);
+        }
+        l_init(&l); l_str(&l, row_rc == FSW_ENOENT ? "DOWN FIRST: IT NEEDS THE KEPT FILE" : "B STARTS IT"); row(&l, GREY);
+        return;
+    }
     if (page) {
         l_init(&l); l_str(&l, WSPEED_HEAD); row(&l, GREY);
         for (int i = 0; i <= WSPEED_N; i++) {
@@ -439,7 +495,7 @@ static void draw(void)
     l_init(&l); l_str(&l, "TOP FOLDER LISTED "); l_dec(&l, lists, 0); l_str(&l, "  DIFFERENT "); l_dec(&l, lists_bad, 0);
     l_str(&l, "  "); l_rc(&l, list_rc); row(&l, lists_bad || list_rc ? RED : WHITE);
     row_y += 4;
-    l_init(&l); l_str(&l, "A PLAN  UP CUT LOOP  DOWN KEEP  RIGHT TIMES"); row(&l, GREY);
+    l_init(&l); l_str(&l, "A PLAN  UP CUT LOOP  DOWN KEEP  B ROW  RIGHT"); row(&l, GREY);
 }
 
 static struct k_task t_test, t_ui, t_list;
@@ -459,12 +515,13 @@ static void ui_entry(void *arg)
             /* Power is left alone: holding it ~8 s cuts the power (the power-cut test) */
             if (e.type != INPUT_PRESS || e.key == INPUT_KEY_POWER)
                 continue;
-            if (phase == S_LOOP) {                    /* any other key ends the loop */
+            if (phase == S_LOOP || phase == S_ROW) {  /* any other key ends it */
                 key_cmd = e.key;
             } else if (e.key == KEY_LEFT || e.key == KEY_RIGHT) {
-                page = !page;
+                page = (page + (e.key == KEY_RIGHT ? 1 : 2)) % 3;
                 panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
             } else if (phase == S_READY && !key_cmd) {
+                if (e.key == KEY_B) { page = 2; panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK); }
                 key_cmd = e.key;
                 k_signal(&t_test, BIT_CMD);
             }

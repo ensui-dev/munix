@@ -300,7 +300,7 @@ below 10 % (M4 R10), as its driver doesn't pass such short pulses. So below that
 to 1.65 kHz.
 
 **The low end and the default, corrected (the same day):** on the device the light is there at 7 % of that scale and
-gone at 6 % (a video): on-times of 2.1 and 1.9 %, pulses of 6.7 us at 3.15 and 2.85 kHz. So a pulse has to be long
+gone at 6 %: on-times of 2.1 and 1.9 %, pulses of 6.7 us at 3.15 and 2.85 kHz. So a pulse has to be long
 enough and the next one near enough. 1 % is an on-time of 2.5 % now, at 3.75 kHz, 0 is dark, and the scale goes from
 there to 100 % with the same even steps. The default was too dim: 33 % on, after 62 % before the new scale. It is 70 %
 now, which is 49 % on; the stock firmware's levels are 15 to 60 % on, with a sixth of 5 %. An app shows a brightness
@@ -313,7 +313,11 @@ see what they confirm. The settings refuse a 0 now, and a 0 from an earlier vers
 `SYSI_LIGHT_TRY`, for a minute at most. On the player's first long run on battery the light went out one step lower than on the
 day before: lit at 5 % of the older scale and gone at 4 %, on-times of 1.8 and 1.7 % (2.1 and 1.9 % then). The pulses come from a
 hardware counter on the crystal's clock, which stays the same while the screen is on, so the light's own driver must have changed: with the
-battery (3.87 V, after a full one) or its warmth [not told apart yet].
+battery (3.87 V, after a full one) or its warmth [not told apart yet]. **The same day:** most likely the voltage. With the USB cable in, the
+light is weaker below about 10 % of the older scale, and at the lowest step that is lit it goes out; above that no difference is seen.
+On a battery that wasn't full, with the cable in, it was lit at 5 % and gone at 4 %. Today's 1 % is an on-time of 2.5 %, more than
+any of these needed. **Seen on the device the same day:** with a full battery and the cable in (4.30 V) the older scale was lit at 7 % and
+dark at 6 %, as without the cable. Today's 1 % stays lit on a full battery, with the cable and without it.
 
 **The frame buffer is lent while the screen is off (2026-12-28; ap30emu, not on the device yet):** snapshots of all memory
 showed about 260 of 1,024 KiB idle with the screen off and music playing, more than half of it the frame buffer. Now the UI
@@ -368,7 +372,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 3a698766f9737baad2f03e5d6f30ddb29a8509fd2ba79a9eb52fbbf332c8210e.
+Image sha256 efffacac4168215b489e916c41e63065ff391575015e7ad95e441bde1382e753.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and
