@@ -37,6 +37,20 @@ type = "int"
 default = 5120
 doc = "The own table's bytes for the chunk's file names (each cut at 39 characters, plus its end): 5120 holds 128 names at that cap; with less, a chunk's later files can be left out."
 
+[options.wait_ms]
+type = "int"
+default = 10
+min = 10
+max = 100
+doc = "While music plays, the player's task looks after it this often (ms) when nothing else wakes it. More lets both processors sleep longer; it is never more than a quarter of the output's buffer (46 ms at 44.1 kHz, 10 at 192), so a larger number is safe. For measuring what the battery gains."
+
+[options.feed_low]
+type = "int"
+default = 0
+min = 0
+max = 48
+doc = "0: the decoder's 64 KB input is topped up all the time. Else: only once it is down to this many KB, then to the top, so the card is read in larger pieces with pauses between them; a slow card has less time to answer then. For measuring what the battery gains."
+
 [about]
 title = "Playback"
 text = "Plays music files in order. Without it there is no music."

@@ -1078,6 +1078,12 @@ static int feed_step(void)
     uint32_t used = in_wr - rd;
     if (used > COREB_IN_SIZE) used = COREB_IN_SIZE;                 /* core B's index is never trusted */
     uint32_t space = COREB_IN_SIZE - used;
+#if CFG_PLAYER_FEED_LOW
+    static int filling;                          /* down to the mark, then to the top: the card rests in between */
+    if (space < 4096u) filling = 0;
+    else if (used <= CFG_PLAYER_FEED_LOW * 1024u) filling = 1;
+    if (!filling) return 0;
+#endif
     if (space < 4096u)
         return 0;
     const struct tags_skip *sk = feed_skip();
@@ -1224,7 +1230,7 @@ static void on_block(unsigned ch)
 static void play_poll(void)
 {
     k_time_t now = port_now();
-    if (now - meas_last > 30u * MS && !player_st.paused) {
+    if (now - meas_last > (20u + CFG_PLAYER_WAIT_MS) * MS && !player_st.paused) {
         player_st.gaps++;                        /* a pass of the loop this late (the position no longer depends on it) */
         uint32_t us = (uint32_t)((now - meas_last) / K_TICKS_PER_US);
         if (us > player_st.gap_us_max) player_st.gap_us_max = us;
@@ -2656,7 +2662,18 @@ void player_task(void *arg)
             /* (inside a cover core B only skips, 64 KB in half a millisecond: 10 ms a turn was most of M-052's gap) */
             const struct tags_skip *sk = fd.active && !s->card_out ? feed_skip() : 0;
             int in_hole = sk && fd.fpos >= sk->off;
+#if CFG_PLAYER_WAIT_MS > 10
+            uint32_t ms = in_hole ? 1u : 10u;
+            /* core B writes on when the loop rings it: after a quarter of what the PCM ring holds at the latest. The short
+               wait where something is due at a frame, and where core B is served anyway */
+            if (!in_hole && s->out_on && s->out_fs && !fmt_wait && !unmute_armed && !unmute_at_seg && !page_move && read_fail_t < 0) {
+                uint32_t most = COREB_PCM_FRAMES / 4u * 1000u / s->out_fs;
+                ms = most < 10u ? 10u : most < CFG_PLAYER_WAIT_MS ? most : CFG_PLAYER_WAIT_MS;
+            }
+            (void)k_wait(EV_RD | EV_CMD | EV_MB0, ms * MS, &got);
+#else
             (void)k_wait(EV_RD | EV_CMD | EV_MB0, (in_hole ? 1u : 10u) * MS, &got);
+#endif
         }
     }
 }
