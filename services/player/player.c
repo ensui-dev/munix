@@ -1487,6 +1487,16 @@ static int unmute_at_seg;                        /* unmute when the next segment
 static int unmute_armed;
 static uint32_t unmute_frame;
 static uint32_t pending_seek_id, pending_seek_frame;
+
+/* the output has just started, its ring silent up to the first sound: unmuted at once (M-109). With a seek to come, the
+   segment after it does that: what core B writes before is not to be heard */
+static void unmute_new(void)
+{
+    if (pending_seek_frame || player_st.paused) return;       /* (unmute_at_seg is set) */
+    unmute_at_seg = 0;
+    unmute_armed = 0;
+    (void)cs43198_mute(&dac, player_st.muted);
+}
 static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
 static uint32_t fmt_rate;
 static uint32_t last_seg_id, last_end_id;        /* an underrun counts only while a started stream has not ended */
@@ -1605,7 +1615,7 @@ static void handle_event(const struct coreb_rec *r)
             if (fd.active && fd.id == r->w[0]) fd.fpos = fd.fend;
             return;
         }
-        if (!player_st.out_on) { (void)output_at((unsigned)ri); unmute_at_seg = 1; return; }
+        if (!player_st.out_on) { unmute_at_seg = 1; if (output_at((unsigned)ri) == 0) unmute_new(); return; }
         fmt_wait = 1;                            /* the old rate plays out first (main loop) */
         fmt_rate = (uint32_t)ri;
         return;
@@ -1663,7 +1673,15 @@ static void handle_event(const struct coreb_rec *r)
             }
             return;                              /* the SEGMENT after the seek unmutes */
         }
-        if (unmute_at_seg) { unmute_at_seg = 0; unmute_armed = 1; unmute_frame = r->w[1]; }
+        /* in the silence core B lays ahead of the first sound (its pcm_lead(): a 32nd of a second, 1024 frames at least;
+           only the first 64 after a flush can hold old sound), not at the sound itself: this task may be up to 10 ms late,
+           or wait for a slow card read, and the song's first notes went missing (M-109) */
+        if (unmute_at_seg) {
+            uint32_t lead = player_st.out_fs / 32u;
+            unmute_at_seg = 0;
+            unmute_armed = 1;
+            unmute_frame = r->w[1] - ((lead < COREB_PCM_LEAD ? COREB_PCM_LEAD : lead) - 256u);
+        }
         if (r->w[0] != play_logged) {            /* once a stream: core B posts a segment again after a resync (M-018) */
             play_logged = r->w[0];
             struct line l; l_init(&l); l_str(&l, "PLAY "); l_up(&l, tk_name(t), 26); l_str(&l, " @"); l_dec(&l, r->w[2]);
@@ -1970,6 +1988,7 @@ static void do_pause(void)
         started_id = next_id;
         evq_t = evq_h;
         unmute_armed = 0;
+        fmt_wait = 0;                            /* core B was made to forget the new rate: the output keeps its own (M-110) */
         turn = page_move = 0;
         read_fail_t = -1;                        /* resume reopens the track at the play head */
         player_st.paused = 1;
@@ -2078,6 +2097,7 @@ static void stop_streams(void)
     started_id = next_id;
     evq_t = evq_h;
     unmute_armed = 0;
+    fmt_wait = 0;                                /* (M-110) */
     turn = 0;
     read_fail_t = -1;
 }
@@ -2407,6 +2427,7 @@ static void card_out(void)
     started_id = next_id;
     evq_t = evq_h;
     unmute_armed = 0;
+    fmt_wait = 0;                                /* (M-110) */
     turn = 0;
     read_fail_t = -1;
     s->paused = 1;
@@ -2803,8 +2824,8 @@ void player_task(void *arg)
         if (fmt_wait && (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
             fmt_wait = 0;
             phase(0x30);
-            (void)output_at(fmt_rate);
             unmute_at_seg = 1;
+            if (output_at(fmt_rate) == 0) unmute_new();
             phase(0x20);
         }
         card_poll();
