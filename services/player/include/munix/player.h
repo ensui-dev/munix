@@ -207,6 +207,9 @@ static inline int player_now(int *place, uint32_t *frame, struct player_track *x
 /* a DSP stage's settings changed (its core-A half calls this): every stage's parameters are rebuilt and sent to core
    B within a poll while the output runs (at once at the next output start otherwise) */
 void player_dsp_changed(void);
+/* for the pace of a volume's device (munix/pace.h): how long the sound in hand lasts without a read from it. Any task */
+struct pace_hand;
+void player_hand(unsigned vol, struct pace_hand *h);
 /* play another folder (its fs_entry: cluster, size, contiguous; name for the log) from the track whose name has
    this hash (player_name_hash), else from its first track. Taken by the player task within its next poll: the
    playing streams are stopped, the folder scanned, the track opened. */

@@ -31,6 +31,10 @@ fsw_write_fn ap30_card_write(void);              /* how files get written on it,
 /* the internal volume, NULL: none (from PART_READY on). *write: how files get written there, in the volume's own task;
    NULL: not in this image (the option inflash.files) */
 struct fs_vol *ap30_internal(fsw_write_fn *write);
+/* when work that can wait may use the device a volume lies on (munix/pace.h): one for all who work there. Asked for anew
+   before each piece: what was seen of a card counts until it leaves */
+struct pace;
+struct pace *ap30_pace(const struct fs_vol *v);
 const struct part_int0 *ap30_map(void);          /* the internal flash as it was read (valid: only when it was) */
 struct plapp *ap30_player_app(void);             /* the player's service: its page as the apps see it, plapp_fav() */
 int ap30_may_change(const struct k_task *t);     /* t may change what plays and what is kept */

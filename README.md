@@ -46,7 +46,8 @@ soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or DMAC1 reads; guarded PIO block writes
                     only with the option `writes` (M12b, D-017)
 services/bt/        the Bluetooth module's protocol, hardware-free (host-tested, T27)
-services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b)
+services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b);
+                    pace.c: when work that can wait may use a device beside the music (T33)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
 services/powerloop/ the battery, Power held and the screen's idle time in one call of a firmware's main loop
 products/ap30-player/{usb,themes,fonts,eq,favs}/  parts of the player that start themselves and can be left out
@@ -159,6 +160,7 @@ tests/images/t29/   T29: apps from the card: a home app opens one, and comes bac
 tests/images/t30/   T30: the first files on the internal volume, with checksums of the whole storage before and after
 tests/images/t31/   T31: what the chip does with a store to its boot ROM (a null pointer): a bus fault, or nothing
 tests/images/t32/   T32: can the core's data watchpoints catch a store through a null pointer
+tests/images/t33/   T33: files written on the card while music plays from it, without a gap
 tests/images/t10/   T10: timing calibration on both cores, VOP CON write after a store, I2S alignment after an underrun
 tests/images/t11/   T11: storage read tuning (DMA burst, read size, spinning or sleeping during the DMA)
 tests/images/t12/   T12: input wake-ups (fixed sampling against the low-wake mode)

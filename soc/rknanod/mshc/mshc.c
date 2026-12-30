@@ -499,25 +499,32 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
                 mshc_abort(id, multi);
                 return MSHC_EDATA;
             }
-            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu, some = n;
-            while (n-- && left) {
-                *p++ = *fifo;
-                left--;
+            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu;
+            if (n > left) n = left;
+            uint32_t some = n;                   /* words taken: `left` falls, so a look that took some needs no clock */
+            left -= n;
+            for (; n >= 4u; n -= 4u, p += 4) {   /* at 48 MHz the bus is as fast as this loop */
+                uint32_t a = *fifo, b = *fifo, d = *fifo, e = *fifo;
+                p[0] = a; p[1] = b; p[2] = d; p[3] = e;
             }
+            for (; n; n--) *p++ = *fifo;
             if (st & I_RXDR)
                 RG(id, R_RINTSTS) = I_RXDR;
             if ((st & I_DTO) && !((RG(id, R_STATUS) >> 17) & 0x1FFFu))
                 break;
+            if (some) {
+                quiet = 0;
+                continue;
+            }
             k_time_t now = port_now();
-            if (now > end || (!some && slot_empty(id, &out))) {
+            if (now > end || slot_empty(id, &out)) {
                 c->rintsts = st;
                 mshc_abort(id, multi);
                 return MSHC_ETIMEOUT;
             }
             /* a card answers in under 1 ms as a rule, but may take 100: from then on the task sleeps between looks, and tasks
                below it run (as write_wait_step). With its FIFO full the controller stops the card's clock: no word is lost */
-            if (some) quiet = 0;
-            else if (!quiet) quiet = now | 1u;
+            if (!quiet) quiet = now | 1u;
             else if (sleep_waits && k_self() && now > quiet && now - quiet > 1u * MS) k_sleep(MS / 4u);
         }
         c->rintsts = RG(id, R_RINTSTS);

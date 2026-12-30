@@ -44,6 +44,7 @@
 #include "munix/fs.h"
 #include "munix/pager.h"
 #include "munix/blk.h"
+#include "munix/pace.h"
 #include "munix/res.h"
 #include "rknanod/pmu.h"
 #include "munix/appmem.h"
@@ -976,6 +977,17 @@ struct fs_vol *ap30_internal(fsw_write_fn *write)
 {
     if (write) *write = inflash_writer(&infl);
     return ivol_ok ? &ivol : 0;
+}
+/* hand's ctx: the player's number of the volume */
+static void pace_hand(void *ctx, struct pace_hand *h) { player_hand((unsigned)(uintptr_t)ctx, h); }
+struct pace *ap30_pace(const struct fs_vol *v)
+{
+    static struct pace card = { .hand = pace_hand, .ctx = (void *)0 };
+    static struct pace internal = { .hand = pace_hand, .ctx = (void *)1, .known_us = 95000u };     /* (measured: M-061) */
+    static uint32_t seen;
+    if (v == &ivol) return &internal;
+    if (seen != card_changes) { seen = card_changes; pace_forget(&card); }      /* maybe another card */
+    return &card;
 }
 const struct part_int0 *ap30_map(void) { return &infl.map; }
 struct plapp *ap30_player_app(void) { return &pla; }

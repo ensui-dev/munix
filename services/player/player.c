@@ -31,6 +31,7 @@
 #include "munix/fs.h"
 #include "munix/blk.h"
 #include "munix/deadspot.h"
+#include "munix/pace.h"
 #include "munix/pager.h"
 #include "munix/rk_coreb.h"
 #include "munix/coreb_proto.h"
@@ -867,9 +868,12 @@ static uint32_t runs_max;
 static uint32_t nruns;
 struct feed { int active, t; uint32_t id, fpos, fend;
     unsigned nskip;                             /* large parts the decoder only skips, such as covers (open_feed) */
+    unsigned nhole;                             /* the same with those of the other formats, which are read */
     struct tags_skip skip[TAGS_SKIPS];
 };
 static struct feed fd;
+static volatile uint32_t hand_bps, hand_from;    /* player_hand: bytes a second that core B takes at most, 0 = not known;
+                                                    up to here the input ring holds parts that are only skipped */
 static uint32_t next_id;
 static int id_track[16];                         /* stream id % 16 -> track */
 static uint32_t opens_ahead;                     /* streams opened that core B has not started or ended yet */
@@ -941,6 +945,53 @@ static int step_track(int t, int dir_)
     return n < 0 ? -1 : n;
 }
 
+/* the bytes a second of track t at most: its sound without compression (a FLAC file's rare blocks that grow are one part in
+   a thousand), or what the file's length without its covers says where that is more (32-bit containers). 0: not known yet */
+static uint32_t bps_of(int t)
+{
+    const struct detail *d = t >= 0 && t < ntrk ? det_find(t) : 0;
+    if (!d || !d->rate) return 0;
+    uint32_t b = d->rate * (d->ch ? d->ch : 2u) * ((d->bits > 16u ? d->bits + 7u : 16u) / 8u);
+    uint32_t s = d->frames / d->rate, z = tk[t].size;
+    for (unsigned i = 0; i < d->nskip; i++) z -= d->skip[i].len < z ? d->skip[i].len : 0u;
+    uint32_t f = s ? z / s : 0u;
+    return f > b && f < 4u * b ? f : b;
+}
+static uint32_t last_seg_id, last_end_id;        /* (described below) */
+static void hand_note(void)                      /* a stream was opened, or more is known about one */
+{
+    int t = id_track[last_seg_id % 16u];
+    uint32_t a = bps_of(fd.t), b = last_seg_id ? bps_of(t) : a;
+    hand_bps = a && b ? (a > b ? a : b) : 0u;
+}
+void player_hand(unsigned vol, struct pace_hand *h)
+{
+    const struct player_stats *s = &player_st;
+    *h = (struct pace_hand){ PACE_FREE, PACE_FREE };
+    uint32_t c = port_crit_enter();              /* (core B is not switched off while its block is read) */
+    uint32_t bps = hand_bps, fs = s->out_fs, in = 0, pcm = 0;
+    int on = s->coreb_ok && s->out_on && !s->paused && !s->card_out && cur_vol == vol &&
+             (fd.active || opens_ahead || last_seg_id != last_end_id);       /* else all of the last track is decoded */
+    if (on) {
+        uint32_t rd = CB->in_rd;
+        if (hand_from - rd <= COREB_IN_SIZE) rd = hand_from;     /* (ahead of rd; an old one is any distance behind) */
+        in = s->in_wr - rd;
+        pcm = CB->pcm_wr - s->played;
+    }
+    port_crit_exit(c);
+    if (!on) return;
+    *h = (struct pace_hand){ 0, 0 };
+    if (!bps || !fs) { h->full_us = PACE_FREE; return; }      /* soon known: wait */
+    if (in > COREB_IN_SIZE) in = 0;
+    if (pcm > COREB_PCM_FRAMES) pcm = 0;
+    /* less what passes before this task and core B have made sound of the next read */
+    const uint32_t less = ((CFG_PLAYER_WAIT_MS > 10 ? CFG_PLAYER_WAIT_MS : 10u) + 10u) * 1000u;
+    uint32_t us = in * 1000u / (bps / 1000u + 1u) + pcm * 1000u / (fs / 1000u + 1u);
+    uint32_t full = COREB_IN_SIZE * 1000u / (bps / 1000u + 1u) + COREB_PCM_FRAMES * 1000u / (fs / 1000u + 1u);
+    h->us = us > less ? us - less : 0u;
+    h->full_us = full > less ? full - less : 0u;
+}
+
 /* open track t as a new stream: its bytes follow in the input ring */
 static int open_feed(int t)
 {
@@ -964,10 +1015,10 @@ static int open_feed(int t)
     const struct detail *d = dt(t);             /* its tags, after the open: core B starts on the stream meanwhile */
     /* the FLAC and MP3 modules skip a cover without a look at it, so for them it is not read from the card, only counted
        as fed (feed_step): 1.8 MB took longer to pass than the PCM ring lasts, a gap between two tracks (M-052) */
-    if (tk_fmt(t) == FMT_FLAC || tk_fmt(t) == FMT_MP3) {
-        for (unsigned i = 0; i < d->nskip; i++) fd.skip[i] = d->skip[i];
-        fd.nskip = d->nskip;
-    }
+    for (unsigned i = 0; i < d->nskip; i++) fd.skip[i] = d->skip[i];
+    fd.nhole = d->nskip;
+    if (tk_fmt(t) == FMT_FLAC || tk_fmt(t) == FMT_MP3) fd.nskip = d->nskip;
+    hand_note();
     return 0;
 }
 
@@ -1096,6 +1147,7 @@ static int feed_step(void)
             ringcopy_zero((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, k);
         cpu_dsb();
         in_wr += k;
+        hand_from = in_wr;                       /* (first: player_hand may come in between) */
         CB->in_wr = in_wr;
         player_st.in_wr = in_wr;
         fd.fpos += k;
@@ -1156,6 +1208,8 @@ static int feed_step(void)
     ringcopy_in((uint8_t *)COREB_IN_RING, COREB_IN_SIZE, in_wr, io + o, n);   /* words (ringcopy.h) */
     cpu_dsb();
     in_wr += n;
+    for (unsigned i = 0; i < fd.nhole; i++)      /* (a cover that is read: core B passes it in no time) */
+        if (fd.fpos < fd.skip[i].off + fd.skip[i].len && fd.fpos + n > fd.skip[i].off) hand_from = in_wr;
     CB->in_wr = in_wr;
     player_st.in_wr = in_wr;
     fd.fpos += n;
@@ -1515,6 +1569,7 @@ static void handle_event(const struct coreb_rec *r)
         d->ch = (uint8_t)r->w[2];
         d->bits = (uint8_t)r->w[3];
         det_end();
+        hand_note();
         int ri = rate_index(r->w[1]);
         if (ri < 0) {
             /* not a rate the output can run at: core B ends just that stream; the queued audio plays on */
@@ -1549,6 +1604,7 @@ static void handle_event(const struct coreb_rec *r)
             d->ch = (uint8_t)COREB_SEG_CH(r->w[5]);
             d->bits = (uint8_t)COREB_SEG_BITS(r->w[5]);
             det_end();
+            hand_note();
         }
         int seeks = pending_seek_id == r->w[0] && pending_seek_frame && r->w[2] == 0;
         /* a stream to seek in: its segment starts at the target from the first, so player_head never says frame 0 while
@@ -1572,6 +1628,9 @@ static void handle_event(const struct coreb_rec *r)
                 for (uint32_t q = evq_t; q != evq_h; q++)
                     if (evq[q % EVQ].type == COREB_E_SEGMENT && evq[q % EVQ].w[0] == r->w[0]) evq[q % EVQ].type = 0;
                 fd = (struct feed){ .active = 1, .t = t, .id = r->w[0], .fpos = x.w[0], .fend = tk[t].size };
+                const struct detail *d = det_find(t);        /* (one at the file's end is still to come: DSF) */
+                for (unsigned i = 0; d && i < d->nskip; i++) fd.skip[i] = d->skip[i];
+                fd.nhole = d ? d->nskip : 0u;
                 in_wr = x.w[2];                  /* = core B's input position after the flush */
                 CB->in_wr = in_wr;
             }
@@ -2429,7 +2488,7 @@ static void coreb_restart(const char *why)
     read_fail_t = -1;
     pending_seek_frame = 0;
     coreb_suspect = 0;
-    in_wr = 0;
+    in_wr = hand_from = 0;
     int again = restarted && now_ms() - restart_ms < 10000u;
     restart_ms = now_ms();
     restarted = 1;

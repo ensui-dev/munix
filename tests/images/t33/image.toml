@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t33"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/i2c", "soc/rknanod/i2s",
+              "soc/rknanod/dmac", "soc/rknanod/mshc", "boards/ap30/panel", "ui/console", "services/input",
+              "sdk", "services/storage", "services/library", "services/player", "drivers/cs43198", "coreb/exec", "coreb/modules/wav", "coreb/modules/flac", "coreb/modules/mp3", "soc/rknanod/coreb",
+              "tests/images/t33"]
+image = "T33.IMG"
+# SD/eMMC addresses only inside mshc_* (the driver); writes compiled in, every one through the write guard.
+mkimage_flags = "--storage-in mshc_"
+
+[image]
+data_limit = 0x03010000
+
+[options]
+"soc-rknanod-mshc.writes" = true
+"soc-rknanod-mshc.write_max" = 16
+"player.tracks" = 32
+"player.names" = 1280

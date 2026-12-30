@@ -9,9 +9,9 @@ name = "storage"
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
-provides = ["part", "fs", "blk"]
+provides = ["part", "fs", "blk", "pace"]
 requires = ["kernel"]
-sources = ["part.c", "area.c", "fs.c", "blk.c", "deadspot.c", "fsw.c", "fswcheck.c", "volwr.c"]
+sources = ["part.c", "area.c", "fs.c", "blk.c", "deadspot.c", "fsw.c", "fswcheck.c", "volwr.c", "pace.c"]
 include = ["include"]
 
 [options.fat_window]
