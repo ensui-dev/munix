@@ -12,6 +12,12 @@ static void blk_entry(void *arg)
         uint32_t tok;
         if (k_recv(&b->ep, &m, &tok) != K_OK)
             continue;
+        const struct k_task *t = k_caller(tok);
+        if (!t || (t->flags & K_TASK_USER)) {    /* never for an app: addresses are taken as they come (M-113) */
+            m.w[0] = 0xFFFFFFFFu;
+            (void)k_reply(tok, &m);
+            continue;
+        }
         if (m.w[3] == 2u) {
             m.w[0] = (uint32_t)((int (*)(void *))(uintptr_t)m.w[0])((void *)(uintptr_t)m.w[1]);
             (void)k_reply(tok, &m);

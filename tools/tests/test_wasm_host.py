@@ -183,6 +183,91 @@ class WasmHost(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr[-2000:])
             self.assertEqual(len(r.stdout.split()), len(files[k:k + 300]))
 
+    # ---- modules made to get out (M-112): each one wrote behind an array before
+    @staticmethod
+    def leb(n):
+        out = b""
+        while True:
+            out += bytes([n & 0x7F | (0x80 if n > 0x7F else 0)])
+            n >>= 7
+            if not n:
+                return out
+
+    def module(self, name, *secs):
+        p = os.path.join(self.tmp, name + ".wasm")
+        with open(p, "wb") as f:
+            f.write(b"\0asm\1\0\0\0" + b"".join(bytes([i]) + self.leb(len(b)) + b for i, b in secs))
+        return p
+
+    def body(self, code):
+        return self.leb(len(code) + 1) + b"\0" + code
+
+    TYPES = (1, b"\x03\x60\0\0\x60\x01\x7f\0\x60\0\x01\x7e")   # 0: ()  1: (i32)  2: () -> i64
+    IMPORT = (2, b"\x01\x05munix\x04exit\0\x01")
+
+    def refused(self, *secs):
+        out = self.call("f", [], self.module("bad", *secs))
+        self.assertEqual(out[0], "load", out)
+
+    def test_sections_once_and_in_order(self):
+        funcs = (3, self.leb(512) + bytes(512))
+        code = (10, self.leb(512) + self.body(b"\x0b") * 512)
+        self.refused(self.TYPES, funcs, self.IMPORT, code)
+        self.refused(self.TYPES, funcs, code, code)
+        self.refused(self.TYPES, self.TYPES)
+        self.refused(self.TYPES, self.IMPORT, self.TYPES)
+        ok = self.module("ok", (0, b"\x01a"), self.TYPES, (0, b"\x01b"), funcs, (7, b"\x01\x01f\0\0"), code, (0, b"\x01c"))
+        self.assertEqual(self.call("f", [], ok)[0], "ok")            # custom sections may stand anywhere
+
+    def test_function_count_does_not_wrap(self):
+        self.refused(self.TYPES, self.IMPORT, (3, self.leb(0xFFFFFFFF) + bytes(3000)))
+
+    def full_stack(self, code):
+        """a function that fills the value stack, then code; a second one returns what its caller left there"""
+        fill = (b"\x42" + b"\xff" * 9 + b"\x00") * 2048               # i64.const 2^63 - 1
+        return self.call("f", [], self.module(
+            "full", self.TYPES, (3, b"\x02\x02\x02"), (7, b"\x01\x01f\0\0"),
+            (10, b"\x02" + self.body(fill + code + b"\x0b") + self.body(b"\x0f\x0b"))))
+
+    def test_results_need_room(self):
+        self.assertEqual(self.full_stack(b"\x02\x7e\x0b" * 200)[:2], ["err", "-24"])             # end of a block
+        self.assertEqual(self.full_stack(b"\x02\x7e\x0c\0\x0b" * 200)[:2], ["err", "-24"])       # br out of it
+        self.assertEqual(self.full_stack(b"\x10\x01" * 3)[:2], ["err", "-24"])                    # return
+        self.assertEqual(self.full_stack(b"")[0], "ok")
+
+    def test_shuffled_sections(self):
+        """whole sections moved, repeated and dropped, and counts replaced: mutations of single bytes hardly get there"""
+        with open(self.wasm, "rb") as f:
+            b = f.read()
+        secs, p = [], 8
+        while p < len(b):
+            i, n, shift, p = b[p], 0, 0, p + 1
+            while True:
+                c, p = b[p], p + 1
+                n, shift = n | (c & 0x7F) << shift, shift + 7
+                if not c & 0x80:
+                    break
+            secs.append((i, b[p:p + n]))
+            p += n
+        rnd, files = random.Random(112), []
+        for k in range(600):
+            s = list(secs)
+            for _ in range(rnd.randint(1, 3)):
+                i, how = rnd.randrange(len(s)), rnd.randrange(4)
+                if how == 0:
+                    s.insert(rnd.randrange(len(s) + 1), s.pop(i))
+                elif how == 1:
+                    s.insert(rnd.randrange(len(s) + 1), s[i])
+                elif how == 2 and len(s) > 1:
+                    s.pop(i)
+                else:
+                    s[i] = (s[i][0], self.leb(rnd.choice([0, 1, 511, 512, 513, 2 ** 31, 2 ** 32 - rnd.randint(1, 40)])) + s[i][1][1:])
+            files.append(self.module(f"s{k}", *s))
+        for k in range(0, len(files), 300):
+            r = subprocess.run([self.exe, "--load", *files[k:k + 300]], capture_output=True, text=True, timeout=300)
+            self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+            self.assertEqual(len(r.stdout.split()), 300)
+
 
 if __name__ == "__main__":
     unittest.main()

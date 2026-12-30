@@ -478,6 +478,12 @@ static void test_syscalls(void)
     CHECK(r0of(k_syscall((uintptr_t)&stacks[1][63], 8, 0, 0, SYS_LOG)) == K_EFAULT);   /* runs out */
     CHECK(r0of(k_syscall((uintptr_t)text, 129, 0, 0, SYS_LOG)) == K_EFAULT);
     CHECK(log_calls == 1);
+    /* the port says where the stack pointer was: the stack below it is the call's own (M-113) */
+    u->usr_sp = (uintptr_t)&stacks[1][8];
+    CHECK(!k_user_range(u, (uintptr_t)&stacks[1][7], 4) && !k_user_range(u, (uintptr_t)&stacks[1][0], 4));
+    CHECK(!k_user_range(u, (uintptr_t)&stacks[1][4], 40) && !k_user_range(u, (uintptr_t)&stacks[1][0], 256));
+    CHECK(k_user_range(u, (uintptr_t)&stacks[1][8], 4) && k_user_range(u, (uintptr_t)&stacks[1][8], 56u * 4u));
+    u->usr_sp = 0;
     /* time in microseconds */
     fake_time = 24u * 1500u;
     CHECK((uint32_t)k_syscall(0, 0, 0, 0, SYS_TIME) == 1500u);

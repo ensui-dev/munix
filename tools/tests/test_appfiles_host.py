@@ -75,6 +75,25 @@ class AppFilesHost(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(r.stdout, f"APPFILES OK {len(expected)}\n")
 
+    def test_folder_without_end(self):
+        """a chain that comes back to its start: the reading ends, with an error (M-115)"""
+        img = os.path.join(self.tmp, "loop.img")
+        f = fsimage.Fat32(img, 80000)
+        for i in range(32):                      # 4 entries each: they fill the root's 4 KiB
+            f.add_file(f.root, f"a long name for a small file {i:03}.txt", b"x")
+        f.finish()
+        with open(img, "r+b") as h:
+            b = h.read(512)
+            spc, res, nfat = b[13], *struct.unpack_from("<HB", b, 14)
+            fatsz, root = struct.unpack_from("<I", b, 36)[0], struct.unpack_from("<I", b, 44)[0]
+            h.seek((res + nfat * fatsz) * 512)
+            self.assertNotEqual(h.read(spc * 512)[-32], 0)       # its first cluster is full: no end mark in it
+            for k in range(nfat):
+                h.seek((res + k * fatsz) * 512 + root * 4)
+                h.write(struct.pack("<I", root))
+        r = subprocess.run([self.exe, img], capture_output=True, text=True, timeout=60)
+        self.assertEqual((r.returncode, r.stdout), (0, "OK\n"), r.stderr)
+
     def test_fat32(self):
         snake, big = app("Snake"), app("Big one", code=50000)
         fits, over = full("Fits", self.start), full("Over", self.start, 4)

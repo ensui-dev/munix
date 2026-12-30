@@ -58,6 +58,10 @@ void k_cap_revoke_all(struct k_task *t)
 
 int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)
 {
+    /* the stack below the caller's stack pointer: the call itself runs there, with its return addresses, and so does the
+       context saved while it waits. An answer written there would be the kernel's next step (M-113) */
+    uintptr_t low = (uintptr_t)t->stack_base;
+    if (p < t->usr_sp && (p >= low || n > low - p)) return 0;
     if (p >= t->region_base && p <= t->region_end && n <= t->region_end - p) return 1;
     return k_sys_mem && k_sys_mem->owns(t, p, n);
 }

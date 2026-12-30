@@ -14,6 +14,7 @@ mkimage_flags = "--storage-in mshc_"
 
 # core B's arithmetic and pipeline rows (part 8.6)
 [options]
+"coreb-exec.test_cmds" = true
 "coreb-exec.time_rows" = true
 
 # data + bss end below the SYSRAM0 test buffer

@@ -20,6 +20,11 @@ type = "bool"
 default = false
 doc = "COREB_R_TIME's arithmetic and pipeline rows (T22 part 8.6: SMULL / SMLAL by operand size, shifted operands, loads with writeback, an address computed just before), for test images; off, the executive carries only the load / store loops."
 
+[options.test_cmds]
+type = "bool"
+default = false
+doc = "Commands for test images: a store to a given address, an undefined instruction, the interrupt controller's state, a running memory load, timed access loops. They write where they are told, so no product carries them (M-113)."
+
 [about]
 title = "Second core"
 text = "Runs decoding and sound effects on the second processor core. Needed for music."

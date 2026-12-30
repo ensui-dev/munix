@@ -111,11 +111,14 @@ struct fs_entry {
                                                     for equality only. 0: none */
 };
 
+/* a folder is read as far as this (8 MiB): FAT32 allows 2 MiB; a chain that bites its own tail has no end (M-115) */
+#define FS_DIR_SECTORS 16384u
 struct fs_dir {
     struct fs_vol *v;
     uint32_t gen;                                /* the volume's when the folder was opened */
     uint32_t cluster;                            /* current cluster */
     uint32_t sec;                                /* sector within the cluster */
+    uint32_t seen;                               /* sectors of the clusters before it */
     uint32_t off;                                /* byte within the sector */
     uint8_t contiguous;
     uint32_t left;                               /* contiguous: clusters left after the current one */

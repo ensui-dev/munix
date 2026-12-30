@@ -188,6 +188,7 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
     struct rd r = { bin + 8, bin + len, 0 };
     uint32_t ndefined = 0;
     int have_code = 0;
+    uint8_t last = 0;
     const uint8_t *data_sec = 0, *data_end = 0, *elem_sec = 0, *elem_end = 0;
     int64_t start = -1;
     while (r.p < r.end && !r.err) {
@@ -196,6 +197,10 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
         if (r.err || size > (uint32_t)(r.end - r.p)) return WASM_EMALFORMED;
         struct rd s = { r.p, r.p + size, 0 };
         r.p += size;
+        /* each section once, in the order of their numbers (Core Specification 1.0, § 5.5.2); custom ones anywhere. What a
+           later section relies on can't change behind it (M-112) */
+        if (id && id <= last) return WASM_EMALFORMED;
+        if (id) last = id;
         switch (id) {
         case 0: break;                                          /* custom: skipped */
         case 1: {                                               /* types */
@@ -244,7 +249,7 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
         }
         case 3: {                                               /* functions: their types */
             uint32_t n = u32(&s);
-            if (vm->nfuncs + n > WASM_MAX_FUNCS) return WASM_ELIMIT;
+            if (n > WASM_MAX_FUNCS - vm->nfuncs) return WASM_ELIMIT;
             for (uint32_t i = 0; i < n && !s.err; i++) {
                 uint32_t ti = u32(&s);
                 if (ti >= vm->ntypes) return WASM_EMALFORMED;
@@ -558,7 +563,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             if (nl <= fr->labels) TRAP(WASM_TRAP_BAD_CODE);
             struct label lb = labels[--nl];
             NEED(lb.arity);
-            if (lb.arity) { uint64_t v = st[sp - 1]; sp = lb.sp; st[sp++] = v; } else sp = lb.sp;
+            if (lb.arity) { uint64_t v = st[sp - 1]; sp = lb.sp; PUSH(v); } else sp = lb.sp;
             if (op == 0x05) {
                 if (lb.loop || !lb.cont) TRAP(WASM_TRAP_BAD_CODE);
                 r.p = lb.cont;
@@ -590,7 +595,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             if (depth == nl - fr->labels - 1u) goto do_return;
             struct label lb = labels[nl - 1u - depth];
             NEED(lb.arity);
-            if (lb.arity) { uint64_t v = st[sp - 1]; sp = lb.sp; st[sp++] = v; } else sp = lb.sp;
+            if (lb.arity) { uint64_t v = st[sp - 1]; sp = lb.sp; PUSH(v); } else sp = lb.sp;
             nl -= depth + (lb.loop ? 0u : 1u);
             r.p = lb.cont;
             break;
@@ -604,7 +609,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             sp = fr.locals;
             nl = fr.labels;
             if (!nf) { if (ret && t->nr) *ret = v; err = WASM_OK; goto out; }
-            if (t->nr) st[sp++] = v;
+            if (t->nr) PUSH(v);                 /* (its caller may have left no room: M-112) */
             f = &vm->funcs[frames[nf - 1].func];
             ft = &vm->types[f->type];
             r = (struct rd){ fr.ret, f->end, 0 };

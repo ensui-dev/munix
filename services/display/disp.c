@@ -129,7 +129,7 @@ __attribute__((optimize("O2"))) int disp_text(int x, int y, const char *s, uint1
     int lo = DISP_W, hi = -1;
     for (int k = 0; k < n; k++) {
         int cx = x + k * w;
-        if (cx < 0 || cx + w > DISP_W)
+        if (!fb || cx < 0 || cx + w > DISP_W)    /* (no fb: lent, M-114) */
             continue;
         unsigned ch = (unsigned char)s[k];
         const uint8_t *gc = colfont[(ch >= 0x20u && ch <= 0x7Eu ? ch : '?') - 0x20u];
@@ -162,6 +162,7 @@ __attribute__((optimize("O2"))) int disp_text(int x, int y, const char *s, uint1
 
 void disp_blit(int x, int y, int w, int h, const uint16_t *px)
 {
+    if (!fb) return;
     for (int i = 0; i < w; i++) {
         int sx = x + i;
         if (sx < 0 || sx >= DISP_W)

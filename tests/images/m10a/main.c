@@ -132,15 +132,18 @@ static void echo_entry(void *arg)
    test overruns into */
 #define ARENA ((uint32_t *)CFG_BUF_M10A_ARENA_BASE)
 #define ARENA_SIZE CFG_BUF_M10A_ARENA_SIZE
-#define APP_STACK_WORDS 1024u
+#define APP_STACK_WORDS 1008u
+#define APP_STACK (ARENA + (ARENA_SIZE / 4u - 16u - APP_STACK_WORDS))
+uint32_t *const m10a_stack_end = APP_STACK + APP_STACK_WORDS;
 static const char *const mode_name[M_COUNT] = {
     "RUN (LOG, IPC, SLEEP)", "WRITE NVIC", "UNDEFINED INSTR", "BX TO ARM STATE", "DIVIDE BY ZERO",
     "STACK OVERRUN", "HANG (KILL)", "CPSID + HANG (KILL)", "BAD SYSCALL ARGS", "SVC #1 FROM APP",
     "WRITE SYSTICK", "EXIT 7", "WRITE KERNEL DATA",
+    "ANSWER UNDER CALL", "CALL OFF THE STACK",
 };
 static const char *const expect[M_COUNT] = {
     "EXIT 0", "FAULT", "FAULT", "FAULT", "FAULT", "STACK", "KILLED", "KILLED", "EXIT 0", "SYSCALL", "FAULT",
-    "EXIT 7", "EXIT 0",
+    "EXIT 7", "EXIT 0", "EXIT 0", "STACK",
 };
 struct result { uint8_t done, death; int32_t code; uint32_t pc, info; uint32_t beats_during; uint8_t ok; };
 static struct result res[M_COUNT];
@@ -153,7 +156,7 @@ static int start_app(int mode)
         ARENA[i] = 0;
     struct k_task_def d = {
         .name = "app", .entry = m10a_app, .arg = (void *)(uintptr_t)mode,
-        .stack = ARENA + (ARENA_SIZE / 4u - APP_STACK_WORDS), .stack_words = APP_STACK_WORDS, .prio = 5,
+        .stack = APP_STACK, .stack_words = APP_STACK_WORDS, .prio = 5,
     };
     struct k_user_def u = { .region_base = (uintptr_t)ARENA, .region_size = ARENA_SIZE, .owner = &t_ui,
                             .owner_bits = BIT_APP_END };

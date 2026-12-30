@@ -58,15 +58,17 @@ void port_svc(uint32_t *f, unsigned imm)
     struct k_task *t = k_current();
     uint32_t ctrl = get_control();
     int user = t && (t->flags & K_TASK_USER);
-    /* the stack pointer (the frame just stacked) in or below the canary zone: the task has overrun its stack. One
-       compare per call: a task that only yields when no other is ready never reaches k_switch()'s canary check */
-    if (user && (uintptr_t)f < (uintptr_t)(t->stack_base + K_CANARY_WORDS)) {
+    /* the stack pointer (the frame just stacked) in or below the canary zone: the task has overrun its stack; past the
+       stack's end: it isn't its stack, and the call would run privileged on whatever lies there (M-113). One compare per
+       call: a task that only yields when no other is ready never reaches k_switch()'s canary check */
+    if (user && (uintptr_t)f - (uintptr_t)(t->stack_base + K_CANARY_WORDS) > (t->stack_words - K_CANARY_WORDS - 8u) * 4u) {
         end_current(t, K_DEATH_STACK, 0, 0);
         set_control(ctrl | 1u);
         return;
     }
     if (user && imm == 0u && !t->in_sys && (ctrl & 1u)) {
         t->usr_pc = f[6];
+        t->usr_sp = (uintptr_t)(f + 8);
         t->in_sys = 1;
         f[6] = (uint32_t)(uintptr_t)port_sys_tramp & ~1u;
         f[7] = (f[7] & ~XPSR_IT_MASK) | XPSR_THUMB;

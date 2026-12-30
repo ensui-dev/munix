@@ -13,3 +13,6 @@ mkimage_flags = "--forbid-storage"
 # cross-core exclusives test (DC-2).
 [image]
 code_limit = 0x03087000
+
+[options]
+"coreb-exec.test_cmds" = true

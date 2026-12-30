@@ -76,7 +76,9 @@ const uint32_t exec_vectors[16 + 41] = {
 };
 
 static uint32_t evt_seq;
+#if CFG_COREB_EXEC_TEST_CMDS
 static volatile uint32_t *load_p, *load_end, *load_start;   /* active memory load, 0 = none */
+#endif
 
 static void ring_core_a(unsigned ch)
 {
@@ -226,7 +228,8 @@ static void pcm_scrub(void)
 }
 
 /* how far ahead of the DMA new data starts: 31 ms, so the first block of a stream (decoded whole before any of it
-   is written) is ready before the DMA gets there */
+   is written) is ready before the DMA gets there. The player unmutes inside this silence (M-109): it counts on this
+   length and on the first 64 frames after a flush being the only old ones */
 static uint32_t pcm_lead(uint32_t rate)
 {
     uint32_t l = rate / 32u;
@@ -690,6 +693,7 @@ static void do_seek(uint32_t seq, uint32_t frame)
 TB(tb_nop); TB(tb_smull); TB(tb_smlal); TB(tb_addw_lsl); TB(tb_addw); TB(tb_wb_ldr); TB(tb_ldr_wb); TB(tb_wb_nop);
 TB(tb_adds_dep); TB(tb_adds_ind);
 #endif
+#if CFG_COREB_EXEC_TEST_CMDS
 uint32_t tl_ldr(uint32_t addr, uint32_t iters, uint32_t timer);
 uint32_t tl_str(uint32_t addr, uint32_t iters, uint32_t timer);
 uint32_t tl_nop(uint32_t addr, uint32_t iters, uint32_t timer);
@@ -702,6 +706,7 @@ static int test_addr_ok(uint32_t a)
         return 1;
     return a >= COREB_CTRL_ADDR && a < COREB_CTRL_ADDR + 0x1000u; /* control block */
 }
+#endif
 
 static void handle_module(const struct coreb_rec *r)
 {
@@ -787,6 +792,7 @@ static void handle(const struct coreb_rec *r)
             w[i] = r->w[i] + 1u;
         post(COREB_R_ECHO, r->seq, w);
         return;
+#if CFG_COREB_EXEC_TEST_CMDS
     case COREB_R_FAULT_TEST:
         __asm volatile("udf #0x4d");            /* UsageFault (undefined instruction) */
         return;
@@ -889,6 +895,7 @@ static void handle(const struct coreb_rec *r)
         post(COREB_R_TIME, r->seq, w);
         return;
     }
+#endif
     case COREB_R_MODULE:
         handle_module(r);
         return;
@@ -1020,6 +1027,7 @@ void __attribute__((noreturn, used)) exec_main(void)
             run_deferred();
             continue;
         }
+#if CFG_COREB_EXEC_TEST_CMDS
         if (load_p) {                           /* memory load (M3b): 1 KiB, then look at the ring again */
             volatile uint32_t *p = load_p, *e = p + 256;
             if (e > load_end)
@@ -1033,6 +1041,7 @@ void __attribute__((noreturn, used)) exec_main(void)
             load_p = p;
             continue;
         }
+#endif
         if (est == E_RUN) {
             decode_step();
             continue;

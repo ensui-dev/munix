@@ -8,7 +8,7 @@ name = "ap30-player"
 title = "namixOS"                                # its own name, as Settings > About writes it (D-046)
 version = "0.1.0-dev"                            # the product's version (D-024: SemVer; kernel/VERSION is the kernel's)
 board = "boards/ap30/board.toml"
-components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "sdk",
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "kernel/guard", "sdk",
               "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/pwm", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/coreclk", "soc/rknanod/dmac",
               "soc/rknanod/system", "boards/ap30/base",
               "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",
@@ -23,7 +23,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/appsrv/browser", "services/favs", "services/appsrv/favs", "services/appsrv/font", "services/appsrv/theme", "services/appsrv/settings", "services/appsrv/system",
               "soc/rknanod/usb", "services/usb", "products/ap30-player/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/workram", "products/ap30-player/usb",
               "products/ap30-player/themes", "products/ap30-player/eq",
-              "products/ap30-player/fonts", "products/ap30-player/favs",
+              "products/ap30-player/guard", "products/ap30-player/fonts", "products/ap30-player/favs",
               "products/ap30-player/library", "products/ap30-player/library_favs", "products/ap30-player/playlists", "products/ap30-player/search"]
 image = "AP30PLAY.IMG"
 first_stage = "products/first-stage/image.toml"   # the loader copies a small program that reads the rest itself

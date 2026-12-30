@@ -260,6 +260,7 @@ static int next_rec(struct fs_dir *d, const uint8_t **out)
         d->off = 0;
         if (++d->sec >= d->v->spc) {
             d->sec = 0;
+            if ((d->seen += d->v->spc) >= FS_DIR_SECTORS) return FS_ERANGE;
             if (d->contiguous) {
                 if (!d->left) { d->end = 1; return 0; }
                 d->left--;

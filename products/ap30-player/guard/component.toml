@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The integrity monitor (kernel/guard) in the player: the chip has no memory protection, so a store that went astray is
+# looked for instead. Off the product's list: nothing looks, and such damage stays until something fails.
+[component]
+name = "ap30-player-guard"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "kernel-guard", "part"]
+sources = ["guard.c"]
+include = []
+
+[about]
+title = "Memory watch"
+text = "Checks the running firmware for damage and restarts the device when it finds some. The music goes on after that."

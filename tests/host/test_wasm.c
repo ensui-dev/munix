@@ -18,6 +18,12 @@ static int h_log(struct wasm_vm *v, const uint64_t *a, uint64_t *r) { (void)v; (
 static int h_exit(struct wasm_vm *v, const uint64_t *a, uint64_t *r) { (void)r; v->exit_code = (int32_t)a[0]; return WASM_EXIT; }
 static const struct wasm_host hosts[] = { { "log", "ii:i", h_log }, { "exit", "i:", h_exit } };
 
+/* the counters lie right behind the value stack: a write past its end shows there, no sanitizer sees it in one struct */
+static void whole(void)
+{
+    if (vm.steps_hi > 4096u || vm.steps >= 1u << 20) { fprintf(stderr, "the value stack ran over\n"); exit(3); }
+}
+
 static uint8_t *slurp(const char *p, uint32_t *n)
 {
     FILE *f = fopen(p, "rb");
@@ -45,6 +51,7 @@ int main(int argc, char **argv)
                 for (unsigned k = 0; k < 5; k++) {
                     vm.fuel = 200000;           /* a mutated loop may never end */
                     (void)wasm_call(&vm, names[k], args, k == 3 ? 2 : 1, &r);
+                    whole();
                 }
             }
             printf("%d\n", e);
@@ -62,6 +69,7 @@ int main(int argc, char **argv)
     for (int i = 0; i < na && i < 8; i++) args[i] = (uint64_t)strtoull(argv[3 + i], 0, 0);
     /* i32 parameters are passed as their 32-bit pattern */
     e = wasm_call(&vm, argv[2], args, (unsigned)na, &r);
+    whole();
     if (e) printf("err %d %s\n", e, wasm_error(e));
     else printf("ok %lld\n", (long long)r);
     free(b);

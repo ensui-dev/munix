@@ -92,6 +92,19 @@ static __attribute__((noreturn)) void bad_args(void)
     sys_exit(ok ? 0 : 1);
 }
 
+/* answers into the stack below its stack pointer, where the call itself runs: every place of it is refused (M-113) */
+static __attribute__((noreturn)) void below(void)
+{
+    sys_msg req = { { 1, 2, 3, 4, 5, 6 } };
+    uintptr_t sp;
+    int ok = 1;
+    __asm volatile("mov %0, sp" : "=r"(sp));
+    for (uint32_t off = 4; off <= 512u; off += 4u)
+        ok &= sys_ipc(0, &req, (sys_msg *)(sp - off)) == SYS_EFAULT;
+    say(ok ? "ANSWERS BELOW THE STACK REFUSED" : "BELOW THE STACK: A CHECK FAILED");
+    sys_exit(ok ? 0 : 1);
+}
+
 void m10a_app(void *arg)
 {
     uint32_t mode = (uint32_t)(uintptr_t)arg;
@@ -146,6 +159,13 @@ void m10a_app(void *arg)
         say("WRITE A KERNEL WORD");
         m10a_victim = 0x22222222u;                              /* no MPU: nothing stops this (spec 4.6) */
         sys_exit(0);
+    case M_BELOW:
+        below();
+    case M_AWAY:                                /* its stack pointer past the end of its stack, then a call */
+        say("CALL OFF THE STACK");
+        __asm volatile("mov sp, %0\n movs r0, #0\n mov r12, #0\n svc #0\n b ." ::
+                       "r"((uintptr_t)m10a_stack_end + 40u) : "r0", "r12", "memory");
+        break;
     default:
         break;
     }

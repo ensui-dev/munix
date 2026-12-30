@@ -141,6 +141,7 @@ struct k_task {
     uint8_t death;                  /* enum k_death once the task has ended */
     uint8_t park;                   /* a k_unpark() came while the task was not parked: its next k_park() returns */
     uint32_t usr_pc;                /* port: where the syscall returns */
+    uintptr_t usr_sp;               /* port: its stack pointer at that call: what lies below is the kernel's until then */
     uintptr_t region_base, region_end;      /* memory a user task may pass to syscalls */
     struct k_task *owner;           /* notified (owner_bits) when this task ends */
     uint32_t owner_bits;

@@ -14,3 +14,6 @@ mkimage_flags = "--forbid-storage"
 # data + bss end below the SYSRAM0 ring (0x03010000-0x0301B3FF)
 [image]
 data_limit = 0x03010000
+
+[options]
+"coreb-exec.test_cmds" = true

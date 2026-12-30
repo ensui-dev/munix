@@ -32,6 +32,16 @@ static struct app_item f[64];
 int main(int argc, char **argv)
 {
     if (argc == 1) return printf("%u\n", (unsigned)sizeof(struct app_start)) < 0;     /* (wider here than on the device) */
+    if (argc == 2) {                             /* a root folder whose last cluster names the first as the next */
+        int r;
+        unsigned n = 0;
+        if (!(img = fopen(argv[1], "rb"))) return 2;
+        CHECK(fs_mount(&v, rd, 0, 0, 0xFFFFFFFFu) == FS_OK && fs_opendir(&v, &dir, 0) == FS_OK);
+        while ((r = fs_readdir(&dir, &ent)) > 0) n++;
+        CHECK(r == FS_ERANGE && n > 1000);
+        printf("%s\n", bad ? "BAD" : "OK");
+        return bad;
+    }
     if (argc != 5 || !(img = fopen(argv[1], "rb"))) return 2;
     uint32_t arena = (uint32_t)atoi(argv[2]);
     uint8_t *mem = aligned_alloc(8, arena), *want = malloc(1u << 20);
