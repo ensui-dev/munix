@@ -64,6 +64,7 @@ struct cardslot {                                /* zeroed, conf set before the 
     struct sd_card card, pio;                    /* the same card: data by DMA, and by the CPU for other buffers */
     struct part_sd0 map;
     struct deadspot dead;
+    struct blk_watch watch;                      /* told how long each read and write took */
     uint32_t silent_from[2];                     /* each watcher's first look since, 0 = not yet */
     volatile uint8_t silent;                     /* bit per watcher that has still to see the silent card as out */
     volatile uint8_t restart;                    /* 1 = it went silent, 2 = and the system has let go of it */
@@ -86,7 +87,7 @@ void cardslot_gone(struct cardslot *s);
 void cardslot_released(struct cardslot *s);
 #if CARDSLOT_FILES
 /* how fsw.h writes to the card's volume, ctx = the slot. 0 = ok, else nothing or not everything was written. A card pulled
-   during a write: an error after about 0.3 s, 2.5 s if every limit of the driver runs out */
+   during a write: an error after about 0.6 s, 3 s if every limit of the driver runs out */
 int cardslot_write(void *ctx, uint32_t lba, uint32_t n, const void *src);
 /* the system, each time it has mounted the card's volume: cardslot_write may write there. 0: no card, or no volume */
 int cardslot_writable(struct cardslot *s);

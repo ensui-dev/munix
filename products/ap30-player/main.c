@@ -182,6 +182,7 @@ static const struct k_task_def player_def = { "player", player_task, &pcfg, s_pl
 
 static void resume_lookup(int card);
 static int card_attach(void);
+static int vol_busy(unsigned vol);
 static int card_present(void) { return cardslot_reader(&slot); }
 static volatile uint8_t player_up;
 /* the identified card's volume; with the option cardslot.files, files may be written on it from here on */
@@ -212,6 +213,7 @@ static void player_start(int card)
     resume_lookup(card);
     pcfg.card_present = card_present;
     pcfg.card_attach = card_attach;
+    pcfg.busy = vol_busy;
     player_up = 1;
     k_task_create(&t_player, &player_def);
 }
@@ -980,14 +982,20 @@ struct fs_vol *ap30_internal(fsw_write_fn *write)
 }
 /* hand's ctx: the player's number of the volume */
 static void pace_hand(void *ctx, struct pace_hand *h) { player_hand((unsigned)(uintptr_t)ctx, h); }
+static struct pace pace_card = { .hand = pace_hand, .ctx = (void *)0 };
+static struct pace pace_int = { .hand = pace_hand, .ctx = (void *)1, .known_us = 95000u };          /* (measured: M-061) */
+static int vol_busy(unsigned vol) { return pace_busy(vol ? &pace_int : &pace_card, now_ms()); }
 struct pace *ap30_pace(const struct fs_vol *v)
 {
-    static struct pace card = { .hand = pace_hand, .ctx = (void *)0 };
-    static struct pace internal = { .hand = pace_hand, .ctx = (void *)1, .known_us = 95000u };     /* (measured: M-061) */
     static uint32_t seen;
-    if (v == &ivol) return &internal;
-    if (seen != card_changes) { seen = card_changes; pace_forget(&card); }      /* maybe another card */
-    return &card;
+    if (v == &ivol) {
+        if (!infl.watch.fn) blk_watch(&infl.watch, pace_saw, &pace_int);
+        return &pace_int;
+    }
+    if (!slot.watch.fn) blk_watch(&slot.watch, pace_saw, &pace_card);
+    pace_card.write_us = slot.card.sectors > 0x4000000u ? PACE_WRITE_XC_US : 0u;     /* over 32 GB: SDXC */
+    if (seen != card_changes) { seen = card_changes; pace_forget(&pace_card); }      /* maybe another card */
+    return &pace_card;
 }
 const struct part_int0 *ap30_map(void) { return &infl.map; }
 struct plapp *ap30_player_app(void) { return &pla; }

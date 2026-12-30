@@ -322,7 +322,7 @@ int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *buf)
         e = MSHC_EDATA;
     /* the card's own verdict after the busy phase: back in transfer state, no error bit (CMD13 polled while it
        still programs) */
-    k_time_t end = port_now() + 500u * MS;
+    k_time_t end = port_now() + 600u * MS;       /* (SDXC: up to 500 ms) */
     uint32_t st = 0;
     for (;;) {
         int e2 = cmd(c, 13, c->rca << 16, MSHC_R_SHORT, &st);

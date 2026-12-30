@@ -30,12 +30,12 @@ region = "SYSRAM0"
 base = 0x03010000
 size = 0x8000
 
-# one piece of the copy
+# one piece of the copy, up to 64 sectors
 [[buffer]]
 name = "t33_piece"
 region = "SYSRAM0"
 base = 0x03018000
-size = 0x2000
+size = 0x8000
 align = 8
 
 # core-B memory the engine uses (protocol 2.0, coreb_proto.h): module slot A, input ring, PCM ring, scratch

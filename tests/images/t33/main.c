@@ -8,6 +8,7 @@
  *
  * Keys: A copying on / off, B asking on / off (off: what happens without), Up a card that pauses: every 50th write takes
  * 26, 95 or 250 ms longer. Down a second writer beside the copy, with a file of its own; then two writes in a row pause.
+ * Function pieces of 8 or 32 KiB.
  * Right / Left track, Play pause, wheel volume.
  * Watch: SOUND GAPS must stay 0 while asking is on.
  */
@@ -155,12 +156,29 @@ static int guard(void *ctx, uint32_t lba, uint32_t n)
     return m->valid && n && lba > m->start && lba - m->start < m->sectors && n <= m->sectors - (lba - m->start);
 }
 /* in the server's task */
-static int io_read(void *ctx, uint32_t lba, uint32_t n, void *buf) { return sd_read((struct sd_card *)ctx, lba, n, buf); }
+static struct blk_watch watch;
+static uint32_t now_us(void) { return (uint32_t)(port_now() / K_TICKS_PER_US); }
+static volatile uint32_t after_write;            /* the slowest read that came right after a write, us */
+static int wrote;
+static int io_read(void *ctx, uint32_t lba, uint32_t n, void *buf)
+{
+    k_time_t from = k_now();
+    uint32_t t0 = now_us();
+    int e = sd_read((struct sd_card *)ctx, lba, n, buf);
+    uint32_t us = now_us() - t0;
+    if (!e) blk_took(&watch, 0, from);
+    if (wrote && !e && us > after_write) after_write = us;
+    wrote = 0;
+    return e;
+}
 static int io_write(void *ctx, uint32_t lba, uint32_t n, const void *buf)
 {
     static unsigned nr;
+    k_time_t from = k_now();
     int e = sd_write((struct sd_card *)ctx, lba, n, buf);
+    wrote = 1;
     if (slow && nr++ % 50u >= (second ? 48u : 49u)) k_sleep(slow_ms[slow] * MS);      /* nobody can use the card meanwhile */
+    if (!e) blk_took(&watch, 1, from);
     return e;
 }
 /* in everybody else's */
@@ -173,8 +191,9 @@ static void plog(const char *s) { log_msg(s); }
 /* ---- the copy ------------------------------------------------------------------------------------------ */
 #define COPY "COPY.BIN"
 #define COPY_SECT 16384u                         /* 8 MiB */
-#define PIECE 16u                                /* sectors, as a computer's data comes over USB */
+#define PIECE 64u                                /* sectors at most; at first 16, as a computer's data comes over USB */
 _Static_assert(MSHC_WRITE_MAX >= PIECE, "a piece in one write");
+static volatile uint32_t piece_sect = 16;
 #define buf ((uint32_t *)CFG_BUF_T33_PIECE_BASE)
 _Static_assert(CFG_BUF_T33_PIECE_SIZE >= PIECE * 512u, "a piece");
 static struct fsw w;
@@ -185,13 +204,13 @@ static volatile uint32_t copied, wrong, laps, nevers, copy_ms;
 static volatile uint32_t hand_low = PACE_FREE;   /* the least sound in hand after a write, us */
 static void hand(void *ctx, struct pace_hand *h) { (void)ctx; player_hand(0, h); }
 static struct pace pace = { .hand = hand };
+static int busy(unsigned v) { (void)v; return pace_busy(&pace, now_ms()); }
 static void nap(uint32_t ms) { k_sleep(ms * MS); }
 static int copy_off(void) { return !copying; }
 static const struct pace_time ptm = { now_ms, nap, copy_off };
-static uint32_t pattern(uint32_t s, uint32_t i, uint32_t lap) { return (s << 7 | i) * 2654435761u ^ lap; }
-/* one piece, written or read; 0 = ok */
-static uint32_t now_us(void) { return (uint32_t)(port_now() / K_TICKS_PER_US); }
-static int piece(uint32_t s, int write)
+static uint32_t pattern(uint32_t word, uint32_t lap) { return word * 2654435761u ^ lap; }
+/* n sectors, written or read; 0 = ok */
+static int piece(uint32_t s, uint32_t n, int write)
 {
     const unsigned what = write ? PACE_WRITE : PACE_READ;
     static uint32_t last;
@@ -204,9 +223,8 @@ static int piece(uint32_t s, int write)
         if (!copying) return -1;
         if (r == PACE_NEVER) { nevers++; nap(200); }
     }
-    uint32_t t0 = now_us();
-    int e = write ? fsw_over(&w, &cf, s, PIECE, buf) : blk_read(&blk, cf.lba + s, PIECE, buf);
-    pace_took(&pace, &cf, what, now_us() - t0, now_ms());
+    int e = write ? fsw_over(&w, &cf, s, n, buf) : blk_read(&blk, cf.lba + s, n, buf);
+    pace_done(&pace, &cf);
     struct pace_hand h;
     player_hand(0, &h);
     if (h.us < hand_low && h.full_us != PACE_FREE) hand_low = h.us;
@@ -215,14 +233,16 @@ static int piece(uint32_t s, int write)
 static int lap(uint32_t nr)
 {
     for (int write = 1; write >= 0; write--)
-        for (uint32_t s = 0; s < COPY_SECT; s += PIECE) {
+        for (uint32_t s = 0, n; s < COPY_SECT; s += n) {
+            n = piece_sect;
+            if (n > COPY_SECT - s) n = COPY_SECT - s;
             if (!copying) return 99;
-            if (write) for (uint32_t i = 0; i < PIECE * 128u; i++) buf[i] = pattern(s, i, nr);
-            int e = piece(s, write);
+            if (write) for (uint32_t i = 0; i < n * 128u; i++) buf[i] = pattern(s * 128u + i, nr);
+            int e = piece(s, n, write);
             if (!copying) return 99;
             if (e) return e;
-            if (write) copied += PIECE * 512u / 1024u;
-            else for (uint32_t i = 0; i < PIECE * 128u; i++) if (buf[i] != pattern(s, i, nr)) { wrong++; i |= 127u; }
+            if (write) copied += n / 2u;
+            else for (uint32_t i = 0; i < n * 128u; i++) if (buf[i] != pattern(s * 128u + i, nr)) { wrong++; i |= 127u; }
         }
     laps++;
     return 0;
@@ -240,9 +260,8 @@ static void second_entry(void *arg)
     for (uint32_t n = 0;; n++) {
         while (!second) k_sleep(50u * MS);
         if (asking && pace_wait(&pace, &sf, PACE_WRITE, 1000, &stm) != PACE_GO) { nap(20); continue; }
-        uint32_t t0 = now_us();
         if (blk_write(&blk, sf.lba + n * 61u % sf.sectors, 1, sect)) copy_rc = -1;
-        pace_took(&pace, &sf, PACE_WRITE, now_us() - t0, now_ms());
+        pace_done(&pace, &sf);
         second_n++;
     }
 }
@@ -291,7 +310,7 @@ static const struct player_mod mods[3] = {
 };
 static struct player_cfg pcfg = {
     .read = card_read, .stage = 0, .stage_sect = STAGE_SECT, .folder = "MUNIXT33", .mods = mods, .nmods = 3,
-    .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = phase,
+    .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = phase, .busy = busy,
 };
 static uint32_t s_player[1536] __attribute__((aligned(8)));
 static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, 1536, 12 };
@@ -323,6 +342,8 @@ static void main_entry(void *arg)
         log_msg("SD: NO FILE SYSTEM");
         for (;;) k_sleep(1000u * MS);
     }
+    blk_watch(&watch, pace_saw, &pace);
+    pace.write_us = card.sectors > 0x4000000u ? PACE_WRITE_XC_US : 0u;        /* over 32 GB: SDXC */
     copy_rc = copy_open();
     if (!copy_rc) {
         copy_rc = 99;
@@ -418,6 +439,7 @@ static void draw_page_rows(void)
     row(&l, WHITE);
     row_s("", WHITE);
     l_init(&l); l_str(&l, "A COPY "); l_str(&l, copying ? "ON" : "OFF"); l_str(&l, "   B ASKING "); l_str(&l, asking ? "ON" : "OFF");
+    l_str(&l, "   FUNCTION "); l_dec(&l, piece_sect / 2u, 1); l_str(&l, " KB");
     row(&l, copying ? GREEN : YELLOW);
     l_init(&l); l_str(&l, "UP CARD PAUSES ");
     if (slow) { l_dec(&l, slow_ms[slow], 1); l_str(&l, " MS, EVERY 50TH WRITE"); } else l_str(&l, "AS IT DOES ITSELF");
@@ -427,7 +449,7 @@ static void draw_page_rows(void)
     l_init(&l); l_str(&l, "PIECES "); l_dec(&l, pace.pieces, 1); l_str(&l, " WAITED "); l_dec(&l, pace.waits, 1);
     l_str(&l, " NEVER "); l_dec(&l, nevers, 1); row(&l, WHITE);
     l_init(&l); l_str(&l, "SLOWEST WRITE "); l_dec(&l, pace_slowest(&pace, PACE_WRITE) / 1000u, 1); l_str(&l, " READ ");
-    l_dec(&l, pace_slowest(&pace, PACE_READ) / 1000u, 1); l_str(&l, " MS"); row(&l, WHITE);
+    l_dec(&l, pace_slowest(&pace, PACE_READ) / 1000u, 1); l_str(&l, " MS, AFTER A WRITE "); l_dec(&l, after_write / 1000u, 1); row(&l, WHITE);
     l_init(&l); l_str(&l, "DOWN SECOND WRITER "); l_str(&l, second ? "ON  " : "OFF  "); l_dec(&l, second_n, 1); l_str(&l, " SECTORS");
     row(&l, WHITE);
     l_init(&l); l_str(&l, "FILE READ BACK "); l_dec(&l, laps, 1); l_str(&l, " TIMES, WRONG "); l_dec(&l, wrong, 1);
@@ -481,6 +503,7 @@ static void ui_entry(void *arg)
             if (e.key == KEY_DOWN && !(copy_rc && copy_rc != 99)) second = !second;
             if (e.key == KEY_A && !(copy_rc && copy_rc != 99)) copying = !copying;
             if (e.key == KEY_B) asking = !asking;
+            if (e.key == KEY_SELECT) piece_sect = piece_sect == 16u ? 64u : 16u;
         }
         int32_t wh = input_wheel_take();
         if (wh) player_cmd(PLAYER_VOLUME, (int)wh);

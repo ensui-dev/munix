@@ -19,9 +19,15 @@ int sd_identify(struct sd_card *c, unsigned host)
 int sd_set_width4(struct sd_card *c) { c->width = 4; return 0; }
 int sd_set_high_speed(struct sd_card *c) { (void)c; return hs_ok ? 0 : -1; }
 uint32_t sd_set_clock(struct sd_card *c, uint32_t hz) { (void)c; return clock_hz = hz; }
+static uint64_t ticks;
+k_time_t k_now(void) { return ticks; }
+/* what the device says it took (struct blk_watch) */
+static uint32_t took_us[2], took_n[2], took_ms;
+static void took(void *ctx, unsigned write, uint32_t us, uint32_t at) { CHECK(ctx == &ticks && write < 2u); took_us[write] = us; took_n[write]++; took_ms = at; }
 int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *b)
 {
     (void)lba; (void)n; (void)b;
+    ticks += 300u * K_TICKS_PER_US;
     reads++;
     if (pull) in_slot = pull = 0;                /* pulled while it reads */
     if (!c->dma) pio_reads++;
@@ -52,7 +58,7 @@ int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *b)
 {
     (void)b;
     if (!allow || !allow(allow_ctx, lba, n)) return -9;
-    writes++; at = lba; len = n;
+    writes++; at = lba; len = n; ticks += 26000u * K_TICKS_PER_US;
     if (pull) in_slot = pull = 0;
     if (!c->dma) pio_writes++;
     return answers ? write_e : MSHC_ETIMEOUT;
@@ -66,13 +72,13 @@ static void write_part(void)                     /* the volume: sectors 63 to 40
 #define WR(lba, n) cardslot_write(&s, lba, n, buf)
     writes = 0;
     CHECK(WR(64, 1) == 0 && at == 64 && len == 1 && WR(4055, 8) == 0 && writes == 2 && !pio_writes);
-    CHECK(cardslot_write(&s, 70, 1, cpu_buf) == 0 && pio_writes == 1);
+    CHECK(cardslot_write(&s, 70, 1, cpu_buf) == 0 && pio_writes == 1 && took_n[1] == 3 && took_us[1] == 26000u);
     writes = 0;                                  /* outside: the partition table, the boot sector, past the end, around 2^32 */
     CHECK(WR(0, 1) && WR(62, 1) && WR(62, 8) && WR(63, 1) && WR(63, 8) && WR(4063, 1) && WR(4056, 8) && WR(64, 4000) && WR(64, 0));
     CHECK(WR(0xFFFFFFFFu, 1) && WR(0xFFFFFFF0u, 100) && WR(100, 0xFFFFFFFFu) && !writes);
     CHECK(!allow(&s, 63, 1) && !allow(&s, 0, 1) && !allow(&s, 4063, 1) && !allow(&s, 4056, 8) && !allow(&s, 64, 0) && allow(&s, 4055, 8));
     /* an error that isn't silence: said to the caller, nothing else */
-    said = 0; write_e = MSHC_EDATA; CHECK(WR(64, 1) == MSHC_EDATA && s.ok && !said); write_e = 0;
+    said = 0; write_e = MSHC_EDATA; CHECK(WR(64, 1) == MSHC_EDATA && s.ok && !said && took_n[1] == 3); write_e = 0;
     /* out before anyone noticed, then let go of: nothing reaches the card, also when it is back */
     writes = 0; in_slot = 0; CHECK(WR(64, 1) == -1 && !writes); in_slot = 1;
     cardslot_gone(&s); CHECK(WR(64, 1) == -1 && !allow(&s, 64, 1) && !writes); cardslot_released(&s);
@@ -100,6 +106,12 @@ int main(void)
     CHECK(rd(100) == -1 && !reads && cardslot_reader(&s) == 1 && SYS == 1);
     CHECK(cardslot_identify(&blk) == 0 && s.ok && s.map.start == 63 && clock_hz == 50000000u);
     CHECK(rd(100) == 0 && !pio_reads && cardslot_read(&s, 100, 1, cpu_buf) == 0 && pio_reads == 1);
+    /* how long it took, for whoever wants to know: what worked, and not the identification */
+    CHECK(!took_n[0]);
+    blk_watch(&s.watch, took, &ticks); ticks = 5000u * (uint64_t)K_TICKS_PER_MS;
+    CHECK(rd(100) == 0 && took_n[0] == 1 && took_us[0] == 300u && took_ms == 5000u);
+    read_e = MSHC_EDATA; CHECK(rd(5) == MSHC_EDATA && took_n[0] == 1); read_e = 0;
+    CHECK(cardslot_identify(&blk) == 0 && took_n[0] == 1 && !took_n[1]);
     /* what can fail */
     hs_ok = 0; CHECK(cardslot_identify(&blk) == 0 && clock_hz == 25000000u); hs_ok = 1;
     is_sd = 0; clock_hz = 0; CHECK(cardslot_identify(&blk) == 0 && !clock_hz); is_sd = 1;

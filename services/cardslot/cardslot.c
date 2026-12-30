@@ -62,7 +62,9 @@ int cardslot_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     if (lba == IDENTIFY && !n) return identify(s);
     if (!s->ok || !s->conf->in_slot()) return -1;
     if (dead_check(&s->dead, lba, n)) return BLK_ENODATA;
+    k_time_t t0 = k_now();
     int e = sd_read(s->conf->dma_ok(dst) ? &s->card : &s->pio, lba, n, dst);
+    if (!e) blk_took(&s->watch, 0, t0);
     if (e == MSHC_ETIMEOUT && s->conf->in_slot()) {
         dead_silent(&s->dead, lba, n);
         silent(s);
@@ -82,7 +84,9 @@ static int dev_write(void *ctx, uint32_t lba, uint32_t n, const void *src)
 {
     struct cardslot *s = ctx;
     if (!s->ok || !s->conf->in_slot()) return -1;
+    k_time_t t0 = k_now();
     int e = sd_write(s->conf->dma_ok(src) ? &s->card : &s->pio, lba, n, src);
+    if (!e) blk_took(&s->watch, 1, t0);
     if (e == MSHC_ETIMEOUT && s->conf->in_slot()) silent(s);
     return e;
 }

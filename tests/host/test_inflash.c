@@ -21,10 +21,15 @@ int sd_identify(struct sd_card *c, unsigned host) { memset(c, 0, sizeof *c); c->
 int sd_set_width4(struct sd_card *c) { (void)c; return w4_e; }
 int sd_set_high_speed(struct sd_card *c) { (void)c; return hs_e; }
 uint32_t sd_set_clock(struct sd_card *c, uint32_t h) { (void)c; return hz = h; }
+static uint64_t ticks;
+k_time_t k_now(void) { return ticks; }
+/* what the device says it took (struct blk_watch) */
+static uint32_t took_us[2], took_n[2], took_ms;
+static void took(void *ctx, unsigned write, uint32_t us, uint32_t at) { CHECK(ctx == &ticks && write < 2u); took_us[write] = us; took_n[write]++; took_ms = at; }
 int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *b)
 {
     if (c->dma) dma_reads++; else cpu_reads++;
-    last_lba = lba; last_n = n;
+    last_lba = lba; last_n = n; ticks += 300u * K_TICKS_PER_US;
     if (rd_e) return rd_e;
     uint8_t *p = b;
     memset(p, 0, n * 512u);
@@ -42,7 +47,7 @@ int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *b)
 {
     (void)c; (void)b;
     if (!allow || !allow(allow_ctx, lba, n)) return -9;
-    raw_writes++; last_lba = lba; last_n = n;
+    raw_writes++; last_lba = lba; last_n = n; ticks += 95000u * K_TICKS_PER_US;
     return 0;
 }
 #endif
@@ -82,7 +87,9 @@ int main(void)
     dma_reads = cpu_reads = 0;
     CHECK(inflash_read(&f, 5, 3, buf) == 0 && dma_reads == 1 && !cpu_reads && last_lba == 5 && last_n == 3);
     CHECK(inflash_read(&f, 6, 1, cpu_buf) == 0 && dma_reads == 1 && cpu_reads == 1 && f.errors == 1);
-    rd_e = -2; CHECK(inflash_read(&f, 6, 1, buf) == -1 && f.errors == 2); rd_e = 0;
+    CHECK(!took_n[0]); blk_watch(&f.watch, took, &ticks);
+    rd_e = -2; CHECK(inflash_read(&f, 6, 1, buf) == -1 && f.errors == 2 && !took_n[0]); rd_e = 0;
+    CHECK(inflash_read(&f, 6, 1, buf) == 0 && took_n[0] == 1 && took_us[0] == 300u && !took_n[1]);
     /* the slot that was booted */
     CHECK(inflash_slot(&f, 0) == 0 && res_lba == 0x2000 && f.slot_lba == 0x2000 && !f.files_err);
     CHECK(inflash_slot(&f, 1) == 0 && res_lba == 0x11000);
@@ -100,6 +107,7 @@ int main(void)
     CHECK(!allow && blk_write(&f.srv, OWN, 1, buf) == -1);
     CHECK(inflash_own(&f, &io, &lba) == 1 && lba == OWN && io.ctx == &f && io.read(io.ctx, lba, 2, buf) == 0 && last_lba == OWN);
     CHECK(io.write(io.ctx, OWN, 2, buf) == 0 && raw_writes == 1 && io.write(io.ctx, USER - 1, 1, buf) == 0);
+    CHECK(took_n[1] == 2 && took_us[1] == 95000u);
     static const uint32_t edge[] = { 0, 1, 63, 64, 0x1FFF, 0x2000, 0x10FFF, 0x11000, 0x1FFFF, 0x20000, 0x5441F, OWN - 1 };
     raw_writes = 0;
     for (unsigned i = 0; i < sizeof edge / sizeof *edge; i++) CHECK(io.write(io.ctx, edge[i], 1, buf) != 0);

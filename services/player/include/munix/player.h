@@ -125,6 +125,9 @@ struct player_cfg {
        0.5 s an insertion gets to settle; 3 for one that never left either, but has to get that time. */
     int (*card_present)(void);
     int (*card_attach)(void);
+    /* 1: other work on the volume is under way that was begun while nothing played (munix/pace.h): a start waits for its
+       end, 0.6 s at most. 0: there is no such work */
+    int (*busy)(unsigned vol);
     /* 1: at start-up, scan the folder but play nothing (unless a resume point is set), and wait for player_open or
        Play (the UI shell's case); 0: play the folder from its first file (the test images) */
     int start_idle;

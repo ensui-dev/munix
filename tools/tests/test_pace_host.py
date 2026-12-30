@@ -15,7 +15,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 HOSTCC = shutil.which("cc")
 MISTAKES = [
     ("if (p->hand) ", ""),
-    ("if (h.us == PACE_FREE) return PACE_GO;", ""),
     ("slow + slow / 4u", "slow / 4u"),
     ("+ 10000u", ""),
     ("least < PACE_LEAST_US", "0"),
@@ -25,15 +24,23 @@ MISTAKES = [
     ("h->full_us / 8u", "0u"),
     ("need < least) return", "0) return"),
     ("h->us >= need", "h->us > need"),
-    ("? PACE_WRITE_US : PACE_READ_US", "? PACE_READ_US : PACE_WRITE_US"),
+    ("if (what == PACE_WRITE) need =", "if (what == PACE_READ) need ="),
+    ("p->write_us ? p->write_us : PACE_WRITE_US", "PACE_WRITE_US"),
     ("what == PACE_WRITE ? p->known_us : 0u", "p->known_us"),
     ("if (b > a) a = b;", "if (0) a = b;"),
     ("k > a ? k : a", "k > a && 0 ? k : a"),
     ("d < 2u * PACE_KEEP_MS ? p->slow[i][0] : 0u", "p->slow[i][0]"),
     ("p->slow[i][0] = 0;", ""),
-    ("    p->pieces++;\n    age(p, now);", "    p->pieces++;\n    (void)now;"),
+    ("    struct pace *p = pace;\n    age(p, now);", "    struct pace *p = pace;\n    (void)now;"),
     ("        age(p, now);\n", ""),
     ("n && n != who && now - p->next_ms < NEXT_MS", "0"),
+    (" && !(p->next_low && what == PACE_READ)", ""),
+    ("!(p->next_low && what == PACE_READ)", "!p->next_low"),
+    ("!(p->next_low && what == PACE_READ)", "what != PACE_READ"),
+    ("        low = 1;\n", ""),
+    ("} else if (!other) {", "} else {"),
+    (" && (now - had < PACE_LOST_MS || now - had >= 0x80000000u)", " && (now | 1u)"),
+    ("< PACE_LOST_MS || now - had >= 0x80000000u", "< PACE_LOST_MS"),
     (" && now - p->next_ms < NEXT_MS", ""),
     ("now - had >= PACE_LOST_MS && ", "0 && "),
     ("now - had >= PACE_LOST_MS && ", ""),
@@ -51,6 +58,8 @@ MISTAKES = [
     ("t->stop && t->stop()", "0"),
     ("t->stop && ", ""),
     ("< most_ms", "< 2u * most_ms"),
+    ("s->has = pace_wait(s->p, s, PACE_WRITE, s->most_ms, s->t) == PACE_GO;", "s->has = pace_wait(s->p, s, PACE_WRITE, s->most_ms, s->t) + 1;"),
+    ("else if (s->has) pace_done", "else if (0) pace_done"),
 ]
 
 

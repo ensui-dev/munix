@@ -47,6 +47,9 @@ struct fsw {
     uint32_t nfats, info_lba;                    /* FAT32; info_lba 0: none */
     struct fs_extent map[4];                     /* exFAT: the allocation bitmap */
     uint32_t nmap;
+    void (*turn)(void *ctx, int begin);          /* before and after each write, in the caller's task, or NULL; it may wait
+                                                    (munix/pace.h: pace_step). fsw_open keeps it: zeroed once, or set */
+    void *turn_ctx;
     struct fs_vol *sound;                        /* marked as not cleanly removed, but looked at (munix/fswcheck.h) ... */
     uint32_t sound_gen;                          /* ... at this mount */
     uint32_t buf[128];

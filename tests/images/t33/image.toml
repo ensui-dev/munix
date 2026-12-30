@@ -17,6 +17,6 @@ data_limit = 0x03010000
 
 [options]
 "soc-rknanod-mshc.writes" = true
-"soc-rknanod-mshc.write_max" = 16
+"soc-rknanod-mshc.write_max" = 64
 "player.tracks" = 32
 "player.names" = 1280

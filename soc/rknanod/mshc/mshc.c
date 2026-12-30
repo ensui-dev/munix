@@ -587,7 +587,7 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;         /* FIFO reset */
     if (mshc_wait_clear(id, R_CTRL, 2u, 10))
         return MSHC_ETIMEOUT;
-    if (mshc_wait_busy(id, 500))                 /* a previous write still programming */
+    if (mshc_wait_busy(id, 600))                 /* a previous write still programming */
         return MSHC_ETIMEOUT;
     RG(id, R_BLKSIZ) = 512u;
     RG(id, R_BYTCNT) = n * 512u;
@@ -614,12 +614,13 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     if (r1)
         *r1 = RG(id, R_RESP0);
 
-    /* twice the bus time plus 250 ms (SD write busy may be long; the busy phase is waited for below) */
+    /* twice the bus time plus 500 ms: a card over 32 GB (SDXC) may be busy that long, also between two blocks (SD
+       Physical Layer Simplified Specification 4.6.2.2; up to 32 GB: 250 ms). The last busy phase is waited for below */
     uint32_t bus_ms = (uint32_t)((uint64_t)n * 512u * 8u * 1000u /
                                  ((uint64_t)cur_hz[id & 1u] * cur_width[id & 1u])) + 1u;
-    uint32_t lim = 250u + 2u * bus_ms;
-    if (lim > 600u)
-        lim = 600u;
+    uint32_t lim = 500u + 2u * bus_ms;
+    if (lim > 1000u)
+        lim = 1000u;
     k_time_t from = port_now();
     end = from + lim * MS;
     for (;;) {

@@ -15,7 +15,10 @@ static int no(const struct inflash *f, const char *why) { f->conf->log(why); ret
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     struct inflash *f = ctx;
-    return sd_read(f->conf->dma_ok(dst) ? &f->card : &f->pio, lba, n, dst);
+    k_time_t t0 = k_now();
+    int e = sd_read(f->conf->dma_ok(dst) ? &f->card : &f->pio, lba, n, dst);
+    if (!e) blk_took(&f->watch, 0, t0);
+    return e;
 }
 static int in_server(void *ctx, int (*step)(void *), void *arg) { return blk_run(ctx, step, arg); }
 
@@ -91,7 +94,10 @@ static int guard(void *ctx, uint32_t lba, uint32_t n)
 static int dev_write(void *ctx, uint32_t lba, uint32_t n, const void *src)
 {
     struct inflash *f = ctx;
-    return sd_write(f->conf->dma_ok(src) ? &f->card : &f->pio, lba, n, src);
+    k_time_t t0 = k_now();
+    int e = sd_write(f->conf->dma_ok(src) ? &f->card : &f->pio, lba, n, src);
+    if (!e) blk_took(&f->watch, 1, t0);
+    return e;
 }
 static int own_read(void *ctx, uint32_t lba, uint32_t n, void *b) { return inflash_read(ctx, lba, n, b); }
 static int own_write(void *ctx, uint32_t lba, uint32_t n, const void *b)

@@ -45,6 +45,7 @@ struct inflash {                                 /* zeroed, conf set */
     const struct inflash_conf *conf;
     struct sd_card card, pio;                    /* the same chip: data by DMA, and by the CPU for other buffers */
     struct blk_srv srv;
+    struct blk_watch watch;                      /* told how long each read and write took */
     struct part_int0 map;                        /* .valid: inflash_up() went well */
     struct part_sd0 user;                        /* .valid: the volume is mounted; its place counts from map.user */
     struct res_store files;

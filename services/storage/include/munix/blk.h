@@ -38,4 +38,23 @@ int blk_write(struct blk_srv *b, uint32_t lba, uint32_t n, const void *src);
    beside the read function's. fn's result, or -1 when it could not run */
 int blk_run(struct blk_srv *b, int (*fn)(void *arg), void *arg);
 
+/* How long a device takes for its reads and writes, for whoever sets fn (munix/pace.h: pace_saw). A device's own read and
+   write functions tell it after each command that worked: every way to the device ends there, blk_run's too */
+struct blk_watch {                               /* zeroed: nobody wants to know */
+    void (*volatile fn)(void *ctx, unsigned write, uint32_t us, uint32_t now_ms);     /* set after ctx */
+    void *ctx;
+};
+static inline void blk_took(const struct blk_watch *w, unsigned write, k_time_t from)
+{
+    void (*fn)(void *, unsigned, uint32_t, uint32_t) = w->fn;
+    k_time_t t = fn ? k_now() : 0;
+    if (fn) fn(w->ctx, write, (uint32_t)((t - from) / K_TICKS_PER_US), (uint32_t)(t / K_TICKS_PER_MS));
+}
+static inline void blk_watch(struct blk_watch *w, void (*fn)(void *ctx, unsigned write, uint32_t us, uint32_t now_ms), void *ctx)
+{
+    w->ctx = ctx;
+    __asm volatile("" ::: "memory");
+    w->fn = fn;
+}
+
 #endif

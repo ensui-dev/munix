@@ -33,9 +33,11 @@ static int d_read(void *c, uint32_t lba, uint32_t n, void *b)
     memcpy(b, img + (size_t)lba * 512u, n * 512u);
     return 0;
 }
+static int in_turn;
 static int d_write(void *c, uint32_t lba, uint32_t n, const void *b)
 {
     (void)c;
+    CHECK(in_turn);
     if (lba >= total || n > total - lba) { bad++; printf("FAIL write outside\n"); return -1; }
     for (uint32_t i = 0; i < n; i++) {
         uint8_t *at = img + (size_t)(lba + i) * 512u;
@@ -56,6 +58,9 @@ static int d_write(void *c, uint32_t lba, uint32_t n, const void *b)
     }
     return 0;
 }
+/* before and after each write (struct fsw's turn): never two at once, and no write without (in_turn) */
+static long turns;
+static void in_order(void *ctx, int begin) { CHECK(ctx == &turns && in_turn == !begin); in_turn = begin; turns += begin; }
 static void snap(void) { nundo = 0; logging = 1; }
 static void back(void) { while (nundo) { nundo--; memcpy(img + (size_t)undo[nundo].lba * 512u, undo[nundo].was, 512); } bad_lba = -1; }
 
@@ -87,12 +92,13 @@ static uint32_t win[8 * 128];
 static int mount(void)
 {
     shared = getenv("FSW_SHARED") != 0;
-    in_step = 0;                                 /* (a cut leaves a step in the middle) */
+    in_step = in_turn = 0;                       /* (a cut leaves a step in the middle) */
     return shared ? fs_mount_shared(&v, &how, d_read, 0, start, total - start) : fs_mount(&v, d_read, 0, start, total - start);
 }
 static int open_w(fsw_write_fn f)
 {
     const char *n = getenv("FSW_WIN");
+    w.turn = in_order; w.turn_ctx = &turns;
     return fsw_open(&w, &v, f, n ? win : 0, n ? (uint32_t)atoi(n) : 0u);
 }
 static uint32_t rnd_s;

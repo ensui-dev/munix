@@ -57,8 +57,10 @@ static int out(struct fsw *w, uint32_t lba, uint32_t n, const void *b, int meta)
     const struct fs_vol *v = w->v;
     if (!n || lba <= v->start || n > v->sectors || lba - v->start > v->sectors - n) return FS_ERANGE;
     struct write_step k = { w, lba, n, b, meta };
-    if (!v->share) return write_step(&k);
-    int e = v->share->run(v->share->ctx, write_step, &k);
+    if (w->turn) w->turn(w->turn_ctx, 1);
+    int e = v->share ? v->share->run(v->share->ctx, write_step, &k) : write_step(&k);
+    if (w->turn) w->turn(w->turn_ctx, 0);
+    if (!v->share) return e;
     return e == 0 || e == FSW_ESTALE ? e : FS_EIO;
 }
 

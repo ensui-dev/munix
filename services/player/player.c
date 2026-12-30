@@ -957,7 +957,8 @@ static uint32_t bps_of(int t)
     uint32_t f = s ? z / s : 0u;
     return f > b && f < 4u * b ? f : b;
 }
-static uint32_t last_seg_id, last_end_id;        /* (described below) */
+static uint32_t last_seg_id, last_end_id, last_end_pcm;   /* (described below) */
+static int jumping;
 static void hand_note(void)                      /* a stream was opened, or more is known about one */
 {
     int t = id_track[last_seg_id % 16u];
@@ -970,9 +971,13 @@ void player_hand(unsigned vol, struct pace_hand *h)
     *h = (struct pace_hand){ PACE_FREE, PACE_FREE };
     uint32_t c = port_crit_enter();              /* (core B is not switched off while its block is read) */
     uint32_t bps = hand_bps, fs = s->out_fs, in = 0, pcm = 0;
-    int on = s->coreb_ok && s->out_on && !s->paused && !s->card_out && cur_vol == vol &&
-             (fd.active || opens_ahead || last_seg_id != last_end_id);       /* else all of the last track is decoded */
-    if (on) {
+    int on = !s->paused && !s->card_out && cur_vol == vol, run = on && s->coreb_ok && s->out_on && !jumping;
+    if (run) {                                   /* all decoded: the ring still plays, and then another track may be opened */
+        if (!fd.active && !opens_ahead && last_seg_id == last_end_id && last_end_pcm - s->played - 1u >= COREB_PCM_FRAMES) on = 0;
+    } else if (!jumping && !(s->coreb_ok && (fd.active || opens_ahead))) {
+        on = 0;                                  /* (else on its way to the first sound: it reads, and has none in hand) */
+    }
+    if (on && run) {
         uint32_t rd = CB->in_rd;
         if (hand_from - rd <= COREB_IN_SIZE) rd = hand_from;     /* (ahead of rd; an old one is any distance behind) */
         in = s->in_wr - rd;
@@ -981,7 +986,7 @@ void player_hand(unsigned vol, struct pace_hand *h)
     port_crit_exit(c);
     if (!on) return;
     *h = (struct pace_hand){ 0, 0 };
-    if (!bps || !fs) { h->full_us = PACE_FREE; return; }      /* soon known: wait */
+    if (!run || !bps || !fs) { h->full_us = PACE_FREE; return; }      /* soon known: wait */
     if (in > COREB_IN_SIZE) in = 0;
     if (pcm > COREB_PCM_FRAMES) pcm = 0;
     /* less what passes before this task and core B have made sound of the next read */
@@ -1465,7 +1470,7 @@ static int unmute_armed;
 static uint32_t unmute_frame;
 static uint32_t pending_seek_id, pending_seek_frame;
 static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
-static uint32_t fmt_rate, last_end_pcm;
+static uint32_t fmt_rate;
 static uint32_t last_seg_id, last_end_id;        /* an underrun counts only while a started stream has not ended */
 static uint32_t last_seg_at;                     /* and has written audio since its segment began here (M-041) */
 static uint32_t play_logged;                     /* the stream whose PLAY line was logged */
@@ -1496,7 +1501,7 @@ static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
 static int pause_t;                              /* the paused position: resume starts here */
 static uint32_t pause_f;
 
-static int jumping, jump_t = -1;                 /* playback moves, or moved last, to track jump_t at jump_f (jump) */
+static int jump_t = -1;                          /* playback moves, or moved last, to track jump_t at jump_f (jump) */
 static uint32_t jump_f;
 
 int player_head(int *t, uint32_t *frame)
@@ -1662,6 +1667,7 @@ static void handle_event(const struct coreb_rec *r)
 }
 
 /* move playback to track t at frame `frame`: mute, drop everything queued, open it (and seek) */
+#define BUSY_MS 600u                             /* a card's longest pause while it writes, and some more */
 static void dsp_place(void);
 static void jump(int t, uint32_t frame)
 {
@@ -1682,6 +1688,10 @@ static void jump(int t, uint32_t frame)
     }
     (void)cs43198_mute(&dac, 1);
     k_sleep(30u * MS);
+    /* a piece of work on the volume may be under way, begun while nothing played: between its commands the first reads
+       would get in, and the next one could then last longer than what they brought. Before the flush, as the silence
+       core B places there has to last for the opening only */
+    for (uint32_t t0 = now_ms(); cfg->busy && !cmd_off && now_ms() - t0 < BUSY_MS && cfg->busy(cur_vol); ) k_sleep(2u * MS);
     struct coreb_rec x;
     unmute_armed = 0;
     if (player_st.out_on) play_poll();          /* core B places its silent lead from a fresh position */

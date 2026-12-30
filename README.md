@@ -47,7 +47,7 @@ soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or D
                     only with the option `writes` (M12b, D-017)
 services/bt/        the Bluetooth module's protocol, hardware-free (host-tested, T27)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b);
-                    pace.c: when work that can wait may use a device beside the music (T33)
+                    pace.c: when work that can wait may use a device beside the music (D-050, T33)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
 services/powerloop/ the battery, Power held and the screen's idle time in one call of a firmware's main loop
 products/ap30-player/{usb,themes,fonts,eq,favs}/  parts of the player that start themselves and can be left out
