@@ -87,8 +87,8 @@ size = 0x22B00
 name = "t23_arena"
 region = "SYSRAM0"
 base = 0x03033B00
-size = 0x1E500
-across = true                                   # its last 8 KiB lie in SYSRAM1, below the code
+size = 0x1E100
+across = true                                   # its last 7 KiB lie in SYSRAM1, below the code
 
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
 [[buffer]]

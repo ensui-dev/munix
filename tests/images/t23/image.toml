@@ -29,7 +29,7 @@ arena_pool = 27               # KiB the UI borrows from the rest
 
 # data + bss end below the sector buffer
 [image]
-code_base = 0x03052000                          # 8 KiB up: the app arena goes on behind SYSRAM0's end
+code_base = 0x03051C00                          # 7 KiB up: the app arena goes on behind SYSRAM0's end
 data_limit = 0x03011000                         # the data ends 6 KiB below; the rest is the app arena's
 code_limit = 0x03084000                         # t23_sectors lies above it
 

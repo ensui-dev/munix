@@ -701,12 +701,13 @@ static int track_id(const struct ui_shell *sh, int k)
 static void track_row(struct ui_shell *sh, int k, struct ui_item *it, char *val)
 {
     static const char *const labs[UI_TRK_ROWS] = { "Favourite", "Repeat", "Equaliser", "Show folder" };
+    static const char *const reps[UI_REP_N] = { "Off", "List", "Song" };
     static const char *const why[5] = { 0, "List full", "Busy", "Can't read", "Yes, unsaved" };
     k = track_id(sh, k);
     int on = track_op(sh, k, 0), i = 0;
     val[0] = 0;
     if (k == UI_TRK_EQ) ui_shell_setting_value(sh, UI_SET_EQ, val, UI_VAL_MAX);
-    if (k == UI_TRK_REPEAT) for (const char *s = on ? "On" : "Off"; (val[i] = s[i]) != 0; i++) { }
+    if (k == UI_TRK_REPEAT) for (const char *s = reps[(unsigned)on < UI_REP_N ? on : UI_REP_OFF]; (val[i] = s[i]) != 0; i++) { }
     if (k == UI_TRK_FAV && !(on & UI_FAV_NONE)) {
         int w = on >> 2;
         const char *s = w > 0 && w < 5 && (w < 4 || (on & UI_FAV_YES)) ? why[w] : on & UI_FAV_YES ? "Yes" : "No";
@@ -1344,7 +1345,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             (void)setting_step(sh, UI_SET_EQ, ev == UI_EV_LEFT ? -1 : 1, now_ms);
             sh->dirty = UI_DIRTY_ALL;
         } else if (k == UI_TRK_REPEAT || k == UI_TRK_FAV) {
-            (void)track_op(sh, k, 1);
+            (void)track_op(sh, k, k == UI_TRK_REPEAT && ev == UI_EV_LEFT ? -1 : 1);
             sh->dirty = UI_DIRTY_ALL;            /* (an owner that learns it later sends UI_EV_STATE then) */
         } else if (ev != UI_EV_LEFT && track_op(sh, k, 0)) {
             int r = track_op(sh, k, 1);

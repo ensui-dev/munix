@@ -275,7 +275,7 @@ static void draw_page_rows(void)
         } else l_str(&l, P->paused ? "PAUSED" : "STOPPED");
         row(&l, P->paused ? YELLOW : ok ? GREEN : RED);
         l_init(&l); l_str(&l, "VOLUME -"); l_dec(&l, (uint32_t)P->vol_db, 1); l_str(&l, " DB");
-        l_str(&l, P->muted ? " MUTED" : ""); l_str(&l, P->repeat ? " REPEAT ONE" : ""); row(&l, WHITE);
+        l_str(&l, P->muted ? " MUTED" : ""); l_str(&l, P->repeat == PLAYER_REPEAT_SONG ? " REPEAT ONE" : P->repeat ? " REPEAT OFF" : ""); row(&l, WHITE);
         uint32_t fs = P->out_fs ? P->out_fs : 44100u, played = P->played;
         struct cb_snap c;
         cb_snap(&c);

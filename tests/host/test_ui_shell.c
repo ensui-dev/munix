@@ -72,7 +72,7 @@ static int track(void *c, int row, int go)
         if (go && fav >= 0 && (!fav_why || fav_why == 4)) fav = !fav;
         return fav < 0 ? -1 : fav == 2 ? UI_FAV_NONE : fav | UI_FAV_WHY(fav_why);
     }
-    if (row == UI_TRK_REPEAT) { if (go) rep = !rep; return rep; }
+    if (row == UI_TRK_REPEAT) { if (go) rep = (rep + (go > 0 ? 1 : UI_REP_N - 1)) % UI_REP_N; return rep; }
     if (row != UI_TRK_SHOW || !can_show) return 0;
     if (go) { shown++; depth = 1; folder = 2; return 13; }
     return 1;
@@ -820,10 +820,14 @@ int main(void)
         }
         sh.scr = UI_SCR_NOW; sh.sub = 0; sh.prev = UI_SCR_MENU;
         FN_HELD(); step();
-        ev(UI_EV_OK, 0); step();                 /* repeat: on, off */
-        CHECK(rep == 1 && sh.scr == UI_SCR_TRACK);
+        for (int i = 1; i <= UI_REP_N; i++) {    /* repeat: Off, List, Song and round, by OK; Left: the other way */
+            ev(UI_EV_OK, 0); step();
+            CHECK(rep == i % UI_REP_N && sh.scr == UI_SCR_TRACK);
+        }
         ev(UI_EV_LEFT, 0); step();
-        CHECK(rep == 0);
+        CHECK(rep == UI_REP_SONG);
+        ev(UI_EV_RIGHT, 0); step();
+        CHECK(rep == UI_REP_OFF);
         ev(UI_EV_DOWN, 0); step();
         sh.p.eq = 0;
         ev(UI_EV_RIGHT, 0); step();

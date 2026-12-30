@@ -500,8 +500,10 @@ static int p_track(void *c, int row, int go)
     (void)c;
     if (row == UI_TRK_FAV) return p_fav(go);
     if (row == UI_TRK_REPEAT) {
-        if (go) (void)pl_cmd(PL_C_REPEAT, 0);
-        return pl.repeat != 0;
+        static const uint8_t rep[UI_REP_N] = { PL_REPEAT_OFF, PL_REPEAT_LIST, PL_REPEAT_SONG };
+        int at = pl.repeat == PL_REPEAT_SONG ? UI_REP_SONG : pl.repeat == PL_REPEAT_OFF ? UI_REP_OFF : UI_REP_LIST;
+        if (go) (void)pl_cmd(PL_C_REPEAT, 1 + rep[(at + (go > 0 ? 1 : UI_REP_N - 1)) % UI_REP_N]);
+        return at;
     }
     if (row != UI_TRK_SHOW) return 0;
     uint32_t at[PL_PATH_MAX], v = 0;             /* its folder, from the root down (nothing is read for it) */
@@ -703,7 +705,7 @@ static void now_from_page(void)
     now.format = n_format;
     now.levels = n_levels;
     n_next[0] = 0;                               /* what follows by itself (a repeated song is no news) */
-    if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && !pl.repeat && !pl.place_soon && !picked())
+    if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && pl.repeat != PL_REPEAT_SONG && !pl.place_soon && !picked())
         file_title(n_next, sizeof n_next, pl.next);
     now.next = n_next;
     /* the volume, 0 to 100 or in dB (UI backlog L-9, L-14) */

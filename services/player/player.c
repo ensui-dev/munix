@@ -868,6 +868,8 @@ static uint32_t runs_max;
 static uint32_t nruns;
 struct feed { int active, t; uint32_t id, fpos, fend;
     unsigned nskip;                             /* large parts the decoder only skips, such as covers (open_feed) */
+    uint32_t from;                              /* its first byte's place in the input ring */
+    uint8_t follows;                            /* opened behind a track that still plays, by itself */
     unsigned nhole;                             /* the same with those of the other formats, which are read */
     struct tags_skip skip[TAGS_SKIPS];
 };
@@ -929,6 +931,17 @@ static int next_from(int t, int dir_)
         if (!tk_bad(j)) return j;
     }
     return -1;
+}
+
+/* What comes after track t by itself: next_from, but the song again (repeat), and AT_END behind the last one when the list
+   isn't to start over; songs behind it that can't be played don't count */
+#define AT_END (-4)
+static int after(int t)
+{
+    if (player_st.repeat == PLAYER_REPEAT_SONG && t >= 0 && !tk_bad(t)) return t;
+    int n = next_from(t, 1);
+    if (player_st.repeat == PLAYER_REPEAT_OFF && (n >= 0 ? n <= t : n == NEXT_PAGE && !chunkwalk_edge(&cw, 1, total()))) return AT_END;
+    return n;
 }
 
 /* next_from with the page moved now (a skip): the track's index in the new page, -1 if none. The new chunk lies around
@@ -1013,7 +1026,7 @@ static int open_feed(int t)
     id_track[id % 16u] = t;
     uint32_t w[6] = { id, tk_fmt(t), in_wr, tk[t].size, 0, 0 };
     if (send(COREB_R_OPEN, w)) { nruns = 0; return -1; }   /* (runs[] holds t's runs, fd still the old stream) */
-    fd = (struct feed){ .active = 1, .t = t, .id = id, .fend = tk[t].size };
+    fd = (struct feed){ .active = 1, .t = t, .id = id, .fend = tk[t].size, .from = w[2] };
     lost_run = 0;
     opens_ahead++;
     struct line l; l_init(&l); l_str(&l, "OPEN "); l_dec(&l, id); l_str(&l, " "); l_up(&l, tk_name(t), 30); log_line(&l);
@@ -1030,19 +1043,23 @@ static int open_feed(int t)
 /* open track nt, or the first after it that opens: one that cannot is marked bad on the way (M-017: its format left
    out; a file too fragmented or with a broken chain), so playback goes on past it instead of stopping there. A
    refusal by core B is not the track's fault: that ends the search. now: a skip, whose page moves happen at once
-   (step_track); else the end of a track, whose move to the next page waits until it has played out (page_move).
+   (step_track), OPEN_ON: playback goes on by itself, so the end of the list counts; 0: the end of a track, whose move to
+   the next page waits until it has played out (page_move), and so does the end of the list.
    At most every track of the folder once (a track marked bad is not offered again): the folder's count, not the
    chunk's, so a run of bad tracks longer than a chunk is passed too. */
+#define OPEN_ON 2
+#define MOVE_END 2                               /* page_move: nothing comes, the list is over */
 static int open_from(int nt, int now)
 {
     int limit = page_cnt > 1 ? (int)total() : ntrk;
     for (int k = 0; nt >= 0 && k <= limit; k++) {
         if (!open_feed(nt)) return 0;
         if (!tk_bad(nt)) return -1;
+        if (now != 1 && after(nt) == AT_END) { page_move = MOVE_END; return -1; }
         if (now) {
             nt = step_track(nt, 1);
         } else {
-            nt = next_from(nt, 1);
+            nt = after(nt);
             if (nt == NEXT_PAGE) { page_move = 1; return -1; }
         }
     }
@@ -1125,9 +1142,10 @@ static int feed_step(void)
             return 0;
         early_chunk();                           /* (a track fed whole before the main loop came to it) */
         fd.active = 0;
-        int nt = player_st.repeat && !tk_bad(fd.t) ? fd.t : next_from(fd.t, 1);
+        int nt = after(fd.t);
         if (nt == NEXT_PAGE) page_move = 1;      /* once this track has played out (the main loop) */
-        else if (nt >= 0) (void)open_from(nt, 0);
+        else if (nt == AT_END) page_move = MOVE_END;
+        else if (nt >= 0 && !open_from(nt, 0)) fd.follows = 1;
         return 1;
     }
     uint32_t rd = CB->in_rd;
@@ -1501,6 +1519,10 @@ static void push_seg(uint32_t at, uint32_t sid, uint32_t frame0)
 static int pause_t;                              /* the paused position: resume starts here */
 static uint32_t pause_f;
 
+static int turn;                                 /* the stream heard ends with another song behind it than it should: how to */
+static uint32_t turn_id, turn_at;                /* know its end: TURN_SOON the end of stream turn_id is still to come, */
+#define TURN_SOON 1                              /* TURN_AT it is at output frame turn_at (repeat_set) */
+#define TURN_AT 2
 static int jump_t = -1;                          /* playback moves, or moved last, to track jump_t at jump_f (jump) */
 static uint32_t jump_f;
 
@@ -1669,6 +1691,8 @@ static void handle_event(const struct coreb_rec *r)
 /* move playback to track t at frame `frame`: mute, drop everything queued, open it (and seek) */
 #define BUSY_MS 600u                             /* a card's longest pause while it writes, and some more */
 static void dsp_place(void);
+static void list_over(void);
+static int by_itself;                            /* the jump is no skip of the user's: the end of the list counts */
 static void jump(int t, uint32_t frame)
 {
     if (t < 0) return;
@@ -1700,6 +1724,7 @@ static void jump(int t, uint32_t frame)
     CB->in_wr = in_wr;
     fd.active = 0;
     opens_ahead = 0;
+    turn = 0;
     page_move = 0;                               /* (a move to the next chunk pending is void: playback moves here) */
     read_fail_t = -1;                            /* (so is a skip pending for read errors) */
     started_id = next_id;
@@ -1707,11 +1732,12 @@ static void jump(int t, uint32_t frame)
     fmt_wait = 0;
     evq_t = evq_h;                               /* events of the dropped streams no longer matter */
     last_seg_id = last_end_id;                   /* nothing has started until the new stream's segment (M-041) */
-    if (open_from(t, 1) == 0) jump_t = fd.t;    /* (the tracks before it could not be opened) */
+    if (open_from(t, by_itself ? OPEN_ON : 1) == 0) jump_t = fd.t;    /* (the tracks before it could not be opened) */
     pending_seek_id = next_id;
     pending_seek_frame = frame;
     unmute_at_seg = 1;
     jumping = 0;
+    if (page_move == MOVE_END) list_over();      /* (what was left of the list can't be opened) */
     numbers_settled();
 }
 
@@ -1896,7 +1922,13 @@ void player_cmd(enum player_cmd c, int arg)
         if (arg > 0 ? cmd_seek < 60 : cmd_seek > -60) cmd_seek += arg > 0 ? 1 : -1;
         break;
     case PLAYER_PAUSE: if (!cmd_pause) pause_ms = now_ms(); cmd_pause = 1; break;
-    case PLAYER_REPEAT: cmd_repeat = 1; break;
+    case PLAYER_REPEAT:                          /* 0: the next one, from what was asked for last */
+        if (!arg) {
+            int v = cmd_repeat ? cmd_repeat - 1 : player_st.repeat;
+            arg = 1 + (v == PLAYER_REPEAT_OFF ? PLAYER_REPEAT_LIST : v == PLAYER_REPEAT_LIST ? PLAYER_REPEAT_SONG : PLAYER_REPEAT_OFF);
+        }
+        if (arg > 0 && arg <= 1 + PLAYER_REPEAT_OFF) cmd_repeat = arg;
+        break;
     case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
     case PLAYER_OFF: cmd_off = (uint8_t)(arg == PLAYER_OFF_AMP_FIRST ? 2 : 1); break;
     case PLAYER_VOLUME: vol_turned(&cmd_vol, arg, now_ms()); break;
@@ -1938,6 +1970,7 @@ static void do_pause(void)
         started_id = next_id;
         evq_t = evq_h;
         unmute_armed = 0;
+        turn = page_move = 0;
         read_fail_t = -1;                        /* resume reopens the track at the play head */
         player_st.paused = 1;
         struct line l; l_init(&l); l_str(&l, "PAUSE AT "); l_dec(&l, pause_f); log_line(&l);
@@ -2045,6 +2078,7 @@ static void stop_streams(void)
     started_id = next_id;
     evq_t = evq_h;
     unmute_armed = 0;
+    turn = 0;
     read_fail_t = -1;
 }
 
@@ -2201,9 +2235,9 @@ static int renumber(struct pg_slot *sl, int c, uint32_t first, uint32_t pos, int
 static uint32_t early_id;                        /* the stream it was last tried for */
 static void early_chunk(void)
 {
-    if (!early_ok || page_cnt < 2 || early_id == fd.id || player_st.repeat || fd.t < 0 || !player_st.out_on ||
+    if (!early_ok || page_cnt < 2 || early_id == fd.id || fd.t < 0 || !player_st.out_on ||
         player_st.paused || player_st.card_out || opens_ahead || fmt_wait || unmute_at_seg || unmute_armed ||
-        pending_seek_frame || read_fail_t >= 0 || next_from(fd.t, 1) != NEXT_PAGE)
+        pending_seek_frame || read_fail_t >= 0 || after(fd.t) != NEXT_PAGE)
         return;
     unsigned n = pl_page < EARLY_SLOTS ? pl_page : EARLY_SLOTS;
     uint32_t used = (n * (unsigned)sizeof(struct pg_slot) + 511u) / 512u;
@@ -2281,7 +2315,7 @@ static void look_next(void)
     int t = -1, n = -1;
     uint32_t f;
     if (!player_st.card_out && !card_lost && player_st.coreb_ok && player_head(&t, &f) && t >= 0 && t < ntrk) {
-        n = player_st.repeat && !tk_bad(t) ? t : next_from(t, 1);
+        n = after(t);
         if (n >= 0 && !det_find(n)) {
             int free = player_st.paused || (player_st.out_on && fd.active && in_wr - CB->in_rd >= COREB_IN_SIZE * 3u / 4u);
             if (free && !jumping && read_fail_t < 0 && !page_move && !fmt_wait && !unmute_armed && !unmute_at_seg &&
@@ -2292,6 +2326,7 @@ static void look_next(void)
     player_st.next_t1 = n < 0 ? 0 : n + 1;
 }
 
+static void repeat_set(int v);
 static void commands(void)
 {
     int t; uint32_t f;
@@ -2322,9 +2357,11 @@ static void commands(void)
         do_pause();
     }
     if (cmd_repeat) {
+        uint32_t k = port_crit_enter();
+        int v = cmd_repeat - 1;
         cmd_repeat = 0;
-        player_st.repeat = !player_st.repeat;
-        log_msg(player_st.repeat ? "REPEAT ONE ON" : "REPEAT ONE OFF");
+        port_crit_exit(k);
+        repeat_set(v);
     }
     if (cmd_mute >= 0) {
         player_st.muted = cmd_mute; cmd_mute = -1;
@@ -2370,6 +2407,7 @@ static void card_out(void)
     started_id = next_id;
     evq_t = evq_h;
     unmute_armed = 0;
+    turn = 0;
     read_fail_t = -1;
     s->paused = 1;
     resume_hash_c = t >= 0 && t < ntrk ? tk[t].hash : 0u;
@@ -2469,6 +2507,110 @@ static void idle_forever(void)                   /* (the volume still follows th
  * through output_at(), as after a stopped ring. Nothing on core B survives: the module slots, the DSP stages and the
  * stream bookkeeping start over. The track that was playing is marked and skipped; a second restart within 10 s stops
  * playback instead of moving on, so a module that fails on every file cannot loop the player. */
+/* playback goes on behind track t, now: with what comes after it by itself. Nothing does: the list is over */
+static int go_on(int t)                          /* 0: nothing can be played */
+{
+    int nt = after(t);
+    if (nt == AT_END) { list_over(); return 1; }
+    if (nt == NEXT_PAGE) nt = step_track(t, 1);
+    if (nt < 0) { log_msg("NO PLAYABLE TRACK LEFT"); return 0; }
+    by_itself = 1;
+    jump(nt, 0);
+    by_itself = 0;
+    return 1;
+}
+
+/* the last song has been heard and the list isn't to start over: it stands at its first song, paused */
+static void list_over(void)
+{
+    stop_streams();
+    int nt = step_track(ntrk - 1, 1);            /* (round the end) */
+    page_move = 0;
+    nseg = 0;
+    pause_t = nt < 0 ? 0 : nt;
+    pause_f = 0;
+    player_st.paused = 1;
+    log_msg("END OF THE LIST");
+}
+
+/* Another choice of what follows a song, in its last seconds: the song behind it may be queued already, or even partly
+   decoded (M-107). Queued: core B gives it back, and the right one takes its place, gapless. Begun: the song heard plays to
+   its end, then playback goes on with the right one (turn_look) */
+static void feed_again(uint32_t sid)             /* as if stream sid had just been fed whole: what follows is chosen anew */
+{
+    int t = id_track[sid % 16u];
+    if (t < 0 || t >= ntrk) return;
+    fd = (struct feed){ .active = 1, .t = t, .id = sid, .fpos = tk[t].size, .fend = tk[t].size };
+    nruns = 0;                                   /* (they are the other file's: read_at_answer looks for sid's own) */
+    page_move = 0;
+    hand_note();
+}
+static void repeat_set(int v)
+{
+    struct player_stats *s = &player_st;
+    if (v == s->repeat) return;
+    s->repeat = v;
+    log_msg(v == PLAYER_REPEAT_SONG ? "REPEAT: SONG" : v == PLAYER_REPEAT_OFF ? "REPEAT: OFF" : "REPEAT: LIST");
+    turn = 0;
+    if (!s->coreb_ok || !s->out_on || s->paused || s->card_out || card_lost || read_fail_t >= 0) return;
+    /* the parts already decoded, from the one heard on: is each the right one behind the one before? */
+    play_poll();
+    int h = nseg - 1;
+    while (h > 0 && (int32_t)(s->played - seg[h].at) < 0) h--;
+    for (int i = h + 1; h >= 0 && i < nseg; i++) {
+        if (seg[i].id != seg[i - 1].id && after(seg[i - 1].t) != seg[i].t) {
+            turn = TURN_AT;
+            turn_id = seg[i - 1].id;
+            turn_at = seg[i].at;
+            return;
+        }
+    }
+    if (page_move && !fd.active) { feed_again(next_id); return; }
+    if (!fd.active || !fd.follows || !opens_ahead) return;
+    uint32_t before = fd.id - 1u, w[6] = { fd.id, 0, 0, 0, 0, 0 };
+    if (after(id_track[before % 16u]) == fd.t) return;
+    struct coreb_rec x;
+    int e = call_to(COREB_R_UNQUEUE, w, &x, 1000u);      /* (read between a decoder's blocks) */
+    if (!e && x.w[0] == 1u) {
+        uint32_t c = port_crit_enter();          /* (player_hand: never a hand_from ahead of in_wr) */
+        in_wr = fd.from;
+        if ((int32_t)(hand_from - in_wr) > 0) hand_from = in_wr;
+        CB->in_wr = in_wr;
+        s->in_wr = in_wr;
+        port_crit_exit(c);
+        opens_ahead--;
+        next_id--;                               /* core B never said a word about it */
+        lost_run = 0;
+        feed_again(before);
+        log_msg("QUEUED SONG TAKEN BACK");
+    } else if (!e || e == -3) {                  /* begun with, or an executive that doesn't know the request */
+        turn = TURN_SOON;
+        turn_id = before;
+    } else {                                     /* no answer: it may be gone or not */
+        int t; uint32_t f;
+        if (player_head(&t, &f)) jump(t, f);
+    }
+}
+/* a turn that is due: the song heard has played out, and nothing of the wrong one is to be heard */
+#define TURN_MS 20u                              /* (more than the main loop's wait) */
+static void turn_look(void)
+{
+    struct player_stats *s = &player_st;
+    if (turn == TURN_SOON && (int32_t)(last_end_id - turn_id) >= 0) { turn = TURN_AT; turn_at = last_end_pcm; }
+    if (turn != TURN_AT || !s->out_fs) return;
+    int32_t left = (int32_t)(turn_at - s->played);
+    if (left > (int32_t)(s->out_fs / 1000u * TURN_MS)) return;
+    if (left > 0) k_sleep((uint32_t)left * 1000u / s->out_fs * MS);
+    int t = id_track[turn_id % 16u];
+    struct coreb_rec x;
+    if (call(COREB_R_FLUSH, 0, &x) == 0) {       /* silence behind it, before the DAC is muted slowly */
+        in_wr = x.w[0];
+        CB->in_wr = in_wr;
+    }
+    turn = 0;
+    if (t >= 0 && t < ntrk) (void)go_on(t);
+}
+
 static uint32_t restart_ms;
 static int restarted;                            /* restart_ms is valid */
 static void coreb_restart(const char *why)
@@ -2494,7 +2636,7 @@ static void coreb_restart(const char *why)
     unmute_armed = 0;
     fmt_wait = 0;
     nseg = 0;
-    page_move = 0;
+    turn = page_move = 0;
     read_fail_t = -1;
     pending_seek_frame = 0;
     coreb_suspect = 0;
@@ -2522,9 +2664,7 @@ static void coreb_restart(const char *why)
         pause_f = 0;
         return;
     }
-    int nt = step_track(t, 1);
-    if (nt >= 0) jump(nt, 0);
-    else { s->paused = 1; log_msg("NO PLAYABLE TRACK LEFT"); }
+    if (!go_on(t)) s->paused = 1;
 }
 
 void player_task(void *arg)
@@ -2534,6 +2674,7 @@ void player_task(void *arg)
     unsigned lim = cfg->vol_limit < 1 || cfg->vol_limit > (int)PL_VOL_MAX ? PL_VOL_LIMIT_DEF : (unsigned)cfg->vol_limit;
     player_st.vol_limit = (uint8_t)lim;
     vol_set(cfg->vol_level < 0 ? 0u : (unsigned)cfg->vol_level > lim ? lim : (unsigned)cfg->vol_level);
+    player_st.repeat = cfg->repeat <= PLAYER_REPEAT_OFF ? cfg->repeat : PLAYER_REPEAT_LIST;
     player_st.folder[0] = '-';
     /* the audio lines GPIO2_1, GPIO2_2, GPIO2_14, GPIO1_4 and GPIO0_12 as GPIO; driven only by this task */
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x003Cu, 0u);
@@ -2657,6 +2798,7 @@ void player_task(void *arg)
             unmute_armed = 0;
             (void)cs43198_mute(&dac, s->muted);
         }
+        if (turn && s->out_on && !s->paused && !s->card_out) turn_look();
         /* a new rate: once the old one has played out, re-clock and let core B go on */
         if (fmt_wait && (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
             fmt_wait = 0;
@@ -2709,17 +2851,17 @@ void player_task(void *arg)
         if (read_fail_t >= 0 && !s->card_out && !s->paused &&
             ((CB->in_rd == in_wr && (!s->out_on || (int32_t)(s->played - CB->pcm_wr) >= 0)) ||
              now_ms() - read_fail_ms >= 2000u)) {
-            int nt = step_track(read_fail_t, 1);
+            int t = read_fail_t;
             read_fail_t = -1;
-            if (nt >= 0) jump(nt, 0);
-            else { stop_streams(); log_msg("NO PLAYABLE TRACK LEFT"); }
+            if (!go_on(t)) stop_streams();
         }
         /* the page's last track has played out and the next page was not loaded early: now, from its first track */
-        if (page_move && !fd.active && !fmt_wait && last_end_id == next_id &&
+        if (page_move && !fd.active && !fmt_wait && !s->paused && !s->card_out && last_end_id == next_id &&
             (!s->out_on || (int32_t)(s->played - last_end_pcm) >= 0)) {
+            int over = page_move == MOVE_END;
             page_move = 0;
-            int nt = step_track(ntrk - 1, 1);
-            if (nt >= 0) jump(nt, 0);
+            if (over) list_over();
+            else (void)go_on(ntrk - 1);
         }
         if (s->coreb_ok && fd.active && in_wr - CB->in_rd >= COREB_IN_SIZE * 3u / 4u)
             early_chunk();                       /* with the input ring well filled */

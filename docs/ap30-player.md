@@ -111,7 +111,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   the first time, home says so with the waiting sign, how many songs of how many, and Folders works meanwhile. Without the
   library, as in the image today, home is the menu.
 * **The song's options (UI backlog B-8):** OK on the song, or holding Function (400 ms) anywhere, opens them beside the song:
-  Favourite, Repeat (On / Off), Equaliser (the preset, as in Settings) and Show folder, which lists the song's folder with the
+  Favourite, Repeat (Off, List, Song), Equaliser (the preset, as in Settings) and Show folder, which lists the song's folder with the
   song selected. A row that can't be used now is dimmed, and OK on it says why. Left and Right step the others. Back, or
   Function held again, closes them, and the screen under them is as it was left.
   * Because Function has a long press, its short press acts when the key is let go.
@@ -372,7 +372,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 6a8752209b8fca42315a9591632adc56d11131246cedf3aed3b86441fee0ca6d.
+Image sha256 35b0dcd33b5a160b415039c3f4c95bcead00713074179e0e22d9d588dc0f5fef.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

@@ -21,7 +21,7 @@
 #define COREB_EXEC_MAX      0x2000u         /* 8 KiB slot (architecture.md § 3.5) */
 #define COREB_STACK_TOP     0x01022000u
 #define COREB_MAGIC         0x4D434231u     /* "MCB1" */
-#define COREB_ABI           0x00030001u     /* major.minor = 3.1 (3.1: the read_at mailbox; 3.0: DSP stages, COREB_R_EQ retired; 2.3: accelerator mode + counters;
+#define COREB_ABI           0x00030002u     /* major.minor = 3.2 (3.2: UNQUEUE; 3.1: the read_at mailbox; 3.0: DSP stages, COREB_R_EQ retired; 2.3: accelerator mode + counters;
                                                2.2: EQ; 2.1: timed access test; 2.0: audio engine; 1.1: NVIC probe, memory load) */
 
 #define COREB_RING_N        16u             /* records per ring, power of two */
@@ -67,6 +67,9 @@ enum {
                                  w[4] channels; reply w[0] 0 / error, w[1] configure()'s result (0 run,
                                  COREB_DSP_IDENTITY skipped, < 0 refused). The area is free again once the reply is
                                  posted. Taken between two decode calls; FLUSH and SEEK reset every stage */
+    COREB_R_UNQUEUE = 16,   /* A->B (3.2): take back the stream queued last, w[0] its id; reply w[0] 1: it is gone, core B
+                               has read none of its bytes and core A may put the input position back to its first one;
+                               0: it isn't the last one queued or core B has begun with it, nothing has changed */
     COREB_E_FORMAT = 0x20,  /* B->A: w[0] stream id, w[1] rate, w[2] channels, w[3] bits: core B waits for GO */
     COREB_E_SEGMENT = 0x21, /* B->A: w[0] stream id, w[1] PCM frame where its audio starts, w[2] its stream frame
                                there, w[3..4] total frames (lo, hi), w[5] COREB_SEG_FORMAT(rate, channels, bits).

@@ -111,6 +111,7 @@ struct player_cfg {
     uint32_t accel_mode;                        /* COREB_ACC_CPU (0) / _HIFI / _VERIFY: FLAC on HIFIACC (design_review A3) */
     int vol_level;                              /* the starting volume, 0..100 (munix/svc_player.h pl_vol_hdb) */
     int vol_limit;                              /* the highest level the wheel reaches, 1..100; 0: the default, 81 */
+    uint8_t repeat;                             /* what follows a song at first: PLAYER_REPEAT_*, anything else is LIST */
     void (*log)(const char *line);              /* log lines (may be NULL) */
     void (*phase)(uint32_t p);                  /* breadcrumbs for a reset record (may be NULL) */
     int resume_paused;                          /* with a resume point: come back paused there (Play starts it) */
@@ -161,12 +162,16 @@ struct player_cfg {
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME,
                   PLAYER_VOL_LIMIT, PLAYER_OFF };
+/* what follows a song by itself: the next one and after the last the first again; the song once more; the next one, and after
+   the last nothing: it stands at the first song, paused */
+enum { PLAYER_REPEAT_LIST = 0, PLAYER_REPEAT_SONG = 1, PLAYER_REPEAT_OFF = 2 };
 
 /* the task body; arg = const struct player_cfg *, which must outlive it */
 void player_task(void *arg);
 /* PLAYER_SEEK: arg > 0 forward 10 s, < 0 back; PLAYER_MUTE: arg 0 / 1; PLAYER_VOLUME: arg = wheel detents (+ =
    louder), a step each, two when they come fast (munix/player_vol.h); PLAYER_VOL_LIMIT: arg = the highest level from
    now on (a louder volume comes down to it at once), not for apps: the settings hand it on; the others ignore arg.
+   PLAYER_REPEAT: arg 0: the next choice in the order off, list, song; 1 + PLAYER_REPEAT_*: that one, also before the first song.
    PLAYER_OFF: before the power goes. The music fades out, then the DAC, the amplifier and their lines go down in an
    order that shouldn't click, and nothing plays again until the next start. arg: enum player_off_order. It is done when
    player_st.off is 1, about 0.2 s later while music plays; the caller waits for that with a limit of its own, as a card

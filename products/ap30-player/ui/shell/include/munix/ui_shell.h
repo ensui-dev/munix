@@ -79,6 +79,8 @@ enum { UI_ACT_NEXT = 17, UI_ACT_PREV, UI_ACT_FWD, UI_ACT_BACK, UI_ACT_MUTE,
 /* the track menu's rows */
 enum ui_track_row { UI_TRK_FAV,                  /* (left out where the owner has no favourites) */
                     UI_TRK_REPEAT, UI_TRK_EQ, UI_TRK_SHOW, UI_TRK_ROWS };
+/* Repeat, in the order of its choices: stop after the last song; the list from its start again; this song */
+enum { UI_REP_OFF = 0, UI_REP_LIST, UI_REP_SONG, UI_REP_N };
 /* in the stored pairs a key's long press is the key's code + this. Up and Down have none: held, they scroll */
 #define UI_KEY_LONG 16u
 #define UI_KEYMAP_BYTES 32u                      /* the longest stored value (SETK_KEYMAP: 16 pairs) */
@@ -197,8 +199,8 @@ struct ui_shell_ops {
     uint32_t (*vol_hdb)(uint32_t level);
     /* a key's action on the player (B-7): UI_ACT_FWD, UI_ACT_BACK or UI_ACT_MUTE; may be NULL */
     void (*player)(void *ctx, unsigned act);
-    /* the track menu (B-8), may be NULL (its rows are dimmed). UI_TRK_FAV: UI_FAV_*, go 1: the other way round. go 0: UI_TRK_REPEAT: the track repeats; UI_TRK_SHOW: its
-       folder can be shown. go 1: UI_TRK_REPEAT: the other way round; UI_TRK_SHOW: list its folder; returns 1 + its row,
+    /* the track menu (B-8), may be NULL (its rows are dimmed). UI_TRK_FAV: UI_FAV_*, go 1: the other way round. go 0: UI_TRK_REPEAT: UI_REP_*; UI_TRK_SHOW: its
+       folder can be shown. go 1, -1: UI_TRK_REPEAT: the next choice, the one before; go 1: UI_TRK_SHOW: list its folder; returns 1 + its row,
        0: it could not (the listed folder may have changed) */
     int (*track)(void *ctx, int row, int go);
     const struct ui_lib_ops *lib;                /* the library (L-7), whose first screen is then the home; NULL: the home is

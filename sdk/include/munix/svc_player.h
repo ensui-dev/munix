@@ -26,6 +26,11 @@ enum {
 #define PL_PATH_MAX 8u                  /* the browser goes no deeper */
 /* PL_CMD (as the player's own commands) */
 enum { PL_C_NEXT = 1, PL_C_PREV, PL_C_SEEK, PL_C_PAUSE, PL_C_REPEAT, PL_C_MUTE, PL_C_VOLUME };
+/* PL_C_REPEAT and struct pl_status repeat: what follows a song by itself. The argument: 0 = the next choice in the order off,
+   list, song; 1 + PL_REPEAT_* = that one. An older player knows two: any argument switches between LIST and SONG */
+enum { PL_REPEAT_LIST = 0,      /* the next song, after the last one the first */
+       PL_REPEAT_SONG = 1,      /* the song again */
+       PL_REPEAT_OFF = 2 };     /* the next song; after the last one the player stands at the first, paused */
 #define PL_DSP_ON 1u
 #define PL_DSP_MAX 128u                 /* the longest parameter block PL_DSP_SET takes */
 /* "PEQB": the EQ stage (coreb/dsp/peq). Its parameters are the EQ settings key's bytes (munix/svc_settings.h

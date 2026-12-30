@@ -901,6 +901,11 @@ static void handle(const struct coreb_rec *r)
     case COREB_R_DSP:
         handle_dsp(r);
         return;
+    case COREB_R_UNQUEUE:                       /* (start_stream() takes a stream out before it waits for its bytes) */
+        w[0] = qh != qt && q[(qh - 1u) % QN].id == r->w[0];
+        qh -= w[0];
+        post(COREB_R_UNQUEUE, r->seq, w);
+        return;
     case COREB_R_SKIP:
         if (est == E_WAIT_GO && cur_valid) {
             end_stream(COREB_DEC_EFORMAT);      /* no reply: the END event is the answer */
