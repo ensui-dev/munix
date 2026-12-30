@@ -10,9 +10,14 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["library-task"]
-requires = ["kernel", "appsrv", "appsrv-library", "lend", "sdk-headers"]
+requires = ["kernel", "appsrv", "appsrv-library", "lend", "pace", "sdk-headers"]
 sources = ["library_task.c"]
 include = ["include"]
+
+[options.card_beside_music]
+type = "bool"
+default = false
+doc = "An index on the card is also written while music plays, as far as the sound in hand allows it (munix/pace.h). Off: only while nothing plays. To be switched on once T33 has shown on a device that a card's pauses make no gaps; an index on the internal volume doesn't need it."
 
 [options.times]
 type = "bool"

@@ -11,8 +11,8 @@
 #define LIBAPP_SONGS(n) LF_SONGS(n)
 #define LIBAPP_SIZE(s)  lf_size(s)
 #endif
-#define SLOW_MS   20u                            /* a write that took longer: the card is busy with itself */
-#define REST_MS   1000u                          /* then the player's buffers get this long to fill up again */
+#define SOON_MS   10u                            /* until a write's turn may have come */
+#define SOON_SAY  100u                           /* so often: then the wait is shown */
 #define IDLE_MS   250u
 
 #define WORK_SECTORS 10u
@@ -185,20 +185,16 @@ static int next(void *ctx, struct lb_ent *e)
     favs_now(me);
     return next_of(ctx, e);
 }
-/* waits until writing disturbs nobody. 1: stop */
+/* waits until writing disturbs nobody. 1: stop. 0 without `create`: the write follows at once, then ops->wrote() */
 static int gate(struct libapp *la, int create)
 {
-    unsigned was = la->st.vol[0].busy;
+    unsigned was = la->st.vol[0].busy, soon = 0;
     for (;;) {
         if (ending(la)) return 1;
-        int may = la->ops->may_write(create);
-        if (may && la->slow_at && la->ops->playing() && la->ops->now_ms() - la->slow_at < REST_MS) {
-            la->ops->nap(20);                    /* (a short wait: not shown) */
-            continue;
-        }
-        if (may) break;
-        busy(la, LIB_B_PAUSE);
-        la->ops->nap(50);
+        int may = create ? la->ops->may_create() : la->ops->may_write();
+        if (may == LIBAPP_GO) break;
+        if (may != LIBAPP_SOON || ++soon > SOON_SAY) busy(la, LIB_B_PAUSE);      /* (a short wait: not shown) */
+        la->ops->nap(may == LIBAPP_SOON ? SOON_MS : 50u);
     }
     busy(la, was == LIB_B_PAUSE ? LIB_B_WORKING : was);
     return 0;
@@ -214,10 +210,8 @@ static int g_wr(void *c, uint32_t s, uint32_t n, const void *d)
 {
     struct libapp *la = (struct libapp *)c;
     if (gate(la, 0)) return -1;
-    uint32_t t = la->ops->now_ms();
     int e = la->f.io.wr(&la->f, s, n, d);
-    uint32_t now = la->ops->now_ms();
-    la->slow_at = now - t <= SLOW_MS ? 0 : now ? now : ~0u;      /* (never later than now: the rest would be skipped) */
+    la->ops->wrote();                            /* (done or not) */
     return e;
 }
 
@@ -303,7 +297,10 @@ static void tidy(struct libapp *la, struct work *k)
 {
     struct lf l = { .v = la->home, .serial = la->f.serial, .vsectors = la->f.vsectors, .write = la->home_write };
     if (!l.v || !l.write || fs_state(l.v) != FS_READY || lf_open(&l, &k->lw.dir, &k->lw.ent) || gate(la, 1)) return;
-    if (!checked(la, k, &l)) (void)lf_remove(&l, &k->lw.dir, &k->lw.ent, k->buf, 8);      /* (not now: at the next start) */
+    if (checked(la, k, &l)) return;
+    k->w.turn_ctx = &k->w;
+    k->w.turn = la->ops->each;
+    (void)lf_remove(&l, &k->lw.dir, &k->lw.ent, k->buf, 8);      /* (not now: at the next start) */
 }
 
 /* with the RAM: to the end, or until it is wanted back */
@@ -362,7 +359,10 @@ static void run(struct libapp *la, struct work *k)
         if ((!la->f.lba || want) && gate(la, 1)) return;
         la->need = want ? want : LF_MIN;
         e = checked(la, k, &la->f);
+        k->w.turn_ctx = &k->w;
+        k->w.turn = la->ops->each;
         if (!e) e = lf_make(&la->f, &k->lw.dir, &k->lw.ent, k->buf, 8, want, &fresh);
+        k->w.turn = 0;                           /* (from here on each write has passed the gate) */
         if (want && la->f.sectors < want) tight = 1;
         want = 0;
         if (over(la)) return;
@@ -407,7 +407,6 @@ static uint32_t work(struct libapp *la)
     int there = fs_state(v) == FS_READY;
     if (!there || v->gen != la->gen || (la->f.v && la->f.v->gen != la->home_gen)) {    /* gone, or another one */
         la->done = la->again = la->card_no = la->card_had = la->stuck = 0;
-        la->slow_at = 0;
         publish(la, 0, LIB_B_NO);
         la->gen = v->gen;
         settle(la, la->card_write != 0);

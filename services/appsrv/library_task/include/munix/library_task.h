@@ -12,13 +12,6 @@
 #include "munix/kernel.h"
 #include "munix/lend.h"
 
-/* What else goes on: writing the index can hold up reads of the same storage */
-enum {
-    LIBRARY_QUIET = 0,                           /* nothing plays: everything may be written */
-    LIBRARY_LIGHT,                               /* something plays that needs little: the index, up to 8 sectors at a time */
-    LIBRARY_BUSY,                                /* nothing is written */
-};
-
 struct library_conf {
     struct appsrv *srv;                          /* told APP_EV_LIBRARY */
     struct fs_vol *card;                         /* what the library is about */
@@ -29,7 +22,9 @@ struct library_conf {
     struct lend *work;                           /* LIBAPP_WORK bytes, 8-byte aligned, only while it looks or builds: RAM of
                                                     somebody who can wait for it, or its own */
     uint8_t prio;                                /* below everything that plays or draws */
-    int (*load)(void);                           /* LIBRARY_* now */
+    int (*playing)(void);                        /* music plays, from wherever: no file is made then */
+    struct pace *(*pace)(const struct fs_vol *v);    /* when the index may be written beside it (munix/pace.h), for the device v
+                                                    lies on; asked before each write. 0: not while anything plays */
     int (*computer)(void);                       /* a computer reads the card */
     int (*may_change)(const struct k_task *t);   /* t may change what plays and what is kept */
     int (*cant)(unsigned format, uint32_t rate, unsigned ch);    /* munix/libread.h; 0 also while it isn't known yet */

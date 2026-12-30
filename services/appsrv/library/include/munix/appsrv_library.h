@@ -24,14 +24,17 @@
 #define LIBAPP_WORK 16384u                       /* bytes, 8-byte aligned (more on a host with 64-bit pointers) */
 #endif
 
+enum { LIBAPP_NO = 0, LIBAPP_GO, LIBAPP_SOON };   /* not while this plays; now; in a moment */
 struct libapp_ops {
     void *(*take)(volatile uint8_t *stop);       /* the work's RAM or NULL; *stop: cleared now, set when it is wanted back */
     void (*give)(void);
     void (*nap)(uint32_t ms);
-    uint32_t (*now_ms)(void);
     int (*computer)(void);                       /* a computer reads the card: nothing is written then; the lists stay */
-    int (*may_write)(int create);                /* nothing would suffer: create: from making a file, else from a sector */
-    int (*playing)(void);
+    int (*may_create)(void);                     /* LIBAPP_NO or _GO: a file may be made or removed: many writes */
+    void (*each)(void *w, int begin);            /* before and after each of those, as struct fsw's turn; w: that struct */
+    int (*may_write)(void);                      /* LIBAPP_*: one write of up to 8 sectors may begin. _GO is a turn: the write
+                                                    follows at once, then wrote(), also when it failed */
+    void (*wrote)(void);
     int (*may_change)(const struct k_task *t);   /* t has the player's permission (MAPP_P_PLAYER) */
     int (*cant)(unsigned format, uint32_t rate, unsigned ch);    /* munix/libread.h */
     void (*changed)(void);                       /* APP_EV_LIBRARY */
@@ -80,7 +83,7 @@ struct libapp {
                                                     nor can the home (LIB_P_*): the card's old lists stay */
     struct fsw_sound sound;                      /* f.v was marked as not cleanly removed, and is all right */
     uint8_t done, found;                         /* of the volume of `gen`: looked at to the end; its file looked for */
-    uint32_t home_gen, gen, slow_at;                       /* slow_at: when a write took long, 0: not lately */
+    uint32_t home_gen, gen;
     uint32_t need;                               /* sectors of the file that was asked for */
     struct lib_status st;
 };

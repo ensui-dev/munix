@@ -21,20 +21,14 @@ _Static_assert((int)PLAYER_CANT_FORMAT == LIB_N_FORMAT && (int)PLAYER_CANT_SOUND
 static struct library lib;
 struct library *ap30_library(void) { return &lib; }
 
-/* a slow card can hold up the player's reads (measured in ap30emu with simulated breaks): written while a track plays only
-   beside one that needs little */
-static int load(void)
-{
-    const struct pl_status *p = ap30_status();
-    if (!player_st.out_on || player_st.paused) return LIBRARY_QUIET;
-    return p->rate && p->rate <= 48000u && (p->bits <= 16u || p->fmt == FMT_MP3 || p->fmt == FMT_OPUS) ? LIBRARY_LIGHT : LIBRARY_BUSY;
-}
+static int playing(void) { return player_st.out_on && !player_st.paused; }
 static const uint32_t *before(void) { return ap30_settings()->v.res_src; }
 _Static_assert(LIBRARY_PLAY_DEPTH <= SET_RES_DEPTH && LIBRARY_PLAY_WORDS == SET_SRC_WORDS, "what the settings keep of a list");
 
 static void start(void)
 {
-    static struct library_conf conf = { .prio = 5, .load = load, .computer = ap30_computer, .may_change = ap30_may_change, .cant = player_cant };
+    static struct library_conf conf = { .prio = 5, .playing = playing, .pace = ap30_pace, .computer = ap30_computer,
+                                         .may_change = ap30_may_change, .cant = player_cant };
     static const struct library_play_conf play = { &lib, ap30_playing_where, ap30_playing_folder, before };
     static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept,
                                              library_play_waiting };

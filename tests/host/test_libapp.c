@@ -19,10 +19,11 @@ static size_t img_n, hd_n;
 static struct fs_vol vol, home;
 static struct libapp la;
 static struct libapp_view view;
-static uint32_t rbuf[LQ_BUFS * 128], now, last_write_end;
+static uint32_t rbuf[LQ_BUFS * 128], now;
+static const struct fs_vol *turn_of;             /* the volume the write is to go to */
 static uint64_t work_ram[LIBAPP_WORK / 8u + 1u];
 static volatile uint8_t *stop_byte;
-static int made, making, lent, computer, playing, may_any, may_create, allowed = 1, slow, nested, asks, asked, writes, naps_paused;
+static int made, making, lent, computer, playing, may_any, allowed = 1, soon, has_turn, given, nested, asks, asked, writes, naps_paused;
 static long ops, usb_at, out_at;
 static unsigned events;
 static void other_task(void);
@@ -71,10 +72,9 @@ static int d_write(void *c, uint32_t lba, uint32_t n, const void *b)
     CHECK(!nested && lba && ((size_t)lba + n) * 512u <= hd_n);
     if (home_bad) return -1;
     CHECK(!computer || (lent && (making || ops <= usb_at + 1)));     /* (the computer waits for the RAM; making the file goes on) */
-    CHECK(!playing || may_any);
-    if (playing && slow && last_write_end) CHECK(now - last_write_end >= 1000u);
-    now += slow ? 30u : 1u;
-    last_write_end = now;
+    CHECK(has_turn == 1 && turn_of == &home);    /* (one write a turn) */
+    has_turn = 2;
+    now++;
     if (n == 1u && *(const uint32_t *)b == 0x494C584Du) made = 1;       /* the mark: the file is ready */
     writes++;
     memcpy(hd + (size_t)lba * 512u, b, n * 512u);
@@ -87,6 +87,8 @@ static int c_write(void *c, uint32_t lba, uint32_t n, const void *b)
     (void)c;
     CHECK(!nested && lba > vol.start && ((size_t)lba + n) * 512u <= img_n);
     CHECK(!computer || (lent && (making || ops <= usb_at + 1)));
+    CHECK(has_turn == 1 && turn_of == &vol);
+    has_turn = 2;
     if (!vol.clusters || card_bad) return -1;    /* (pulled out, or another by now: the device's task refuses) */
     now++;
     if (n == 1u && *(const uint32_t *)b == 0x494C584Du) made = 1;
@@ -107,21 +109,34 @@ static void *o_take(volatile uint8_t *stop)
     work_ram[LIBAPP_WORK / 8u] = 0x1122334455667788u;
     return work_ram;
 }
-static void o_give(void) { CHECK(lent && work_ram[LIBAPP_WORK / 8u] == 0x1122334455667788u); lent = 0; stop_byte = 0; memset(work_ram, 0x5A, LIBAPP_WORK); }
+static void o_give(void) { CHECK(!has_turn && lent && work_ram[LIBAPP_WORK / 8u] == 0x1122334455667788u); lent = 0; stop_byte = 0; memset(work_ram, 0x5A, LIBAPP_WORK); }
 static void o_nap(uint32_t ms)
 {
     favs_nap();
     now += ms;
+    CHECK(!has_turn);                            /* (the player couldn't fill its buffers) */
     CHECK(!nested);                              /* (the browser's task would wait for ever: this test asks only when it needn't) */
     if (la.st.vol[0].busy == LIB_B_PAUSE && ++naps_paused == 40) playing = 0;
     other_task();
 }
-static uint32_t o_now(void) { return now; }
 static int o_computer(void) { return computer; }
-static int o_may(int create) { return !playing || (may_any && (!create || may_create)); }
+static int o_may_create(void) { return playing ? LIBAPP_NO : LIBAPP_GO; }
+static int o_may_write(void)                     /* soon: so often "in a moment" before each turn */
+{
+    static int asked_for;
+    CHECK(!has_turn && lent);
+    turn_of = la.f.v;
+    if (playing && !may_any) return LIBAPP_NO;
+    if (playing && asked_for++ < soon) return LIBAPP_SOON;
+    asked_for = 0;
+    has_turn = 1;
+    given++;
+    return LIBAPP_GO;
+}
+static void o_each(void *w, int begin) { CHECK(lent && (begin ? !has_turn : has_turn)); has_turn = begin; turn_of = ((const struct fsw *)w)->v; }
+static void o_wrote(void) { CHECK(has_turn); has_turn = 0; }
 static int no_flac;
 static int o_cant(unsigned format, uint32_t rate, unsigned ch) { return format > 6u || (no_flac && format == 2u) ? LIB_N_FORMAT : (rate && rate != 44100u) || ch > 2u ? LIB_N_SOUND : 0; }
-static int o_playing(void) { return playing; }
 static int o_change(const struct k_task *t) { (void)t; return allowed; }
 static void o_changed(void)
 {
@@ -131,7 +146,7 @@ static void o_changed(void)
 }
 static uint32_t alsos;
 static void o_also(void) { alsos++; CHECK(!la.taken); }     /* it may lock the index itself */
-static const struct libapp_ops lops = { o_take, o_give, o_nap, o_now, o_computer, o_may, o_playing, o_change, o_cant, o_changed, o_also };
+static const struct libapp_ops lops = { o_take, o_give, o_nap, o_computer, o_may_create, o_each, o_may_write, o_wrote, o_change, o_cant, o_changed, o_also };
 
 static struct k_task me;
 static k_msg_t m;
@@ -214,8 +229,7 @@ static void lists_good(void) { CHECK(!la.st.vol[0].playlists); }
 static void power_on(void)
 {
     ops = usb_at = out_at = 0;
-    made = computer = playing = may_any = may_create = slow = lent = writes = naps_paused = 0;
-    last_write_end = 0;
+    made = computer = playing = may_any = soon = has_turn = given = lent = writes = naps_paused = 0;
     memset(&la, 0xEE, sizeof la);
     memset(&view, 0xEE, sizeof view);
     memset(&vol, 0, sizeof vol);
@@ -1061,11 +1075,25 @@ static int test(int argc, char **argv)
     CHECK(run(50) == 1 && naps_paused == 40);
     good(songs);
     CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK);
-    playing = slow = 1;                          /* and a card that takes long: a second's rest after each write */
-    naps_paused = 0;
-    last_write_end = 0;
-    CHECK(run(50) == 1 && !naps_paused);
+    playing = 1;
+    soon = 3;                                    /* a turn that comes in a moment isn't worth a word */
+    naps_paused = given = 0;
+    CHECK(run(50) == 1 && !naps_paused && playing && given > 10);
     good(songs);
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK);
+    soon = 130;                                  /* one that takes longer is, and it goes on all the same */
+    naps_paused = -1000000;
+    CHECK(run(50) == 1 && naps_paused > -1000000 && playing);
+    good(songs);
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK);
+    soon = 0;
+    card_bad = home_bad = 1;                     /* a write fails: its turn is given back */
+    CHECK(run(3) >= 1 && !has_turn);
+    card_bad = home_bad = 0;
+    CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK);
+    CHECK(run(50) == 1);
+    good(songs);
+    playing = 0;
 
     what = "a computer connects";
     for (nth = 1; nth <= all; nth += 1 + all / 150) {

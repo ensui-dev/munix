@@ -2,6 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /* The music library's task. See munix/library_task.h. */
 #include "munix/library_task.h"
+#include "munix/pace.h"
 #include "munix/port.h"
 #include "config.h"
 
@@ -16,12 +17,31 @@ static void give(void) { lend_back(lib->conf->work); }
 static void nap(uint32_t ms) { k_sleep(ms * K_TICKS_PER_MS); }
 static uint32_t now_ms(void) { return (uint32_t)(k_now() / K_TICKS_PER_MS); }
 static int computer(void) { return lib->conf->computer(); }
-static int playing(void) { return lib->conf->load() != LIBRARY_QUIET; }
-static int may_write(int create)
+static int may_create(void) { return !computer() && !lib->conf->playing() ? LIBAPP_GO : LIBAPP_NO; }
+static struct pace *turn;                        /* between may_write's LIBAPP_GO and written() */
+static int may_write(void)
 {
-    int load = lib->conf->load();
-    /* (the card: only while nothing plays, until its longest writes are measured on the device, T25) */
-    return !computer() && (load == LIBRARY_QUIET || (load == LIBRARY_LIGHT && !create && !lib->app.at_card));
+    if (computer()) return LIBAPP_NO;
+    struct pace *p = lib->conf->pace ? lib->conf->pace(lib->app.f.v) : 0;
+    if ((!p || (lib->app.at_card && !CFG_LIBRARY_TASK_CARD_BESIDE_MUSIC)) && lib->conf->playing()) return LIBAPP_NO;
+    int r = p ? pace_try(p, lib, PACE_WRITE, now_ms()) : PACE_GO;
+    if (r != PACE_GO) return r == PACE_NEVER ? LIBAPP_NO : LIBAPP_SOON;
+    turn = p;
+    return LIBAPP_GO;
+}
+static void written(void)
+{
+    if (turn) pace_done(turn, lib);
+    turn = 0;
+}
+/* a file being made or removed can't be left half done: a write that waits for its turn longer than this goes ahead */
+#define EACH_MS 1000u
+static void each(void *w, int begin)
+{
+    static const struct pace_time tm = { now_ms, nap, 0 };
+    static struct pace_steps s = { .t = &tm, .most_ms = EACH_MS };
+    if (begin) s.p = lib->conf->pace ? lib->conf->pace(((const struct fsw *)w)->v) : 0;
+    if (s.p) pace_step(&s, begin);
 }
 static int may_change(const struct k_task *t) { return lib->conf->may_change(t); }
 static int cant(unsigned format, uint32_t rate, unsigned ch) { return lib->conf->cant ? lib->conf->cant(format, rate, ch) : 0; }
@@ -70,7 +90,7 @@ void library_times(struct library_times *t)
 #define WRITE c->write
 #define CARD_WRITE c->card_write
 #endif
-static const struct libapp_ops ops = { take, give, nap, now_ms, computer, may_write, playing, may_change, cant, changed, also };
+static const struct libapp_ops ops = { take, give, nap, computer, may_create, each, may_write, written, may_change, cant, changed, also };
 
 static void entry(void *arg)
 {
