@@ -13,6 +13,9 @@
  * the look comes (M-012). To them it is a short removal, and an identification brings the card back; a dead card
  * fails that and isn't read again. A place where it went silent twice isn't read any more (munix/deadspot.h).
  *
+ * A removal so short that only the system saw it (a contact open for a few ms) is shown to the reader in the same way,
+ * from the system's cardslot_gone() on: its view of the volume is gone, so it has to hold and attach the card (M-104).
+ *
  * The watchers: CARDSLOT_SYSTEM takes the old view of the card away from everyone; CARDSLOT_READER (a player) holds
  * and goes on when the card is back. A firmware with one of them uses only that one's calls.
  *
@@ -78,8 +81,8 @@ int cardslot_in(struct cardslot *s, unsigned who);
 /* 0 out; 1 in; 2 in again without having left the slot: no contacts have to settle; 3 the same, but not to be
    attached at once: the system still has its old view, or an identification has failed since */
 int cardslot_reader(struct cardslot *s);
-/* the system saw it go: no read reaches it from now on */
-static inline void cardslot_gone(struct cardslot *s) { s->ok = 0; }
+/* the system saw it go: no read reaches it from now on, and the reader sees it as out too, if only for 100 ms */
+void cardslot_gone(struct cardslot *s);
 void cardslot_released(struct cardslot *s);
 #if CARDSLOT_FILES
 /* how fsw.h writes to the card's volume, ctx = the slot. 0 = ok, else nothing or not everything was written. A card pulled

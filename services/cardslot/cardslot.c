@@ -129,6 +129,17 @@ int cardslot_reader(struct cardslot *s)
     return s->restart == 2u ? 2 : s->stayed ? 3 : 1;
 }
 
+void cardslot_gone(struct cardslot *s)
+{
+    uint32_t c = port_crit_enter();              /* both at once: a read that fails from here on finds the card out */
+    if (!s->restart) {                           /* (silent() has told the reader already) */
+        s->silent_from[CARDSLOT_READER] = 0;
+        s->silent |= 1u << CARDSLOT_READER;
+    }
+    s->ok = 0;
+    port_crit_exit(c);
+}
+
 void cardslot_released(struct cardslot *s)
 {
     if (!s->conf->in_slot()) dead_forget(&s->dead);

@@ -112,7 +112,15 @@ int main(void)
     /* pulled: reads fail before anyone noticed; the reader counts it as an insertion when it is back */
     in_slot = 0; reads = 0; CHECK(rd(5) == -1 && !reads && SYS == 0 && cardslot_reader(&s) == 0);
     cardslot_gone(&s); cardslot_released(&s); in_slot = 1;
-    CHECK(rd(5) == -1 && !reads && cardslot_reader(&s) == 1 && cardslot_identify(&blk) == 0 && rd(5) == 0);
+    CHECK(rd(5) == -1 && !reads && cardslot_reader(&s) == 0); now += 100;
+    CHECK(cardslot_reader(&s) == 1 && cardslot_identify(&blk) == 0 && rd(5) == 0);
+    /* out so briefly that only the system saw it: the reader sees it too, for 100 ms from its own first look, then an
+       insertion that has to settle; the system doesn't see it twice */
+    in_slot = 0; CHECK(SYS == 0); in_slot = 1; CHECK(cardslot_reader(&s) == 1);
+    cardslot_gone(&s); CHECK(cardslot_reader(&s) == 0 && rd(5) == -1); cardslot_released(&s); CHECK(SYS == 1);
+    now += 99; CHECK(cardslot_reader(&s) == 0 && SYS == 1); now += 1; CHECK(cardslot_reader(&s) == 1 && rd(5) == -1);
+    cardslot_gone(&s); cardslot_released(&s); now += 5000; CHECK(cardslot_reader(&s) == 0); now += 100; CHECK(cardslot_reader(&s) == 1);
+    CHECK(cardslot_identify(&blk) == 0 && cardslot_reader(&s) == 1 && rd(5) == 0);
     /* pulled during a read: a removal, not silence */
     answers = 0; pull = 1; CHECK(rd(6) == MSHC_ETIMEOUT && !said && !in_slot && !s.silent); in_slot = 1;
     /* silent in the slot: out for 100 ms to each, from its own first look */
