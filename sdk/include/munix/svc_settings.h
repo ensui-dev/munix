@@ -41,6 +41,7 @@ enum {
                                             lowers the volume at once */
 #define SETK_VOL_SHOW     0x010Du        /* u8: the volume shown as 0 its level, 1 dB, 2 its level with a % sign */
 #define SETK_COVER        0x010Eu        /* u8: covers 0 in the look's own shades, 1 in full colour */
+#define SETK_REPEAT       0x010Fu        /* u8: PL_REPEAT_* (munix/svc_player.h). Read only: PL_C_REPEAT moves it */
 #define SETK_SCREEN_OFF   0x0130u        /* u16 little-endian: seconds, 0 = never */
 #define SETK_BACKLIGHT    0x0131u        /* u8: percent, 0..100; 0 is the least light, not dark */
 #define SETK_EQ           0x0110u        /* the EQ: the block PL_DSP_SET takes for PL_DSP_EQ (munix/svc_player.h) */

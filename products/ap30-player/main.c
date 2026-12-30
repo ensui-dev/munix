@@ -300,6 +300,7 @@ static void resume_lookup(int card)
     const struct set_values *v = &set.v;
     pcfg.vol_level = v->vol_level;               /* within the limit: the settings see to it */
     pcfg.vol_limit = v->vol_limit;
+    pcfg.repeat = v->repeat;
     pcfg.start_vol = card ? 0u : 1u;             /* without a resume point: the card if there is one */
     /* the resume point's volume (settings: 1 the microSD, 0 the internal user volume), if it is there */
     struct fs_vol *rv = v->res_volume == 1u ? (card ? &bvol : 0) : (ivol_ok ? &ivol : 0);
@@ -348,12 +349,19 @@ static int keys_in_use(uint32_t t)
     return use && t - idle_t < 3000u;
 }
 
-/* every 100 ms: the volume (also set before the first track, or with no card); a lowered one is stored 0.5 s after its
+/* every 100 ms: the choice of Repeat, and the volume (also set before the first track, or with no card); a lowered one is stored 0.5 s after its
    last change (settings.h), which half-second looks would double */
 static void volume_track(uint32_t t)
 {
     static int last_vol = -1;
     if (!player_st.state) return;                /* the player has not taken the stored volume yet */
+    uint8_t repeat = (uint8_t)player_st.repeat;
+    if (set.v.repeat != repeat) {                /* (the player begins with the stored one, before its state says so) */
+        set.lock(set.lock_ctx);
+        set.v.repeat = repeat;
+        set.unlock(set.lock_ctx);
+        settings_changed(&set, t);
+    }
     if (player_st.vol_level != last_vol) {
         last_vol = player_st.vol_level;
         if (set.v.vol_level != (uint8_t)last_vol) {

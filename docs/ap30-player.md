@@ -139,7 +139,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **The wheel** scrolls whatever is a list and is the volume everywhere else; Settings > Buttons > Wheel makes it the volume
   only.
 * **Settings on the internal flash (since 2026-12-27, after M12b passed):** everything the user sets, the volume, the
-  key actions and the place in the music are kept through a switch-off, an empty battery and an update.
+  choice of Repeat, the key actions and the place in the music are kept through a switch-off, an empty battery and an update.
   * Saved 3 s after the last change (a lowered volume or limit after about 0.5 s), the place every 60 s and on a pause
     or a track change. A save waits for a pause in key use, 0.4 s without a key and 3 s at most, because the flash is
     busy for up to 95 ms now and then.
@@ -372,7 +372,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 35b0dcd33b5a160b415039c3f4c95bcead00713074179e0e22d9d588dc0f5fef.
+Image sha256 dfd3af89f8711f4f583c5a8c7b782305757e1741624de59be40b01d4e78f1627.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

@@ -43,7 +43,7 @@ int main(void)
 
     /* every field round trip */
     s.v.vol_level = 55; s.v.vol_limit = 90; s.v.vol_show = 1; s.v.theme = 1; s.v.wheel = 0; s.v.backlight = 80; s.v.screen_off_s = 0;
-    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1; s.v.cover ^= 1u;
+    s.v.np_layout = 1; s.v.density = 2; s.v.accent = 5; s.v.font = 1; s.v.batt_pct = 1; s.v.text_size = 1; s.v.cover ^= 1u; s.v.repeat = 2;
     uint8_t cover = s.v.cover;
     memcpy(s.v.theme_file, "Amber", 6);
     s.v.nkeymap = 1; s.v.keymap[0][0] = 8; s.v.keymap[0][1] = 6;
@@ -57,7 +57,7 @@ int main(void)
     CHECK(s.v.vol_level == 55 && s.v.vol_limit == 90 && s.v.vol_show == 1 && s.v.theme == 1 && s.v.wheel == 0 && s.v.backlight == 80 && s.v.screen_off_s == 0);
     CHECK(s.v.nkeymap == 1 && s.v.keymap[0][0] == 8 && s.v.keymap[0][1] == 6);
     CHECK(s.v.np_layout == 1 && s.v.density == 2 && s.v.accent == 5 && s.v.font == 1 && s.v.batt_pct == 1 &&
-          s.v.text_size == 1 && s.v.cover == cover && !strcmp(s.v.theme_file, "Amber"));
+          s.v.text_size == 1 && s.v.cover == cover && s.v.repeat == 2 && !strcmp(s.v.theme_file, "Amber"));
     for (unsigned id = 0; id < 256; id += 5) {   /* any theme's id is kept, a product's own too */
         uint8_t v = (uint8_t)id;
         CHECK(settings_put_key(&s, SET_K_THEME, &v, 1, 0) == 0 && s.v.theme == id);
@@ -332,7 +332,18 @@ int main(void)
           pl_vol_hdb(255) == 2 && pl_vol_hdb(SET_VOL_LIMIT_DEF) == 40);
     CHECK(SET_VOL_MAX == PL_VOL_MAX && SET_VOL_LIMIT_DEF == PL_VOL_LIMIT_DEF && SETK_VOL_LEVEL == SET_K_VOL_LEVEL &&
           SETK_VOL_LIMIT == SET_K_VOL_LIMIT && SETK_VOL_SHOW == SET_K_VOL_SHOW &&
-          SETK_COVER == SET_K_COVER);
+          SETK_COVER == SET_K_COVER && SETK_REPEAT == SET_K_REPEAT);
+    /* Repeat: apps read it, only the player moves it; one that isn't known counts as the list */
+    uint8_t rk = 1, none = 3;
+    CHECK(settings_get_key(&s, SET_K_REPEAT, kb, sizeof kb) == 1 && kb[0] == s.v.repeat);
+    CHECK(settings_put_key(&s, SET_K_REPEAT, &rk, 1, 900000) == SET_EKEY);
+    CHECK(cfg_set(&st, SET_K_REPEAT, &rk, 1) == CFG_OK);
+    settings_load(&s, &st);
+    CHECK(s.v.repeat == PL_REPEAT_SONG);
+    CHECK(cfg_set(&st, SET_K_REPEAT, &none, 1) == CFG_OK);
+    settings_load(&s, &st);
+    CHECK(s.v.repeat == PL_REPEAT_LIST && s.fixed >= 1u);
+    CHECK(PL_REPEAT_LIST == 0 && PL_REPEAT_SONG == 1 && PL_REPEAT_OFF == 2);
 
     /* key actions with the screen off */
     {

@@ -37,7 +37,7 @@ static int band_ok(const struct set_band *b)
 /* the keys, in the order they are stored */
 static const uint16_t keys[] = { SET_K_VOL_LEVEL, SET_K_VOL_LIMIT, SET_K_VOL_SHOW, SET_K_THEME, SET_K_WHEEL,
                                  SET_K_BACKLIGHT, SET_K_NP_LAYOUT, SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT,
-                                 SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_COVER, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
+                                 SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_COVER, SET_K_REPEAT, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
                                  SET_K_RES_SRC, SET_K_THEME_FILE };
 
 /* a single-byte field and its range */
@@ -57,6 +57,7 @@ static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint3
     case SET_K_BATT_PCT: *lo = 0; *hi = 1; return &v->batt_pct;
     case SET_K_TEXT_SIZE: *lo = 0; *hi = 1; return &v->text_size;
     case SET_K_COVER: *lo = 0; *hi = 1; return &v->cover;
+    case SET_K_REPEAT: *lo = 0; *hi = 2; return &v->repeat;
     default: return 0;
     }
 }
@@ -253,7 +254,8 @@ int settings_get_key(const struct settings *s, uint16_t key, void *buf, unsigned
 
 int settings_put_key(struct settings *s, uint16_t key, const void *val, unsigned len, uint32_t now_ms)
 {
-    if (key == SET_K_RESUME || key == SET_K_RES_PATH || key == SET_K_RES_SRC || key == SET_K_VOL_LEVEL) return SET_EKEY;   /* the player's */
+    if (key == SET_K_RESUME || key == SET_K_RES_PATH || key == SET_K_RES_SRC || key == SET_K_VOL_LEVEL || key == SET_K_REPEAT)
+        return SET_EKEY;                         /* the player's */
     if (len > EQ_MAX_BYTES) return SET_EINVAL;
     lock(s);
     struct set_values t = s->v;
