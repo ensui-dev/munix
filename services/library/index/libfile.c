@@ -5,8 +5,7 @@
 #include "munix/pager.h"
 
 #define TEMP   "NEW.TMP"
-#define MARK   0x494C584Du              /* "MXLI" */
-#define SAVES  64u                      /* sectors at the scratch space's end that may hold a builder's saved state */
+#define MARK   0x324C584Du              /* "MXL2"; "MXLI" was a file whose rest wasn't cleared (M-111): that is done again */
 
 static int f_rd(void *c, uint32_t s, uint32_t n, void *d)
 {
@@ -164,24 +163,31 @@ int lf_make(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *wi
     if (e) { l->f.sectors = 0; return e; }
     l->lba = l->f.lba;
     l->gen = l->v->gen;
-    uint32_t last = l->sectors - 1u;
+    l->bare = 0;
     if (!made && marked(l, win) == LF_OK) return LF_OK;
     l->asked = made ? made : l->sectors;
-    /* its sectors hold what was there before, perhaps an older index: the places looked at are emptied. (A mark that can't
-       be read is one that was cut off, and is written again) */
-    *fresh = 1;
+    *fresh = 1;                                  /* (also with a mark that can't be read: one that was cut off) */
+    l->bare = 1;
+    if (made || l->clean_lba != l->lba || l->clean_gen != l->gen) l->clean = 0;
+    l->clean_lba = l->lba;
+    l->clean_gen = l->gen;
+    return LF_OK;
+}
+
+int lf_clear(struct lf *l, const struct ix_io *io, uint32_t *win, uint32_t nwin)
+{
+    uint32_t last = l->sectors - 1u, n = last - l->clean < nwin ? last - l->clean : nwin;
     for (uint32_t i = 0; i < 128u * nwin; i++) win[i] = 0;
-    e = f_wr(l, last, 1, win);
-    if (!e) e = f_wr(l, 0, 1, win);
-    if (!e) e = f_wr(l, l->copy, 1, win);
-    for (uint32_t i = last - SAVES, k; !e && i < last; i += k) {
-        k = last - i < nwin ? last - i : nwin;
-        e = f_wr(l, i, k, win);
+    if (n) {
+        int e = io->wr(io->ctx, l->clean, n, win);
+        if (e) return e;
+        l->clean += n;
+        return 1;
     }
     mark(l, win);
-    if (!e) e = f_wr(l, last, 1, win);
+    int e = io->wr(io->ctx, last, 1, win);
     if (!e) e = marked(l, win);
-    if (e) l->lba = l->f.sectors = 0;
+    if (!e) l->bare = 0, l->clean = 0;           /* (made anew one day: from the start) */
     return e == LF_NONE ? FS_EIO : e;
 }
 

@@ -19,7 +19,7 @@ static uint32_t total;
 static long writes, cut_at = -1, bad_lba = -1, reads, rfail = -1;
 static int mode, no_writes;
 static jmp_buf cut;
-static struct { uint32_t lba; uint8_t was[512]; } undo[400000];
+static struct { uint32_t lba; uint8_t was[512]; } undo[1600000];
 static unsigned nundo;
 static int d_read(void *c, uint32_t lba, uint32_t n, void *b)
 {
@@ -33,12 +33,14 @@ static int d_write(void *c, uint32_t lba, uint32_t n, const void *b)
 {
     (void)c;
     CHECK(!no_writes && lba && lba < total && n <= total - lba);
+    int plain = (cut_at < writes || cut_at >= writes + (long)n) && (bad_lba < (long)lba || bad_lba >= (long)(lba + n));
     for (uint32_t i = 0; i < n; i++) {
         uint8_t *at = img + (size_t)(lba + i) * 512u;
         const uint8_t *from = (const uint8_t *)b + i * 512u;
         CHECK(nundo < sizeof undo / sizeof *undo);
         undo[nundo].lba = lba + i;
         memcpy(undo[nundo++].was, at, 512);
+        if (plain) { writes++; memcpy(at, from, 512); continue; }
         if (writes++ == cut_at) {
             if (mode) memcpy(at, from, mode == 1 ? 512 : 200);
             if (mode == 3) bad_lba = lba + i;
@@ -70,7 +72,42 @@ static int start(void)                           /* switched on */
     return lf_open(&l, &dir, &ent);
 }
 static uint32_t want;
-static int make(int *fresh) { return lf_make(&l, &dir, &ent, (uint32_t *)(((uintptr_t)win + 7u) & ~(uintptr_t)7u), 8, want, fresh); }
+static int cut_no;
+/* the write to cut at after cut c: of `made` writes that make the file (many: some, and the last 90), and of those that clear
+   it, up to `all`, a dozen and the last few */
+static long next_cut(long c, long made, long all)
+{
+    if (c < made) return c + (made > 500 && c < made - 90 ? 1 + (made - 90) / 60 : 1);
+    return c + (c < all - 4 ? (all - 4 - c < 1 + (all - made) / 12 ? all - 4 - c : 1 + (all - made) / 12) : 1);
+}
+#define WIN ((uint32_t *)(((uintptr_t)win + 7u) & ~(uintptr_t)7u))
+static int bare(int *fresh) { return lf_make(&l, &dir, &ent, WIN, 8, want, fresh); }
+static int quick;                               /* the clearing's last sectors only: for the hundreds of times when it isn't what is tested */
+static long made_at;                             /* writes, when the file was made and nothing cleared */
+static int make(int *fresh)
+{
+    int e = bare(fresh);
+    made_at = writes;
+    if (!e && l.bare) {
+        CHECK(*fresh);
+        static uint32_t big[128 * 128];          /* (the player takes 8 sectors: quicker here, cut at every sector all the same) */
+        if (quick && l.clean < l.sectors - 17u) l.clean = l.sectors - 17u;
+        while ((e = lf_clear(&l, &l.io, big, 128)) > 0) { }
+        if (e) l.f.sectors = l.lba = 0;          /* (given up, in these tests) */
+    }
+    return e;
+}
+#define STALE 0xA5C3A5C3u                        /* what was in the free space */
+static int stale(uint32_t lba, uint32_t n)       /* sectors with a word of it */
+{
+    int k = 0;
+    for (uint32_t s = 0; s < n; s++) {
+        /* (put there by whole sectors, or at word 5; a write cut off leaves the end of one) */
+        const uint32_t *p = (const uint32_t *)(const void *)(img + (size_t)(lba + s) * 512u);
+        k += p[0] == STALE || p[5] == STALE || p[127] == STALE;
+    }
+    return k;
+}
 static int index_in_it(void)
 {
     struct ix x;
@@ -99,11 +136,11 @@ static void grow(void)
     want = 3u * LF_MIN;
     writes = 0;
     CHECK(make(&fresh) == LF_OK && fresh && l.sectors == want && l.asked == want && index_in_it() < 0);
-    long all = writes;
+    long all = writes, made = made_at;
     CHECK(start() == LF_OK && l.sectors == want && make(&fresh) == LF_OK && !fresh);
     back();
     unsigned old = 0, none = 0;
-    for (cut_at = 0; cut_at < all; cut_at += all > 500 && cut_at < all - 90 ? 1 + (all - 90) / 60 : 1)
+    for (cut_at = 0; cut_at < all; cut_at = next_cut(cut_at, made, all))
         for (mode = 0; mode < 3; mode++) {
             long keep = cut_at;
             CHECK(start() == LF_OK && index_in_it() >= 0);
@@ -116,7 +153,9 @@ static void grow(void)
                 CHECK((l.sectors == LF_MIN && index_in_it() >= 0) || (l.sectors == want && index_in_it() < 0));
                 old++;
             } else none++;
-            CHECK(make(&fresh) == LF_OK && l.sectors == want && index_in_it() < 0 && start() == LF_OK && l.sectors == want);
+            quick = mode != cut_no++ / 3 % 3;
+            CHECK(make(&fresh) == LF_OK && l.sectors == want && (quick || index_in_it() < 0) && start() == LF_OK && l.sectors == want);
+            quick = 0;
             back();
             cut_at = keep;
         }
@@ -223,10 +262,10 @@ static void costs(void)
     for (int grown = 0; grown < 2; grown++) {
         want = 0;
         start();
-        if (grown) { CHECK(make(&fresh) == LF_OK); want = 3u * LF_MIN; }
+        if (grown) { CHECK(bare(&fresh) == LF_OK); want = 3u * LF_MIN; }
         nundo = 0;
         writes = 0;
-        CHECK(make(&fresh) == LF_OK && fresh && lost() == base);
+        CHECK(bare(&fresh) == LF_OK && fresh && lost() == base);
         all[grown] = writes;
         back();
         for (cut_at = 0; cut_at < all[grown]; cut_at++)       /* after every single write, and before it */
@@ -234,13 +273,13 @@ static void costs(void)
                 long keep = cut_at;
                 start();
                 writes = 0;
-                if (!setjmp(cut)) { make(&fresh); CHECK(!"cut"); }
+                if (!setjmp(cut)) { bare(&fresh); CHECK(!"cut"); }
                 cut_at = -1;
                 uint32_t n = lost() - base;
                 if (n > worst) worst = n;
                 CHECK(n <= most);
                 start();
-                CHECK(make(&fresh) == LF_OK && l.sectors == (want ? want : LF_MIN));
+                CHECK(bare(&fresh) == LF_OK && l.sectors == (want ? want : LF_MIN));
                 uint32_t then = lost() - base;   /* no more; fewer, where only one FAT still had them */
                 CHECK(then <= n);
                 back();
@@ -268,7 +307,7 @@ static void costs(void)
         writes = 0;
         cut_at = rnd() % all[want != 0];
         volatile int full = 0;
-        if (!setjmp(cut)) { int q = make(&fresh); CHECK(q == LF_OK || q == FSW_EPIECES); full = q != LF_OK; }
+        if (!setjmp(cut)) { int q = bare(&fresh); CHECK(q == LF_OK || q == FSW_EPIECES); full = q != LF_OK; }
         else cuts++;
         cut_at = -1;
         uint32_t now = lost() - base;
@@ -317,7 +356,7 @@ int main(int argc, char **argv)
     CHECK(e == LF_NONE && l.io.rd(l.io.ctx, 0, 1, sec) && l.io.wr(l.io.ctx, 0, 1, sec));
     writes = 0;
     CHECK(make(&fresh) == LF_OK && fresh && index_in_it() < 0);
-    long all = writes, refused = 0;
+    long all = writes, made = made_at, refused = 0;
     uint32_t where = l.lba;
     put_index();
     CHECK(index_in_it() >= 0 && make(&fresh) == LF_OK && !fresh && index_in_it() >= 0);
@@ -332,11 +371,17 @@ int main(int argc, char **argv)
     static uint8_t old[LF_MIN * 512u];
     memcpy(old, img + (size_t)where * 512u, sizeof old);
     back();
+    for (uint32_t i = 0; i < sizeof old / 4u; i += 128u) {       /* and between them, pieces of deleted files */
+        uint32_t *p = (uint32_t *)(void *)(old + i * 4u);
+        int nought = 1;
+        for (int k = 0; k < 128; k++) nought &= !p[k];
+        if (nought) for (int k = 0; k < 128; k++) p[k] = STALE;
+    }
     memcpy(img + (size_t)where * 512u, old, sizeof old);
-    CHECK(start() == LF_NONE);
-    CHECK(make(&fresh) == LF_OK && fresh && l.lba == where && index_in_it() < 0);
+    CHECK(start() == LF_NONE && stale(where, LF_MIN) > 16000);
+    CHECK(make(&fresh) == LF_OK && fresh && l.lba == where && index_in_it() < 0 && !stale(where, LF_MIN));
     back();
-    for (cut_at = 0; cut_at < all; cut_at += all > 500 && cut_at < all - 90 ? 1 + (all - 90) / 60 : 1)
+    for (cut_at = 0; cut_at < all; cut_at = next_cut(cut_at, made, all))
         for (mode = 0; mode < 4; mode++) {
             CHECK(start() == LF_NONE);
             writes = 0;
@@ -346,26 +391,67 @@ int main(int argc, char **argv)
             e = start();
             CHECK(e == LF_NONE || e == LF_OK || (mode == 3 && e == FS_EIO));
             int had = e == LF_OK;
+            quick = mode != cut_no++ / 4 % 4;     /* (each kind of cut has its turn) */
+            CHECK(!had || !stale(l.lba, l.sectors));     /* a file that counts has nothing of it */
             e = make(&fresh);
             if (mode == 3 && e == FS_EIO && bad_lba >= 0 && (bad_lba < (long)where || bad_lba >= (long)(where + LF_MIN))) {
                 CHECK(!l.f.sectors);             /* the card's folders or free space can't be read: nothing to be done */
                 refused++;
+                quick = 0;
                 cut_at = keep;
                 back();
                 continue;
             }
-            CHECK(e == LF_OK && fresh == !had && index_in_it() < 0);
+            CHECK(e == LF_OK && fresh == !had && (quick || (index_in_it() < 0 && !stale(l.lba, l.sectors))));
+            quick = 0;
             e = start();
             CHECK(e == LF_OK);
             cut_at = keep;
             back();
         }
     cut_at = -1;
+    /* stopped in between (music, the RAM wanted back): it goes on where it was, not over a new mount, nor in another file */
+    CHECK(start() == LF_NONE && bare(&fresh) == LF_OK && l.bare && fresh);
+    for (int i = 0; i < 100; i++) CHECK(lf_clear(&l, &l.io, WIN, 8) == 1);
+    CHECK(bare(&fresh) == LF_OK && l.bare && fresh && l.clean == 800u);
+    writes = 0;
+    while ((e = lf_clear(&l, &l.io, WIN, 8)) > 0) { }           /* (to the end by the player's steps) */
+    CHECK(e == LF_OK && !l.bare && writes == (long)LF_MIN - 800 && !stale(l.lba, l.sectors));
+    CHECK(make(&fresh) == LF_OK && !fresh);
+    back();
+    CHECK(start() == LF_NONE && bare(&fresh) == LF_OK && lf_clear(&l, &l.io, WIN, 8) == 1);
+    CHECK(start() == LF_NONE && bare(&fresh) == LF_OK && l.bare && !l.clean);
+    /* the same without a restart: mounted anew in between, a computer may have written there; another card's file */
+    CHECK(make(&fresh) == LF_OK);
+    uint32_t *mk = (uint32_t *)(void *)(img + (size_t)(l.lba + LF_MIN - 1u) * 512u), was = mk[6], home = l.lba;
+    mk[6] ^= 1u;
+    CHECK(lf_open(&l, &dir, &ent) == LF_NONE && bare(&fresh) == LF_OK && l.bare && !l.clean);
+    CHECK(lf_clear(&l, &l.io, WIN, 8) == 1 && l.clean == 8u);
+    v.gen += 2;                                  /* (as after a card swap) */
+    CHECK(lf_open(&l, &dir, &ent) == LF_NONE && bare(&fresh) == LF_OK && l.lba == home && l.bare && !l.clean);
+    CHECK(lf_clear(&l, &l.io, WIN, 8) == 1 && l.clean == 8u);
+    l.vsectors--;
+    CHECK(bare(&fresh) == LF_OK && l.lba != home && !l.clean && lf_clear(&l, &l.io, WIN, 8) == 1 && l.clean == 8u);
+    l.vsectors++;
+    CHECK(lf_open(&l, &dir, &ent) == LF_NONE && bare(&fresh) == LF_OK && l.lba == home && l.bare && !l.clean);
+    mk[6] = was;
+    CHECK(start() == LF_OK && l.lba == home);
+    back();
+    CHECK(start() == LF_NONE);
+    /* a file of an earlier build, with its mark: it doesn't count, and is cleared */
+    CHECK(make(&fresh) == LF_OK);
+    uint32_t *m = (uint32_t *)(void *)(img + (size_t)(l.lba + LF_MIN - 1u) * 512u), *q = (uint32_t *)(void *)(img + (size_t)(l.lba + 9000u) * 512u);
+    m[6] ^= m[0] ^ 0x494C584Du;
+    m[0] = 0x494C584Du;
+    q[5] = STALE;
+    CHECK(start() == LF_NONE && make(&fresh) == LF_OK && fresh && l.lba == where && !stale(l.lba, l.sectors) && start() == LF_OK);
+    back();
     CHECK(start() == LF_NONE);
     reads = 0;
     CHECK(make(&fresh) == LF_OK);
     long nr = reads;
     back();
+    quick = 1;
     for (long k = 0; k < nr; k += nr > 1000 ? 1 + nr / 300 : 1) {              /* each read failing: said so, and right the next time */
         CHECK(start() == LF_NONE);
         reads = 0;
@@ -377,6 +463,7 @@ int main(int argc, char **argv)
         CHECK(make(&fresh) == LF_OK && start() == LF_OK);
         back();
     }
+    quick = 0;
     CHECK(start() == LF_NONE && make(&fresh) == LF_OK);
     printf("made with %ld writes, %ld reads; %ld cuts left the card's folders unreadable\n", all, nr, refused);
     if (argc > 3) {

@@ -36,6 +36,8 @@ struct lf {
     uint32_t sectors, copy;             /* its size, and a copy's */
     uint32_t asked;                     /* the size that was wanted when it was made: more than `sectors`, there was no room */
     struct fsw_file f;                  /* f.sectors 0: not to be written to */
+    uint8_t bare;                       /* after lf_make: lf_clear has to come before anything else */
+    uint32_t clean, clean_lba, clean_gen;       /* its sectors cleared so far, and of which file */
 };
 
 enum { LF_OK = 0, LF_NONE = 1 };        /* else FS_E*, FSW_E* */
@@ -49,8 +51,13 @@ int lf_open(struct lf *l, struct fs_dir *dir, struct fs_entry *ent);
 int lf_check(struct lf *l, struct fsw_check *k, struct fs_dir *dir, struct fs_entry *ent, uint32_t *buf, uint32_t n, int (*turn)(void));
 /* after lf_open, whatever it said. want: a size from lf_size; a smaller file is deleted and made anew, as large as there is
    room for. 0: whatever is there will do, or the smallest. LF_OK: io.wr works too; *fresh: the file is new or was emptied,
-   so ix_open again. win: nwin sectors, 8-byte aligned, for this call (one at least) */
+   so ix_open again, once it is cleared: l->bare. win: nwin sectors, 8-byte aligned, for this call (one at least) */
 int lf_make(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *win, uint32_t nwin, uint32_t want, int *fresh);
+/* a new file's sectors hold what was there before: pieces of the user's deleted files, in a file that can be copied from the
+   card (M-111). So all of them are cleared, nwin at a time through io, which may wait or refuse, and the mark that makes
+   the file count is written last. 1: go on; 0: done; else an error, or io's: what is done stays done, also over the next
+   lf_make of the same mount */
+int lf_clear(struct lf *l, const struct ix_io *io, uint32_t *win, uint32_t nwin);
 /* the file of l's volume goes (l->v, serial, vsectors, w, write given), if lf_open finds a good one. 0 = it is gone or
    there was none */
 int lf_remove(struct lf *l, struct fs_dir *dir, struct fs_entry *ent, uint32_t *win, uint32_t nwin);

@@ -363,6 +363,7 @@ static void run(struct libapp *la, struct work *k)
         k->w.turn = la->ops->each;
         if (!e) e = lf_make(&la->f, &k->lw.dir, &k->lw.ent, k->buf, 8, want, &fresh);
         k->w.turn = 0;                           /* (from here on each write has passed the gate) */
+        if (!e && la->f.bare) while ((e = lf_clear(&la->f, &k->io, k->buf, 8)) > 0) { }
         if (want && la->f.sectors < want) tight = 1;
         want = 0;
         if (over(la)) return;
