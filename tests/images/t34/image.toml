@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+name = "t34"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport",
+              "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/usb",
+              "boards/ap30/panel", "ui/console", "services/input", "services/usb", "tests/images/t34"]
+image = "T34.IMG"
+# Reads one register of each SD/eMMC controller outside its data path; their addresses are in one function only.
+mkimage_flags = "--storage-in t34_host"
+
+[image]
+data_limit = 0x03010000
