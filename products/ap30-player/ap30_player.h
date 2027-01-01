@@ -21,9 +21,6 @@ struct brapp *ap30_browser(void);                /* the folders' service, after 
 struct settings *ap30_settings(void);            /* with its lock */
 struct cfg_io;
 int ap30_own_area(struct cfg_io *io, uint32_t *lba);      /* MUNIX's area on the internal flash (munix/part.h): 1 = there */
-struct ui_thm;
-/* PART_EARLY: who gives the start-up and power-off screens the chosen theme's file; buf: UI_THM_MAX bytes */
-void ap30_card_theme(const struct ui_thm *(*fn)(void *buf));
 int ap30_dsp_add(const struct player_dsp *stage);        /* PART_EARLY only: a sound stage, after those before it */
 struct fs_vol *ap30_card(void);                  /* the microSD's */
 fsw_write_fn ap30_card_write(void);              /* how files get written on it, in the card's task, whichever card is in; NULL:

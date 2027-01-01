@@ -56,7 +56,7 @@
 #include "munix/disp.h"
 #include "munix/settings.h"
 #include "munix/cfgstore.h"
-#include "munix/ui_card.h"
+#include "name_px.h"
 #include "munix/ui_theme_gen.h"
 #include "munix/plug.h"
 #include "munix/ui.h"
@@ -780,28 +780,18 @@ static void base_screen(const char *title, const char *why)
     disp_wait();
 }
 
-static const struct ui_thm *(*card_theme)(void *buf);        /* a part's: the chosen theme's file, or NULL */
-void ap30_card_theme(const struct ui_thm *(*fn)(void *buf)) { card_theme = fn; }
-/* the start-up and the power-off screen (munix/ui_card.h): the chosen theme file's, else the built-in theme's. Only while no app runs: the copy is read into the app's arena */
-static void card_screen(enum ui_card kind)
+/* the start-up and the power-off screen: the name, in the chosen theme's colours */
+_Static_assert(NAME_PX_X + NAME_PX_W <= DISP_W && NAME_PX_Y + NAME_PX_ROWS <= DISP_H, "the name on the screen");
+static void name_screen(void)
 {
-    const struct ui_thm *file = 0;
-    int at = (int)(ui_theme_by_id(set.v.theme) - ui_themes);
-    _Static_assert(CFG_BUF_AP30_PLAYER_ARENA_SIZE >= UI_THM_MAX, "a theme file in the arena");
-    if (card_theme && !srv_brs.busy)             /* (the app was stopped in a request that still writes there) */
-        file = card_theme((void *)CFG_BUF_AP30_PLAYER_ARENA_BASE);
-    int b = file ? ui_thm_base(file, ui_themes, UI_THEMES) : -1;
-    if (b >= 0) at = b; else file = 0;
-    struct ui_canvas c;
     if (!fb_need()) return;
-#if BOARD_DISPLAY_FB_COLUMNS_RTL
-    ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
-#else
-    ui_canvas_rows(&c, disp_fb(), DISP_W, DISP_H, DISP_W);
-#endif
+    const struct ui_theme *t = ui_theme_by_id(set.v.theme);
     disp_wait();
-    ui_card(&c, &ui_themes[at], file, kind, ui_tab->name, -1);
-    disp_touch(0, DISP_W - 1);
+    disp_fill(0, 0, DISP_W - 1, DISP_H - 1, t->bg);
+    int y = NAME_PX_Y;
+    for (const uint8_t *p = name_px; *p; y += p[0], p += 2u + 2u * p[1])
+        for (const uint8_t *r = p + 2; r < p + 2u + 2u * p[1]; r += 2)
+            disp_fill(NAME_PX_X + r[0], y, NAME_PX_X + r[1] - 1, y + p[0] - 1, t->text);
     disp_flush();
 }
 
@@ -982,7 +972,7 @@ static void power_off(void)
     if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     sound_off();
     keep_all();
-    card_screen(UI_CARD_OFF);
+    name_screen();
     disp_wait();
     if (light_due) light_on(&light, 1);          /* from a dark screen: the main loop, which would do it, is over */
     k_sleep(700u * MS);
@@ -1180,7 +1170,7 @@ static void base_entry(void *arg)
     app.conf = &app_conf;
     k_confine_arena((uintptr_t)ARENA, ARENA_SIZE);
     parts_start(PART_EARLY);
-    card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
+    name_screen();                               /* until the UI's first frame */
     uint32_t card_t = now_ms();
     if (!card_err || ivol_ok) player_start(!card_err);
     else log_msg("NO VOLUME: THE PLAYER WAITS FOR A CARD");

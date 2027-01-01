@@ -94,12 +94,13 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   its two 8 KiB transfer buffers (`products/ap30-player/workram`, which the library borrows while it builds its index) and
   the USB tasks' stacks live in PMU-SRAM; reads into memory that DMAC1 is not known to
   reach (PMU-SRAM, HIGHRAM0) go by PIO.
-* **Start-up and power-off screens (UI backlog S-9, `ui/core/card.c`):** the chosen theme's, drawn by the base: at
-  start from the moment the settings are read until the UI's first frame (nothing waits for it), and for 0.7 s when an
-  app asks for the power-off (`SYSI_POWER_OFF`) or Power is held. The base then keeps the place and the settings, ends the app, draws the
-  screen and releases the supply; where USB power keeps the chip on it stays dark until Power is pressed anew. A theme
-  file's own screens need its copy on the internal flash, so they need `flash_settings` (below); without it a theme
-  file shows the built-in theme's.
+* **Start-up and power-off screens:** the firmware's name in the chosen colours, drawn by the base: at start from the
+  moment the settings are read until the UI's first frame (nothing waits for it), and for 0.7 s when an app asks for the
+  power-off (`SYSI_POWER_OFF`) or Power is held. The base then keeps the place and the settings, ends the app, draws the
+  screen and releases the supply; where USB power keeps the chip on it stays dark until Power is pressed anew. The
+  drawing is `products/ap30-player/ui/look/name.txt`; `namepix.py` beside it makes the rows the base draws (1 KB). No
+  text or font is drawn by the base, which makes its code 8.8 KB smaller than with the kit's start screen
+  (`ui/core/card.c`, where a theme file can bring its own pictures); that one stays in the kit for other firmwares.
 * **The start (2026-12-27):** the image has a small first stage (`products/first-stage`, `soc/rknanod/first`): the
   boot loader reads only that, and it reads the rest itself, at the internal flash's full speed. Each part is
   checked by its CRC, with three tries; when one stays bad, it restarts into the loader's USB mode with a cable in,
@@ -238,14 +239,12 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   Case, accents, spaces and signs don't count, and kana are alike with and without their marks. An app asks for it
   (`LIB_SEARCH`, `munix/svc_library.h`); this image has no screen for it yet. In ap30emu with 4,010 songs, 12 hits come
   after 31 to 222 ms, and a search without any takes 0.2 s. Without the part the code is 1,056 bytes smaller.
-* **Theme files (UI backlog S-1):** `.mthm` files in `.munix/themes` on the internal volume and the card, at most 32,
-  listed by name; the internal volume's wins a name that is on both. The base lists and reads them for the UI app
-  (`munix/svc_theme.h`) on the browser's task and checks their fixed fields; the app checks their CRCs. In ap30emu, 40
-  files on an exFAT card during playback: 26 ms for the first list, then from RAM, and about 1 ms to read a theme. The
-  chosen name is a setting (0x010A), kept like the others. **Not usable with the player's own look:** a theme file
-  builds on the kit's dark or light theme, and this image has neither, so its UI app is built without the code that reads
-  them. The player's two colourings are blue and pale
-  (`products/ap30-player/ui/look`); Settings > Screen > Colours lists only them.
+* **Theme files (UI backlog S-1): not in this player** since 2027-01-01. A theme file builds on the kit's dark or light
+  theme, and this image has neither. The part stays in the repository for other firmwares (`products/ap30-player/themes`
+  with `services/appsrv/theme`, `munix/svc_theme.h`): it lists `.mthm` files in `.munix/themes` on the internal volume
+  and the card, at most 32, and reads them for the UI app, which checks their CRCs. In ap30emu, 40 files on an exFAT
+  card during playback: 26 ms for the first list, then from RAM, and about 1 ms to read a theme. The player's two
+  colourings are blue and pale (`products/ap30-player/ui/look`); Settings > Screen > Colours lists only them.
 * **Folders:** up to 4096 playable files, 128 of them held at a time (F-005), names cut at 39 characters.
 
 ## Emulator check (2026-12-24, ap30emu v0.1.2-5)
@@ -407,7 +406,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 e61114003130b336e10311227a1a16b1a5bb05a374cda2276ea2e18620ec9ecf. The version of 8e4d7b4
+Image sha256 2f9c23708e20522e3cf0289dff9d02d2a80bb62bb9d7f9a1291d826ce19f2d52. The version of 8e4d7b4
 (2027-01-01) is aba1dbc4f2751dda54b3b8ba1dce7320c883d526d52f0e637e701c711264f8cf; its own page named an older sum by mistake.
 
 ## Runs

@@ -18,6 +18,13 @@ sources = ["main.c"]
 include = ["."]
 uses = ["card_detect"]
 
+# the name on the start-up and power-off screen, as rows of pixels
+[[generated]]
+files = ["name_px.h"]
+command = "products/ap30-player/ui/look/namepix.py products/ap30-player/ui/look/name.txt --out {out}/name_px.h"
+deps = ["products/ap30-player/ui/look/namepix.py", "products/ap30-player/ui/look/name.txt"]
+include = ["."]
+
 # the player's folder tables, given through player_cfg (player.own_tables off; theme work, 2026-12-26: 18 KB from
 # SYSRAM0 to the app arena): the pager's keys (F-005), one chunk's tracks (128 x 16 B), their names (128 x 40 B) and
 # the extents of the track being fed (256). CPU only (no DMA into them); NOLOAD and kept through a reset: the player

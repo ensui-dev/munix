@@ -20,9 +20,9 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "services/cfgstore", "services/power", "services/powerloop", "services/hooks", "services/lend", "services/light", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/library/index", "services/appsrv/library", "services/appsrv/library_task", "services/appsrv/library_play", "services/appsrv/library_favs", "services/library/playlists", "services/library/search",
-              "services/appsrv/browser", "services/favs", "services/appsrv/favs", "services/appsrv/font", "services/appsrv/theme", "services/appsrv/settings", "services/appsrv/system",
+              "services/appsrv/browser", "services/favs", "services/appsrv/favs", "services/appsrv/font", "services/appsrv/settings", "services/appsrv/system",
               "soc/rknanod/usb", "services/usb", "products/ap30-player/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/workram", "products/ap30-player/usb",
-              "products/ap30-player/themes", "products/ap30-player/eq",
+              "products/ap30-player/eq",
               "products/ap30-player/guard", "products/ap30-player/fonts", "products/ap30-player/favs",
               "products/ap30-player/library", "products/ap30-player/library_favs", "products/ap30-player/playlists", "products/ap30-player/search", "products/ap30-player/apps", "apps/wasmvm"]
 image = "AP30PLAY.IMG"

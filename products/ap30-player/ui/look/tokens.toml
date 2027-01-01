@@ -27,7 +27,7 @@ body    = { smooth = 14, pixel = 14, bold = true, large = { smooth = 16, pixel =
 label   = { smooth = 14, pixel = 14, bold = true, large = { smooth = 16, pixel = 16 } }   # a row
 title   = { smooth = 12, pixel = 12, bold = true }      # the two bands
 heading = { smooth = 16, pixel = 16, bold = true }      # the song on its own screen
-hero    = { smooth = 24, pixel = 32, bold = true }     # the main menu's word mark (retro)
+hero    = { smooth = 24, pixel = 16, bold = true }      # not drawn by this player
 
 # the sizes (b: bold) whose glyph lines are not linked into the image but read from its font file through the UI
 # app's glyph cache, as the Large sizes without a table are (it saves the base's code space), and the characters of each
@@ -35,7 +35,7 @@ hero    = { smooth = 24, pixel = 32, bold = true }     # the main menu's word ma
 # every unit, {name} = the product's name (its manifest's [ui] name; ui_vol_text(): "40", "62%", "-12.5 dB", "Off"). All metrics stay
 [type.stored]
 smooth = { 17b = "", 24b = "{name} 0123456789%-.dBOf" }
-pixel = { 16b = "", 32b = "{name} 0123456789%-.dBOf" }
+pixel = { 16b = "" }
 
 [bars]
 status_h = 24                  # the band at the top
