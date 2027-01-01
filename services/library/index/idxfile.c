@@ -94,7 +94,7 @@ int ix_part_open(struct ix_s *s, struct ix_w *w, unsigned part, uint32_t sectors
 {
     uint32_t left = w->x->copy - w->next;
     if (part >= IX_PARTS || w->part[part].at) return IX_ERANGE;
-    if (sectors > left || !left) return IX_EFULL;
+    if (w->next > w->x->copy || sectors > left || !left) return IX_EFULL;
     *s = (struct ix_s){ .w = w, .buf = buf, .wide = 1, .part = (uint8_t)part };
     w->part[part].at = w->next;
     w->next += sectors ? sectors : left;

@@ -277,7 +277,7 @@ static int open_index(struct libapp *la, struct work *k)
     la->f.vsectors = la->card->sectors;
     k->x.cur = -1;
     if (!la->f.v || fs_state(la->f.v) != FS_READY || lf_open(&la->f, &k->lw.dir, &k->lw.ent) ||
-        ix_open(&k->x, &la->f.io, la->f.copy, k->buf)) return 0;
+        lq_open(&k->x, &la->f.io, la->f.copy, k->buf)) return 0;
     const struct li_meta *m = (const struct li_meta *)(const void *)k->x.meta;
     return k->x.cur >= 0 && m->serial == la->f.serial && m->sectors == la->f.vsectors;
 }
@@ -343,7 +343,7 @@ static void run(struct libapp *la, struct work *k)
         b->serial = la->f.serial;
         b->sectors = la->f.vsectors;
         if (have && !all && !tries) {
-            if (ix_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
+            if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
             running = b;
             e = lb_same(b);
             running = 0;
@@ -368,7 +368,7 @@ static void run(struct libapp *la, struct work *k)
         want = 0;
         if (over(la)) return;
         if (e) { fail(la, problem_of(e)); return; }
-        if (ix_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
+        if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
         b->scratch = 2u * la->f.copy;
         b->scratch_n = la->f.sectors - 1u - b->scratch;
         b->most = tight ? 0 : LIBAPP_SONGS(la->f.sectors);

@@ -45,6 +45,9 @@ class LibbuildHost(unittest.TestCase):
                 f.write(text)
             self.run_in(tmp, ["take", cards], ["-I" + tmp, *flags])
 
+    def test_states_that_do_not_fit(self):       # (M-124)
+        self.run_it(["odd"], ["-DLB_SAVE_EVERY=16u", "-DMAXN=2000", "-DDISK=4096"])
+
     def test_large(self):
         self.run_it(["large"], [])
 

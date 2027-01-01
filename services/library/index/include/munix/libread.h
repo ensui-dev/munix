@@ -71,6 +71,8 @@ int lq_row(struct lib_reader *q, uint32_t num, struct lib_row *r);
 /* name `num` of a kind (LIB_R_ARTIST, _ALBUM, _GENRE) as a row */
 int lq_name_row(struct lib_reader *q, unsigned kind, uint32_t num, struct lib_row *r);
 int lq_rec(struct lib_reader *q, uint32_t num, struct lib_rec *rec);
+/* ix_open; a copy whose counts don't fit its parts doesn't count */
+int lq_open(struct ix *x, const struct ix_io *io, uint32_t copy_sectors, uint32_t *buf);
 /* entry i (size bytes) of a part */
 int lq_get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32_t size);
 /* a sector of the reader's for the caller, until its next call but lq_match, lq_named and lq_rec */

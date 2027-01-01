@@ -250,6 +250,7 @@ static int songs(struct lib_reader *q, uint32_t num, uint32_t *first, uint32_t *
 {
     struct li_list l;
     TRY(one(q, num, &l));
+    if (l.first > q->x->part[LI_LIST_SONGS].bytes / 4u || l.n > q->x->part[LI_LIST_SONGS].bytes / 4u - l.first) return LQ_EIO;
     *first = l.first;
     *n = l.n;
     return LQ_OK;
@@ -264,6 +265,7 @@ static int row(struct lib_reader *q, uint32_t num, struct lib_row *r)
     r->songs = l.n;
     r->kind = LIB_R_PLAYLIST;
     __builtin_memcpy(r->text, l.name, sizeof r->text);
+    r->text[sizeof r->text - 1u] = 0;
     return LQ_OK;
 }
 static int find(struct lib_reader *q, const uint32_t id[2], uint32_t *at)

@@ -20,6 +20,27 @@ static int get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32
 
 int lq_get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32_t size) { return get(q, part, i, to, size); }
 
+/* do the header's counts fit the parts (M-124)? */
+static int counted(const struct ix *x)
+{
+    const struct li_meta *m = (const struct li_meta *)(const void *)x->meta;
+    const struct ix_part *p = x->part;
+    const uint32_t n = m->songs;
+    if (n > LI_FIRST_MAX || !m->folders || m->folders > 0xFFFFu || m->artists > NM_MAX || m->albums > NM_MAX || m->genres > NM_MAX ||
+        m->shown > m->artists + 1u || m->art_albums > n || m->gen_albums > n || m->lists > LI_LISTS_MAX) return 0;
+    return p[LI_FOLDERS].bytes == m->folders * 32u && p[LI_SONGS].bytes == n * 32u && p[LI_ARTISTS].bytes == (m->artists + 2u) * 32u &&
+           p[LI_ALBUMS].bytes == (m->albums + 2u) * 32u && p[LI_GENRES].bytes == (m->genres + 2u) * 32u && p[LI_BY_TITLE].bytes == n * 4u &&
+           p[LI_BY_ARTIST].bytes == n * 4u && p[LI_BY_ALBUM].bytes == n * 4u && p[LI_BY_GENRE].bytes == n * 4u &&
+           p[LI_SHOWN].bytes == m->shown * 2u && p[LI_ART_ALBUMS].bytes == m->art_albums * 8u && p[LI_GEN_ALBUMS].bytes == m->gen_albums * 8u &&
+           p[LI_LETTERS].bytes == 16u * COL_LETTERS && p[LI_BY_NAME].bytes == n * 8u && p[LI_LISTS].bytes == m->lists * 128u;
+}
+int lq_open(struct ix *x, const struct ix_io *io, uint32_t copy_sectors, uint32_t *buf)
+{
+    int e = ix_open(x, io, copy_sectors, buf);
+    if (!e && x->cur >= 0 && !counted(x)) x->cur = -1;
+    return e;
+}
+
 /* number i of an order, or of the artists shown */
 static int number(struct lib_reader *q, unsigned part, uint32_t i, uint32_t *n)
 {
@@ -51,7 +72,9 @@ static int between(struct lib_reader *q, unsigned part, uint32_t names, uint32_t
     TRY(get(q, part, num, &o[0], sizeof o[0]));
     TRY(get(q, part, num + 1u, &o[1], sizeof o[1]));
     s->first = link ? o[0].link : o[0].first;
-    s->n = (link ? o[1].link : o[1].first) - s->first;
+    const uint32_t end = link ? o[1].link : o[1].first, most = !link ? lq_meta(q)->songs : part == LI_ARTISTS ? lq_meta(q)->art_albums : lq_meta(q)->gen_albums;
+    if (s->first > end || end > most) return LQ_EIO;
+    s->n = end - s->first;
     return LQ_OK;
 }
 static int run_songs(struct lib_reader *q, unsigned part, uint32_t runs, uint32_t i, struct li_run *r, uint32_t *n)
@@ -59,6 +82,7 @@ static int run_songs(struct lib_reader *q, unsigned part, uint32_t runs, uint32_
     struct li_run next = { .first = lq_meta(q)->songs };
     TRY(get(q, part, i, r, sizeof *r));
     if (i + 1u < runs) TRY(get(q, part, i + 1u, &next, sizeof next));
+    if (r->first > next.first || next.first > lq_meta(q)->songs) return LQ_EIO;
     *n = next.first - r->first;
     return LQ_OK;
 }
@@ -229,6 +253,7 @@ static int name_row(struct lib_reader *q, unsigned kind, uint32_t num, struct li
     if (num > names) return LQ_EINVAL;
     TRY(get(q, part[kind], num, &o[0], sizeof o[0]));
     TRY(get(q, part[kind], num + 1u, &o[1], sizeof o[1]));
+    if (o[0].first > o[1].first || o[1].first > m->songs) return LQ_EIO;
     r->kind = (uint8_t)kind;
     r->num = num;
     r->songs = o[1].first - o[0].first;

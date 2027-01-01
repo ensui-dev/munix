@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "munix/crc32.h"
 #include "munix/libbuild.h"
 #include "munix/libfile.h"
 #include "munix/libid.h"
@@ -115,10 +116,13 @@ static void clear(void) { nfiles = ndirs = 0; add_dir(0, ""); }
 static uint8_t disk[DISK * 512];
 static uint32_t copy, scr, scr_n, ops, fail_at, halt_at, cut_at, off, nrd, nwr, srd, swr, writes_ok, keep;
 static struct ix x;
+static int odd;                                  /* saved states that don't fit: a sector outside is an error, as in libfile.c */
+static int outside(uint32_t s, uint32_t n) { return odd && (s >= scr + scr_n || n > scr + scr_n - s); }
 static int rd(void *c, uint32_t s, uint32_t n, void *d)
 {
     (void)c;
     CHECK(n && n <= 8u);
+    if (outside(s, n)) return -5;
     CHECK(n && s + n <= scr + scr_n && !((uintptr_t)d & 3u));
     CHECK(!b.stop);
     if (off || ++ops == fail_at) return -5;
@@ -131,6 +135,7 @@ static int wr(void *c, uint32_t s, uint32_t n, const void *d)
 {
     (void)c;
     CHECK(n && n <= 8u);
+    if (outside(s, n)) return -5;
     CHECK(writes_ok && n && s + n <= scr + scr_n && !((uintptr_t)d & 3u));
     CHECK(s >= scr || (s / copy == (s + n - 1u) / copy && s / copy != keep));   /* never the copy that counts */
     CHECK(!b.stop);
@@ -586,6 +591,79 @@ static void bad_saves(void)
     }
 }
 
+/* Saved states that don't fit (M-124): each word changed in turn. Whatever comes of it, the build stays inside its arrays and
+   ends, and the one after it is as always. Then the unfinished copy's own words, from which the later steps go on */
+static void odd_states(void)
+{
+    static uint8_t start[DISK * 512], stopped[DISK * 512];
+    static uint32_t s[128];
+    static const uint32_t to[] = { 0xFFFFFFFFu, 0, 0x80000000u, 0x75757575u, 1, 0x7FFFFFFFu, 0x00010000u, 0x20202020u, 65520u, 0xFFFF0000u };
+    what = "saved states that don't fit";
+    card(1200, 1200);
+    mixed(7, 60);
+    memcpy(start, disk, sizeof start);
+    ops = 0;
+    CHECK(build(0) == LB_OK);
+    uint32_t all = ops, tried = 0, went_on = 0, phases = 0;
+    verify();
+    remember_index();
+    for (uint32_t f = all / 7u; f < all; f += all / 7u) {
+        memcpy(disk, start, sizeof start);
+        CHECK(ix_open(&x, &io, copy, s) == IX_OK);
+        ops = 0;
+        halt_at = f;
+        CHECK(build(0) == LB_ESTOP);
+        halt_at = b.stop = 0;
+        memcpy(stopped, disk, sizeof stopped);
+        const uint32_t at = b.save_at, len = (scr + scr_n - at) / 2u, tag0 = tag_reads;
+        uint32_t h[2][10], new = 2;
+        for (uint32_t i = 0; i < 2; i++) {
+            memcpy(h[i], stopped + (at + i * len) * 512u, sizeof h[i]);
+            if (h[i][9] == munix_crc32(0, h[i], 36u) && h[i][0] && (new == 2 || h[i][3] > h[new][3])) new = i;
+        }
+        if (new == 2) continue;                  /* (nothing saved yet, or taken back) */
+        phases |= 1u << h[new][4];
+        odd = 1;
+        uint8_t *body = disk + (at + new * len + 1u) * 512u;
+        const uint32_t words = (len - 6u) * 128u;                   /* (the last five sectors are contents, not state) */
+        for (uint32_t w = 0; w < words + 2u; w++)
+            for (uint32_t k = 0; k < (w < words ? 2u : 4u); k++) {
+                uint32_t n[10], v = to[(w * 3u + k * 7u + f / 7u) % (sizeof to / sizeof *to)];
+                memcpy(disk, stopped, sizeof stopped);
+                memcpy(n, h[new], sizeof n);
+                if (w < words) memcpy(body + w * 4u, &v, 4);
+                else n[w == words ? 4 : 3] = w == words ? k : 0;     /* the phase; the state's number */
+                n[6] = munix_crc32(0, body, (len - 1u) * 512u);
+                n[9] = munix_crc32(0, n, 36u);
+                memcpy(disk + (at + new * len) * 512u, n, sizeof n);
+                CHECK(ix_open(&x, &io, copy, s) == IX_OK);
+                tag_reads = 0;
+                int r = build(0);
+                CHECK(r == LB_OK || r == LB_EIO || r == LB_EROOM || r == LB_EMOVED);
+                went_on += r == LB_OK && tag_reads < (uint32_t)nsong;
+                tried++;
+                if (r == LB_OK) { load(); if (w % 8u) continue; }
+                CHECK(ix_open(&x, &io, copy, s) == IX_OK && build(1) == LB_OK);
+                same_index();
+            }
+        (void)tag0;
+        for (uint32_t t = 0; t < 1000u; t++) {
+            memcpy(disk, stopped, sizeof stopped);
+            for (uint32_t k = 0; k < 6u; k++) {
+                uint32_t v = to[rnd(10)] ^ (rnd(2) ? rnd(0xFFFFFFu) : 0u);
+                memcpy(disk + rnd((at - 1u) * 128u) * 4u % (k & 1u ? 60u * 512u : at * 512u), &v, 4);
+            }
+            CHECK(ix_open(&x, &io, copy, s) == IX_OK);
+            int r = build(0);
+            CHECK(r == LB_OK || r == LB_EIO || r == LB_EROOM || r == LB_EMOVED);
+            tried++;
+        }
+        odd = 0;
+    }
+    CHECK(tried > 8000 && went_on > 1000 && phases == 6u);
+    printf("%u changed states, %u of them gone on from\n", tried, went_on);
+}
+
 #ifndef LIBBUILD_PARTS_ONLY                      /* (test_libread.c takes the volumes and the card from here) */
 /* What a build leaves, whole or stopped, for a program with another version of the index (file: its cards, one behind the
    other): that one must begin from nothing, as on an empty card. The volume is the same in both */
@@ -630,6 +708,7 @@ int main(int argc, char **argv)
         printf("ok\n");
         return 0;
     }
+    if (argc > 1 && argv[1][0] == 'o') { odd_states(); printf("ok\n"); return 0; }
     if (argc > 1) goto big_ones;
     static uint8_t first[LI_PARTS][DISK * 256 / 8];
     static uint8_t held[DISK * 512];

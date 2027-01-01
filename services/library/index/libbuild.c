@@ -261,6 +261,35 @@ static __attribute__((noinline)) int old_song(struct lb *b, struct old *o, const
 /* ---- songs */
 struct songs { struct ix_s rec, text; struct run file, ents, refs; uint32_t n; };
 
+/* where everything goes: worked out from the count and the card's room alone, so the same again when a saved state goes on */
+static int layout(struct lb *b, struct songs *o)
+{
+    uint32_t rest, total = b->total;
+    int e;
+    __builtin_memset(o, 0, sizeof *o);
+    /* the scratch space: two sort areas, the file names' letters and the entries' numbers for `cap` songs, the
+       rest for the names */
+    uint32_t all = b->save_at ? b->save_at - b->scratch : b->scratch_n;
+    b->cap = total < LI_FIRST_MAX ? total : LI_FIRST_MAX - 1u;
+    while (b->cap && (2u * xs_sectors(b->cap + 1u) + (b->cap + 31u) / 32u * 2u) > all * 2u / 3u) b->cap -= (b->cap + 63u) / 64u;
+    b->sort_area = xs_sectors(b->cap + 1u);
+    b->letters_at = b->scratch + 2u * b->sort_area;
+    b->refs_at = b->letters_at + (b->cap + 31u) / 32u;
+    b->ents_at = b->refs_at + (b->cap + 31u) / 32u;
+    if (b->ents_at + 8u > b->scratch + all) return LB_EROOM;
+    rest = b->scratch + all - b->ents_at;
+    uint32_t fin = rest / 9u + 1u;               /* 2 bytes for each entry of 16 */
+    b->fin_at = b->ents_at + rest - fin;
+    b->ents_cap = (rest - fin) * 32u;
+    if (b->ents_cap > fin * 256u) b->ents_cap = fin * 256u;
+    if ((e = ix_err(ix_part_open(&o->rec, &b->w, LI_SONGS, (b->cap + 15u) / 16u + 1u, sector(b, 0)))) != LB_OK ||
+        (e = ix_err(ix_part_open(&o->text, &b->w, LI_TEXTS, 0, sector(b, 1)))) != LB_OK) return e;
+    o->file = (struct run){ b->letters_at, 0, sector(b, 2) };
+    o->ents = (struct run){ b->ents_at, 0, sector(b, 3) };
+    o->refs = (struct run){ b->refs_at, 0, sector(b, 8) };
+    return LB_OK;
+}
+
 /* ---- the state on the card: two places used in turn, each a header, lb from `w` on, struct songs, and the songs'
    five half full sectors */
 #define SAVE_MAGIC (0x3356534Du + IX_VERSION)    /* "MSV3": with every change of what is saved, another; an index of
@@ -321,14 +350,82 @@ static int head_of(struct lb *b, uint32_t i, struct save *h)
     if (b->x->io->rd(b->x->io->ctx, b->save_at + i * SAVE_SECTORS, 1, sector(b, 7))) return 0;
     __builtin_memcpy(h, sector(b, 7), sizeof *h);
     return h->magic == SAVE_MAGIC && h->own == munix_crc32(0, h, sizeof *h - 4u) && h->serial == b->serial &&
-           h->seq == b->x->max_seq && h->size == SAVE_BYTES && (h->no & 1u) == i;
+           h->seq == b->x->max_seq && h->size == SAVE_BYTES && h->no && (h->no & 1u) == i;
 }
+/* Is a saved state one to go on from (M-124)? Where things lie, in RAM and on the card, is never taken from it: that is worked
+   out as at the start, from the count just made (c). Only what tells how far the work was, and its results so far, come from
+   the file, and each is checked. 0: it doesn't fit */
+struct now { struct ix_w w; struct li_meta m; uint32_t total; };
+/* one of them in the buffer's sector i, not on the stack: nobody uses 5 and 6 before the next song */
+_Static_assert(sizeof(struct now) <= 512u, "a sector");
+static struct now *kept(struct lb *b, uint32_t i)
+{
+    struct now *c = (struct now *)(void *)sector(b, i);
+    c->w = b->w;
+    c->m = b->m;
+    c->total = b->total;
+    return c;
+}
+static uint32_t sectors_of(const struct ix_part *p) { return p->bytes / 512u + (p->bytes % 512u != 0); }
+static __attribute__((noinline)) int far_as(struct lb *b, struct songs *o, const struct now *c, uint32_t phase)
+{
+    const struct now *t = kept(b, 5);
+    const struct li_meta *m = &t->m;
+    const struct songs then = *o, *was = &then;
+    b->careful = 0;
+    b->total = c->total;
+    b->m = c->m;
+    if (b->nsample > 32u || b->thin > 31u) return 0;
+    if (phase == AT_SONGS) {
+        b->w = c->w;
+        __builtin_memset(b->letter, 0xFF, sizeof b->letter);
+        if (layout(b, o)) return 0;
+        uint32_t n = was->n, room = o->text.end - b->w.part[LI_TEXTS].at;
+        if (n > b->cap || was->rec.bytes != n * sizeof(struct lib_rec) || was->file.n != n || was->refs.n != n || !was->ents.n ||
+            was->ents.n > b->ents_cap || was->text.bytes % 4u || was->text.bytes / 512u >= room) return 0;
+        o->n = o->file.n = o->refs.n = n;
+        o->ents.n = was->ents.n;
+        o->rec.bytes = was->rec.bytes;
+        o->rec.crc = was->rec.crc;
+        o->text.bytes = was->text.bytes;
+        o->text.crc = was->text.crc;
+        return 1;
+    }
+    if (phase != AT_ORDERS) return 0;
+    struct ix_part *p = b->w.part;
+    const uint32_t first = c->w.part[LI_FOLDERS].at, next = b->w.next, copy = b->x->copy;
+    if (next < first || next > copy) return 0;
+    for (unsigned i = 0; i < IX_PARTS; i++)
+        if (p[i].at ? p[i].at < first || p[i].at > next || sectors_of(&p[i]) > next - p[i].at : p[i].bytes) return 0;
+    if (p[LI_FOLDERS].at != first || p[LI_FOLDERS].bytes != c->w.part[LI_FOLDERS].bytes || m->songs > c->total ||
+        p[LI_SONGS].bytes != m->songs * sizeof(struct lib_rec) || p[LI_BY_TITLE].bytes != m->songs * 4u) return 0;
+    const uint32_t names[3] = { m->artists, m->albums, m->genres };
+    for (unsigned k = 0; k < 3; k++)
+        if (names[k] > NM_MAX || p[LI_NAMES + k].bytes != (names[k] + 2u) * sizeof(struct li_name)) return 0;
+    /* the areas of the sorts: layout() opens the first parts for it, and then those saved count again */
+    b->w = c->w;
+    if (layout(b, o)) return 0;
+    b->w = t->w;
+    b->w.x = b->x;
+    b->w.to = c->w.to;
+    if (m->songs > b->cap) return 0;
+    b->m.songs = m->songs;
+    b->m.left_out = c->total - m->songs;
+    b->m.artists = m->artists;
+    b->m.albums = m->albums;
+    b->m.genres = m->genres;
+    b->m.various = m->various;
+    o->n = m->songs;                             /* (the letters' rows are taken as they are: numbers for a reader, who looks) */
+    return 1;
+}
+
 /* the state saved last, if it belongs to the folders just counted: its phase, else 0 (then lb is as it was) */
 static __attribute__((noinline)) uint32_t load(struct lb *b, struct songs *o, uint32_t queued)
 {
     struct save h[2];
     const struct ix_io *d = b->x->io;
     if (!b->save_at) return 0;
+    const struct now *c = kept(b, 6);
     int ok[2] = { head_of(b, 0, &h[0]), head_of(b, 1, &h[1]) };
     b->saves = ok[0] ? h[0].no : 0;
     if (ok[1] && h[1].no > b->saves) b->saves = h[1].no;
@@ -342,13 +439,7 @@ static __attribute__((noinline)) uint32_t load(struct lb *b, struct songs *o, ui
             if (d->rd(d->ctx, at + 1u + k, 1, p)) { b->err = LB_EIO; return 0; }
             if (p == sector(b, 7)) piece(b, o, k, (uint8_t *)p, 1);
         }
-        b->w.x = b->x;
-        o->rec.w = o->text.w = &b->w;
-        o->rec.buf = sector(b, 0);
-        o->text.buf = sector(b, 1);
-        o->file.buf = sector(b, 2);
-        o->ents.buf = sector(b, 3);
-        o->refs.buf = sector(b, 8);
+        if (!far_as(b, o, c, h[i].phase)) return 0;
         b->err = LB_OK;
         b->read = o->n;
         forget(b);
@@ -373,13 +464,13 @@ static void sampled(struct lb *b, uint32_t h)
 {
     if (h & ((1u << b->thin) - 1u)) return;
     for (unsigned i = 0; i < b->nsample; i++) if (b->sample[i] == h) return;
-    while (b->nsample == 32u) {
+    while (b->nsample == 32u && b->thin < 31u) {      /* (more bits than that there aren't) */
         unsigned n = 0;
         b->thin++;
         for (unsigned i = 0; i < 32u; i++) if (!(b->sample[i] & ((1u << b->thin) - 1u))) b->sample[n++] = b->sample[i];
         b->nsample = (uint8_t)n;
     }
-    if (!(h & ((1u << b->thin) - 1u))) b->sample[b->nsample++] = h;
+    if (b->nsample < 32u && !(h & ((1u << b->thin) - 1u))) b->sample[b->nsample++] = h;
 }
 /* not fewer than there are, but for bad luck: three times the usual error of such a count is added */
 static uint32_t different(const struct lb *b, uint32_t ents)
@@ -457,29 +548,9 @@ static __attribute__((noinline)) int song(struct lb *b, struct songs *o, const s
 
 static __attribute__((noinline)) int songs_begin(struct lb *b, struct songs *o)
 {
-    uint32_t rest, total = b->total, va;
-    int e;
-    __builtin_memset(o, 0, sizeof *o);
-    /* the scratch space: two sort areas, the file names' letters and the entries' numbers for `cap` songs, the
-       rest for the names */
-    uint32_t all = b->save_at ? b->save_at - b->scratch : b->scratch_n;
-    b->cap = total < LI_FIRST_MAX ? total : LI_FIRST_MAX - 1u;
-    while (b->cap && (2u * xs_sectors(b->cap + 1u) + (b->cap + 31u) / 32u * 2u) > all * 2u / 3u) b->cap -= (b->cap + 63u) / 64u;
-    b->sort_area = xs_sectors(b->cap + 1u);
-    b->letters_at = b->scratch + 2u * b->sort_area;
-    b->refs_at = b->letters_at + (b->cap + 31u) / 32u;
-    b->ents_at = b->refs_at + (b->cap + 31u) / 32u;
-    if (b->ents_at + 8u > b->scratch + all) return LB_EROOM;
-    rest = b->scratch + all - b->ents_at;
-    uint32_t fin = rest / 9u + 1u;               /* 2 bytes for each entry of 16 */
-    b->fin_at = b->ents_at + rest - fin;
-    b->ents_cap = (rest - fin) * 32u;
-    if (b->ents_cap > fin * 256u) b->ents_cap = fin * 256u;
-    if ((e = ix_err(ix_part_open(&o->rec, &b->w, LI_SONGS, (b->cap + 15u) / 16u + 1u, sector(b, 0)))) != LB_OK ||
-        (e = ix_err(ix_part_open(&o->text, &b->w, LI_TEXTS, 0, sector(b, 1)))) != LB_OK) return e;
-    o->file = (struct run){ b->letters_at, 0, sector(b, 2) };
-    o->ents = (struct run){ b->ents_at, 0, sector(b, 3) };
-    o->refs = (struct run){ b->refs_at, 0, sector(b, 8) };
+    uint32_t va;
+    int e = layout(b, o);
+    if (e) return e;
     for (unsigned k = 0; k < 3; k++) nm_begin(&b->names[k]);
     __builtin_memset(b->kinds, 0, sizeof b->kinds);
     b->nsample = b->thin = 0;
@@ -546,7 +617,7 @@ static __attribute__((noinline)) int songs(struct lb *b, struct songs *o, int al
 /* ---- sorting */
 static void letter(struct lb *b, unsigned list, unsigned l, uint32_t row)
 {
-    if (b->letter[list][l] == 0xFFFFFFFFu) b->letter[list][l] = row;
+    if (l < COL_LETTERS && b->letter[list][l] == 0xFFFFFFFFu) b->letter[list][l] = row;
 }
 
 struct naming { struct lb *b; struct ix_s out; unsigned kind; };
