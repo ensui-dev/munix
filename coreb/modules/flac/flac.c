@@ -449,14 +449,17 @@ static int subframe(int32_t *s, uint32_t n, unsigned bps)
             c[i] = sext(get(prec), prec);
         }
         if (residual(s, n, order)) return -1;
-        /* the HIFIACC experiment (design_review A3): mode chosen by core A, orders 3-32 only (1-2 are wrong on it) */
+        /* HIFIACC, when core A chose it: the samples the CPU gives (device, M12a A3), orders 3-32 only (1-2 are wrong on
+           it). Refused, nothing ran and the CPU does it; lost (or unknown, before module ABI 1.6), the block is corrupt */
         uint32_t mode = svc->abi >= 0x00010002u && svc->accel ? svc->accel(COREB_ACC_MODE, 0) : COREB_ACC_CPU;
-        if (mode == COREB_ACC_HIFI && order >= 3u) {
-            if (svc->hifi_lpc(s, n, c, order, (unsigned)shift))
-                return -1;                      /* failed inside the filter: the residuals are gone, a corrupt block */
+        int hw = mode == COREB_ACC_HIFI && order >= 3u ? svc->hifi_lpc(s, n, c, order, (unsigned)shift) : HIFI_REFUSED;
+        if (!hw) {
+            /* done */
+        } else if (hw != HIFI_REFUSED || (mode == COREB_ACC_HIFI && order >= 3u && svc->abi < 0x00010006u)) {
+            return -1;
         } else if (mode == COREB_ACC_VERIFY && order >= 3u && n <= VERIFY_MAX) {
             for (uint32_t i = 0; i < n; i++) vbuf[i] = s[i];
-            int hw = svc->hifi_lpc(vbuf, n, c, order, (unsigned)shift);
+            hw = svc->hifi_lpc(vbuf, n, c, order, (unsigned)shift);
             uint32_t t0 = svc->time_us();
             lpc_predict(s, n, c, order, (unsigned)shift, 1);
             svc->accel(COREB_ACC_CPU_US, svc->time_us() - t0);

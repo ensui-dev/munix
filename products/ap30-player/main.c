@@ -168,7 +168,7 @@ _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector bu
 static struct player_cfg pcfg = {
     .read = player_read, .vol = { &bvol, 0 }, .dead = &slot.dead,
     .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
-    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .res_read = blob_read, .dsp = dsp, .ndsp = 0, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
+    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .res_read = blob_read, .dsp = dsp, .ndsp = 0, .coreb_hz = 100000000u, .accel_mode = COREB_ACC_HIFI, .vol_level = 41, .log = plog,
     .phase = pphase, .start_idle = 1,
     .page_keys = (struct pg_key *)CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE,
     .page_counts = (uint16_t *)(CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE + PAGE_KEYS * sizeof(struct pg_key)),

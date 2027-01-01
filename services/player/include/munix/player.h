@@ -278,7 +278,7 @@ struct player_stats {
                                                        directory, module load), as read_us_max is for the stream */
     volatile uint32_t meas_fs_x100, meas_min_x100, meas_max_x100;
     volatile uint32_t reclocks, rc_off_us, rc_pdn_us, rc_start_us, rc_on_us, rc_total_us, rc_max_us;
-    volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;
+    volatile uint32_t int2_acc, soak_int2, soak_t0_ms, soak_under0, soak_res0;    /* int2_*: only with player.dac_errors */
     volatile uint32_t dsp_stages, dsp_sends, dsp_errors;            /* stages placed, parameter sends, failures */
     volatile uint32_t scan_ms, tag_files, tag_sectors;              /* the folder scan; tags read (as tracks open) */
     volatile uint32_t left_out, bad_tracks;     /* playable files past the player's options tracks /

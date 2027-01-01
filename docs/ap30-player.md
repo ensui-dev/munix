@@ -24,8 +24,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **The EQ:** the stage `PEQB` on core B with its core-A half (`services/eq`). The stored EQ setting (key 0x0110) is
   applied at boot and whenever the key changes, so a UI only stores it (or sets it live with `PL_DSP_SET`).
   The stage is a part of the store too (`peq.mmod`), read into core B's memory each time core B starts. Without it the music plays
-  without the EQ, and the setting says "failed". For stereo FLAC
-  with more than 16 bits above 96 kHz the EQ is off: core B has no time for both (M-187).
+  without the EQ, and the setting says "failed". Beside stereo FLAC with more than
+  16 bits above 96 kHz there is time for one band, as long as the chip's FLAC filter (HIFIACC) works; if it fails, the EQ goes off
+  for such files, in the middle of a song too (M-187). For DSD it is always off.
 * **The power manager** (`services/power`, as T15):
   * Power's short press switches the screen off and on; held alone for 2 s it switches the player off (below; the
     hardware's own cut comes at about 8 s and saves nothing);
@@ -162,10 +163,13 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     has changed, only the sectors that differ; the file's CRCs tell a copy cut short by a power loss. With the card out
     the UI reads its chosen theme from the copy too.
 * **Known limit (M-061):** uncompressed 192 kHz music on the internal volume can have a 40 ms gap during a long save.
-* **FLAC with 24 bits at 192 kHz can still drop out, but only extreme files** (M-186): in ap30emu four made-up files in the
-  usual form, two of which had gaps before, play without any, and so does one with blocks of 8,192 samples. Very loud files
-  with such blocks and files with predictors of order 32 throughout take longer to decode than they play. At 96 kHz the
-  heaviest file that could be made plays without gaps. Not measured on a player.
+* **FLAC uses the chip's own filter, HIFIACC** (predictors of order 3 to 32; M12a's device run compared 6,734 subframes with the
+  CPU's, all equal). In ap30emu, with the filter's time fitted to that run, eight demanding 24-bit files (seven at 192 kHz, one at
+  96; blocks of 8,192 samples and order 32 throughout among them) play without gaps and exact from the first sample. If the filter
+  stops answering, one block (4,096 samples in the test) is silent and the CPU decodes from there on; the heaviest files can then
+  drop out (M-186). The player itself has not been run on a device with the filter on.
+* **Known limit (M-201): DSD128 drops out.** Core B at 100 MHz decodes it more slowly than it plays (M12a's device run: 98 %, with
+  underruns). DSD64 plays, at 86 %.
 
 * **Memory watch (`products/ap30-player/guard`, since 2026-12-30):** `kernel/guard` looks at the player's code, read-only data
   and vector table, 4 KiB every 100 ms, and at every task's record each time. Damage ends in a restart that goes on with
@@ -406,7 +410,7 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 2f9c23708e20522e3cf0289dff9d02d2a80bb62bb9d7f9a1291d826ce19f2d52. The version of 8e4d7b4
+Image sha256 d3e084aca1c253641de46141cd7a2cf29db8cf345c5e46cceb9b6628aa4c4fa5. The version of 8e4d7b4
 (2027-01-01) is aba1dbc4f2751dda54b3b8ba1dce7320c883d526d52f0e637e701c711264f8cf; its own page named an older sum by mistake.
 
 ## Runs

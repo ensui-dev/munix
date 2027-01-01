@@ -49,7 +49,7 @@ enum { PL_OPEN_OK = 0, PL_OPEN_VOLUME,  /* its volume can't be read */
 /* struct pl_status dsp_off: why the EQ runs fewer bands than chosen for the file playing, or none */
 enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
        PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD, and stereo FLAC with more
-                                           than 16 bits above 96 kHz) */
+                                           than 16 bits above 96 kHz while HIFIACC is off or failed) */
        PL_DSPOFF_BUDGET,                /* some left out for time (a costlier decoder, today Opus; a high rate) */
        PL_DSPOFF_MISSING };             /* core B's half couldn't be loaded: none runs, whatever is chosen */
 /* The volume is a level, 0 to 100: 0 is silent, 1 to 100 are -80 to -1 dB in steps the DAC has exactly: 1 dB up to

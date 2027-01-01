@@ -18,6 +18,7 @@ import struct
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or shutil.which("clang")
@@ -159,6 +160,28 @@ class FlacHost(unittest.TestCase):
             with self.subTest(name):
                 path, frames = self.encode(name, ch, bps, rate, n, opts, seed=hash(name) & 0xFFFF)
                 self.check_exact(path, frames, ch, bps)
+
+    def test_accelerator(self):
+        """HIFIACC (played by the harness): done, refused, lost in the middle of a song, and an executive before ABI 1.6"""
+        for name, bps, opts in (("hw16", 16, ["-8", "-b", "1024"]),
+                                ("hw24", 24, ["-8", "--lax", "-l", "32", "-e", "-b", "1024"])):
+            path, frames = self.encode(name, 2, bps, 44100, 20480, opts)
+            cpu = self.check_exact(path, frames, 2, bps)
+            def run(how):
+                with unittest.mock.patch.dict(os.environ, HIFI=how):
+                    return self.decode(path)[1]
+            self.assertEqual(run("fine"), cpu)
+            self.assertEqual(run("refused"), cpu)
+            for how in ("lost 9", "old 9"):     # one block is missing or silent; the CPU decodes all after it
+                with self.subTest(name + " " + how):
+                    got = run(how)
+                    same = next(i for i, (a, b) in enumerate(zip(got, cpu)) if a != b)
+                    self.assertEqual(same % 2048 // 2, 0)
+                    self.assertGreater(same, 0)
+                    self.assertEqual(got[-4096:], cpu[-4096:])
+                    self.assertLessEqual(len(cpu) - len(got), 2048)
+                    tail = len(cpu) - same - 2048
+                    self.assertEqual(got[-tail:], cpu[-tail:])
 
     def test_wasted_bits(self):
         # 24-bit file whose low 8 bits are always zero: the encoder marks them as wasted bits

@@ -69,6 +69,11 @@ type = "bool"
 default = true
 doc = "Log lines about everything the player does, for the test images' pages. Off: only what went wrong, a few words and a number each, which saves about 3 KB of code."
 
+[options.dac_errors]
+type = "bool"
+default = false
+doc = "While music plays, read the DAC's errors about its sound input (INT_STATUS2) every 500 ms into player_stats.int2_acc and soak_int2, for a page that shows them. Off, both stay 0, whatever the DAC says."
+
 [about]
 title = "Playback"
 text = "Plays music files in order. Without it there is no music."

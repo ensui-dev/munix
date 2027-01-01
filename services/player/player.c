@@ -1582,6 +1582,7 @@ static uint32_t last_seg_id, last_end_id;        /* an underrun counts only whil
 static uint32_t last_seg_at;                     /* and has written audio since its segment began here (M-041) */
 static uint32_t play_logged;                     /* the stream whose PLAY line was logged */
 static int in_underrun;
+static uint8_t fast_flac;                        /* the song needs HIFIACC for the EQ to have room */
 /* has the output passed what core B wrote? Until its first audio is written, a stream that opens slowly has only silence
    to play: no underrun */
 static void underrun_look(void)
@@ -1704,14 +1705,16 @@ static void handle_event(const struct coreb_rec *r)
         last_seg_id = r->w[0];
         last_seg_at = r->w[1];
         playing_fmt = tk_fmt(t);
-        {   /* DSD takes most of core B (ap30emu at 100 MHz: DSD64 about 80 %), and so does FLAC with 24 bits above 96 kHz
-               (65-84 % at 192 kHz; one band more and it ran dry): the stages are told, the EQ stays off.
+        {   /* DSD takes most of core B (at 100 MHz: DSD64 86 % on the device): the stages are told, the EQ stays off. So does
+               FLAC with 24 bits above 96 kHz on the CPU (65-84 % at 192 kHz). With HIFIACC it takes 37-46 % there, the EQ's
+               one band 32-35 % (ap30emu), until the block fails (the main loop looks).
                Opus leaves less than the PCM formats (ap30emu at 100 MHz: 34 % at 88 kbit/s, 44 % at 257, 48 % at 513,
                62 % for the costliest file seen, a VBR of steady tones; M-019): the stages may take DSP_PERMILLE_OPUS,
                which keeps that file near 85 % with the EQ's four bands */
+            fast_flac = playing_fmt == FMT_FLAC && COREB_SEG_RATE(r->w[5]) > 96000u && COREB_SEG_BITS(r->w[5]) > 16u &&
+                        COREB_SEG_CH(r->w[5]) > 1u;
             int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF ||
-                        (playing_fmt == FMT_FLAC && COREB_SEG_RATE(r->w[5]) > 96000u && COREB_SEG_BITS(r->w[5]) > 16u &&
-                         COREB_SEG_CH(r->w[5]) > 1u);
+                        (fast_flac && (cfg->accel_mode != COREB_ACC_HIFI || CB->hifi_fails));
             uint32_t pm = playing_fmt == FMT_OPUS ? DSP_PERMILLE_OPUS : 0u;
             if (heavy != dsp_heavy || pm != dsp_permille) { dsp_heavy = heavy; dsp_permille = pm; dsp_dirty = 1; }
         }
@@ -2881,7 +2884,9 @@ void player_task(void *arg)
     player_st.state = 1;
 
     phase(0x20);
+#if CFG_PLAYER_DAC_ERRORS
     uint32_t t_int = now_ms();
+#endif
     struct player_stats *s = &player_st;
     for (;;) {
         if (cmd_off) off_now();
@@ -2987,16 +2992,19 @@ void player_task(void *arg)
             early_chunk();                       /* with the input ring well filled */
         for (int k = 0; s->coreb_ok && !s->card_out && k < 4 && feed_step(); k++)
             read_at_answer(0);                   /* core B may be waiting on one: not behind four card reads */
+#if CFG_PLAYER_DAC_ERRORS
         if (now_ms() - t_int >= 500u && dac_up) {
             uint8_t v;
             if (cs43198_read(&dac, CS43198_INT_STATUS2, &v) == 0) { s->int2_acc |= v; s->soak_int2 |= v; }
             t_int = now_ms();
         }
+#endif
         volume_cmd();
         if (!s->card_out)
             commands();
         if (!s->card_out && s->paused && pause_t >= 0 && pause_t < ntrk)
             paused_facts(pause_t);
+        if (fast_flac && !dsp_heavy && CB->hifi_fails) { dsp_heavy = 1; dsp_dirty = 1; }   /* in mid-song: the CPU from here */
         if (dsp_dirty && s->out_on)
             dsp_send(s->out_fs);
         look_next();

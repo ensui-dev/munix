@@ -43,12 +43,31 @@ static void h_log(const char *s) { fprintf(stderr, "module: %s\n", s); }
 static uint32_t h_time(void) { return 0; }
 static uint32_t h_size(void) { return in_size; }
 
+/* the accelerator: none (mode CPU), or played by plain C with HIFI=fine | refused | lost N (the Nth call and on: lost,
+   then refused, as the executive does) | old N (the same from an executive before 1.6, which said -1 for both) */
+static int hifi_mode;                            /* 0 none, 1 fine, 2 refused, 3 lost, 4 old */
+static unsigned hifi_at, hifi_calls;
 static int h_hifi(int32_t *s, uint32_t n, const int32_t *q, unsigned o, unsigned sh)
 {
-    (void)s; (void)n; (void)q; (void)o; (void)sh;
-    return -1;                                   /* no accelerator on the host */
+    hifi_calls++;
+    if (hifi_mode < 1 || hifi_mode == 2 || (hifi_mode > 2 && hifi_calls > hifi_at))
+        return HIFI_REFUSED;
+    if (hifi_mode > 2 && hifi_calls == hifi_at) {
+        for (uint32_t i = 0; i < n; i++) s[i] = 0x5A5A5A5A;
+        return hifi_mode == 3 ? HIFI_LOST : -1;
+    }
+    for (uint32_t i = o; i < n; i++) {
+        int64_t a = 0;
+        for (unsigned k = 0; k < o; k++) a += (int64_t)q[k] * s[i - 1u - k];
+        s[i] = (int32_t)((uint32_t)s[i] + (uint32_t)(a >> sh));
+    }
+    return 0;
 }
-static uint32_t h_accel(uint32_t what, uint32_t arg) { (void)what; (void)arg; return 0; }   /* mode CPU */
+static uint32_t h_accel(uint32_t what, uint32_t arg)
+{
+    (void)arg;
+    return what == COREB_ACC_MODE && hifi_mode && !(hifi_mode > 2 && hifi_calls >= hifi_at) ? 1u : 0u;   /* COREB_ACC_HIFI */
+}
 static uint32_t cont;                            /* --chain: the next open continues the previous stream */
 static uint32_t h_cont(void) { return cont; }
 /* 1.5: read_at, as the executive gives it: only during open() and seek(), the sequential stream does not move */
@@ -68,7 +87,7 @@ static uint32_t h_read_at(uint32_t off, void *dst, uint32_t n)
     fseek(in, here, SEEK_SET);
     return (uint32_t)got;
 }
-static const struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel,
+static struct coreb_svc svc = { COREB_MOD_ABI, h_read, h_skip, h_pos, h_log, h_time, h_size, h_hifi, h_accel,
                                       h_cont, h_read_at };
 
 /* one whole file into out (the --chain / --cut modes); 0 or the failing step */
@@ -109,6 +128,13 @@ static int whole(const struct coreb_module *m, const char *path, FILE *out)
 
 int main(int argc, char **argv)
 {
+    const char *hw = getenv("HIFI");
+    if (hw) {
+        hifi_mode = *hw == 'f' ? 1 : *hw == 'r' ? 2 : *hw == 'l' ? 3 : 4;
+        const char *at = strchr(hw, ' ');
+        hifi_at = at ? (unsigned)atoi(at) : 1u;
+        if (hifi_mode == 4) svc.abi = 0x00010005u;
+    }
     if (argc >= 4 && (!strcmp(argv[1], "--chain") || !strcmp(argv[1], "--cut"))) {
         const struct coreb_module *m = &coreb_module_entry;
         FILE *out = fopen(argv[2], "wb");
