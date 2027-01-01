@@ -112,7 +112,7 @@ int cs43198_play_setup(struct cs43198 *d, const struct cs43198_play *p, cs43198_
                        struct cs43198_trace *t);
 /* DS 5.6.1 pop-free PCM power-up: ASP on, output on, 12 ms */
 int cs43198_output_on(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43198_trace *t);
-/* DS 5.5.1: output off, wait for PDN_DONE (up to 300 ms), ASP off. 1: no PDN_DONE; the ASP is left on, and its clocks must
+/* DS 5.5.1: output off, wait for PDN_DONE (up to 600 ms), ASP off. 1: no PDN_DONE; the ASP is left on, and its clocks must
    go on (without them the part may need a reset): silence the lines behind it, then take its supply away */
 int cs43198_output_off(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43198_trace *t);
 /* everything back to the reset power-down value (0xFE) */

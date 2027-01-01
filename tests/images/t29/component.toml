@@ -9,7 +9,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 requires = ["system", "board", "kernel", "kernel-user", "port-cpu", "screen", "disp", "dmac", "mshc", "input", "power", "fs",
             "blk", "part", "cardslot", "inflash", "res", "app-run", "app-files", "browser", "appsrv", "appsrv-display",
-            "appsrv-input", "appsrv-browser", "appsrv-apps", "coreclk", "console"]
+            "appsrv-input", "appsrv-browser", "appsrv-apps", "console"]
 sources = ["main.c"]
 include = ["."]
 uses = ["card_detect"]

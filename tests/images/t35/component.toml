@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T35: what does an access to core B's side do while its power domain is off, and does the watchdog end it?
+[component]
+name = "t35"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input"]
+sources = ["main.c", "access.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# which access is under way, and how each ended: read again after a watchdog reset
+[[buffer]]
+name = "t35_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x100

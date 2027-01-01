@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
 #
-# T28: how long writes to the internal flash take, by size and order (decision D-017 stage 1): only the last 896 KiB of
+# T28: how long writes to the internal flash take, by size and order (decision D-017 stage 1): only the last 512 KiB of
 # MUNIX's own area, through the write guard. docs/t28.md.
 [component]
 name = "t28"

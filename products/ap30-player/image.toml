@@ -8,7 +8,7 @@ name = "ap30-player"
 title = "namixOS"                                # its own name, as Settings > About writes it (D-046)
 version = "0.1.0-dev"                            # the product's version (D-024: SemVer; kernel/VERSION is the kernel's)
 board = "boards/ap30/board.toml"
-components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "kernel/guard", "sdk",
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "kernel/clock", "kernel/guard", "sdk",
               "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/pwm", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/coreclk", "soc/rknanod/dmac",
               "soc/rknanod/system", "boards/ap30/base",
               "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "drivers/cs43198", "soc/rknanod/coreb",

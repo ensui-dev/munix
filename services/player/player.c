@@ -18,7 +18,6 @@
 #include "config.h"
 #include "rknanod/memmap.h"
 #include "rknanod/gpio.h"
-#include "rknanod/grf.h"
 #include "rknanod/cru.h"
 #include "rknanod/mailbox.h"
 #include "munix/kernel.h"
@@ -2102,8 +2101,8 @@ static int off_dac(void)
         cs43198_read(&dac, CS43198_PDN, &v) || cs43198_write(&dac, CS43198_PDN, (uint8_t)(v | CS43198_PDN_HP)))
         return 0;                                /* it doesn't answer: the lines alone */
     uint8_t pdn = (uint8_t)(v | CS43198_PDN_HP | CS43198_PDN_ASP), done = 0;
-    for (int i = 0; i < 80 && !(done & CS43198_INT_PDN_DONE); i++) {
-        k_sleep(1u * MS);                        /* seen: at once after a long mute, 50 ms after a short one */
+    for (int i = 0; i < 400 && !(done & CS43198_INT_PDN_DONE); i++) {
+        k_sleep(1u * MS);                        /* seen: at once after a long mute, 50 ms after a short one, 272 ms at 176.4 kHz (T22) */
         if (cs43198_read(&dac, CS43198_INT_STATUS1, &done)) return 0;
     }
     if (!(done & CS43198_INT_PDN_DONE)) return 0;
@@ -2797,10 +2796,7 @@ void player_task(void *arg)
     vol_set(cfg->vol_level < 0 ? 0u : (unsigned)cfg->vol_level > lim ? lim : (unsigned)cfg->vol_level);
     player_st.repeat = cfg->repeat <= PLAYER_REPEAT_OFF ? cfg->repeat : PLAYER_REPEAT_LIST;
     player_st.folder[0] = '-';
-    /* the audio lines GPIO2_1, GPIO2_2, GPIO2_14, GPIO1_4 and GPIO0_12 as GPIO; driven only by this task */
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x003Cu, 0u);
-    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x0300u, 0u);
-    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x0300u, 0u);
+    /* the audio lines are GPIOs since the board's start; only this task drives them from here on */
     rk_i2c_init(DAC_BUS, DAC_ROUTE, SCL_HZ);
     rk_i2s1_init();
 

@@ -37,6 +37,8 @@ struct area {
 #define AREA_FAV_COUNT     288u
 #define AREA_INDEX_SECTOR  416u                  /* the internal volume's library index */
 #define AREA_INDEX_COUNT   384u                  /* two copies of 128 and 128 for sorting */
+#define AREA_TEST_SECTOR   800u                  /* the test images' saved logs (docs/testlog.md): no firmware uses it */
+#define AREA_TEST_COUNT    224u                  /* 7 logs of 32 */
 
 /* a piece of the area; io: absolute sectors, 0 = ok. It must live as long as the piece */
 struct area_flash {

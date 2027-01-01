@@ -34,7 +34,7 @@ jobs:
         run: |
           for p in tests/images/*/image.toml products/ap30-player/image.toml products/stopwatch/image.toml; do
             echo "::group::$p"
-            make PRODUCT="$p"
+            make SPARE=256 PRODUCT="$p"
             echo "::endgroup::"
           done
       - name: Image list

@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[run]
+date = "2027-01-01"
+image = "t28"
+procedure = "docs/t28.md"
+result = "pass"
+
+[build]
+image_file = "T28.IMG"
+image_sha256 = "8891832a9f97318462d0ca0e5ef360abc864fdd66a30f2c3cdf727305d19b17d"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t28/image.toml"   # of that day's sources
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+
+[method]
+readout = "photos"
+
+[[check]]
+criterion = "all sectors read back right, none refused"
+result = "yes"
+
+[[check]]
+criterion = "nothing written outside sectors 1024 to 2047 of the area"
+result = "the flash read before and after: no other change"
+
+[[check]]
+criterion = "average per write, in order, 1 / 8 / 32 / 128 sectors"
+result = "679 / 1116 / 3139 / 11283 us"
+
+[[check]]
+criterion = "in turn at 2 / 5 places, 1 sector each"
+result = "669 / 5643 us"

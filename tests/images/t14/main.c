@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * T14: core A's clock while the music plays (docs/design_review.md C8). The M12a player (services/player, EQ flat)
- * with core A switchable at run time between 200, 100 and 50 MHz by key A: only core A's divider and the APB divider
+ * with core A at 200, 100 and 50 MHz in turn, by itself, then saved in the log; by hand with key A after B: only core A's divider and the APB divider
  * change (rk_clk_core_div), the PLL keeps running, so core B stays at 100 MHz and the APB clock at 25 MHz. The SD
  * DMA channel is paused around the switch; the I2S channel keeps running (its clock is the ACODEC PLL). Page 1 shows
  * the clocks, FREE (loop rounds per second of a lowest-priority task: the CPU the player leaves) and the counters
@@ -37,6 +37,7 @@
 #include "munix/coreb_proto.h"
 #include "munix/player.h"
 #include "munix/eq.h"
+#include "munix/testlog.h"
 
 /* track i as the player copies it out (a ring of four: a few in one expression stay valid) */
 static const struct player_track *trk_at(int i)
@@ -55,6 +56,8 @@ static const struct player_track *trk_at(int i)
 static int clk_rc = 99;
 static uint32_t sys_hz = 48000000u;
 static unsigned clk_level;                       /* T14: 0 200, 1 100, 2 50 MHz core A */
+static volatile int music;                       /* the UI task has measured without it: the player may start */
+static volatile int given_up;                    /* no card, no files: there will be no music */
 static volatile uint32_t spins, free_per_s;
 static void spin_entry(void *arg) { (void)arg; for (;;) spins++; }
 
@@ -164,7 +167,7 @@ static const struct k_task_def player_def = { "player", player_task, &pcfg, s_pl
 static void main_entry(void *arg)
 {
     (void)arg;
-    k_sleep(300u * MS);
+    while (!music) k_sleep(20u * MS);
     /* experiment (docs/design_review.md C4): Up held while the image starts runs core B at 200 MHz with one more
        HIGHRAM response cycle, instead of 100 MHz single-cycle; the screen's decode and EQ shares compare the two */
     if (input_key_down() == KEY_UP)
@@ -183,7 +186,7 @@ static void main_entry(void *arg)
     mshc_use_dma((int)SD_DMA_CH);
     mshc_sleep_while_waiting(1);               /* design_review S2: sleep, do not spin, during DMA reads */
     phase(0x08);
-    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
+    if (gpio_read(BOARD_PIN_CARD_DETECT) != 0) { given_up = 1; log_msg("NO MICROSD CARD"); for (;;) k_sleep(1000u * MS); }
     int sd_err = sd_identify(&card, MSHC_SDMMC);
     if (!sd_err && card.is_sd && sd_set_width4(&card) == 0) {
         sd_set_clock(&card, 25000000u);
@@ -191,15 +194,16 @@ static void main_entry(void *arg)
             sd_set_clock(&card, 50000000u);
     }
     card.dma = 1;
-    if (sd_err) { log_msg("SD IDENTIFY FAILED"); for (;;) k_sleep(1000u * MS); }
+    if (sd_err) { given_up = 1; log_msg("SD IDENTIFY FAILED"); for (;;) k_sleep(1000u * MS); }
     static uint32_t s0[128];
     static struct part_sd0 m;
     if (sd_read(&card, 0, 1, s0) || !part_map_sd0(&m, (const uint8_t *)s0, card.sectors)) {
+        given_up = 1;
         log_msg("SD: NO VOLUME");
         for (;;) k_sleep(1000u * MS);
     }
     static struct fs_vol vol;                    /* the player's */
-    if (fs_mount(&vol, vol_rd, 0, m.start, m.sectors)) { log_msg("SD: NO FILE SYSTEM"); for (;;) k_sleep(1000u * MS); }
+    if (fs_mount(&vol, vol_rd, 0, m.start, m.sectors)) { given_up = 1; log_msg("SD: NO FILE SYSTEM"); for (;;) k_sleep(1000u * MS); }
     pcfg.vol[0] = &vol;
     pcfg.stage = stage;
     k_task_create(&t_player, &player_def);      /* the engine (services/player) */
@@ -431,6 +435,87 @@ static void draw_page(void)
     last_end = row_y < PANEL_H ? row_y : PANEL_H;
 }
 
+static void set_level(unsigned k)
+{
+    static const uint8_t divs[3] = { 1, 2, 4 }, apbs[3] = { 3, 2, 1 };
+    clk_level = k;
+    rk_dma_pause(SD_DMA_CH, 1);
+    (void)rk_clk_core_div(divs[k], apbs[k]);
+    rk_dma_pause(SD_DMA_CH, 0);
+    sys_hz = rk_clk_sys_hz();
+    input_set_core_hz(sys_hz);
+}
+
+/* ---- by itself: every clock without music and with it, into the log (docs/testlog.md) ------------------------------------ */
+#define SETTLE 3u                                /* seconds before the figures count */
+static uint32_t breaks(void) { struct cb_snap c; cb_snap(&c); return player_st.underruns + player_st.i2s_underruns + player_st.ring_stops + c.pcm_resyncs; }
+static uint32_t spins_in(uint32_t ms) { uint32_t s = spins; k_time_t t = port_now(); k_sleep(ms * MS); return (uint32_t)((uint64_t)(spins - s) * MS / (uint32_t)(port_now() - t)); }
+static int song_is(const char *name)
+{
+    int t = -1; uint32_t f;
+    if (!player_head(&t, &f) || t < 0) return 0;
+    const char *n = trk_at(t)->name;
+    while (*name && *n == *name) { n++; name++; }
+    return !*name;
+}
+static void by_itself(void)
+{
+    static const char *const mhz[3] = { "200", "100", "50" };
+    static const char *const names[9] = { "FREE 200", "FREE 100", "FREE 50", "DECODE 200", "DECODE 100", "DECODE 50", "PCM MS 200", "PCM MS 100", "PCM MS 50" };
+    uint32_t idle[3];
+    int ok = 1;
+    for (unsigned i = 0; i < 9; i++) tl_metric(i, names[i]);
+    tl_busy("  PART 1 OF 2: WITHOUT MUSIC");
+    k_sleep(500u * MS);
+    for (unsigned k = 0; k < 3; k++) {
+        set_level(k);
+        idle[k] = spins_in(2000u);
+        tl_line("NO MUSIC, "); tl_str(mhz[k]); tl_str(" MHZ: FREE "); tl_dec(idle[k]); tl_str(" ROUNDS/MS"); tl_end();
+    }
+    set_level(0);
+    tl_busy("  PART 2 OF 2: WITH MUSIC, ONE MINUTE");
+    music = 1;
+    int t = -1; uint32_t f = 0;
+    for (unsigned i = 0; i < 100u && !given_up && !(player_head(&t, &f) && t >= 0); i++) k_sleep(100u * MS);
+    if (t < 0) { tl_note("NO MUSIC: NO CARD OR NO FILES"); tl_result(0, "NO MUSIC, SO HALF OF IT IS MISSING"); return; }
+    for (unsigned i = 0; i < 40u && !song_is("12_V1024"); i++) { player_cmd(PLAYER_NEXT, 0); k_sleep(400u * MS); }
+    int right = song_is("12_V1024");
+    player_cmd(PLAYER_REPEAT, 1 + PLAYER_REPEAT_SONG);
+    (void)player_head(&t, &f);
+    tl_line(right ? "SONG 12_V1024, " : "ANOTHER SONG, "); tl_dec(trk_at(t)->rate); tl_str(" HZ "); tl_dec(trk_at(t)->bits); tl_str(" BIT"); tl_end();
+    static const uint8_t order[6] = { 0, 1, 2, 0, 2, 0 };    /* every direction of a switch once */
+    for (unsigned n = 0; n < 6; n++) {
+        unsigned k = order[n];
+        uint32_t b0 = breaks();
+        tl_line("TO "); tl_str(mhz[k]); tl_str(" MHZ"); tl_end();
+        set_level(k);
+        k_sleep(SETTLE * 1000u * MS);
+        uint32_t b1 = breaks(), sum = 0, secs = n < 3 ? 10u : 3u;
+        for (unsigned s = 0; s < secs; s++) {
+            struct cb_snap c0, c1;
+            cb_snap(&c0);
+            k_time_t t0 = port_now();
+            uint32_t fr = spins_in(1000u), us = (uint32_t)((port_now() - t0) / K_TICKS_PER_US), fill;
+            cb_snap(&c1);
+            fill = c1.ok ? c1.pcm_wr - player_st.played : 0u;
+            sum += fr;
+            tl_sample(k, fr);
+            tl_sample(3u + k, (c1.dec_us_sum - c0.dec_us_sum) / (us / 1000u));           /* per mille of core B */
+            tl_sample(6u + k, player_st.out_fs && fill <= COREB_PCM_FRAMES ? fill * 1000u / player_st.out_fs : 0u);
+        }
+        uint32_t b2 = breaks();
+        tl_line("   FREE "); tl_dec(sum / secs); tl_str(", OF IDLE "); tl_dec(sum / secs * 100u / (idle[k] ? idle[k] : 1u)); tl_str("%, BREAKS "); tl_dec(b1 - b0); tl_str("+"); tl_dec(b2 - b1); tl_end();
+        if (b2 != b0) ok = 0;
+    }
+    tl_line("CARD READS, SLOWEST "); tl_dec(player_st.read_us_max); tl_str(" US, ERRORS "); tl_dec(player_st.read_errs); tl_end();
+    if (player_st.read_errs) ok = 0;
+    (void)player_head(&t, &f);
+    if (!song_is("12_V1024") && right) tl_note("ANOTHER SONG PLAYED AT THE END");
+    player_cmd(PLAYER_PAUSE, 0);
+    k_sleep(1000u * MS);
+    tl_result(ok, ok ? "NO BREAK IN THE MUSIC AT ANY CLOCK" : "BREAKS OR READ ERRORS, SEE THE PAGES");
+}
+
 static void ui_entry(void *arg)
 {
     (void)arg;
@@ -443,11 +528,25 @@ static void ui_entry(void *arg)
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
     uint32_t last = 0;
+    struct input_event e;
+    int log = 1, at = 0;
+    by_itself();
+    (void)tl_save();
+    while (input_get(&e)) { }
+    (void)input_wheel_take();
+    tl_draw(0);
     for (;;) {
         uint32_t got;
         (void)k_wait(BIT_INPUT, 250u * MS, &got);
-        struct input_event e;
         int force = 0;
+        while (log && input_get(&e)) {           /* the log's pages, until B: by hand, as ever */
+            if (e.type == INPUT_SHORT_RELEASE && e.key == KEY_A) { tl_clear(); persist->code = 0; cpu_system_reset(); }
+            if (e.type != INPUT_PRESS) continue;
+            int pages = tl_pages();
+            if (e.key == KEY_LEFT || e.key == KEY_RIGHT) { at = (at + (e.key == KEY_RIGHT ? 1 : pages - 1)) % pages; tl_draw(at); }
+            if (e.key == KEY_B) { log = 0; force = 1; panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK); player_cmd(PLAYER_PAUSE, 0); }
+        }
+        if (log) continue;
         while (input_get(&e)) {
             if (e.type != INPUT_PRESS) continue;
             force = 1;
@@ -458,13 +557,7 @@ static void ui_entry(void *arg)
             if (e.key == KEY_UP) player_cmd(PLAYER_SEEK, 1);
             if (e.key == KEY_DOWN) player_cmd(PLAYER_SEEK, -1);
             if (e.key == KEY_A) {                /* C8: 200 -> 100 -> 50 MHz -> 200 */
-                static const uint8_t divs[3] = { 1, 2, 4 }, apbs[3] = { 3, 2, 1 };
-                clk_level = (clk_level + 1u) % 3u;
-                rk_dma_pause(SD_DMA_CH, 1);
-                (void)rk_clk_core_div(divs[clk_level], apbs[clk_level]);
-                rk_dma_pause(SD_DMA_CH, 0);
-                sys_hz = rk_clk_sys_hz();
-                input_set_core_hz(sys_hz);
+                set_level((clk_level + 1u) % 3u);
             }
             if (e.key == KEY_B) player_cmd(PLAYER_MUTE, !player_st.muted);
         }
@@ -479,9 +572,9 @@ static void ui_entry(void *arg)
 }
 /* ---- start ---------------------------------------------------------------------------------------- */
 static uint32_t s_main[512] __attribute__((aligned(8)));
-static uint32_t s_ui[768] __attribute__((aligned(8)));
+static uint32_t s_ui[1024] __attribute__((aligned(8)));
 static const struct k_task_def main_def = { "main", main_entry, 0, s_main, 512, 11 };
-static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 768, 10 };
+static const struct k_task_def ui_def = { "ui", ui_entry, 0, s_ui, 1024, 10 };
 static struct k_task t_spin;
 static uint32_t s_spin[128] __attribute__((aligned(8)));
 static const struct k_task_def spin_def = { "spin", spin_entry, 0, s_spin, 128, 1 };
@@ -511,14 +604,15 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     cru_reset(RST_GPIO1, 0);
 
     gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF3Cu, 0u);
+    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x0300u, 0u);
     gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
     gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
     GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
     GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
     /* card detect (GPIO0_11) as a GPIO input */
     gpio_set_input(BOARD_PIN_CARD_DETECT);
-    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x03C0u, 0u);
     /* wheel A, PLAYON, wheel B: GPIO, pulls off (stock) */
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0C03u, 0u);
     GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
@@ -538,6 +632,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     persist->phase = 0;
 
     rk_kport_time_init();
+    (void)tl_open("T14");
     /* 200 MHz system clock (the M4D / M4N setting: VCO 400 MHz, / 1 / 2, core / 1, APB / 8, SRAM response cycles
        on), so core B can run at PLL / 2 = 100 MHz, the fastest with single-cycle HIGHRAM (dualcore.md). Done before
        any task starts: nothing else uses a PLL-derived clock yet. On a failed lock the system stays on the crystal. */

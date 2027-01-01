@@ -57,8 +57,8 @@ static inline __attribute__((noreturn)) void rk_reboot(uint32_t marker)
         REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
         REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
     }
-    /* the system and the audio clock back to the 24 MHz crystal, core divider 1, APB / 2; no extra SRAM response
-     * cycles (TRM ch3.6, ch3.10, ch4 GRF_INTER_CON0) */
+    /* the system clock back to the 24 MHz crystal (the audio clock's choice, bit 5, stays), core divider 1, APB / 2;
+     * no extra SRAM response cycles (TRM ch3.6, ch3.10, ch4 GRF_INTER_CON0) */
     CRU_REG(CRU_MODE_CON) = RK_MASKED(0x3F01u, 0u);
     cpu_dsb();
     rk_reboot_spin(100u);

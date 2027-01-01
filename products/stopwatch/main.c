@@ -7,7 +7,7 @@
 #include "munix/system.h"
 #include "munix/board.h"
 #include "munix/screen.h"
-#include "munix/coreclk.h"
+#include "munix/clock.h"
 #include "munix/disp.h"
 #include "munix/input.h"
 #include "munix/power.h"
@@ -103,7 +103,8 @@ static const uint8_t ev_of[INPUT_KEY_COUNT] = {
     [KEY_A] = UI_EV_OK, [KEY_B] = UI_EV_BACK };
 
 static void light(int on) { board_backlight(on ? (unsigned)bright : 0u); }
-static void slow(int low) { input_set_core_hz(core_slow(low, 0)); }
+static struct k_clock_need need_screen;
+static void slow(int low) { (void)k_clock_need(&need_screen, low ? 0u : K_CLOCK_FULL); }
 static void screen(int off) { ui_pages_screen(&pages, !off); }
 static const struct pm_ops ops = { .backlight = light, .panel_sleep = board_screen_sleep, .clock_low = slow,
                                   .changed = screen };

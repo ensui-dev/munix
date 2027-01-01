@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T38: what ap30emu still guesses: the start state the boot loader leaves, its time, core B's late faults, card reads
+# after pauses, eight CPU rows. Runs by itself.
+[component]
+name = "t38"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk", "dmac",
+            "coreb-ctl", "mshc", "sdcard", "testlog"]
+sources = ["main.c", "rows.S", "coreb.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# what is under way, read again after a reset
+[[buffer]]
+name = "t38_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x200

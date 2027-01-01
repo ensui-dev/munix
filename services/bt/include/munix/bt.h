@@ -45,11 +45,13 @@ struct bt {
     uint8_t pushes, lag;                         /* polls sent to get it; how many the last one took: 0 = the module keeps up */
     uint8_t next;                                /* a command that waits for the module (its letter) */
     uint8_t spoke, keyed;                        /* the module said something by itself just now; that was a key */
-    uint8_t stir, redo;                          /* what the stream does is not known (a key, a connect); stopped only to be started */
+    uint8_t stream, turn;                        /* the stream runs, by our count; the answer to CC00 is due */
+    uint8_t keyword, odd;                        /* a play / pause word came on this link; they mean the other thing now */
     uint8_t proved;                              /* connected: a poll has shown it */
     uint8_t gone;                                /* "left" in the words of a connect: 1, then the polls since then + 1 */
     uint8_t deaf;                                /* 1: it streams but answers no more; 2: and something else is wanted */
     uint32_t asked, sent, noise, now;            /* ms: when it was told, the last command, its own words, this call */
+    uint32_t turned;                             /* ms: the last CC00 */
     uint32_t since, polled;                      /* ms: the state's start, the last poll */
     struct bt_dev dev;                           /* connected to, or being connected to */
     struct bt_dev found[BT_FOUND_MAX];
@@ -77,6 +79,9 @@ int bt_scan_stop(struct bt *b, uint32_t now);
 int bt_connect(struct bt *b, const struct bt_dev *d, uint32_t now);
 int bt_disconnect(struct bt *b, uint32_t now);
 void bt_playing(struct bt *b, int on);           /* the music runs / is paused: the module streams or rests */
+/* whether anything may be heard: the line that feeds the module stays off without it, as the module can play to a device
+   before anybody chose one */
+static inline int bt_sound(const struct bt *b) { return b->state == BT_CONNECTED && b->playing; }
 void bt_rx(struct bt *b, const uint8_t *p, uint32_t n, uint32_t now);
 void bt_tick(struct bt *b, uint32_t now);
 

@@ -28,6 +28,9 @@ CFLAGS    := $(ARCHFLAGS) -Os -g -std=c11 -ffreestanding -nostdlib -nostdinc -is
              -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
              -Wno-unused-parameter
 ASFLAGS   := $(ARCHFLAGS) -g
+# SPARE=n: the image must leave n bytes of the code's room free. GitHub's build asks for some, so that a player that only
+# just fits with one compiler is noticed before another one fails.
+SPARE     ?= 0
 LDFLAGS   := $(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections \
              -Wl,-Map,$(BUILD)/$(NAME).map -Wl,--no-warn-rwx-segments
 LDLIBS    :=
@@ -65,6 +68,8 @@ ROOM_4 := $(ROOM_2) -fno-tree-dominator-opts -fno-if-conversion
 ROOM := $(ROOM_4) -fno-inline-small-functions
 $(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,kernel arch soc)): ROOM :=
 $(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/player services/eq drivers)): ROOM := $(ROOM_4)
+# the parts of the chip that are set up once or seldom asked
+$(addprefix $(BUILD)/obj/soc/rknanod/,$(addsuffix /%.c.o,usb uart system adc pwm clk coreb coreclk)): ROOM := $(ROOM_4)
 # the library's own files (its index comes out the same, as fast: ap30emu, 4 010 songs), and the pictures
 $(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/library/index services/appsrv/library)): ROOM := $(ROOM_4) -fno-tree-sra
 $(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/image)): ROOM := $(ROOM_2)
@@ -225,7 +230,7 @@ STACK_RULE = $(CALL_WORDS) --canary $(call kernel_number,K_CANARY_WORDS) \
 $(ELF): tools/hardware.py tools/stackcheck.py kernel/include/munix/kernel.h
 $(ELF): $(OBJS) $(GEN)/image.ld $(GEN)/sources.mk tools/linkcheck.py
 	$(CC) $(LDFLAGS) -T $(GEN)/image.ld $(OBJS) $(LDLIBS) -o $@
-	$(PYTHON) tools/linkcheck.py --map $(BUILD)/$(NAME).map $(OBJS)
+	$(PYTHON) tools/linkcheck.py --map $(BUILD)/$(NAME).map --spare $(SPARE) $(OBJS)
 	$(SIZE) $@
 	$(OBJDUMP) -d $@ > $(BUILD)/$(NAME).lst
 	$(PYTHON) tools/stackcheck.py --lst $(BUILD)/$(NAME).lst $(STACK_RULE)

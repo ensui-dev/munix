@@ -165,12 +165,14 @@ static int have_deferred;
 static void process_cmds(void);
 static void pcm_scrub(void);
 
-/* sleep until a doorbell or an interrupt; the caller re-checks its condition */
-static void doze(void)
+/* sleep until a doorbell or an interrupt; the caller re-checks its condition. word: what core A changes when the wait is
+   over, seen: its value from before the caller looked; 0 = only a command or the time ends it. Looked at again with
+   interrupts held: a doorbell that came after the caller's look has been answered by then and wakes nobody */
+static void doze(const volatile uint32_t *word, uint32_t seen)
 {
     pcm_scrub();                                /* every wait keeps the played frames silent (M-014) */
     __asm volatile("cpsid i" ::: "memory");
-    if (CTRL->cmd.head == CTRL->cmd.tail)
+    if (CTRL->cmd.head == CTRL->cmd.tail && (!word || *word == seen))
         __asm volatile("dsb\n\twfi" ::: "memory");              /* what was stored is out before the core sleeps */
     __asm volatile("cpsie i" ::: "memory");
 }
@@ -367,6 +369,7 @@ static uint32_t in_take(uint8_t *dst, uint32_t n)
     uint32_t got = 0;
     in_read = 1;
     while (got < n && !abort_req) {
+        uint32_t wr = CTRL->in_wr;              /* before the look (doze) */
         uint32_t a = in_avail();
         if (a) {
             uint32_t k = n - got < a ? n - got : a;
@@ -392,7 +395,7 @@ static uint32_t in_take(uint8_t *dst, uint32_t n)
         uint32_t t0 = time_us();
         process_cmds();
         if (!abort_req)
-            doze();
+            doze(&CTRL->in_wr, wr);
         wait_us += time_us() - t0;
     }
     in_read = 0;
@@ -414,15 +417,15 @@ static int own(uint32_t at, uint32_t n);
 static int svc_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift)
 {
     if (CTRL->accel_mode == COREB_ACC_CPU)
-        return -1;
+        return HIFI_REFUSED;
     if (n > 65535u || !own((uint32_t)(uintptr_t)s, 4u * n))      /* the DMA writes the samples */
-        return -1;
+        return HIFI_REFUSED;
     uint32_t t0 = time_us();
     int r = exec_hifi_lpc(s, n, qlp, order, shift);
     if (r == 0) {
         CTRL->hifi_calls++;
         CTRL->hifi_us_sum += time_us() - t0;
-    } else if (order >= 3u && order <= 32u) {
+    } else if (r == HIFI_LOST) {
         CTRL->hifi_fails++;
     }
     return r;
@@ -486,8 +489,9 @@ static uint32_t svc_read_at(uint32_t off, void *dst, uint32_t n)
     ring_core_a(COREB_DB_DATA);
     while (CTRL->rd_done != req) {              /* core A always answers (a flush answers 0 first) */
         process_cmds();
-        if (CTRL->rd_done != req)
-            doze();
+        uint32_t done = CTRL->rd_done;
+        if (done != req)
+            doze(&CTRL->rd_done, done);
     }
     COREB_DMB();                                /* the bytes before rd_got */
     uint32_t got = CTRL->rd_got;
@@ -531,10 +535,10 @@ static void start_stream(void)
     cur_valid = 1;
     cm = 0;
     /* its bytes start at cur.start: wait until core A has written that far, then skip what is left before it */
-    while ((int32_t)(CTRL->in_wr - cur.start) < 0 && !abort_req) {
+    for (uint32_t wr; (int32_t)((wr = CTRL->in_wr) - cur.start) < 0 && !abort_req;) {
         process_cmds();
         if (!abort_req)
-            doze();
+            doze(&CTRL->in_wr, wr);
     }
     if (abort_req)
         return;
@@ -583,7 +587,7 @@ static void decode_step(void)
 {
     uint32_t space = pcm_space();
     if (space < COREB_PCM_CHUNK) {
-        doze();
+        doze(0, 0);
         return;
     }
     wait_us = 0;
@@ -610,6 +614,8 @@ static void decode_step(void)
                seek may leave only the end of a block, shorter than the next one takes (a FLAC at 192 kHz: 11 ms and
                12 ms): the lead again from here (M-046) */
             fresh = 0;
+            pcm_scrub();                        /* first: the scrub is as late as decode() was long, and the lead would
+                                                   reach into slots it has yet to zero (M-199) */
             uint32_t have = CTRL->pcm_wr - CTRL->pcm_rd, want = pcm_lead(out_rate);
             /* a slow block (8192 frames of loud 24-bit FLAC: 40 ms and more): what this one took without its waits for
                input, and a quarter */
@@ -653,7 +659,7 @@ static void idle_step(void)
             cpu_dsb();
         }
     }
-    doze();
+    doze(0, 0);
 }
 
 static void do_flush(uint32_t seq)
@@ -1114,6 +1120,8 @@ void __attribute__((noreturn, used)) exec_fault_c(const uint32_t *frame)
     c->fault_valid = 1;
     c->state = COREB_ST_FAULT;
     ring_core_a(COREB_DB_URGENT);
+    for (uint32_t i = 0; i < COREB_PCM_FRAMES * 2u; i++)        /* the DMA goes on round the ring: silence, not its last lap again */
+        PCM[i] = 0;
     for (;;) {
     }
 }

@@ -142,6 +142,9 @@ void input_set_core_hz(uint32_t core_hz)
         systick_on(1);
 }
 
+/* the kernel has changed the speed (munix/clock.h) */
+void k_clock_changed(uint32_t hz) { input_set_core_hz(hz); }
+
 void input_set_lowwake(int on)
 {
     uint32_t c = port_crit_enter();

@@ -93,7 +93,7 @@ void rk_i2s0_rx_init(unsigned bits)
     cru_gate(CLK_I2S0_SRC, 0);
     cru_gate(CLK_I2S0, 0);
     /* clk_i2s0 = ACODEC PLL / 5, as clk_i2s1 (CLKSEL4 has the CLKSEL3 layout without the out select) */
-    CRU_REG(CRU_CLKSEL_CON(4)) = RK_MASKED(0x837Fu, CRU_I2S1_PLL_ACODEC | CRU_I2S1_SRC(0) | CRU_I2S1_DIV(5u));
+    CRU_REG(CRU_CLKSEL_CON(4)) = RK_MASKED(0x837Fu, CRU_I2S0_PLL_ACODEC | CRU_I2S0_SRC(0) | CRU_I2S0_DIV(5u));
     cru_reset(RST_I2S0, 1);
     for (volatile int i = 0; i < 100; i++) {
     }

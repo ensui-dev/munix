@@ -83,6 +83,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     cpu_dsb();
     if (REG32(SCB_DEMCR) & DEMCR_TRCENA)
         for (unsigned n = REG32(DWT_CTRL) >> 28; n--;) REG32(DWT_FUNCTION(n)) = DWT_FN_OFF;
+    REG32(FP_CTRL) = FP_CTRL_KEY;                /* and its breakpoints: the unit off. The chip has it (T34); ap30emu since v0.4.0 */
     cpu_dsb();
     cpu_isb();
     board_early_init();

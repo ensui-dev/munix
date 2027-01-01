@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[run]
+date = "2027-01-01"
+image = "t22"
+procedure = "docs/t22.md"
+result = "pass"
+
+[build]
+image_file = "T22.IMG"
+image_sha256 = "9c612034505dce1e9d39bb34be150f00c003074f36ce8f92d3ea62b2b277c81b"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t22/image.toml"
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+
+[method]
+readout = "photos of each page, a video of the last; the figures are in docs/t22.md, Runs"
+
+[[check]]
+criterion = "every part ends, no reset"
+result = "pass"
+
+[[check]]
+criterion = "a peripheral with its bus clock off"
+result = "read: the old value; write: lost; no hang, no fault"
+
+[[check]]
+criterion = "PDN_HP to PDN_DONE at 176.4 kHz"
+result = "272.5 ms; 86.9 to 95.4 ms at the other rates"

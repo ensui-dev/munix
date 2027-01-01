@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[run]
+date = "2027-01-01"
+image = "t37"
+procedure = "docs/t37.md"
+result = "partial"
+
+[build]
+image_file = "T37.IMG"
+image_sha256 = "bb3daa5dcb1a57e1422a886111643022e484ec4bc7a97f76e02b2a79c375cc0c"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t37/image.toml"
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+
+[method]
+readout = "by ear, photos and videos of the page; third build"
+
+[[check]]
+criterion = "sound after each of 26 presses, on the speaker and on the player"
+result = "right 26 times, the page agreed each time"
+
+[[check]]
+criterion = "ten presses of the speaker's key half a second apart"
+result = "fail: the driver started the module again (M-196); changed since"
+
+[[check]]
+criterion = "a connection by itself"
+result = "not shown"

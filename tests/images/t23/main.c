@@ -526,13 +526,14 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     cru_reset(RST_GPIO0, 0);
     cru_reset(RST_GPIO1, 0);
     gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF3Cu, 0u);
+    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x0300u, 0u);
     gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
     gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
     GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
     GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
     gpio_set_input(BOARD_PIN_CARD_DETECT);
-    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x03C0u, 0u);
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0x0C03u, 0u);
     GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
     GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;

@@ -30,7 +30,7 @@ reason = "holds the cell's voltage curve; the reading itself comes from services
 
 [[reach]]
 component = "ap30-player"
-headers = ["armv7m.h", "munix/rk_coreb.h", "munix/rk_dmac.h", "munix/rk_kport.h", "munix/rk_mshc.h", "munix/rk_pwm.h", "rknanod/cru.h", "rknanod/entry.h", "rknanod/gpio.h", "rknanod/grf.h", "rknanod/memmap.h", "rknanod/pmu.h"]
+headers = ["armv7m.h", "munix/rk_coreb.h", "munix/rk_dmac.h", "munix/rk_kport.h", "munix/rk_mshc.h", "munix/rk_pwm.h", "rknanod/cru.h", "rknanod/entry.h", "rknanod/gpio.h", "rknanod/memmap.h", "rknanod/pmu.h"]
 reason = "starts the drivers and hands out DMA channels itself"
 
 [[reach]]
@@ -61,7 +61,7 @@ reason = "reads the wheel, the keys and Power itself; to be split into drivers a
 
 [[reach]]
 component = "player"
-headers = ["armv7m.h", "munix/rk_clk.h", "munix/rk_coreb.h", "munix/rk_dmac.h", "munix/rk_i2c.h", "munix/rk_i2s.h", "rknanod/cru.h", "rknanod/gpio.h", "rknanod/grf.h", "rknanod/mailbox.h", "rknanod/memmap.h"]
+headers = ["armv7m.h", "munix/rk_clk.h", "munix/rk_coreb.h", "munix/rk_dmac.h", "munix/rk_i2c.h", "munix/rk_i2s.h", "rknanod/cru.h", "rknanod/gpio.h", "rknanod/mailbox.h", "rknanod/memmap.h"]
 irq = [9, 10, 11]
 reason = "sets up the DAC, the amplifier, the sound stream and core B itself; to be split into a sound output driver and the player"
 

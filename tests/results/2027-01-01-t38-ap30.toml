@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[run]
+date = "2027-01-01"
+image = "t38"
+procedure = "docs/t38.md"
+result = "pass"
+
+[build]
+image_file = "T38.IMG"
+image_sha256 = "a617cd87aca1c306a23113d2d1fd66afe01db85aa9963b54bcfaaf139dc99301"
+rebuild = "SOURCE_DATE_EPOCH=1795564800 make PRODUCT=tests/images/t38/image.toml"   # of that day's sources
+
+[device]
+board = "Hidizs AP30"
+boot = "loader, FW1"
+card = "Kingston Canvas Select Plus microSDXC 512 GB (SDCS3/512GB), exFAT"
+
+[method]
+readout = "saved log over the cable; photos agree"
+
+[[check]]
+criterion = "all parts ran, the log saved and read back whole"
+result = "yes"
+
+[[check]]
+criterion = "reset to the first instruction"
+result = "402 ms, both timers"
+
+[[check]]
+criterion = "late fault of a store, core A and core B"
+result = "+6 with ADDS, +1 with SDIV, the same on both"
+
+[[check]]
+criterion = "next card sector after 0, 1, 10, 100, 1000 ms of pause"
+result = "125, 102, 490, 490, 490 us"

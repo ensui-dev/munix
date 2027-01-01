@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * Core-B module ABI 1.5 (MUNIX specs architecture.md § 3.4, § 5.1; services.md § 10): codec modules
+ * Core-B module ABI 1.6 (MUNIX specs architecture.md § 3.4, § 5.1; services.md § 10): codec modules
  * (MMOD_TYPE_DECODER, struct coreb_module) and DSP stages (MMOD_TYPE_DSP, struct coreb_dsp).
  *
  * A module is built from an ELF linked with its code at 0 and its data at
@@ -34,7 +34,9 @@
 #define MMOD_TYPE_DECODER 1u
 #define MMOD_TYPE_DSP     2u            /* 1.4: a DSP stage; formats[0] = its id */
 #define MMOD_DATA_LINK    0x40000000u   /* link address of the data image (code links at 0) */
-#define COREB_MOD_ABI     0x00010005u   /* module ABI major.minor = 1.5 (1.5: svc->read_at; 1.4: DSP stages; 1.3: svc->continues; 1.2: svc->hifi_lpc /
+#define HIFI_REFUSED      (-1)
+#define HIFI_LOST         (-2)
+#define COREB_MOD_ABI     0x00010006u   /* module ABI major.minor = 1.6 (1.6: HIFI_REFUSED / HIFI_LOST; 1.5: svc->read_at; 1.4: DSP stages; 1.3: svc->continues; 1.2: svc->hifi_lpc /
                                            accel; 1.1: svc->size) */
 #define COREB_MOD_MAGIC   0x4D42444Du   /* "MDBM": start of struct coreb_module */
 #define COREB_DSP_MAGIC   0x5053444Du   /* "MDSP": start of struct coreb_dsp */
@@ -92,8 +94,8 @@ struct coreb_svc {
     /* 1.1: size of the whole stream in bytes (stream offsets 0 .. size), for seeking without an index */
     uint32_t (*size)(void);
     /* 1.2: HIFIACC FLAC filter in place (specs dualcore.md § HIFIACC): s[0 .. order) warm-up, s[order .. n)
-     * residuals in, samples out; orders 3-32. 0 = done, -1 = not done: then s is as it was only if nothing ran
-     * (accel(COREB_ACC_MODE) = CPU); after a failure inside the filter the block counts as corrupt. */
+     * residuals in, samples out; orders 3-32. 0 = done. HIFI_REFUSED: nothing ran, s is as it was, compute it yourself. HIFI_LOST: it failed
+     * underway, s is worth nothing (before 1.6 both were -1: then count the block as corrupt). */
     int (*hifi_lpc)(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift);
     /* 1.2: accelerator experiment control (docs/design_review.md A3): COREB_ACC_MODE returns the mode core A chose;
      * COREB_ACC_VERIFIED / COREB_ACC_MISMATCH / COREB_ACC_CPU_US count (arg = how many / microseconds) */

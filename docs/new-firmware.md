@@ -37,7 +37,7 @@ the watchdog are started. A crash restarts the device, and so does a store throu
 | `system_phase(n)` | a note in the crash record |
 | `screen_start(...)`, `board_screen_init()` | the screen, black, with its light still off ([munix/screen.h](../boards/ap30/screen/include/munix/screen.h)) |
 | `power_start(...)`, `power_step(...)` | the battery, Power held, the screen's idle time, in one call per round of your loop ([munix/power.h](../services/powerloop/include/munix/power.h)) |
-| `core_slow(...)` | a quarter of the speed while the screen is off, for `pm_ops.clock_low` ([munix/coreclk.h](../soc/rknanod/coreclk/include/munix/coreclk.h)) |
+| `k_clock_need(...)` | how much of the chip's speed your own work takes; the kernel adds the shares of all up and takes the slowest speed that is enough, for `pm_ops.clock_low` ([munix/clock.h](../kernel/clock/include/munix/clock.h)) |
 
 ## Take only what you show
 Without a word about it, an image has every theme, both lettering styles and every size. `[ui]` in `image.toml` says

@@ -64,6 +64,8 @@
 #define DEMCR_MON_PEND      (1u << 17)
 #define DEMCR_TRCENA        (1u << 24) /* the DWT's own enable */
 #define DFSR_DWTTRAP        (1u << 2) /* write 1 to clear */
+#define FP_CTRL         0xE0002000u /* flash patch and breakpoints; a write counts only with KEY set */
+#define FP_CTRL_KEY         (1u << 1)
 #define DWT_CTRL        0xE0001000u /* number of comparators = bits 31:28 */
 #define DWT_COMP(n)     (0xE0001020u + 16u * (n))
 #define DWT_MASK(n)     (0xE0001024u + 16u * (n)) /* how many low address bits are left out of the comparison */

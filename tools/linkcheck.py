@@ -15,8 +15,10 @@ Inputs are read from the map's "Archive member included" section, its LOAD
 lines and the input-section lines of the memory map. The pseudo-input
 "linker stubs" (veneers made by ld itself) is allowed.
 
-Usage: linkcheck.py --map build/t0/t0.map OBJ...
-Exit status 0 = clean, 1 = foreign input(s) found, 2 = unreadable map.
+With --spare N the code must also leave N bytes of its memory (CODE) free.
+
+Usage: linkcheck.py --map build/t0/t0.map [--spare N] OBJ...
+Exit status 0 = clean, 1 = foreign input(s) found or too little room left, 2 = unreadable map.
 """
 from __future__ import annotations
 
@@ -87,9 +89,19 @@ def check(text: str, objects, root: str = "."):
     return bad
 
 
+def code_room(text: str):
+    """Bytes of the region CODE behind the end of the code, or None: the map names no such region or end."""
+    region = re.search(r"^CODE\s+0x([0-9a-fA-F]+)\s+0x([0-9a-fA-F]+)", text, re.M)
+    end = re.search(r"^\s+0x([0-9a-fA-F]+)\s+__text_end = ", text, re.M)
+    if not region or not end:
+        return None
+    return int(region[1], 16) + int(region[2], 16) - int(end[1], 16)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--map", required=True, help="GNU ld map file (-Wl,-Map)")
+    ap.add_argument("--spare", type=int, default=0, metavar="N", help="bytes the code must leave free")
     ap.add_argument("objects", nargs="*", help="object files built from component sources")
     args = ap.parse_args(argv)
     try:
@@ -102,6 +114,13 @@ def main(argv=None):
         print(f"linkcheck: error: {args.map} is not a GNU ld map file", file=sys.stderr)
         return 2
     bad = check(text, args.objects)
+    if args.spare:
+        room = code_room(text)
+        if room is None:
+            print(f"linkcheck: error: {args.map} does not say how much room the code has", file=sys.stderr)
+            return 2
+        if room < args.spare:
+            bad.append(f"the code leaves {room} bytes of its room free, {args.spare} are asked for (SPARE)")
     for b in bad:
         print(f"linkcheck: error: {b}", file=sys.stderr)
     if not bad:

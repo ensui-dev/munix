@@ -7,6 +7,7 @@ import glob
 import hashlib
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -551,6 +552,30 @@ class LinkCheck(unittest.TestCase):
                 self.assertEqual(linkcheck.main(["--map", m] + OBJS), 0)
                 write(m, "not a map")
                 self.assertEqual(linkcheck.main(["--map", m] + OBJS), 2)
+
+    def test_room_for_the_code(self):
+        body = MAP_BODY + \
+            "\n                0x03087f00                        __text_end = .\n"
+        self.assertEqual(linkcheck.code_room(body), 0x100)
+        self.assertIsNone(linkcheck.code_room(MAP_BODY))
+        with tempfile.TemporaryDirectory() as t:
+            m = os.path.join(t, "p.map")
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                write(m, body)
+                self.assertEqual(linkcheck.main(["--map", m, "--spare", "256"] + OBJS), 0)
+                self.assertEqual(linkcheck.main(["--map", m, "--spare", "257"] + OBJS), 1)
+                write(m, MAP_BODY)
+                self.assertEqual(linkcheck.main(["--map", m, "--spare", "1"] + OBJS), 2)
+
+    def test_linker_scripts_stay_plain(self):
+        """The builder joins compiled parts with its own small linker (builder/link.py), which doesn't know these."""
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        for d, _, names in os.walk(os.path.join(root, "soc")):
+            for n in names:
+                if n.endswith(".ld"):
+                    with open(os.path.join(d, n), encoding="utf-8") as f:
+                        text = re.sub(r"/\*.*?\*/", "", f.read(), flags=re.S)
+                    self.assertNotRegex(text, r"\b(ORIGIN|LENGTH)\s*\(", n)
 
     @unittest.skipUnless(shutil.which("arm-none-eabi-gcc"), "no arm-none-eabi-gcc")
     def test_real_libgcc_pull_is_caught(self):

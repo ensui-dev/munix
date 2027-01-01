@@ -5,7 +5,8 @@
 
 _Static_assert(AREA_BASE_SECTOR >= PART_THEME_SECTOR + 16u && AREA_BASE_SECTOR + AREA_BASE_COUNT <= AREA_FAV_SECTOR &&
                AREA_FAV_SECTOR + AREA_FAV_COUNT <= AREA_INDEX_SECTOR &&
-               AREA_INDEX_SECTOR + AREA_INDEX_COUNT <= PART_MUNIX_SECTORS, "the pieces do not overlap");
+               AREA_INDEX_SECTOR + AREA_INDEX_COUNT <= AREA_TEST_SECTOR &&
+               AREA_TEST_SECTOR + AREA_TEST_COUNT <= PART_MUNIX_SECTORS, "the pieces do not overlap");
 
 /* the absolute sector of s, or 0 with the error in *e (sector 0 is never in the area) */
 static uint32_t place(const struct area_flash *f, uint32_t s, uint32_t n, const void *buf, int *e)

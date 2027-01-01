@@ -4,11 +4,13 @@
  * T28: how long writes to the internal flash take, by size and by order. The library's file (a few big parts filled from
  * front to back in turn) and copies over USB are planned on these figures; M12b only timed the settings' two sectors.
  *
- * Writes go only to the last 896 KiB of MUNIX's own area (decision D-017 stage 1): sectors 256 to 2047 of it. The first
- * 256, which hold the settings and the copy of a theme, are outside this image's write guard, and their checksum is
- * compared after every run, like those of the 256 sectors below the area and the 16 above it.
+ * Writes go only to the last 512 KiB of MUNIX's own area (decision D-017 stage 1): sectors 1024 to 2047 of it. The first
+ * 1024, which hold the settings, the copy of a theme, the favourites and the internal volume's index, are outside this
+ * image's write guard, and their checksum is compared after every run, like those of the 256 sectors below the area and
+ * the 16 above it.
  *
- *   A             all tests, about half a minute; the page changes only between them
+ *   (by itself)   all tests once, 5 s after the start; the page changes only between them
+ *   A             all tests again
  *   LEFT / RIGHT  the test whose pauses are listed below the table
  */
 #include <stdint.h>
@@ -29,6 +31,7 @@
 #include "munix/rk_mshc.h"
 #include "munix/sdcard.h"
 #include "munix/part.h"
+#include "munix/area.h"
 #include "munix/cfgstore.h"
 
 #if !MSHC_WRITES
@@ -64,23 +67,24 @@ static void l_num(struct line *l, uint32_t v, int w)
 static void l_pad(struct line *l) { while (l->n < LINE_CH) l->s[l->n++] = ' '; l->s[l->n] = 0; }
 
 
-#define KEPT     256u                            /* sectors at the area's start that are never written here */
-#define ROOM     (PART_MUNIX_SECTORS - KEPT)     /* 1792 = 256 x 7 */
+#define KEPT     1024u                           /* sectors at the area's start that are never written here */
+#define ROOM     (PART_MUNIX_SECTORS - KEPT)     /* 1024 */
 #define BIG      128u                            /* the longest write */
 #define PAUSE_US 10000u                          /* a write that takes longer counts as a pause */
 #define PAUSES   40
 _Static_assert(MSHC_WRITE_MAX >= BIG, "option soc-rknanod-mshc.write_max");
-_Static_assert(PART_THEME_SECTOR + 16u <= KEPT, "the settings and the theme's copy are kept");
+_Static_assert(PART_THEME_SECTOR + 16u <= KEPT && AREA_FAV_SECTOR + AREA_FAV_COUNT <= KEPT && AREA_INDEX_SECTOR + AREA_INDEX_COUNT <= KEPT,
+               "the settings, the theme's copy, the favourites and the library's index are kept");
 
 enum order { FRONT, PLACES, JUMPS, ONE };
 static const struct test { const char *name; uint8_t order, size, places, gap_ms; uint16_t n; } tests[] = {
     { "1 SECTOR",  FRONT,  1,   1, 0,  512 },
-    { "8",         FRONT,  8,   1, 0,  224 },
-    { "32",        FRONT,  32,  1, 0,  56 },
-    { "128",       FRONT,  128, 1, 0,  14 },
+    { "8",         FRONT,  8,   1, 0,  128 },
+    { "32",        FRONT,  32,  1, 0,  32 },
+    { "128",       FRONT,  128, 1, 0,  8 },
     { "2 PLACES",  PLACES, 1,   2, 0,  512 },
     { "5 PLACES",  PLACES, 1,   5, 0,  512 },
-    { "5 PL. X 8", PLACES, 8,   5, 0,  220 },
+    { "5 PL. X 8", PLACES, 8,   5, 0,  125 },
     { "JUMPS",     JUMPS,  1,   1, 0,  512 },
     { "SAME ONE",  ONE,    1,   1, 0,  256 },
     { "20MS REST", FRONT,  1,   1, 20, 256 },
@@ -114,7 +118,7 @@ static uint32_t place(const struct test *t, uint32_t i)
 {
     switch (t->order) {
     case PLACES: return KEPT + (i % t->places) * (ROOM / t->places / 8u * 8u) + i / t->places * t->size;
-    case JUMPS:  return KEPT + i * 1109u % ROOM; /* 1109 has no factor in common with 1792 */
+    case JUMPS:  return KEPT + i * 1109u % ROOM; /* 1109 has no factor in common with 1024 */
     case ONE:    return KEPT;
     default:     return KEPT + i * t->size;
     }
@@ -197,10 +201,11 @@ static void test_entry(void *arg)
     phase = 1;
     for (;;) {
         uint32_t got;
-        (void)k_wait(BIT_CMD, K_FOREVER, &got);
+        int first = !runs && pmap.valid;         /* once without a key */
+        int late = k_wait(BIT_CMD, first ? 5000u * MS : K_FOREVER, &got) != 0;
         uint32_t c = key_cmd;
         key_cmd = 0;
-        if (c != KEY_A || !pmap.valid) continue;
+        if ((c != KEY_A && !(first && late)) || !pmap.valid) continue;
         phase = 2;
         runs++;
         for (now = 0; now < TESTS; now++) {
@@ -218,7 +223,7 @@ static void row(struct line *l, uint16_t fg)
     l_pad(l);
     l->s[(PANEL_W - 16) / 6] = 0;
     con_text(8, row_y, l->s, fg, BLACK, 1);
-    row_y += 10;
+    row_y += 9;
 }
 static void l_to(struct line *l, int col) { while (l->n < col) l_str(l, " "); }
 
@@ -226,10 +231,10 @@ static void draw(void)
 {
     struct line l;
     int bad = 0;
-    row_y = 6;
+    row_y = 19;
     l_init(&l); l_str(&l, "T28 WRITE TIMES  ");
     if (phase == 2) { l_str(&l, "RUNNING "); l_dec(&l, (uint32_t)now + 1u, 0); l_str(&l, " OF "); l_dec(&l, TESTS, 0); }
-    else l_str(&l, phase ? "A: START" : "STARTING");
+    else l_str(&l, phase ? runs ? "DONE. A: AGAIN" : "STARTS IN 5 S" : "STARTING");
     if (runs) { l_str(&l, "  RUN "); l_dec(&l, runs, 0); }
     row(&l, phase == 1 ? GREEN : YELLOW);
     if (phase && !pmap.valid) {
@@ -265,7 +270,7 @@ static void draw(void)
         row(&l, WHITE);
     }
     row_y += 2;
-    static const char *const what[3] = { "BELOW ", "  SETTINGS ", "  ABOVE " };
+    static const char *const what[3] = { "BELOW ", "  KEPT ", "  ABOVE " };
     int same = 1;
     l_init(&l);
     for (int i = 0; i < 3; i++) {

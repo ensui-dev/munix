@@ -26,7 +26,6 @@
 #include "rknanod/entry.h"
 #include "rknanod/gpio.h"
 #include "rknanod/cru.h"
-#include "rknanod/grf.h"
 #include "munix/confine.h"
 #include "munix/kernel.h"
 #include "munix/rk_pwm.h"
@@ -50,6 +49,7 @@
 #include "rknanod/pmu.h"
 #include "munix/appmem.h"
 #include "munix/apprun.h"
+#include "munix/clock.h"
 #include "munix/coreclk.h"
 #include "munix/rk_coreb.h"
 #include "munix/player.h"
@@ -888,15 +888,11 @@ static void h_backlight(int on)
     if (!light_due) light_on(&light, on);
 }
 static void h_hold(int hold) { dispapp_hold(&dispa, hold); }
-static volatile int usb_on;                     /* the USB device is up: core A keeps its clock (the controller's AHB) */
+static struct k_clock_need need_screen, need_usb; /* somebody looks; the USB device is up (the controller's AHB) */
 static volatile int usb_pc;                     /* a computer configured it */
 static void h_clock_low(int low)
 {
-    static int slow;
-    low = low && !usb_on;
-    if (low == slow) return;
-    slow = low;
-    input_set_core_hz(core_slow(slow, 1u << SD_DMA_CH | 1u << IFLASH_DMA_CH));
+    (void)k_clock_need(&need_screen, low ? 0u : K_CLOCK_FULL);
 }
 static void h_lowwake(int on) { input_set_lowwake(on || CFG_INPUT_LOWWAKE); }
 static uint8_t screen_news;                      /* off or on: the system page is due now, before the UI gets its buffer */
@@ -956,7 +952,7 @@ static void sound_off(void)
 {
     if (!player_up) return;
     player_cmd(PLAYER_OFF, AP30_SOUND_OFF_ORDER);
-    for (int i = 0; !player_st.off && i < 500; i++) k_sleep(1u * MS);
+    for (int i = 0; !player_st.off && i < 900; i++) k_sleep(1u * MS);
 }
 
 /* the cell is empty: stop the music, say so, then drop the power hold (stock order, peripherals.md 1.2) */
@@ -1112,9 +1108,8 @@ void ap30_can(uint32_t bits) { sysapp_can(&sysa, bits); }
 void ap30_log(const char *text) { log_msg(text); }
 void ap30_usb_state(int up, int computer)
 {
-    usb_on = up;                                 /* first: no clock drop from here on */
+    (void)k_clock_floor(&need_usb, up ? K_CLOCK_FULL : 0u);
     usb_pc = computer;
-    if (up) h_clock_low(0);
 }
 void ap30_before_loader(int dark)
 {
@@ -1316,7 +1311,6 @@ static const struct k_task_def base_def = { "base", base_entry, 0, s_base, sizeo
 void firmware_start(uint32_t core_hz)
 {
     gpio_set_input(BOARD_PIN_CARD_DETECT);
-    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
     port_user_init();
 
 #if !CFG_AP30_PLAYER_FLASH_SETTINGS
@@ -1339,4 +1333,6 @@ void firmware_start(uint32_t core_hz)
     k_task_create(&t_base, &base_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     input_init(core_hz, 24, &tm, &t_base, BIT_INPUT);
+    clock_points_hold(1u << SD_DMA_CH | 1u << IFLASH_DMA_CH);
+    h_clock_low(0);                              /* before USB can say that it needs nothing */
 }

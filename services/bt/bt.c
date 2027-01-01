@@ -10,14 +10,15 @@
 #define STOP_MS     300u                         /* its answer to "stop the search" (measured: 113 ms) */
 #define AGAIN_MS    9000u                        /* a connect without an answer is asked once more: the first call may last 8 s, and
                                                     a command into it makes the module late */
-#define ECHO_MS     3000u                        /* after a connect or our own start or stop, a word that says what is so already
-                                                    is the module's report, not a key */
+#define LINK_MS     500u                         /* so soon after a connect a play / pause word is no key (a real one came 1.3 s after) */
 #define CALM_MS     10000u                       /* no routine poll so soon after a key: the two together make it late */
 #define GAP_MS      300u                         /* between two commands: the answer to one takes 108 ms (measured) */
 #define QUIET_MS    500u                         /* no command right after the module spoke up by itself: it comes in between and
                                                     from then on every command is carried out one later (M-144) */
+#define KEY_MS      1100u                        /* the same after a key: another may follow, in the rhythm of a finger (measured:
+                                                    0.5 to 0.9 s) */
 #define STREAM_MS   1000u                        /* the stream starts and stops no faster (M-144): only the last wish counts */
-#define PUSHES      5u                           /* each command moves the module on by one: this many polls, 300 ms apart, until
+#define PUSHES      12u                          /* each command moves the module on by one: this many polls, 300 ms apart, until
                                                     it has done the one that matters */
 #define LEAVE_MS    4000u
 #define POLL_MS     3000u
@@ -41,7 +42,7 @@ static void enter(struct bt *b, unsigned state, unsigned fail, uint32_t now)
 /* ---- to the module: 'C', a letter, two digits (the payload's length), the payload; without one a NUL ends it */
 static int ready(const struct bt *b)
 {
-    return b->now - b->sent >= GAP_MS && !(b->spoke && b->now - b->noise < QUIET_MS);
+    return b->now - b->sent >= GAP_MS && !(b->spoke && b->now - b->noise < (b->spoke == 2u ? KEY_MS : QUIET_MS));
 }
 static void put(struct bt *b, char c)
 {
@@ -65,18 +66,15 @@ static void flush(struct bt *b)
     put(b, c);
 }
 static void cmd(struct bt *b, char c) { b->next = (uint8_t)c; flush(b); }
-/* whether music runs. After a key or a connect nobody knows what the stream does: the headphones may have stopped it while
-   the module still counts it as running, and then a start alone changes nothing. So it is stopped first, then started */
+/* A sound comes out only while two gates are open (measured, T37): the one CY0 sets, and the stream itself, which a key of
+   the headphones turns over without us, and CC00 from here */
 static void tell(struct bt *b)
 {
-    int on = b->playing && !b->stir;
-    b->redo = b->stir && b->playing;
-    b->stir = 0;
     b->asked = b->sent = b->now;
-    b->said = (uint8_t)on;
+    b->said = b->playing;
     b->sure = b->pushes = 0;
     b->owed = 1;
-    b->ops->send((const uint8_t[5]){ 'C', 'Y', '0', on ? 0x14u : 0u, 0 }, 5);
+    b->ops->send((const uint8_t[5]){ 'C', 'Y', '0', b->playing ? 0x14u : 0u, 0 }, 5);
 }
 
 void bt_init(struct bt *b, const struct bt_ops *ops)
@@ -87,7 +85,7 @@ void bt_init(struct bt *b, const struct bt_ops *ops)
 static void reset(struct bt *b, unsigned fail, uint32_t now)
 {
     b->ops->power(0);
-    b->unanswered = b->deaf = b->next = b->spoke = b->owed = b->stopping = b->sure = b->keyed = 0;
+    b->unanswered = b->deaf = b->next = b->spoke = b->owed = b->stopping = b->sure = b->keyed = b->turn = 0;
     b->sent = now - GAP_MS;
     enter(b, BT_RESET, fail, now);
 }
@@ -165,9 +163,10 @@ static void linked(struct bt *b, uint32_t now)
     if (b->state == BT_CONNECTED || b->state == BT_LEAVING) return;     /* (leaving: said before it heard us) */
     enter(b, BT_CONNECTED, BT_F_NONE, now);
     b->polled = now;
-    b->sure = b->owed = b->next = b->proved = b->redo = 0;       /* (a connect that still waited is not wanted any more) */
-    b->stir = 1;
-    b->asked = now - STREAM_MS;
+    b->sure = b->owed = b->next = b->proved = b->turn = 0;       /* (a connect that still waited is not wanted any more) */
+    b->stream = 1;                               /* (a new link opens it) */
+    b->keyword = b->odd = 0;
+    b->asked = b->turned = now - STREAM_MS;
 }
 static void unlinked(struct bt *b, unsigned fail, uint32_t now)
 {
@@ -206,14 +205,14 @@ static void found(struct bt *b, const struct bt_dev *d)
     b->ops->changed();
 }
 
-enum { R_READY, R_ALIVE, R_SCAN_END, R_SCAN_ERR, R_LINK_ERR, R_LINKED, R_CALLED, R_LEFT, R_IDLE, R_PLAY, R_PAUSE, R_NEXT, R_PREV, R_STOPPED, R_TOLD, R_NOTHING };
+enum { R_READY, R_ALIVE, R_SCAN_END, R_SCAN_ERR, R_LINK_ERR, R_LINKED, R_CALLED, R_LEFT, R_IDLE, R_KEY_C, R_KEY_P, R_NEXT, R_PREV, R_STOPPED, R_TOLD, R_NOTHING };
 /* the longer ones first: "CL" begins "CLOK" */
 static const struct { char s[4]; uint8_t n, what; } words[] = {
     { "KKK", 3, R_ALIVE }, { "SEN", 3, R_SCAN_END }, { "SER", 3, R_SCAN_ERR }, { "LER", 3, R_LINK_ERR },
     { "HER", 3, R_LINK_ERR }, { "LOK", 3, R_CALLED }, { "HOK", 3, R_LINKED }, { "TOK", 3, R_LEFT }, { "POK", 3, R_STOPPED },
     { "YOK", 3, R_TOLD }, { "V1", 2, R_READY },
     { "QS", 2, R_NOTHING }, { "QL", 2, R_NOTHING }, { "QI", 2, R_IDLE }, { "H", 1, R_LINKED }, { "L", 1, R_LEFT },
-    { "P", 1, R_PAUSE }, { "C", 1, R_PLAY }, { "A", 1, R_NEXT }, { "B", 1, R_PREV }, { "D", 1, R_NOTHING },
+    { "P", 1, R_KEY_P }, { "C", 1, R_KEY_C }, { "A", 1, R_PREV }, { "B", 1, R_NEXT }, { "D", 1, R_NOTHING },
     { "U", 1, R_NOTHING }, { "M", 1, R_NOTHING },
 };
 
@@ -223,24 +222,22 @@ static void connect_now(struct bt *b)
     b->later = 0;
     cmd(b, 'L');
 }
-/* the headphones' play (on) or pause. Which one it was is kept, as they may be out of step with us. One that says what is so
-   already is a report right after a change, else a key of headphones that only ever send one of the two */
-static void play_key(struct bt *b, int on, uint32_t now)
+/* a play / pause key of the headphones: it has turned the stream over (measured, T37). The two words only take turns from key
+   to key, whatever CC00 did in between, so which of them means "runs" changes with each CC00 (b->odd). That way one that got
+   lost puts nothing out of step. The first after a connect shows which is which, as a new link begins with the stream open */
+static void play_key(struct bt *b, int word, uint32_t now)
 {
     if (b->state != BT_CONNECTED) return;
-    b->sure = 0;                                 /* whatever it was, the stream may have changed */
-    b->stir = 1;
-    if (on == b->playing) {
-        if (now - b->since < ECHO_MS || now - b->asked < ECHO_MS) return;
-        on = !on;
-    }
-    b->ops->key(on ? BT_K_PLAY : BT_K_PAUSE);
+    if (!b->keyword) { b->keyword = 1; b->odd = (uint8_t)(word == !b->stream ? 0 : 1); }
+    b->stream = (uint8_t)(word ^ b->odd);
+    if (now - b->since < LINK_MS) return;        /* the module's own doing: the music stays as it is */
+    b->ops->key(b->playing ? BT_K_PAUSE : BT_K_PLAY);
 }
 static void heard(struct bt *b, unsigned what, uint32_t now)
 {
-    int key = what == R_PLAY || what == R_PAUSE || what == R_NEXT || what == R_PREV || (what == R_STOPPED && !b->stopping);
+    int key = what == R_KEY_C || what == R_KEY_P || what == R_NEXT || what == R_PREV || (what == R_STOPPED && !b->stopping);
     if (key || what == R_LINKED || (what == R_CALLED && b->state != BT_LEAVING)) {
-        b->spoke = 1;                            /* by itself: no answer to anything */
+        b->spoke = key ? 2 : 1;                  /* by itself: no answer to anything */
         b->noise = now;
         if (key) b->keyed = 1;
     }
@@ -272,20 +269,23 @@ static void heard(struct bt *b, unsigned what, uint32_t now)
     case R_IDLE:                                 /* the poll's answer. A connect has its own; until then it may be idle */
         if (b->state != BT_CONNECTING) unlinked(b, BT_F_LOST, now);
         break;
-    case R_STOPPED:                              /* the same words for a pause key */
+    case R_STOPPED:                              /* the same words for a play / pause key */
         if (b->stopping) { b->stopping = 0; connect_now(b); }
-        else play_key(b, 0, now);
+        else play_key(b, 1, now);
+        break;
+    case R_ALIVE:                                /* CC00 has no other answer */
+        if (b->turn) { b->turn = 0; b->stream = !b->stream; b->odd = !b->odd; }
         break;
     case R_TOLD:
         b->confirms = 1;
         if (!b->owed) break;
         b->owed = 0;
-        b->sure = !b->stir;                      /* (a key since then: told again) */
+        b->sure = 1;
         b->lag = b->pushes;
         b->ops->changed();
         break;
-    case R_PLAY: play_key(b, 1, now); break;
-    case R_PAUSE: play_key(b, 0, now); break;
+    case R_KEY_C: play_key(b, 0, now); break;
+    case R_KEY_P: play_key(b, 1, now); break;
     case R_NEXT: if (b->state == BT_CONNECTED) b->ops->key(BT_K_NEXT); break;
     case R_PREV: if (b->state == BT_CONNECTED) b->ops->key(BT_K_PREV); break;
     default: break;
@@ -325,7 +325,7 @@ void bt_rx(struct bt *b, const uint8_t *p, uint32_t n, uint32_t now)
                 while (w < sizeof words / sizeof *words && !(words[w].n <= left && same(q, (const uint8_t *)words[w].s, words[w].n))) w++;
                 if (w < sizeof words / sizeof *words) {
                     k = words[w].n;
-                    if (k == 1u && left > 2u && q[1] == 'O' && q[2] == 'K') k = 3u;      /* "CAOK": the module's keys */
+                    if (k <= 2u && left > k + 1u && q[k] == 'O' && q[k + 1u] == 'K') k += 2u;   /* "CAOK", "CQSOK" */
                     if (words[w].what == R_READY && k < left && q[k] >= '0' && q[k] <= '9') k++;     /* "CV13" */
                     /* while it starts only its ready frame counts */
                     if (b->state != BT_STARTING || words[w].what == R_READY) heard(b, words[w].what, now);
@@ -345,7 +345,7 @@ static void poll(struct bt *b, uint32_t now)
         if (b->unanswered >= DEAF) {
             if (b->state != BT_CONNECTED) { off(b, BT_F_LOST); return; }
             /* deaf, but what it streams still plays (measured): left alone until something else is wanted */
-            if (!b->playing || !b->said || !b->sure) { restart(b, now); return; }
+            if (!b->playing || !b->said || !b->sure || !b->stream) { restart(b, now); return; }
             if (!b->deaf) { b->deaf = 1; b->ops->changed(); }
         }
     }
@@ -358,7 +358,7 @@ void bt_tick(struct bt *b, uint32_t now)
 {
     uint32_t in = now - b->since;
     b->now = now;
-    if (b->spoke && now - b->noise >= QUIET_MS) b->spoke = 0;
+    if (b->spoke && now - b->noise >= KEY_MS) b->spoke = 0;
     if (b->state >= BT_IDLE) flush(b);
     switch (b->state) {
     case BT_OFF: return;
@@ -375,7 +375,9 @@ void bt_tick(struct bt *b, uint32_t now)
         break;
     case BT_SCANNING:
         if (in >= SCAN_MS) (void)bt_scan_stop(b, now);
-        return;                                  /* (not polled: it is busy, and what it finds says that it lives) */
+        /* it may call the device it knows by itself, and plays there without a word about it (measured, T37) */
+        else if (in >= POLL_MS && now - b->polled >= POLL_MS && ready(b)) { b->polled = now; put(b, 'Q'); }
+        return;                                  /* (what goes unanswered isn't counted: it is busy) */
     case BT_CONNECTING:
         if (in >= CONNECT_MS) {
             cmd(b, 'T');
@@ -393,10 +395,23 @@ void bt_tick(struct bt *b, uint32_t now)
             if (b->confirms) { restart(b, now); return; }        /* too far behind: sooner afresh than told twice, as the
                                                                     answer to the first would be taken for the second's */
             b->owed = 0;                         /* a module that never says so */
-            b->sure = !b->stir;
+            b->sure = 1;
         }
-        if (b->sure && b->said == b->playing) break;
-        if (b->deaf || (now - b->asked < STREAM_MS && !b->redo)) break;
+        if (b->deaf) break;
+        if (b->turn) {                           /* never sent twice while one may still wait in there: two undo each other */
+            if (b->pushes < PUSHES) { b->pushes++; poll(b, now); return; }
+            restart(b, now);
+            return;
+        }
+        if (b->playing && !b->stream) {
+            if (now - b->turned < STREAM_MS) return;
+            b->turn = 1;
+            b->pushes = 0;
+            b->turned = now;
+            put(b, 'C');
+            return;
+        }
+        if ((b->sure && b->said == b->playing) || now - b->asked < STREAM_MS) break;
         tell(b);
         return;
     case BT_LEAVING:

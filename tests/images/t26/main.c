@@ -218,17 +218,17 @@ static void test_entry(void *arg)
     for (;;) k_sleep(1000u * MS);
 }
 
-static void row(int y, const struct line *l, uint16_t fg) { con_text(8, y, l->s, fg, BLACK, 1); }
+static void row(int y, const struct line *l, uint16_t fg) { con_text(20, y, l->s, fg, BLACK, 1); }
 static void draw(void)
 {
     struct line l;
-    l_init(&l); l_str(&l, "T26 A SERVICE LOADED ON DEMAND"); row(6, &l, YELLOW);
-    l_init(&l); l_str(&l, "READS THE INTERNAL FLASH, WRITES NOTHING"); row(16, &l, GREY);
-    for (unsigned i = 0; i < nrows; i++) row((int)(34u + 12u * i), &rows[i], row_ok[i] ? GREEN : RED);
+    l_init(&l); l_str(&l, "T26 A SERVICE LOADED ON DEMAND"); row(14, &l, YELLOW);
+    l_init(&l); l_str(&l, "READS THE INTERNAL FLASH, WRITES NOTHING"); row(24, &l, GREY);
+    for (unsigned i = 0; i < nrows; i++) row((int)(40u + 12u * i), &rows[i], row_ok[i] ? GREEN : RED);
     if (done) {
         l_init(&l); l_str(&l, npass == nrows ? "PASS " : "FAIL ");
         l_dec(&l, npass); l_str(&l, " OF "); l_dec(&l, nrows);
-        row(34 + 12 * ROWS + 8, &l, npass == nrows ? GREEN : RED);
+        row(40 + 12 * ROWS + 6, &l, npass == nrows ? GREEN : RED);
     }
 }
 

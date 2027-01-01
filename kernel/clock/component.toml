@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# How fast core A runs (munix/clock.h): parts of a firmware say what share they need, the kernel adds up and picks the speed. The speeds
+# and the way to change them belong to the chip ("clock-points"). Host-tested.
+[component]
+name = "kernel-clock"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel-clock"]
+requires = ["kernel", "clock-points"]
+sources = ["src/clock.c"]
+include = ["include"]
+
+[about]
+title = "Speed by need"
+text = "Runs the chip as slowly as the work at hand allows, which saves battery."

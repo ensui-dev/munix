@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Saves a test's log on the internal flash, in the piece of MUNIX's own area that is set aside for it (munix/area.h
+# AREA_TEST_*), through a write guard that allows only that piece. docs/testlog.md.
+[component]
+name = "testlog-store"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["mshc", "sdcard", "part", "cfgstore", "testlog"]
+sources = ["store.c"]

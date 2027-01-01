@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The test images' shared log: entries with their time, metrics, a result page, as many pages as it takes.
+[component]
+name = "testlog"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["testlog"]
+requires = ["console", "panel", "port-cpu"]
+sources = ["testlog.c"]
+include = ["include"]
+
+# kept over a soft or watchdog reset, so that a test that hangs still shows its last entry
+[[buffer]]
+name = "testlog"
+region = "PMUSRAM"
+base = 0x03098000
+size = 0x3000

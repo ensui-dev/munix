@@ -4,7 +4,7 @@
 name = "stopwatch"
 version = "0.1.0-dev"
 board = "boards/ap30/board.toml"
-components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",
+components = ["soc/rknanod", "arch/armv7m", "kernel", "kernel/clock", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",
               "soc/rknanod/clk", "soc/rknanod/coreclk", "soc/rknanod/pwm", "soc/rknanod/dmac", "soc/rknanod/system", "boards/ap30/base",
               "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/display", "services/power", "services/powerloop", "ui/core",
               "ui/scene", "ui/pages",

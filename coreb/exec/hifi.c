@@ -88,13 +88,14 @@ static int one_pass(int32_t *s, uint32_t n, unsigned order, unsigned shift, cons
     return ok ? 0 : -1;
 }
 
-/* s[0 .. order) warm-up, s[order .. n) residuals in; s[0 .. n) samples out. 0 = done; -1 = not done (order < 3
-   or > 32, or the block timed out / failed; then s holds neither residuals nor samples, and the block isn't used again
-   until the executive is started afresh: what a pass cut short leaves in it is not known) */
+/* s[0 .. order) warm-up, s[order .. n) residuals in; s[0 .. n) samples out. 0 = done. HIFI_REFUSED (-1) = not
+   started: order < 3 or > 32, or the block failed before; s is as it was. HIFI_LOST (-2) = it timed out or failed: s holds
+   neither residuals nor samples, and the block isn't used again until the executive is started afresh, as what a
+   pass cut short leaves in it is not known */
 int exec_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift)
 {
     if (broken || order < 3u || order > 32u || shift > 31u || n <= order || n > 65535u)
-        return -1;
+        return HIFI_REFUSED;
     if (!ready)
         hifi_init();
     uint32_t at = 0;
@@ -103,7 +104,7 @@ int exec_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, un
         if (len > PASS_MAX) len = PASS_MAX;
         if (one_pass(s + at, len, order, shift, qlp)) {
             broken = 1;
-            return -1;
+            return HIFI_LOST;
         }
         if (at + len >= n) break;
         at += len - order;                       /* the last `order` outputs are the next pass's warm-up */

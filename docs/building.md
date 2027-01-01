@@ -7,12 +7,15 @@ How to write a firmware of your own: [new-firmware.md](new-firmware.md).
 ## Requirements
 * `arm-none-eabi-gcc` (tested with 16.2, and with the 13.2 of Ubuntu 24.04), GNU make.
 * Python >= 3.11 (standard library only: `tomllib`, `unittest`).
+* To run images without a device: ap30emu v0.4.0 or later. Older versions don't know a register that MUNIX clears at every start, and
+  restart the image over and over.
 
 ## Commands
 | Command | Result |
 |---|---|
 | `make` | builds the default product `tests/images/t0/image.toml` into `build/t0/` |
 | `make PRODUCT=<path>/image.toml` | builds another product |
+| `make SPARE=256 …` | fails if fewer than 256 bytes of the code's room are left. GitHub builds like this: compilers differ by about 1 KB for the player |
 | `make test` | host unit tests (`tools/tests/`, `builder/tests/`) |
 | `make check-fwtool FWTOOL=<path>/fwtool.py` | optional black-box cross-check with an external RKnanoFW parser |
 | `make clean` | removes `build/` |

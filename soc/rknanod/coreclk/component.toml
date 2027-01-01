@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Copyright (c) the MUNIX contributors
 #
-# Core A's slow speed for the time the screen is off (munix/coreclk.h). MUNIX specs platform.md § Stock clock policy;
+# Core A's speeds for the kernel's choice (kernel/clock, munix/clock.h). MUNIX specs platform.md § Stock clock policy;
 # design review C8; T14 is its device test.
 [component]
 name = "soc-rknanod-coreclk"
@@ -9,11 +9,11 @@ layer = "soc-driver"
 helper = true
 origin = "own"
 licence = "GPL-2.0-only"
-provides = ["coreclk"]
+provides = ["coreclk", "clock-points"]
 requires = ["port-soc", "clk", "dmac"]
 sources = ["coreclk.c"]
 include = ["include"]
 
 [about]
-title = "Slower while the screen is off"
-text = "Runs the chip at a quarter of its speed when nobody is looking, which saves battery."
+title = "The chip's speeds"
+text = "Full speed and a quarter of it, for the kernel to choose from."

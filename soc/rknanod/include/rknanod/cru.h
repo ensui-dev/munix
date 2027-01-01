@@ -36,6 +36,10 @@
 #define CRU_I2S1_OUT_12M    (1u << 12)    /* i2s1_out_sel: 12 MHz on the CLK pin instead of clk_i2s1 */
 #define CRU_I2S1_SRC(x)     ((uint32_t)(x) << 8) /* 0 PLL, 1 fractional divider, 2 12 MHz */
 #define CRU_I2S1_DIV(n)     ((uint32_t)((n) - 1u) & 0x7Fu)
+/* CLKSEL4: I2S0 clock, the same fields without the output select (TRM ch3.7) */
+#define CRU_I2S0_PLL_ACODEC CRU_I2S1_PLL_ACODEC
+#define CRU_I2S0_SRC(x)     CRU_I2S1_SRC(x)
+#define CRU_I2S0_DIV(n)     CRU_I2S1_DIV(n)
 
 #define CRU_REG(off)        REG32(RK_CRU_BASE + (off))
 #define RK_MASKED(mask, val) (((uint32_t)(mask) << 16) | ((val) & (mask)))

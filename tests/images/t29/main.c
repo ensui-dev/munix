@@ -19,7 +19,6 @@
 #include "munix/system.h"
 #include "munix/board.h"
 #include "munix/screen.h"
-#include "munix/coreclk.h"
 #include "munix/disp.h"
 #include "munix/input.h"
 #include "munix/power.h"

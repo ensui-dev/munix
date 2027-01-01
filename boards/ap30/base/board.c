@@ -33,7 +33,9 @@ void board_early_init(void)
        for a crystal that runs already (it reports the start only). The amplifier first */
     gpio_set_output(BOARD_PIN_AMP_ENABLE, 0);
     gpio_set_output(BOARD_PIN_DAC_POWER, 0);
-    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
+    GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF3Cu, 0u);            /* GPIO2_A1 (mute), A2 (DAC supply), A4, A6, A7 */
+    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x0300u, 0u);            /* GPIO1_A4, the amplifier */
+    GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x03C0u, 0u);            /* GPIO0_B3 (card detect), B4 (USB sound switch) */
     board_radio_off();
     gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
     GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
