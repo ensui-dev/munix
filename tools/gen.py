@@ -325,6 +325,8 @@ def check_app_manifest(c: dict, cname: str) -> list:
         errors.append(f"{cname}: [app] a service (loaded on demand, D-041) is native, without perms and not fullscreen")
     if app.get("pool") and (vm or app.get("service")):
         errors.append(f"{cname}: [app] pool is for native apps: a module has its own way (heap, sys_mem_get), a service its host")
+    if "lto" in app and (app["lto"] is not True or vm or app.get("confined")):
+        errors.append(f"{cname}: [app] lto = true is for native apps that aren't confined")
     if "heap" in app and (not vm or not isinstance(app["heap"], int) or not 0 <= app["heap"] <= 0x100000):
         errors.append(f"{cname}: [app] heap is for a module (vm = \"wasm\"): bytes it uses behind its own data")
     st = app.get("stack", 2048)
@@ -1333,6 +1335,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     srcs, incs, stamps, rules, generated = [], [], [], [], []
     b_srcs, b_incs, b_ld = [], [], []
     mods, apps, wasm_apps = [], [], []
+    lto = []                                     # apps whose files are optimised together when they are linked
     confined_apps = []
     # module parts (codec-module components without [module], e.g. a third-party table set): no build of their own,
     # their sources and include dirs go into each module that requires them
@@ -1369,6 +1372,8 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                 flags.append("--confined " + confined_bits(app))
             entry = (app["file"], [rel(x) for x in meta.get("sources", [])], [rel(x) for x in meta.get("include", [])],
                      rel(meta["ldscript"]) if meta.get("ldscript") else "", " ".join(flags))
+            if app.get("lto"):
+                lto.append(app["file"])
             (wasm_apps if app.get("vm") == "wasm" else confined_apps if app.get("confined") else apps).append(entry)
             continue
         if meta.get("core", "a") == "b" and meta.get("layer") in ("codec-module", "dsp-module"):
@@ -1490,6 +1495,8 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
         out.append(f"GEN_APP_{name}_INCS := " + " ".join(aincs) + "\n")
         out.append(f"GEN_APP_{name}_LD := {ald}\n")
         out.append(f"GEN_APP_{name}_FLAGS := {aflags}\n")
+        if name in lto:
+            out.append(f"GEN_APP_{name}_LTO := 1\n")
     out += rules
     return "".join(out)
 

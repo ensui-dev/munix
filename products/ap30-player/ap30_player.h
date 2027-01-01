@@ -45,6 +45,8 @@ struct fs_dir *ap30_dir(void);                   /* room for one open folder, on
 struct res_store;
 const struct res_store *ap30_slot(void);         /* the files in the firmware slot that was started, NULL: none readable */
 void ap30_can(uint32_t bits);                    /* SYSI_CAN_*: the part is there, for the apps; before the first app */
+void ap30_system_more(int32_t (*more)(const struct appsrv_caller *c, k_msg_t *m));  /* the system service's requests from 32 on */
+void ap30_system_news(void);                     /* APP_EV_SYSTEM: a page of the system service changed */
 const struct pl_status *ap30_status(void);       /* the player's page as the apps see it */
 int ap30_computer(void);                         /* a computer uses the volumes */
 /* the way to the folder that plays: its levels' name hashes, *depth of them; own: room for one. Main loop */

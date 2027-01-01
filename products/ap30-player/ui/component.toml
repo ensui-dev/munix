@@ -11,7 +11,7 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_app.c", "ui_library.c", "../../../ui/glyphs/glyph_cache.c", "../../../ui/core/text.c", "../../../ui/core/widgets.c", "../../../ui/core/themefile.c",
+sources = ["ui_app.c", "ui_library.c", "ui_bt.c", "../../../ui/glyphs/glyph_cache.c", "../../../ui/core/text.c", "../../../ui/core/widgets.c", "../../../ui/core/themefile.c",
            "../../../ui/scene/scene.c", "../../../ui/scene/nodes.c", "shell/shell.c",
            "look/look.c", "look/look_scene.c", "look/shell_look.c", "screens/player.c",
            "../../../services/image/jpeg.c",
@@ -28,6 +28,7 @@ version = "1.0.0"
 perms = ["display", "input", "player", "music", "settings", "system", "font"]
 fullscreen = true
 stack = 6144
+lto = true                      # 2.3 KB smaller
 pool = true                     # what the arena has left: the cover decoder, the packed cover, the letters of a font file
 
 [about]

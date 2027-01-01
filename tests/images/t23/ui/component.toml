@@ -7,7 +7,7 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_bench.c", "../../../../products/ap30-player/ui/ui_library.c", "../../../../ui/glyphs/glyph_cache.c", "../../../../ui/core/text.c", "../../../../ui/core/widgets.c", "../../../../ui/core/themefile.c",
+sources = ["ui_bench.c", "../../../../products/ap30-player/ui/ui_library.c", "../../../../products/ap30-player/ui/ui_bt.c", "../../../../ui/glyphs/glyph_cache.c", "../../../../ui/core/text.c", "../../../../ui/core/widgets.c", "../../../../ui/core/themefile.c",
            "../../../../ui/scene/scene.c", "../../../../ui/scene/nodes.c", "../../../../products/ap30-player/ui/shell/shell.c",
            "../../../../products/ap30-player/ui/look/look.c", "../../../../products/ap30-player/ui/look/look_scene.c", "../../../../products/ap30-player/ui/look/shell_look.c", "../../../../products/ap30-player/ui/screens/player.c",
            "../../../../services/image/jpeg.c",

@@ -37,6 +37,8 @@ struct ui_shell_view {
     uint32_t az_has[2];                          /* bit k: letter k has names */
     char az_count[24];                           /* "14 songs" */
     int near[UI_NEAR], near_n, near_at;          /* a held key goes by letters: those round the one it is at */
+    int page;                                    /* a page its owner fills (ui_page_ops) is open; page_act: what OK does there; page_help: about the row */
+    const char *page_act, *page_help[2];
     int can_az;                                  /* Left opens A-Z here */
     uint32_t epoch;                              /* for ui_scene_begin */
 };

@@ -180,8 +180,8 @@ static struct player_cfg pcfg = {
 };
 /* 4 KiB (6 until 2026-12-28): 2,624 bytes at most in ap30emu (two minutes of random keys over FAT32 cards with WAV, MP3
    and FLAC, a computer connected), 2,700 worked out from the code (looking through an exFAT folder for the next song) */
-static uint32_t s_player[1024] __attribute__((aligned(8)));
-static const struct k_task_def player_def = { "player", player_task, &pcfg, s_player, sizeof s_player / 4u, 16 };
+static const struct k_task_def player_def = { "player", player_task, &pcfg, (uint32_t *)CFG_BUF_AP30_PLAYER_STACK_BASE,
+                                               CFG_BUF_AP30_PLAYER_STACK_SIZE / 4u, 16 };
 
 static void resume_lookup(int card);
 static int card_attach(void);
@@ -223,7 +223,9 @@ static void player_start(int card)
 
 /* ---- settings: a RAM-only store (nothing is written to the flash) ------------------------------------------------ */
 #define ram_disk ((uint8_t *)CFG_BUF_AP30_PLAYER_RAMDISK_BASE)
-_Static_assert(CFG_BUF_AP30_PLAYER_RAMDISK_SIZE >= 16u * 512u, "settings disk");
+#define RAM_SLOTS 2u
+#define RAM_SLOT_SECT 2u
+_Static_assert(CFG_BUF_AP30_PLAYER_RAMDISK_SIZE >= RAM_SLOTS * RAM_SLOT_SECT * 512u, "settings disk");
 static int rrd(void *c, uint32_t lba, uint32_t n, void *b)
 {
     (void)c;
@@ -279,7 +281,7 @@ static void settings_open_flash(void)
         settings_flash = 1;
         log_msg(rc == CFG_FRESH ? "SETTINGS: FLASH, FRESH" : "SETTINGS: FLASH");
     } else {
-        settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);
+        settings_setup(cfg_open(&store, &io, 0, RAM_SLOTS, RAM_SLOT_SECT) == CFG_FRESH, 0);
         log_msg("SETTINGS: FLASH NOT USABLE, RAM");
     }
 }
@@ -368,7 +370,7 @@ static void volume_track(uint32_t t)
         set.unlock(set.lock_ctx);
         settings_changed(&set, t);
     }
-    if (player_st.vol_level != last_vol) {
+    if (!player_st.output && player_st.vol_level != last_vol) {          /* (by cable: the other output's is its part's) */
         last_vol = player_st.vol_level;
         if (set.v.vol_level != (uint8_t)last_vol) {
             set.lock(set.lock_ctx);
@@ -606,7 +608,8 @@ static void set_changed(void *ctx, uint16_t key)
 {
     (void)ctx;
     hooks_setting(key);                          /* the optional parts */
-    if (key == SET_K_VOL_LIMIT) player_cmd(PLAYER_VOL_LIMIT, set.v.vol_limit);   /* a louder volume comes down now */
+    if (key == SET_K_VOL_LIMIT)                  /* a louder volume comes down now; Bluetooth never goes above its own limit */
+        player_cmd(PLAYER_VOL_LIMIT, player_st.output && set.v.vol_limit > SET_VOL_LIMIT_DEF ? (int)SET_VOL_LIMIT_DEF : set.v.vol_limit);
     if (key == SET_K_SCREEN_OFF || key == SET_K_BACKLIGHT || key == SET_K_KEYMAP) policy_dirty = 1;
 }
 
@@ -1095,6 +1098,8 @@ int ap30_dsp_add(const struct player_dsp *stage)
     return 0;
 }
 void ap30_can(uint32_t bits) { sysapp_can(&sysa, bits); }
+void ap30_system_more(int32_t (*more)(const struct appsrv_caller *c, k_msg_t *m)) { sysa.more = more; }
+void ap30_system_news(void) { appsrv_signal(&srv, APP_EV_SYSTEM); }
 void ap30_log(const char *text) { log_msg(text); }
 void ap30_usb_state(int up, int computer)
 {
@@ -1289,12 +1294,12 @@ static void base_entry(void *arg)
 /* ---- start ----------------------------------------------------------------------------------------------------- */
 /* srv: 1.5 KiB (2.5 KiB until 2026-12-25). ap30emu, the deepest use seen: 468 bytes (browsing, a card swap, MP3 and
    FLAC playback; k_stack_unused); the 1 KiB freed is the data region's headroom (design review D2) */
-static uint32_t s_srv[384] __attribute__((aligned(8)));
 static uint32_t s_brs[768] __attribute__((aligned(8)));
 /* 2.5 KiB (4 until 2026-12-28): 1,384 bytes at most in the same runs, 1,600 worked out from the code (looking for theme
    files on an exFAT card) */
 static uint32_t s_base[640] __attribute__((aligned(8)));
-static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, s_srv, sizeof s_srv / 4u, 14 };
+static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, (uint32_t *)CFG_BUF_AP30_PLAYER_SRVSTACK_BASE,
+                                            CFG_BUF_AP30_PLAYER_SRVSTACK_SIZE / 4u, 14 };
 static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, 11 };
 static const struct k_task_def base_def = { "base", base_entry, 0, s_base, sizeof s_base / 4u, 10 };
 
@@ -1304,7 +1309,7 @@ void firmware_start(uint32_t core_hz)
     port_user_init();
 
 #if !CFG_AP30_PLAYER_FLASH_SETTINGS
-    settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);   /* PMU-SRAM keeps it through a reset */
+    settings_setup(cfg_open(&store, &io, 0, RAM_SLOTS, RAM_SLOT_SECT) == CFG_FRESH, 0);   /* PMU-SRAM keeps it through a reset */
 #endif                                           /* (the flash store opens in the base task, after iflash_up) */
     appsrv_init(&srv);
     appsrv_init(&srv_brs);

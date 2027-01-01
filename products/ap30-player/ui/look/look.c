@@ -15,6 +15,7 @@ static const struct sign s_disc = { 15, 15, { 0x3e0, 0xff8, 0x1ffc, 0x3ffe, 0x3f
 static const struct sign s_right = { 8, 13, { 0x1, 0x3, 0x7, 0xf, 0x3f, 0x7f, 0xff, 0x7f, 0x3f, 0xf, 0x7, 0x3, 0x1 } };
 static const struct sign s_left = { 8, 13, { 0x80, 0xc0, 0xe0, 0xf0, 0xfc, 0xfe, 0xff, 0xfe, 0xfc, 0xf0, 0xe0, 0xc0, 0x80 } };
 static const struct sign s_speaker = { 7, 10, { 0x40, 0x60, 0x70, 0x7f, 0x7f, 0x7f, 0x7f, 0x70, 0x60, 0x40 } };
+static const struct sign s_air = { 11, 10, { 0x202, 0x202, 0x603, 0x673, 0x673, 0x673, 0x673, 0x603, 0x202, 0x202 } };     /* by radio */
 static const struct sign s_row = { 6, 11, { 0x1, 0x3, 0x7, 0xf, 0x1f, 0x3f, 0x1f, 0xf, 0x7, 0x3, 0x1 } };
 static const struct sign s_folder = { 9, 8, { 0xf, 0x1ff, 0x1ff, 0x1ff, 0x1ff, 0x1ff, 0x1ff, 0x1ff } };
 static const struct sign s_play = { 10, 17, { 0x1, 0x3, 0x7, 0xf, 0x1f, 0x7f, 0xff, 0x1ff, 0x3ff, 0x1ff, 0xff, 0x7f, 0x1f,
@@ -67,7 +68,8 @@ void lk_head(struct ui *u, const char *name, unsigned pct, unsigned vol)
     if (vol) {
         (void)ui_vol_text(v, vol);
         x = r - lk_text(u, r, 12, v, f, 1, 0, vol & UI_VOL_MUTED ? lk_mid(u->t) : ink, bg) - 11;
-        sign(u, x, 8, &s_speaker, vol & UI_VOL_MUTED ? lk_mid(u->t) : ink);
+        if (vol & LK_VOL_AIR) x -= s_air.w - s_speaker.w;
+        sign(u, x, 8, vol & LK_VOL_AIR ? &s_air : &s_speaker, vol & UI_VOL_MUTED ? lk_mid(u->t) : ink);
     }
     if (u->bar_note[0]) x -= lk_text(u, x - LK_CELL, 12, u->bar_note, f, 1, 0, ink, bg) + LK_CELL;
     (void)lk_text(u, 44, 12, ui_cased(u, name, up, sizeof up), f, -1, x - 44 - LK_CELL, ink, bg);
@@ -136,16 +138,16 @@ void lk_row(struct ui *u, int x0, int y, const char *label, const char *value, u
     const struct ui_theme *t = u->t;
     int on = (fl & LK_ON) != 0, off = (fl & LK_OFF) != 0, a = x0 ? x0 : LK_CELL, b = u->c->w - LK_CELL;
     uint16_t bg = on ? lk_ink(t) : lk_ground(t), col = off ? (on ? lk_light(t) : lk_mid(t)) : on ? lk_ground(t) : lk_ink(t);
-    int in = fl & LK_MARKS ? 16 : 8, vw = 0;
+    int in = fl & LK_MARKS ? 16 : 8, vw = 0, gap = x0 ? 14 : 18;          /* (beside the cover every pixel counts) */
     ui_fill(u->c, x0, y, u->c->w - 1, y + LK_ROW - 1, bg);
     if (fl & LK_PLAYING) sign(u, a + 4, y + 7, &s_row, col);
     else if (fl & LK_FOLDER) sign(u, a + 2, y + 8, &s_folder, on ? col : lk_mid(t));
     if (value && value[0]) {                     /* the value beside the label, never over it: half the row at most */
-        int lw = ui_text_width(u->ty->label, label), room = b - a - in - 18;
+        int lw = ui_text_width(u->ty->label, label), room = b - a - in - gap;
         vw = lk_text(u, b - 8, y + 12, value, u->ty->caption, 1, room - (lw < room / 2 ? lw : room / 2),
                      off || on ? col : lk_mid(t), bg);
     }
-    (void)lk_text(u, a + in, y + 12, label, u->ty->label, -1, b - a - vw - in - (fl & LK_MARKS ? 16 : 18), col, bg);
+    (void)lk_text(u, a + in, y + 12, label, u->ty->label, -1, b - a - vw - in - (fl & LK_MARKS ? 16 : gap), col, bg);
 }
 
 void lk_song_row(struct ui *u, const char *title, int playing, int time_w, int on)
@@ -384,7 +386,7 @@ static void sheet(struct ui *u, int y, const char *say, const char *text, unsign
     const struct ui_theme *t = u->t;
     uint16_t bg = lk_light(t), ink = lk_ink(t);
     ui_fill(u->c, 0, y, u->c->w - 1, y + LK_SHEET - 1, bg);
-    (void)lk_text(u, LK_VOL_X, y + 13, say, u->bar->body, -1, 0, ink, bg);
+    (void)lk_text(u, LK_VOL_X, y + 13, say, u->bar->body, -1, u->c->w - 2 * LK_VOL_X - 48, ink, bg);
     (void)lk_text(u, u->c->w - LK_VOL_X, y + 13, text, u->bar->heading, 1, 0, col, bg);
     for (int i = 0, on = lk_volume_on(level); i < LK_VOL_CELLS; i++)
         ui_fill(u->c, LK_VOL_X + i * LK_CELL, y + 26, LK_VOL_X + i * LK_CELL + LK_CELL - 2, y + 35, i >= on ? lk_ground(t) : col);
@@ -393,11 +395,11 @@ static void sheet(struct ui *u, int y, const char *say, const char *text, unsign
         ui_fill(u->c, x, y + 23, x, y + 38, ink);
     }
 }
-void lk_volume(struct ui *u, unsigned vol)
+void lk_volume(struct ui *u, unsigned vol, const char *of)
 {
     char v[8];
     (void)ui_vol_text(v, vol);
-    sheet(u, u->c->h - LK_SHEET, vol & UI_VOL_MUTED ? "Muted" : vol & UI_VOL_REFUSED ? "As loud as Settings allow" : "Volume", v,
+    sheet(u, u->c->h - LK_SHEET, vol & UI_VOL_MUTED ? "Muted" : vol & UI_VOL_REFUSED ? "As loud as Settings allow" : of ? of : "Volume", v,
           vol & 0xFFu, vol & UI_VOL_MUTED ? lk_mid(u->t) : lk_ink(u->t), (int)(vol >> 24));
 }
 void lk_level(struct ui *u, const char *say, const char *text, int level)

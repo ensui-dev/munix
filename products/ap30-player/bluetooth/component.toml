@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Bluetooth sound in the player: services/btsound on the module's serial line, with the player and the settings. Off the
+# product's list: the module stays without power, and the apps are told so (no SYSI_CAN_BT).
+[component]
+name = "ap30-player-bluetooth"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "bt", "btsound", "radio", "hooks"]
+sources = ["bluetooth.c"]
+include = []
+
+[about]
+title = "Bluetooth"
+text = "Plays your music on Bluetooth headphones and speakers. Without it the player uses the cable only."
+
+# the task's stack and its state
+[[buffer]]
+name = "ap30_bluetooth"
+region = "PMUSRAM"
+base = 0x03098300
+size = 0x800

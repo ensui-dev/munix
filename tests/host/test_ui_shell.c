@@ -79,7 +79,7 @@ static int track(void *c, int row, int go)
 }
 static int song_at;                              /* 1 + the playing song's row in the folder */
 static int song_row(void *c, int lib) { (void)c; return lib ? 0 : song_at; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay, song_row };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay, song_row, 0 };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];
@@ -163,7 +163,7 @@ int main(void)
     ui_canvas_rows(&cb, fb, W, H, W);
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
-                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0 };
+                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0, { 0, 0, 0 }, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     set.v.theme = 2;                             /* the AP30 product's default: retro */
@@ -888,7 +888,7 @@ int main(void)
         CHECK(rep == 1 && fav == 0);
         ev(UI_EV_OK, 0); step();
         ev(UI_EV_UP, 0); ev(UI_EV_UP, 0); step();
-        CHECK(sh.sel[UI_SCR_TRACK] == UI_TRK_ROWS - 1);
+        CHECK(sh.sel[UI_SCR_TRACK] == UI_TRK_ROWS - 2);           /* (no Bluetooth here) */
         ev(UI_EV_OK, 0); step();
         CHECK(shown == 2 && sh.scr == UI_SCR_FOLDERS);
         fav = -1;

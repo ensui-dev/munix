@@ -105,3 +105,9 @@ output on. Earphones on the 3.5 mm plug, not worn.
 * **4.4 mm jack (extra, by the user):** the tone plays on the 4.4 mm jack alone and on both jacks at the same time:
   the two outputs are live in parallel, no switching.
 * Power-down (Play long) was not exercised in this run.
+
+R2, 2027-01-01, **pass** (image sha256 65e8c5c7...), for 176.4 kHz (M-162, M-202). Measured while the window grew: 176391.6, 176389.9,
+then 176388.5 Hz; 176,389 is the setting's own rate, 63 ppm below the nominal one. I2S divider 2 (CKR 00013F3F). The others, last reading: 44099.0,
+47998.2, 88201.9, 96004.0, 192005.5 Hz; readings scatter by up to 80 ppm shortly after a change. Underruns, ring stops, DMA and
+DAC errors 0 at each. Leaving a rate (30 ms ramp, then the DAC off) takes 91 ms, from 44.1 kHz 99 ms. Power-down at 176.4 kHz: PDN_DONE
+at once after the 150 ms wait. The line test was not run, and nothing was noted about the sound.

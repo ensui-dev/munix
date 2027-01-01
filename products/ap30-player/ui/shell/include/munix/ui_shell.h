@@ -63,7 +63,7 @@ struct ui_prefs {
 enum ui_set_row {
     UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_VSHOW, UI_SET_VLIMIT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
     UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_LONG, UI_SET_READ, UI_SET_COVERS, UI_SET_ABOUT,
-    UI_SET_POWER, UI_SET_ROWS
+    UI_SET_POWER, UI_SET_BT /* (only in groups, with ui_shell_ops.bt) */, UI_SET_ROWS
 };
 /* a list row's value, bytes with its NUL: the EQ row with its note (L-13), "Loudness \u00b7 off (DSD)", with room for a
    longer format name */
@@ -78,7 +78,7 @@ enum { UI_ACT_NEXT = 17, UI_ACT_PREV, UI_ACT_FWD, UI_ACT_BACK, UI_ACT_MUTE,
        UI_ACT_TRACK };                           /* the track menu; in it: back to the screen it was opened from (B-8) */
 /* the track menu's rows */
 enum ui_track_row { UI_TRK_FAV,                  /* (left out where the owner has no favourites) */
-                    UI_TRK_REPEAT, UI_TRK_EQ, UI_TRK_SHOW, UI_TRK_ROWS };
+                    UI_TRK_REPEAT, UI_TRK_EQ, UI_TRK_OUT /* (ui_shell_ops.bt) */, UI_TRK_SHOW, UI_TRK_ROWS };
 /* Repeat, in the order of its choices: stop after the last song; the list from its start again; this song */
 enum { UI_REP_OFF = 0, UI_REP_LIST, UI_REP_SONG, UI_REP_N };
 /* in the stored pairs a key's long press is the key's code + this. Up and Down have none: held, they scroll */
@@ -170,6 +170,16 @@ struct ui_lib_ops {
 #define UI_FAV_YES  1
 #define UI_FAV_NONE 2
 #define UI_FAV_WHY(n) ((n) << 2)
+/* a page of Settings that its owner fills: rows, each with two lines about it */
+struct ui_page_ops {
+    void *ctx;
+    const char *(*title)(void *ctx);
+    int (*count)(void *ctx);
+    /* row i, its value written to val; returns what OK does there, for the foot; NULL: nothing */
+    const char *(*item)(void *ctx, int i, struct ui_item *it, char *val, unsigned vs, const char *help[2]);
+    int (*ok)(void *ctx, int i);                 /* OK on it: 1 + the row to select then, 0: it stays */
+    int (*up)(void *ctx);                        /* Back: 1 + the row to select, when the page had one more in it; 0: it closes */
+};
 struct ui_shell_ops {
     void *ctx;
     /* the folder browser: the current folder's title, its rows, a row's content */
@@ -213,12 +223,13 @@ struct ui_shell_ops {
     /* back from the song to a list: 1 + the playing song's row in it (lib: the library's list, else the folder), 0: it isn't
        in it; NULL: the list stays where it was */
     int (*song_row)(void *ctx, int lib);
+    const struct ui_page_ops *bt;                /* where the music is heard: in Settings and in the song's options; NULL: no such rows */
 };
 
 /* the screen changed: the next draw rebuilds it (the scene then paints only what differs; UI backlog C-8) */
 #define UI_DIRTY_ALL      1u
 
-enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT, UI_SUB_THEME, UI_SUB_LONG };   /* Settings' sub-lists (ui_shell.sub) */
+enum { UI_SUB_NONE = 0, UI_SUB_EQB, UI_SUB_KEYS, UI_SUB_ABOUT, UI_SUB_THEME, UI_SUB_LONG, UI_SUB_BT };   /* Settings' sub-lists (ui_shell.sub) */
 struct ui_shell {
     struct ui u;
     struct ui_canvas *c;
@@ -247,6 +258,7 @@ struct ui_shell {
                                                     off; Max volume, to go past UI_VOL_LIMIT_ASK). 0: none */
     uint8_t grp, grp_sel;                        /* Settings in groups: the one open + 1; the row it is on in Settings */
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
+    uint8_t sub_trk;                             /* UI_SUB_BT was opened from the song's options, and goes back there */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint8_t key_wait;                            /* a key with a long action is down and has done nothing yet, 0: none */
     uint32_t hold_t0, wheel_t;                   /* a list: when the held Up / Down began, the last wheel detent */
@@ -263,6 +275,7 @@ struct ui_shell {
     const struct ui_thm *thm;
     int theme_bad;                               /* the list's row that could not be used (a damaged file), -1: none */
     uint32_t ext_gen;                            /* moves with each ui_shell_theme_file */
+    uint8_t soon;                                /* the owner's: paused, but the music goes on by itself in a moment */
     uint8_t lacks;                               /* UI_SHELL_NO_*: ui_shell_lacks */
     int large_ok;                                /* the image's Large strikes can be drawn (F-5): the owner says so */
     struct ui_type plain;                        /* the roles while they cannot, where the heading's lines are stored
@@ -311,6 +324,8 @@ uint32_t ui_shell_waits(struct ui_shell *sh, uint32_t now_ms);
 int ui_shell_scrolls(struct ui_shell *sh);
 /* the library's lists are others now (L-7): select row */
 void ui_shell_lib_row(struct ui_shell *sh, int row);
+/* the rows of the open page (ui_page_ops) are others now: select row */
+void ui_shell_page_row(struct ui_shell *sh, int row);
 /* a key (UI_KEY_*, by its place on the device) with the preferences' actions (B-7): type 1 pressed, 2 long, 3 repeat,
    4 released (munix/app.h APP_IN_*). A key acts when pressed; one with a long action does its short one when released
    before the long press, so only it waits. A key that moves in lists (Up, Down) keeps repeating and has no long action,

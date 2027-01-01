@@ -51,7 +51,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         return APP_OK;
     }
     default:
-        return SYS_EINVAL;
+        return m->w[0] >= 32u && a->more ? a->more(c, m) : SYS_EINVAL;
     }
 }
 

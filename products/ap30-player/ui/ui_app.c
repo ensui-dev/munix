@@ -33,6 +33,7 @@
 #include "munix/jpeg.h"
 #include "ui_nowmsg.h"
 #include "ui_library.h"
+#include "ui_bt.h"
 #include "munix/svc_library.h"
 
 static struct app_lease lease;
@@ -713,6 +714,10 @@ static void now_from_page(void)
     }
     now.format = n_format;
     now.levels = n_levels;
+    now.out = ops.bt ? bt_out() : 0;
+    sh.soon = ops.bt && bt_soon();
+    now.note[0] = 0;
+    if (ops.bt) (void)bt_lost(now.note);
     n_next[0] = 0;                               /* what follows by itself (a repeated song is no news) */
     if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && pl.repeat != PL_REPEAT_SONG && !pl.place_soon && !picked())
         file_title(n_next, sizeof n_next, pl.next);
@@ -1025,7 +1030,7 @@ static void light_try(int percent, uint32_t ms, int keep)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb, p_act, p_track, 0, p_stay, p_song_row };   /* (power_off: set where the system can) */
+                                   0, pl_vol_hdb, p_act, p_track, 0, p_stay, p_song_row, 0 };   /* (power_off, bt: set where the system can) */
 static struct ui_lib_ops lib_ops;
 
 /* the library, or Settings with its row for reading the card again, is showing */
@@ -1144,6 +1149,12 @@ static void system_news(uint32_t ms)
     }
     now.battery = ss.battery_pct;
     if (bat) ui_shell_event(&sh, UI_EV_BATTERY, 0, ms);
+    int open = sh.scr == UI_SCR_SETTINGS && sh.sub == UI_SUB_BT, row = sh.sel[UI_SCR_SETTINGS];
+    if (ops.bt && bt_news(&row)) {
+        now_from_page();
+        ui_shell_event(&sh, UI_EV_STATE, 0, ms);
+        if (open) ui_shell_page_row(&sh, row);
+    }
 }
 
 /* Large text can be drawn (F-5): every metrics-only font of the Large roles has its complete strike in the list (the
@@ -1168,6 +1179,7 @@ static void parts_news(void)
     ui_shell_lacks(&sh, (can & SYSI_CAN_EQ ? 0u : UI_SHELL_NO_EQ) | (gc_on ? 0u : UI_SHELL_NO_LARGE));
     ul_no_favs(!(can & SYSI_CAN_FAVS));
     ul_apps((can & SYSI_CAN_APPS) != 0);
+    if (can & SYSI_CAN_BT && !ops.bt && bt_init()) { ops.bt = &bt_page_ops; now_from_page(); }
 }
 
 /* somebody wants memory: what nothing on the screen needs goes back, the least missed first, until they have enough */

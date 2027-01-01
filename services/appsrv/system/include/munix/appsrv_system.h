@@ -24,6 +24,8 @@ struct sysapp {
     void (*stay_paused)(void *ctx);              /* NULL or set after sysapp_init (SYSI_STAY_PAUSED) */
     void (*light_try)(void *ctx, uint32_t backlight_pct, uint32_t ms, int keep);   /* the same (SYSI_LIGHT_TRY).
                                                     ms 0: no more; keep: to be saved, -1 nothing */
+    int32_t (*more)(const struct appsrv_caller *c, k_msg_t *m);    /* NULL or set after sysapp_init: requests from 32 on,
+                                                    a part's (munix/svc_bt.h) */
     void *ctx;
     uint32_t app_id;                             /* hash of the running app's id (sysapp_app) */
     uint32_t kept_id;

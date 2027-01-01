@@ -94,7 +94,16 @@ void rk_kport_wd_start(unsigned torr)
     REG32(RK_WDT_BASE + WDT_CR) = WDT_CR_PULSE(7u) | WDT_CR_RMOD_IRQ | WDT_CR_EN;
 }
 
+static void (*volatile wd_back)(void);
+void rk_kport_wd_warned(void (*back)(void)) { wd_back = back; }
+
 void port_wd_kick(void)
 {
     REG32(RK_WDT_BASE + WDT_CRR) = WDT_KICK;
+    void (*back)(void) = wd_back;
+    if (!back) return;
+    wd_back = 0;
+    (void)REG32(RK_WDT_BASE + WDT_EOI);          /* the warning is taken back: a read clears it */
+    cpu_dsb();
+    back();
 }

@@ -1374,11 +1374,16 @@ static void audio_lines_stock_on(void)
     k_sleep(10u * MS);
 }
 
+static volatile int cmd_out;                     /* PLAYER_OUTPUT: 1 + its argument */
+static uint8_t out_bt;                           /* the sound goes to Bluetooth: player_st.output, which tells it last. Its
+                                                    module listens to the DAC's analog output, behind the amplifier's line and
+                                                    before the one that mutes the headphones (docs/t36.md) */
+
 static void unmute_lines(void)
 {
     gpio_set_output(BOARD_PIN_USB_AUDIO_SEL, 0);
     k_sleep(10u * MS);
-    gpio_write(BOARD_PIN_DAC_MUTE, 0);
+    if (!out_bt) gpio_write(BOARD_PIN_DAC_MUTE, 0);
     gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 0);
 }
 
@@ -2044,6 +2049,11 @@ void player_cmd(enum player_cmd c, int arg)
         break;
     case PLAYER_MUTE: cmd_mute = arg ? 1 : 0; break;
     case PLAYER_OFF: cmd_off = (uint8_t)(arg == PLAYER_OFF_AMP_FIRST ? 2 : 1); break;
+    case PLAYER_OUTPUT:                          /* what was asked for before it: no play after it, no volume of the old one */
+        cmd_out = arg < 0 ? 0 : arg + 1;
+        cmd_pause = cmd_limit = cmd_vol.steps = cmd_vol.extra = 0;
+        if (cmd_open) open_how |= OPEN_PAUSED;
+        break;
     case PLAYER_VOLUME: vol_turned(&cmd_vol, arg, now_ms()); break;
     case PLAYER_VOL_LIMIT: cmd_limit = arg < 1 ? 1 : arg > (int)PL_VOL_MAX ? (int)PL_VOL_MAX : arg; break;
     }
@@ -2260,7 +2270,7 @@ static void open_folder(void)
    now if it runs, else with its set-up at the first output start (dac_start) */
 static void volume_cmd(void)
 {
-    if (!cmd_vol.steps && !cmd_limit) return;
+    if (cmd_out || (!cmd_vol.steps && !cmd_limit)) return;     /* (a change of output first: they are for the new one) */
     uint32_t k = port_crit_enter();
     struct vol_turn w = cmd_vol;
     int limit = cmd_limit;
@@ -2284,7 +2294,7 @@ static void volume_cmd(void)
    read_at requests, the play position, the volume). 1: a command that moves playback is waiting, so the load stops */
 static int early_service(void)
 {
-    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off || card_lost) return 1;
+    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off || cmd_out || card_lost) return 1;
     play_poll();
     ring_data();
     for (int k = 0; k < 4; k++) {
@@ -2437,7 +2447,7 @@ static void look_next(void)
         if (n >= 0 && !det_find(n)) {
             int free = player_st.paused || (player_st.out_on && fd.active && in_wr - CB->in_rd >= COREB_IN_SIZE * 3u / 4u);
             if (free && !jumping && read_fail_t < 0 && !page_move && !fmt_wait && !unmute_armed && !unmute_at_seg &&
-                !(cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off)) (void)dt(n);
+                !(cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off || cmd_out)) (void)dt(n);
             else n = -1;
         }
     }
@@ -2448,7 +2458,7 @@ static void repeat_set(int v);
 static void commands(void)
 {
     int t; uint32_t f;
-    if (cmd_open) {
+    if (cmd_open && !cmd_out) {                  /* (sent after a change of output: that comes first) */
         adopt = 0;
         open_folder();
     }
@@ -2470,7 +2480,7 @@ static void commands(void)
         }
     }
     /* pressed before the first sound of a song just opened: it waits for that, as a seek does */
-    if (cmd_pause && (player_st.out_on || player_st.paused || !fd.active || now_ms() - pause_ms >= SEEK_KEEP_MS)) {
+    if (cmd_pause && !cmd_out && (player_st.out_on || player_st.paused || !fd.active || now_ms() - pause_ms >= SEEK_KEEP_MS)) {
         cmd_pause = 0;
         do_pause();
     }
@@ -2608,12 +2618,51 @@ static void card_poll(void)
 }
 
 /* ---- the task ------------------------------------------------------------------------------------- */
+/* PLAYER_OUTPUT: paused, the DAC muted, the headphones' line muted; only then the new output's volume, at once instead of
+   in a ramp, and for the cable the line back. So the headphones never get the other output's level */
+static void output_cmd(void)
+{
+    struct player_stats *s = &player_st;
+    unsigned level, limit;
+    uint32_t k = port_crit_enter();
+    int arg = cmd_out - 1, t, o;
+    uint32_t f;
+    cmd_out = 0;
+    port_crit_exit(k);
+    o = vol_output(arg, &level, &limit);
+    if (o < 0) return;
+    if (!s->paused && player_head(&t, &f)) {     /* (also a song on its way to its first sound) */
+        pause_t = t;
+        pause_f = f;
+        stop_streams();
+        page_move = 0;
+        s->paused = 1;
+    }
+    card_was_playing = 0;                        /* (a card that comes back doesn't start the music by itself) */
+    if (dac_up) gpio_write(BOARD_PIN_DAC_MUTE, 1);
+    out_bt = (uint8_t)o;
+    s->vol_limit = (uint8_t)limit;
+    dac.loudest = (uint8_t)pl_vol_hdb(limit);
+    vol_set(level);
+    if (dac_up) {
+        int e = cs43198_ramp(&dac, 0);
+        e |= cs43198_set_volume(&dac, vol_code());
+        k_sleep(2u * MS);
+        (void)cs43198_ramp(&dac, 1);
+        if (e) dac_cut(0);                       /* what it holds isn't known: off, the next Play sets it up anew */
+        else if (!o) gpio_write(BOARD_PIN_DAC_MUTE, 0);
+    }
+    __asm volatile("" ::: "memory");
+    s->output = (uint8_t)o;
+}
+
 static void off_now(void) __attribute__((noreturn));
 static void idle_forever(void)                   /* (the volume still follows the wheel) */
 {
     for (;;) {
         uint32_t got;
         if (cmd_off) off_now();
+        if (cmd_out) output_cmd();
         (void)k_wait(EV_CMD, 1000u * MS, &got);
         volume_cmd();
     }
@@ -2890,6 +2939,7 @@ void player_task(void *arg)
     struct player_stats *s = &player_st;
     for (;;) {
         if (cmd_off) off_now();
+        if (cmd_out) output_cmd();
         /* events from core B */
         struct coreb_rec r;
         /* in the order core B posted them: an event may make a call, which queues the events it finds before its reply;

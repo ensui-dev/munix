@@ -57,4 +57,17 @@ static inline unsigned vol_apply(struct vol_turn *t, unsigned level, unsigned li
     return level > limit ? limit : level;
 }
 
+/* PLAYER_OUTPUT's arg (munix/player.h): the output, or -1 for none there is; the limit kept in 1 .. 100, the level in
+   0 .. limit */
+static inline int vol_output(int arg, unsigned *level, unsigned *limit)
+{
+    uint32_t a = (uint32_t)arg;
+    unsigned lim = a >> 8 & 0xFFu, v = a & 0xFFu;
+    if (a >> 16 > 1u) return -1;
+    lim = lim < 1u ? 1u : lim > PL_VOL_MAX ? PL_VOL_MAX : lim;
+    *limit = lim;
+    *level = v > lim ? lim : v;
+    return (int)(a >> 16);
+}
+
 #endif /* MUNIX_PLAYER_VOL_H */

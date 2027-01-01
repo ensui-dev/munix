@@ -16,6 +16,9 @@ SECTIONS
            first part of the code when the code doesn't begin on such a boundary: nothing used later may lie there */
         *(.text.firmware_start .text.board_early_init .text.rk_dmac1_init .text.rk_kport_time_init .text.k_init .text.kg_start
           .text.part_start)
+        __text_once_end = ABSOLUTE(.);
+        /* too little of it in a small selection: a gap up to the watched part, which begins on a 4 KiB boundary */
+        . = (DEFINED(guard_watch_base) ? __text_once_end < guard_watch_base : 0) ? ALIGN(0x1000) : .;
         __text_often = .;
         *(.text .text.*)
         *(.rodata .rodata.*)

@@ -52,7 +52,7 @@ static void pp(void *c) { (void)c; plays++; now.playing ^= 1; }
 static void skip(void *c, int d) { (void)c; skips += d; }
 static void volume(void *c, int d) { (void)c; vol += d; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 static uint8_t disk[64 * 512];
 static int rd(void *c, uint32_t lba, uint32_t n, void *b) { (void)c; memcpy(b, disk + lba * 512u, n * 512u); return 0; }
@@ -331,7 +331,7 @@ int main(void)
 #endif
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
                            "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ", { 5, 9, 3, 7 },
-                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0 };
+                           0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0, { 0, 0, 0 }, 0 };
     CHECK(cfg_open(&st, &io, 0, 8, 2) == CFG_FRESH);
     settings_load(&set, &st);
     /* ui_node_rows_scroll works its last row's box out of the first: as ui_list_row_box has it, in every theme and row

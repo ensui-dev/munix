@@ -13,7 +13,7 @@ import os
 
 import core
 
-MOST = 10                                        # parts linked in that can be chosen: 2^10 combinations at most
+MOST = 13                                        # parts linked in that can be chosen; many need each other (11: 672 of 2048 possible)
 
 
 def _goes(b, base, without):
@@ -84,9 +84,10 @@ def figures(b, base):
             d = {"id": p.name, "title": p.title, "text": p.text, "licence": p.meta["licence"]}
             if p.name in files:
                 d["size"] = files[p.name]
-                with open(b.path("build", out["name"], "modules", p.manifest["module"]["name"] + ".mmod"), "rb") as f:
-                    c, data, bss = core.struct.unpack_from("<3I", f.read(), 32)
-                d["open"] = [c, data + bss]
+                if "module" in p.manifest:       # (an app's file takes memory only while it runs, in the apps' own part)
+                    with open(b.path("build", out["name"], "modules", p.manifest["module"]["name"] + ".mmod"), "rb") as f:
+                        c, data, bss = core.struct.unpack_from("<3I", f.read(), 32)
+                    d["open"] = [c, data + bss]
             else:
                 d["needs"] = needs.get(p.name, [])
             out["parts"].append(d)

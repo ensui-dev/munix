@@ -12,5 +12,7 @@ void rk_kport_time_init(void);
  * cycles (WDT IRQ 8 is the pre-warning; the second timeout resets). Once
  * started it cannot be stopped by software. */
 void rk_kport_wd_start(unsigned torr);
+/* From the warning's handler: `back` is called once after the next kick, should one still come in time. */
+void rk_kport_wd_warned(void (*back)(void));
 
 #endif

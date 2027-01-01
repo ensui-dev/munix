@@ -302,8 +302,8 @@ static uint32_t node_hash(const struct ui_scene_list *l, const struct ui_node *n
         h = (h ^ (uint32_t)(uint16_t)n->box.x0) * 16777619u;
         h = (h ^ (uint32_t)((uint16_t)n->box.x1 | (uint32_t)(uint16_t)(n->box.y1 - n->box.y0) << 16)) * 16777619u;
     } else {
-        h = (h ^ (uint32_t)(n->box.x0 | n->box.y0 << 16)) * 16777619u;
-        h = (h ^ (uint32_t)(n->box.x1 | n->box.y1 << 16)) * 16777619u;
+        h = (h ^ ((uint32_t)n->box.x0 | (uint32_t)n->box.y0 << 16)) * 16777619u;
+        h = (h ^ ((uint32_t)n->box.x1 | (uint32_t)n->box.y1 << 16)) * 16777619u;
     }
     return h ^ ((uint32_t)n->kind * 0x9E3779B1u);
 }

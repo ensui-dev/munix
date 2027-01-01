@@ -230,6 +230,7 @@ static void rd_entry(void *arg)
    falling (polled every 1 ms while armed: no interrupt for it) */
 static volatile int pull_armed;
 static volatile uint32_t pull_vbus;              /* TIMER ch1 low word when VBUS read 0, 0 = not yet */
+static volatile uint32_t pull_last;              /* and the last SOF before it: a new connection stamps the next ones */
 static void usb_entry(void *arg)
 {
     (void)arg;
@@ -261,6 +262,9 @@ static void usb_entry(void *arg)
         int v = rk_usbd_vbus();
         if (pull_armed && !v && vbus && !pull_vbus) {
             uint32_t now = REG32(0x400E0028u);   /* TIMER ch1 low word */
+            struct rk_usbd_info u;
+            rk_usbd_info(&u);
+            pull_last = u.pull_sof;
             pull_vbus = now ? now : 1u;
         }
         if (v != vbus) {
@@ -386,7 +390,7 @@ static void draw(void)
     {
         const uint32_t ev[3] = { u.pull_susp, u.pull_sesend, pull_vbus };
         static const char *const nm[3] = { "SUSP ", " SESEND ", " VBUS " };
-        uint32_t ref = u.pull_sof;
+        uint32_t ref = pull_vbus ? pull_last : u.pull_sof;
         if (!ref)                                /* the earliest = the largest down-counter value seen (no wrap here) */
             for (int k = 0; k < 3; k++) if (ev[k] && ev[k] > ref) ref = ev[k];
         for (int k = 0; k < 3; k++) {

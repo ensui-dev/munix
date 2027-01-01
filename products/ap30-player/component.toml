@@ -72,10 +72,23 @@ base = 0x03095900
 size = 0x1200
 
 [[buffer]]
-name = "ap30_player_ramdisk"
-region = "PMUSRAM"
+name = "ap30_player_ramdisk"                    # only when the flash's settings can't be used: two slots, enough for a store
+region = "PMUSRAM"                              # that never wears out and never fails to read (8 KiB until 2027-01-01)
 base = 0x03096B00
-size = 0x2000
+size = 0x800
+
+# two tasks' stacks, here so that SYSRAM0 has more for the app arena
+[[buffer]]
+name = "ap30_player_srvstack"
+region = "PMUSRAM"
+base = 0x03093500
+size = 0x600
+
+[[buffer]]
+name = "ap30_player_stack"
+region = "PMUSRAM"
+base = 0x03097300
+size = 0x1000
 
 # the root directory scan that finds the resume folder at boot
 [[buffer]]
@@ -105,15 +118,15 @@ size = 0x4000
 [[buffer]]
 name = "ap30_player_fb"
 region = "SYSRAM0"
-base = 0x03011A00
+base = 0x03010600
 size = 0x22B00
 
 # the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
 [[buffer]]
 name = "ap30_player_arena"
 region = "SYSRAM0"
-base = 0x03034500
-size = 0x1E500
+base = 0x03033100
+size = 0x1F900
 across = true                                   # its last 10.5 KiB lie in SYSRAM1, below the code
 
 # the browser's second folder chunk (F-004: a screen across a chunk border reads nothing), in the boot loader's data

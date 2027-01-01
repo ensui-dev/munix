@@ -553,6 +553,14 @@ class LinkCheck(unittest.TestCase):
                 write(m, "not a map")
                 self.assertEqual(linkcheck.main(["--map", m] + OBJS), 2)
 
+    def test_optimised_together(self):
+        body = MAP_BODY.replace("LOAD build/p/obj/b.c.o", "LOAD build/p/x.ltrans0.ltrans.o\nLOAD build/p/obj/a.c.o.debug.temp.o\n"
+                                "LOAD build/p/obj/b.c.o")
+        self.assertEqual(linkcheck.check(body, OBJS, lto="build/p/x."), [])
+        self.assertEqual(len(linkcheck.check(body, OBJS)), 2)
+        self.assertEqual(len(linkcheck.check(body, OBJS, lto="build/p/y.")), 1)
+        self.assertTrue(linkcheck.check(body.replace("obj/a.c.o.debug", "obj/z.c.o.debug"), OBJS, lto="build/p/x."))
+
     def test_room_for_the_code(self):
         body = MAP_BODY + \
             "\n                0x03087f00                        __text_end = .\n"

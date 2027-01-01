@@ -332,7 +332,17 @@ int main(void)
           pl_vol_hdb(255) == 2 && pl_vol_hdb(SET_VOL_LIMIT_DEF) == 40);
     CHECK(SET_VOL_MAX == PL_VOL_MAX && SET_VOL_LIMIT_DEF == PL_VOL_LIMIT_DEF && SETK_VOL_LEVEL == SET_K_VOL_LEVEL &&
           SETK_VOL_LIMIT == SET_K_VOL_LIMIT && SETK_VOL_SHOW == SET_K_VOL_SHOW &&
-          SETK_COVER == SET_K_COVER && SETK_REPEAT == SET_K_REPEAT);
+          SETK_COVER == SET_K_COVER && SETK_REPEAT == SET_K_REPEAT &&
+          SETK_BT_AUTO == SET_K_BT_AUTO);
+    {                                            /* Bluetooth by itself: on unless it was switched off */
+        struct set_values d;
+        uint8_t off = 0, two = 2;
+        settings_defaults(&d);
+        CHECK(d.bt_auto == 1 && s.v.bt_auto == 1);
+        CHECK(settings_put_key(&s, SET_K_BT_AUTO, &two, 1, 1000) == SET_EINVAL && s.v.bt_auto == 1);
+        CHECK(!settings_put_key(&s, SET_K_BT_AUTO, &off, 1, 1000) && s.v.bt_auto == 0);
+        s.v.bt_auto = 1;
+    }
     /* Repeat: apps read it, only the player moves it; one that isn't known counts as the list */
     uint8_t rk = 1, none = 3;
     CHECK(settings_get_key(&s, SET_K_REPEAT, kb, sizeof kb) == 1 && kb[0] == s.v.repeat);

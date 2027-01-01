@@ -233,7 +233,7 @@ class Script:
 
 
 class Expr:
-    """numbers, symbols, the location counter, ADDR, SIZEOF, ALIGN, DEFINED; +, comparisons, a ? b : c and brackets"""
+    """numbers, symbols, the location counter, ADDR, SIZEOF, ALIGN, ABSOLUTE(.), DEFINED; +, comparisons, a ? b : c and brackets"""
     def __init__(self, toks, dot, syms, placed):
         self.t, self.dot, self.syms, self.placed = list(reversed(toks)), dot, syms, placed
 
@@ -284,10 +284,12 @@ class Expr:
         if x == "DEFINED":
             _, name, _ = self.t.pop(), self.t.pop(), self.t.pop()
             return int(name in self.syms)
-        if x in ("ADDR", "SIZEOF", "ALIGN"):
+        if x in ("ADDR", "SIZEOF", "ALIGN", "ABSOLUTE"):
             self.t.pop()
             arg = self.t.pop()
             self.t.pop()
+            if x == "ABSOLUTE" and arg == ".":   # (every address is absolute here; ld counts from the section's start)
+                return self.dot
             if x == "ALIGN":
                 return -(-self.dot // int(arg, 0)) * int(arg, 0)
             return self.placed[arg][x == "SIZEOF"]
@@ -451,6 +453,8 @@ def link(script, objects, read):
     for g in groups.values():
         _merge(g)
     # places
+    # (the objects' symbols inside a section's list: an address of its own is known already, one in a section isn't yet)
+    fixed = {n: _where(y, 0) if y.sec is None else None for n, y in glob.items()}
     syms, placed, parts, pieces, dots, over = {}, {}, [], [], {r: o for r, (o, _) in sc.regions.items()}, {}
     index = {}
     for step in sc.steps:
@@ -462,7 +466,7 @@ def link(script, objects, read):
             dot = start = -(-dots[region] // max([s.align for s in mine], default=1)) * max([s.align for s in mine], default=1)
             for k, b in enumerate(body):
                 if b[0] == "set":
-                    v = Expr(b[2], dot, syms, placed).value()
+                    v = Expr(b[2], dot, fixed | syms, placed).value()
                     if b[1] == ".":
                         dot = v
                     else:

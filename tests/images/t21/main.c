@@ -72,7 +72,7 @@ static int fup(void *c) { (void)c; if (depth) { depth = 0; return 1; } return 0;
 static void pp(void *c) { (void)c; now.playing ^= 1; }
 static void nop(void *c, int d) { (void)c; (void)d; }
 static void prefs_keep(void *c, const struct ui_prefs *p);
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, prefs_keep, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, nop, nop, prefs_keep, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 
 static uint8_t ram_disk[16 * 512] __attribute__((aligned(4)));
 static int rrd(void *c, uint32_t lba, uint32_t n, void *b)
@@ -145,7 +145,7 @@ static void script(void)
     ui_scene_init(&scene, &cost);
     depth = 0;
     now = (struct ui_now){ "Morning Light", "The Lanterns", "Harbour Songs", 2021, 1, 12, 83, 245, 1, 78,
-                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0 };
+                           "FLAC \xc2\xb7 44.1 kHz \xc2\xb7 16 bit", "EQ off", { 5, 9, 3, 7 }, 0, 0, UI_VOL_ON | 40u, 0, 0, 0, 0, 0, 0, { 0, 0, 0 }, 0 };
     step(SCREEN);
     nav(UI_EV_DOWN);
     nav(UI_EV_UP);

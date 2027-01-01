@@ -8,13 +8,8 @@
 
 # A firmware without the driver of something its board has.
 [[absent]]
-product = "ap30-player"
-drivers = ["soc-rknanod-uart"]
-reason = "Bluetooth is not in the player yet"
-
-[[absent]]
 product = "stopwatch"
-drivers = ["cs43198", "soc-rknanod-i2c", "soc-rknanod-i2s", "soc-rknanod-mshc", "soc-rknanod-uart", "soc-rknanod-usb"]
+drivers = ["board-ap30-radio", "cs43198", "soc-rknanod-i2c", "soc-rknanod-i2s", "soc-rknanod-mshc", "soc-rknanod-uart", "soc-rknanod-usb"]
 reason = "written before the rule: it uses the screen and the keys only"
 
 # A service that does a driver's work.

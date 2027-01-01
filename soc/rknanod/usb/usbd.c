@@ -171,7 +171,7 @@ static void device_init(void)
 static void phy(int on)                          /* § 2.7 steps 4-7, or the power-down order */
 {
     if (on) {
-        grf_bits(GRF_UOC_CON(2), 1u, 0u);                    /* usbphy_commonon = 0 */
+        grf_bits(GRF_UOC_CON(2), 1u | GRF_UOC2_ID_SENSE, GRF_UOC2_ID_SENSE);   /* usbphy_commonon = 0; whoever ran before may have left the ID line unread */
         grf_bits(GRF_UOC_CON(1), 0xEu, 0x2u);                /* SUSPEND_N = 1, OPMODE = 00 */
         grf_bits(GRF_USBPHY_CON(6), 1u << 2, 1u << 2);       /* differential receiver on */
         grf_bits(GRF_UOC_CON(1), 1u, 0u);                    /* UTMI from the PHY */

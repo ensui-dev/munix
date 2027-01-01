@@ -146,7 +146,7 @@ int cs43198_output_off(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43
     TRY(rmw(d, CS43198_INT_MASK1, CS43198_INT_PDN_DONE, 0, 0));
     TRY(rmw(d, CS43198_PDN, 0, CS43198_PDN_HP, 0));
     t->pdn_done = 0;
-    for (uint32_t us = 0; us <= 600000u; us += 500u) {   /* polled every 0.5 ms: a re-clock waits for this (272 ms seen at 176.4 kHz, T22) */
+    for (uint32_t us = 0; us <= 600000u; us += 500u) {   /* polled every 0.5 ms: a re-clock waits for this (87 to 123 ms measured, T22) */
         TRY(cs43198_read(d, CS43198_INT_STATUS1, &v));
         t->pdn_done_us = us;
         t->pdn_polls = (uint16_t)(us / 500u + 1u);

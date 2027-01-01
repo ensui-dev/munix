@@ -58,7 +58,7 @@ void lk_sc_bands(struct ui_scene *s, struct ui *u, const char *name, const struc
         t->pct = now->battery;
         t->pct_on = u->batt_pct;
         for (unsigned i = 0, on = 1; i < sizeof t->note; i++) t->note[i] = on && u->bar_note[i] ? u->bar_note[i] : (char)(on = 0);
-        t->vol = now->volume & ~(UI_VOL_LIMIT(255) | UI_VOL_REFUSED);    /* (the sheet's) */
+        t->vol = (now->volume & ~(UI_VOL_LIMIT(255) | UI_VOL_REFUSED)) | (now->volume && now->out ? LK_VOL_AIR : 0u);    /* (the sheet's) */
     }
     if (n > LK_KEYS) n = LK_KEYS;
     for (int i = 0; i < n; i++) act[i] = h[i].act;
@@ -324,6 +324,8 @@ void lk_sc_options(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
     row_nodes(s, u, it, n, sel, 0, 0, 0, SIDE_X + 2);
 }
 
+#define NOTE_Y (LK_BAND + 5 * LK_ROW)
+#define OUT_W 128                                /* the device's name at most: the next song's keeps half the line */
 void lk_sc_song(struct ui_scene *s, struct ui *u, const struct ui_now *now)
 {
     const struct ui_theme *t = u->t;
@@ -343,11 +345,18 @@ void lk_sc_song(struct ui_scene *s, struct ui *u, const struct ui_now *now)
         (void)n_text(s, K_PLACE, TEXT_X, 131, b, u->ty->caption, 0, 0, mid, bg);
     }
     if (now->playing < 0) return;
+    if (now->note[0]) {                          /* (the rows under the cover are its own; the bands stay) */
+        ui_node_fill(s, K_RULE, bx(0, NOTE_Y, w - 1, NOTE_Y), ink);
+        (void)n_text(s, K_LEFT, LK_EDGE, NOTE_Y + 15, now->note[0], u->ty->body, 0, 0, ink, bg);
+        for (int i = 0; i < 2; i++) (void)n_text(s, (uint16_t)(K_HELP + i), LK_EDGE, NOTE_Y + 36 + 18 * i, now->note[1 + i], u->ty->caption, 0, w - 2 * LK_EDGE, ink, bg);
+        return;
+    }
     n_time(s, now, LK_PROGRESS);
     b[0] = '-';
     (void)ui_fmt_time(b + 1, now->length > now->elapsed ? now->length - now->elapsed : 0u);
     if (now->length) (void)n_text(s, K_LEFT, r, 165, b, u->ty->body, 1, 0, ink, bg);
-    if (now->format) r -= n_text(s, K_FORMAT, r, 202, now->format, u->ty->caption, 1, 0, mid, bg) + 8;
+    const char *fm = now->out ? now->out : now->format;      /* (what it is stands in its options too) */
+    if (fm) r -= n_text(s, K_FORMAT, r, 202, fm, u->ty->caption, 1, OUT_W, mid, bg) + 8;
     if (now->levels && now->levels[0]) r -= n_text(s, K_LEVELS, r, 202, now->levels, u->ty->caption, 1, 0, mid, bg) + 8;
     if (now->next && now->next[0]) {             /* (the left is its own: empty until it is known, and nothing moves then) */
         (void)ui_put(one, sizeof one, ui_put(one, sizeof one, 0, "Next  "), now->next);
@@ -355,23 +364,27 @@ void lk_sc_song(struct ui_scene *s, struct ui *u, const struct ui_now *now)
     }
 }
 
-struct a_vol { unsigned vol; };
-static void p_vol(struct ui *u, const void *a) { lk_volume(u, ((const struct a_vol *)a)->vol); }
+struct a_vol { unsigned vol; uint32_t of; };      /* of: the name's hash, 0: none */
+static void p_vol(struct ui *u, const void *a)
+{
+    const struct a_vol *v = a;
+    lk_volume(u, v->vol, v->of ? ui_scene_str(a, sizeof *v, 0) : 0);
+}
 /* a detent: the cells between, and the number */
 static int d_vol(struct ui *u, const void *oa, const void *na, struct ui_box out[2])
 {
     unsigned o = ((const struct a_vol *)oa)->vol, n = ((const struct a_vol *)na)->vol;
     int a = lk_volume_on(o & 0xFFu), b = lk_volume_on(n & 0xFFu), y = u->c->h - LK_SHEET, k = 1;
-    if ((o ^ n) & (UI_VOL_LIMIT(255) | UI_VOL_REFUSED | UI_VOL_MUTED)) return -1;
+    if (((const struct a_vol *)oa)->of != ((const struct a_vol *)na)->of || (o ^ n) & (UI_VOL_LIMIT(255) | UI_VOL_REFUSED | UI_VOL_MUTED)) return -1;
     out[0] = bx(u->c->w / 2 + LK_EDGE, y + 2, u->c->w - LK_VOL_X - 1, y + 21);
     if (a != b) out[k++] = bx(LK_VOL_X + (a < b ? a : b) * LK_CELL, y + 26, LK_VOL_X + (a < b ? b : a) * LK_CELL - 1, y + 35);
     return k;
 }
-void lk_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol)
+void lk_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol, const char *out)
 {
     struct a_vol *v = ui_scene_add(s, K_VOLUME, bx(0, u->c->h - LK_SHEET, u->c->w - 1, u->c->h - 1), UI_NODE_OPAQUE | UI_NODE_OVER,
-                                   p_vol, d_vol, sizeof *v, 0, 0);
-    if (v) v->vol = vol;
+                                   p_vol, d_vol, sizeof *v, &out, out ? 1 : 0);
+    if (v) *v = (struct a_vol){ vol, out ? ui_hash_str(UI_HASH_INIT, out) | 1u : 0u };
 }
 
 struct a_level { int level; };

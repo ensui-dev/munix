@@ -70,9 +70,12 @@ def map_inputs(text: str):
     return found
 
 
-def check(text: str, objects, root: str = "."):
-    """Return the inputs that are not among `objects` (normalised paths)."""
+def check(text: str, objects, root: str = ".", lto: str | None = None):
+    """Return the inputs that are not among `objects` (normalised paths). lto: where gcc puts what it makes of them when
+    they are optimised together (its -dumpdir): one file of code, and beside each object its debug information."""
     allowed = {os.path.normpath(os.path.join(root, o)) for o in objects}
+    if lto is not None:
+        allowed |= {o + ".debug.temp.o" for o in allowed} | {os.path.normpath(os.path.join(root, lto + "ltrans0.ltrans.o"))}
     bad = []
     for inp in sorted(map_inputs(text)):
         if inp in PSEUDO_INPUTS:
@@ -102,6 +105,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--map", required=True, help="GNU ld map file (-Wl,-Map)")
     ap.add_argument("--spare", type=int, default=0, metavar="N", help="bytes the code must leave free")
+    ap.add_argument("--lto", metavar="PREFIX", help="the objects were optimised together, with this -dumpdir")
     ap.add_argument("objects", nargs="*", help="object files built from component sources")
     args = ap.parse_args(argv)
     try:
@@ -113,7 +117,7 @@ def main(argv=None):
     if "Linker script and memory map" not in text:
         print(f"linkcheck: error: {args.map} is not a GNU ld map file", file=sys.stderr)
         return 2
-    bad = check(text, args.objects)
+    bad = check(text, args.objects, lto=args.lto)
     if args.spare:
         room = code_room(text)
         if room is None:

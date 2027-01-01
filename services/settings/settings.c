@@ -26,6 +26,7 @@ void settings_defaults(struct set_values *v)
     v->backlight = 70;
     v->screen_off_s = 30;
     v->density = 1;                              /* 22 px rows (D-026) */
+    v->bt_auto = 1;
 }
 
 static int band_ok(const struct set_band *b)
@@ -37,7 +38,7 @@ static int band_ok(const struct set_band *b)
 /* the keys, in the order they are stored */
 static const uint16_t keys[] = { SET_K_VOL_LEVEL, SET_K_VOL_LIMIT, SET_K_VOL_SHOW, SET_K_THEME, SET_K_WHEEL,
                                  SET_K_BACKLIGHT, SET_K_NP_LAYOUT, SET_K_DENSITY, SET_K_ACCENT, SET_K_FONT,
-                                 SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_COVER, SET_K_REPEAT, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
+                                 SET_K_BATT_PCT, SET_K_TEXT_SIZE, SET_K_COVER, SET_K_REPEAT, SET_K_BT_AUTO, SET_K_SCREEN_OFF, SET_K_KEYMAP, SET_K_EQ, SET_K_RESUME, SET_K_RES_PATH,
                                  SET_K_RES_SRC, SET_K_THEME_FILE };
 
 /* a single-byte field and its range */
@@ -58,6 +59,7 @@ static uint8_t *u8_field(struct set_values *v, uint16_t key, uint32_t *lo, uint3
     case SET_K_TEXT_SIZE: *lo = 0; *hi = 1; return &v->text_size;
     case SET_K_COVER: *lo = 0; *hi = 1; return &v->cover;
     case SET_K_REPEAT: *lo = 0; *hi = 2; return &v->repeat;
+    case SET_K_BT_AUTO: *lo = 0; *hi = 1; return &v->bt_auto;
     default: return 0;
     }
 }

@@ -5,7 +5,7 @@
 #define MUNIX_BACKLIGHT_H
 #include <stdint.h>
 
-/* 1..100 -> the on-time in 1/1000: 25 at 1, 267 at 50, 1000 at 100; 0 is off. By the eye, not by the light: steps of the same
+/* 1..100 -> the on-time in 1/1000: 25 at 1, 264 at 50, 1000 at 100; 0 is off. By the eye, not by the light: steps of the same
    size look the same (CIE lightness, L* = 18 at 1 to 100). On the device the light goes out around 21:
    1 is the least that stays on, with a little to spare. */
 static inline uint32_t backlight_on_pm(uint32_t percent)

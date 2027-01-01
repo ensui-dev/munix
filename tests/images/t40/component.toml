@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T40: which way of restarting the chip comes back, from which state, and what each one clears.
+[component]
+name = "t40"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk", "dmac",
+            "mshc", "sdcard", "usbd", "testlog"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "card_detect"]
+
+# the step under way, read again after the restart
+[[buffer]]
+name = "t40_persist"
+region = "PMUSRAM"
+base = 0x03090000
+size = 0x200

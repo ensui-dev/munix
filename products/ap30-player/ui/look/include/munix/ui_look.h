@@ -29,6 +29,7 @@ int lk_text(struct ui *u, int x, int cy, const char *s, const struct ui_font *f,
 
 int lk_top(const struct ui_font *f, int cy);     /* the y ui_text_bg takes for that */
 
+#define LK_VOL_AIR 0x4000u                       /* | the volume: it is a wireless device's */
 /* vol: as ui_status_bar; the battery as a number with u->batt_pct; u->bar_note, a few letters, before the volume */
 void lk_head(struct ui *u, const char *name, unsigned battery_pct, unsigned vol);
 
@@ -67,7 +68,7 @@ void lk_progress(struct ui *u, int y, int from, int to, int on);     /* cells fr
 #define LK_VOL_X 40
 #define LK_VOL_CELLS 27
 int lk_volume_on(unsigned level);
-void lk_volume(struct ui *u, unsigned vol);
+void lk_volume(struct ui *u, unsigned vol, const char *of);   /* of: whose it is; NULL: just the volume */
 
 /* what the player says over a screen: one line, or two with the reason, on the foot; the foot under it names the key
    that answers. Whole rows high, so that it ends where a row or the cover does and cuts nothing in half */

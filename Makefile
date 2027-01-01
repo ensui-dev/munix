@@ -156,13 +156,17 @@ endif
 APP_DIR := $(BUILD)/apps
 define APP_RULES
 APP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/obj/%.o,$$(GEN_APP_$(1)_SRCS))
+# lto = true in its manifest: its files are compiled once more as one when they are linked (smaller). Not the SDK's own:
+# the compiler itself calls memcpy and the like. The pieces are kept, under fixed names, for the check of the inputs.
+APP_$(1)_LTO := $$(if $$(GEN_APP_$(1)_LTO),-flto)
+APP_$(1)_LTO_LINK := $$(if $$(GEN_APP_$(1)_LTO),$$(CFLAGS) -flto=1 -flto-partition=one -frandom-seed=$(1) -save-temps=obj -dumpdir $(APP_DIR)/$(1).)
 $(APP_DIR)/$(1)/obj/%.c.o: %.c
 	@mkdir -p $$(dir $$@)
-	$$(CC) $$(CFLAGS) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_APP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
+	$$(CC) $$(CFLAGS) $$(if $$(filter sdk/src/%,$$<),,$$(APP_$(1)_LTO) $$(if $$(APP_$(1)_LTO),-frandom-seed=$$<)) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_APP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
 $(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) $(GEN)/sources.mk tools/linkcheck.py
-	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \
+	$$(CC) $$(ARCHFLAGS) $$(APP_$(1)_LTO_LINK) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs \
 		-Wl,--no-warn-rwx-segments -Wl,-Map,$(APP_DIR)/$(1).map -T $$(GEN_APP_$(1)_LD) $$(APP_$(1)_OBJS) -o $$@
-	$$(PYTHON) tools/linkcheck.py --map $(APP_DIR)/$(1).map $$(APP_$(1)_OBJS)
+	$$(PYTHON) tools/linkcheck.py --map $(APP_DIR)/$(1).map $$(if $$(GEN_APP_$(1)_LTO),--lto $(APP_DIR)/$(1).) $$(APP_$(1)_OBJS)
 	$$(SIZE) $$@
 	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
 $(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h tools/stackcheck.py kernel/include/munix/kernel.h

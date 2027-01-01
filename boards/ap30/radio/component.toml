@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The Bluetooth module's supply and its serial line, as one thing: who talks with the module needs to know neither the
+# pins nor the UART. What is said on the line: services/bt.
+[component]
+name = "board-ap30-radio"
+layer = "board"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["radio"]
+requires = ["uart", "port-soc", "board"]
+drives = ["bluetooth"]
+sources = ["radio.c"]
+include = ["include"]
+
+[about]
+title = "Bluetooth chip"
+text = "Switches the board's Bluetooth chip on and off and carries what is said to it."

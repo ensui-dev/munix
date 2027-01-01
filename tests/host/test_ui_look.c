@@ -40,7 +40,7 @@ static void build(struct ui_scene *x, const struct st *t)
     else if (t->scr == 2) lk_sc_msg(x, &u, "Can't play", "No storage could be read", "Restart the player. If it stays, check its storage on a computer");
     else lk_sc_song(x, &u, &now);
     lk_sc_bands(x, &u, "Paper Boats", &now, h, t->over == 2 ? 1 : 2);
-    if (t->over == 1) lk_sc_volume(x, &u, t->vol);
+    if (t->over == 1) lk_sc_volume(x, &u, t->vol, now.out);
     if (t->over == 2) lk_sc_note(x, &u, "Music plays in 5 s", t->vol & 1u ? "USB mutes sound briefly" : 0);
     if (t->over == 3) {
         int k[UI_NEAR], n = 1 + (int)(t->vol % UI_NEAR);
@@ -102,7 +102,9 @@ static void screens(int th)
         case 5: t.over = rand() % 4; t.vol = UI_VOL_ON | (unsigned)rand() % 101u | UI_VOL_LIMIT(rand() % 101) |
                     (rand() % 4 ? 0u : UI_VOL_MUTED) | (rand() % 4 ? 0u : UI_VOL_REFUSED); break;
         case 6: if (rand() % 4 == 0) t.scr = rand() % 3; break;
-        case 7: now.playing = rand() % 3 - 1; now.title = titles[rand() % 4]; now.track = (unsigned)rand() % 13u; break;
+        case 7: now.playing = rand() % 3 - 1; now.title = titles[rand() % 4]; now.track = (unsigned)rand() % 13u;
+                now.out = rand() % 2 ? 0 : rand() % 2 ? "Bay Speaker" : "A Speaker With A Long Name Inside";
+                now.note[0] = rand() % 3 ? 0 : "Connection lost"; now.note[1] = "Bay Speaker is off or too far away."; now.note[2] = "Play goes on by cable."; break;
         default: u.batt_pct = rand() % 2; now.battery = (unsigned)rand() % 101u; strcpy(u.bar_note, rand() % 3 ? "" : "4 s"); break;
         }
         t.sel = t.sel < 0 ? 0 : t.sel > 39 ? 39 : t.sel;

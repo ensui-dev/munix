@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# What the player does with Bluetooth: where the music is heard, which device is taken and when, the list of devices. It
+# drives services/bt and asks the image for the rest (pause, play, the way the sound goes), so it needs no hardware.
+[component]
+name = "service-btsound"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["btsound"]
+requires = ["bt", "sdk-headers"]
+sources = ["btsound.c"]
+include = ["include"]

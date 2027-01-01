@@ -24,7 +24,8 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "soc/rknanod/usb", "services/usb", "products/ap30-player/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/workram", "products/ap30-player/usb",
               "products/ap30-player/eq",
               "products/ap30-player/guard", "products/ap30-player/fonts", "products/ap30-player/favs",
-              "products/ap30-player/library", "products/ap30-player/library_favs", "products/ap30-player/playlists", "products/ap30-player/search", "products/ap30-player/apps", "apps/wasmvm"]
+              "products/ap30-player/library", "products/ap30-player/library_favs", "products/ap30-player/playlists", "products/ap30-player/search", "products/ap30-player/apps", "apps/wasmvm",
+              "soc/rknanod/uart", "boards/ap30/radio", "services/bt", "services/btsound", "products/ap30-player/bluetooth"]
 image = "AP30PLAY.IMG"
 first_stage = "products/first-stage/image.toml"   # the loader copies a small program that reads the rest itself
 # SD/eMMC addresses only inside mshc_*, the driver whose writes go through its guard.
@@ -83,7 +84,7 @@ generated = "res:large.mfnt"
 [image]
 code_base = 0x03052A00                          # 10.5 KiB up, for the app arena: the first stage reads it (vector word 7)
 code_limit = 0x03084B00                         # the player's sector buffer lies above it (ap30_player_sectors)
-data_limit = 0x03011A00                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
+data_limit = 0x03010600                         # the player's folder tables and two stacks are in PMU-SRAM (player.own_tables off)
 
 [options]
 "player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)

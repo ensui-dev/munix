@@ -275,6 +275,17 @@ class GenChecks(unittest.TestCase):
             p["resource"] = bad
             self.assertGenError([app], needle, product=p)
 
+    def test_app_lto(self):
+        app = comp("app-x")
+        app["component"].update(layer="app", licence="MIT", ldscript="../../sdk/app.ld", sources=["x.c"])
+        app["app"] = {"file": "x", "name": "X", "id": "org.munix.x", "perms": ["display"]}
+        self.assertNotIn("_LTO", gen.emit_sources_mk(self.resolve([app]), ["apps/x"], "."))
+        app["app"]["lto"] = True
+        self.assertIn("GEN_APP_x_LTO := 1\n", gen.emit_sources_mk(self.resolve([app]), ["apps/x"], "."))
+        for change in ({"lto": 1}, {"confined": True}, {"vm": "wasm"}):
+            with self.subTest(change):
+                self.assertIn("lto = true is for", " ".join(gen.check_app_manifest({**app, "app": {**app["app"], **change}}, "x")))
+
     def test_resource_arena(self):
         """an app's arena: the buffer it is placed in, less the product's reserve, for tools/appfit.py"""
         base = comp("base", buffer=[{"name": "arena", "region": "PMUSRAM", "base": 0x03090000, "size": 0x1000}])

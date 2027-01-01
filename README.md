@@ -32,6 +32,7 @@ no warranty (GPL-2.0 § 11-12); you can brick or damage your device. MUNIX is no
 arch/armv7m/        own ARMv7-M core-register header (no CMSIS); kernel CPU port (BASEPRI, PendSV switch)
 soc/rknanod/        SoC layer: register headers (from the TRM), startup, vectors, linker fragment, soc.toml
 boards/ap30/        board.toml: pin roles, never-touch pins, key ladder
+boards/ap30/radio/  the Bluetooth module's supply and its UART, as one interface
 kernel/             kernel core (M2): tasks, O(1) scheduler, notifications, endpoints with priority
                     inheritance, tickless timers, watchdog check-in (munix/kernel.h, munix/port.h); task seals and
                     guard zones (M11); kernel/user: syscalls (M10); kernel/guard: the integrity monitor (M11)
@@ -46,11 +47,12 @@ soc/rknanod/adc/    SAR-ADC driver (M5): polled single conversions
 soc/rknanod/mshc/   SD/MMC hosts + card layer (M6): command allow-list, PIO or DMAC1 reads; guarded PIO block writes
                     only with the option `writes` (M12b, D-017)
 services/bt/        the Bluetooth module's protocol, hardware-free (host-tested, T27)
+services/btsound/   what plays where: a Bluetooth device or the cable, its keys, connecting by itself (host-tested)
 services/storage/   storage service (M6): partition maps + write guard, FAT32 / exFAT reader (host-tested); block server (M10b);
                     pace.c: when work that can wait may use a device beside the music (D-050, T33)
 services/cfgstore/  settings store (M12b): a ring of checksummed slots in MUNIX's area of part 1 (host-tested, power cuts)
 services/powerloop/ the battery, Power held and the screen's idle time in one call of a firmware's main loop
-products/ap30-player/{usb,themes,fonts,eq,favs}/  parts of the player that start themselves and can be left out
+products/ap30-player/{usb,themes,fonts,eq,favs,bluetooth}/  parts of the player that start themselves and can be left out
 products/ap30-player/workram/  16 KiB that the USB drive and the library use in turns; comes with either
 products/ap30-player/library_favs/  the favourites as a list of the library; comes with both
 services/usbdisk/   USB storage mode: the tasks around services/usb, as a part that can be left out

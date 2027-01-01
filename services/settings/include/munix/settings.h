@@ -41,6 +41,9 @@
 #define SET_K_COVER       0x010Eu                /* u8: covers 0 in the look's own shades, 1 in full colour */
 #define SET_K_REPEAT      0x010Fu                /* u8: what follows a song, 0 list, 1 song, 2 off (munix/svc_player.h PL_REPEAT_*) */
 #define SET_K_EQ          0x0110u                /* u8 on, u8 n, i16 preamp (0.1 dB), n x 9-byte bands */
+#define SET_K_BT_AUTO     0x0112u                /* u8: the last Bluetooth device taken by itself at a start, 0 no, 1 yes */
+#define SET_K_BT          0x0113u                /* the Bluetooth part's own: on, its volume, the devices it knows. Not in struct
+                                                    set_values and not for apps: the part writes it into the store itself */
 #define SET_K_RESUME      0x0120u                /* u8 volume, u8 flags, u32 folder hash, u32 name hash, u32 frame */
 #define SET_K_RES_PATH    0x0121u                /* u8 n, n x u32: the resume folder's path from the root, one hash a
                                                     level (the product's own folder hash), n <= SET_RES_DEPTH */
@@ -72,7 +75,7 @@ struct set_values {
     uint8_t vol_level, vol_limit, vol_show;      /* vol_level <= vol_limit, after a load and after a new limit */
     uint8_t theme, wheel, backlight;
     uint8_t np_layout, density, accent, font;
-    uint8_t batt_pct, text_size, cover, repeat;
+    uint8_t batt_pct, text_size, cover, repeat, bt_auto;
     uint16_t screen_off_s;
     uint8_t nkeymap, keymap[SET_KEYMAP_MAX][2];
     uint8_t eq_on, eq_n;

@@ -202,6 +202,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   buffers (4.6 KB) went to the arena and the code. The main program started at 0x03052C00 and ends below 0x03084B00.
   **121 KB on 2027-01-01** (124 032 bytes): the library was switched on, whose writing to the card needed 0.4 KB more code. 0.5 KB
   that neither the UI nor its borrowed memory used went to the code, which starts at 0x03052A00.
+  **126 KB later that day** (129,280 bytes), for the Bluetooth screens: the emergency store for the settings, used when the internal flash
+  can't be read, needs 2 KB instead of 8, and stacks moved to PMU-SRAM. The UI app is linked with optimisation over
+  its whole code (`[app] lto`, [M10b](m10b.md)).
 * **Letters beyond ASCII:** the image's font file also has the Latin letters with marks (é, ã, š, ł) and signs such as ’ “ €
   in the player's own letters, at each text size. Japanese and everything else comes from a font file on the card or the
   internal storage.
@@ -243,6 +246,19 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   Case, accents, spaces and signs don't count, and kana are alike with and without their marks. An app asks for it
   (`LIB_SEARCH`, `munix/svc_library.h`); this image has no screen for it yet. In ap30emu with 4,010 songs, 12 hits come
   after 31 to 222 ms, and a search without any takes 0.2 s. Without the part the code is 1,056 bytes smaller.
+* **Bluetooth (`products/ap30-player/bluetooth`):** music on wireless headphones or a speaker. The module is a chip of its own
+  that takes its sound from the DAC's analog output ([T36](t36.md)); MUNIX powers it, talks to it over UART1 and decides what plays where.
+  * Settings > Bluetooth: on and off, looking for devices, connecting, forgetting. Up to 12 devices are listed.
+  * While a device is connected the wired output is muted, and the other way round. Each has its own volume. Bluetooth starts at
+    81 and goes no higher (the highest volume in the settings counts too, if it is lower).
+  * Changing the output pauses the music and then goes on with it. If the connection is lost, the music pauses and stays paused.
+  * The device's keys work: play and pause, next and previous. After its Play the module lets sound through about a second later; the
+    player waits for it, 2.5 s at most, so a song starts at its beginning.
+  * A known device is connected by itself only right after the player or Bluetooth is switched on, never while music plays;
+    a setting turns it off.
+  * After a restart without a clean end the module is off until the player has started.
+  * Tried in ap30emu only: search, connecting, keys, volume, a lost connection, back to the cable. How it sounds, and
+    how long a change takes, is to be seen on the device.
 * **Theme files (UI backlog S-1): not in this player** since 2027-01-01. A theme file builds on the kit's dark or light
   theme, and this image has neither. The part stays in the repository for other firmwares (`products/ap30-player/themes`
   with `services/appsrv/theme`, `munix/svc_theme.h`): it lists `.mthm` files in `.munix/themes` on the internal volume

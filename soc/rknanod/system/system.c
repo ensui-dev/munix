@@ -39,10 +39,18 @@ void k_corrupt_report(uint32_t what, uintptr_t where)   /* the kernel found its 
     end(SYS_END_CORRUPT | what);
 }
 
+static void warned_back(void)                    /* kicked again in time: no end, and the next warning counts too */
+{
+    note(SYS_END_NONE);
+    REG32(NVIC_ICPR(0)) = 1u << 8;
+    REG32(NVIC_ISER(0)) = 1u << 8;
+}
+
 void rk_irq8_handler(void)
 {
     note(SYS_END_WATCHDOG);
-    REG32(NVIC_ICER(0)) = 1u << 8;
+    REG32(NVIC_ICER(0)) = 1u << 8;               /* asserted until the next kick */
+    rk_kport_wd_warned(warned_back);
     cpu_dsb();
 }
 

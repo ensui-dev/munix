@@ -18,8 +18,9 @@ int power_start(struct power *p, const struct pm_ops *ops, const struct pm_polic
     while ((t = (uint32_t)(k_now() / K_TICKS_PER_MS)) < FIRST_MS) k_sleep(5u * K_TICKS_PER_MS);
     pm_init(&p->pm, ops, policy, t);
     bat_init(&p->bat);
-    if (!bat_boot_ok(input_battery_mv(), board_usb_power())) return 0;
-    (void)bat_sample(&p->bat, input_battery_mv(), supply(), t);
+    uint32_t mv = input_battery_mv();
+    if (!bat_boot_ok(mv, board_usb_power())) { p->bat.mv = mv; return 0; }     /* the caller's switch-off goes by it */
+    (void)bat_sample(&p->bat, mv, supply(), t);
     p->bat_ms = t;
     return 1;
 }

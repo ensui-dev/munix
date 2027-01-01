@@ -183,7 +183,7 @@ int rk_clk_core_div(unsigned core_div, unsigned apb_log2)
 
 struct audio_pll {
     uint32_t fs;
-    uint32_t pll_hz;         /* clk_acodec_pll */
+    uint32_t pll_hz;         /* clk_acodec_pll, nominal: a multiple of 5 * 128 * fs, callers divide it down to 64 fs */
     uint8_t cfg1, cfg2, cfg3; /* POSDIV bits 2:0, POSDIV bits 10:3, PREDIV */
     uint8_t outdiv;          /* PLLCFG4[7:4] divider code: 3 = /5, 9 = /3, 0xA = /6 */
 };
@@ -194,7 +194,7 @@ static const struct audio_pll audio_plls[] = {
     { 48000u, 61440000u, 0x00u, 0x30u, 0x19u, 0xAu },    /* VCO 368.64 MHz / 6 */
     { 88200u, 56448000u, 0x06u, 0x24u, 0x19u, 0x3u },
     { 96000u, 122880000u, 0x00u, 0x30u, 0x19u, 0x9u },   /* VCO 368.64 MHz / 3 */
-    { 176400u, 112888889u, 0x07u, 0x0Fu, 0x09u, 0x9u },  /* VCO 338.67 MHz / 3: 63 ppm slow. The stock row asks for a
+    { 176400u, 112896000u, 0x07u, 0x0Fu, 0x09u, 0x9u },  /* VCO 338.67 MHz / 3 = 112,888,889 Hz: 63 ppm slow. The stock row asks for a
                                                             VCO of 564.48 MHz and runs 0.68 % fast (M7b) */
     { 192000u, 122880000u, 0x00u, 0x30u, 0x19u, 0x9u },
 };

@@ -6,6 +6,7 @@
 #include "munix/player_vol.h"
 
 static int checks;
+#define OUT(output, limit, level) ((output) << 16 | (limit) << 8 | (level))      /* PLAYER_OUT_ARG (munix/player.h) */
 #define CHECK(c) do { checks++; if (!(c)) { printf("line %d: %s\n", __LINE__, #c); return 1; } } while (0)
 
 int main(void)
@@ -69,6 +70,15 @@ int main(void)
     CHECK(vol_apply(&t, 80, 81, &ref) == 81 && ref == 1);
     /* a lowered limit takes the volume down without a detent */
     CHECK(vol_apply(&t, 100, 60, &ref) == 60 && ref == 1);
+    /* a change of output (PLAYER_OUTPUT): the level held to the limit given with it, both in range, no other output */
+    unsigned lv = 7, lm = 7;
+    CHECK(vol_output(OUT(1, 100, 90), &lv, &lm) == 1 && lv == 90 && lm == 100);
+    CHECK(vol_output(OUT(0, 60, 90), &lv, &lm) == 0 && lv == 60 && lm == 60);
+    CHECK(vol_output(OUT(0, 0, 5), &lv, &lm) == 0 && lv == 1 && lm == 1);
+    CHECK(vol_output(OUT(1, 255, 255), &lv, &lm) == 1 && lv == PL_VOL_MAX && lm == PL_VOL_MAX);
+    CHECK(vol_output(0, &lv, &lm) == 0 && lv == 0 && lm == 1);
+    lv = lm = 7;
+    CHECK(vol_output(OUT(2, 81, 41), &lv, &lm) == -1 && vol_output(-1, &lv, &lm) == -1 && lv == 7 && lm == 7);
     /* anything at all: the level stays in range, a detent moves it at most two steps, nothing is left over */
     srand(7);
     t = (struct vol_turn){ 0 };

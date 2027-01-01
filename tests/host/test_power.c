@@ -63,6 +63,7 @@ int main(void)
     CHECK(power_start(&p, &ops, &pol) == 1);
     usb = 0; mv = 3200;
     CHECK(power_start(&p, &ops, &pol) == 0);
+    CHECK(p.bat.mv == 3200u);                   /* the switch-off decides by it whether the flash may be written (M-206) */
     printf(fails ? "POWER FAIL %d\n" : "POWER OK\n", fails);
     return fails != 0;
 }

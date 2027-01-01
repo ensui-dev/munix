@@ -166,7 +166,7 @@ struct player_cfg {
 };
 
 enum player_cmd { PLAYER_NEXT = 1, PLAYER_PREV, PLAYER_SEEK, PLAYER_PAUSE, PLAYER_REPEAT, PLAYER_MUTE, PLAYER_VOLUME,
-                  PLAYER_VOL_LIMIT, PLAYER_OFF };
+                  PLAYER_VOL_LIMIT, PLAYER_OFF, PLAYER_OUTPUT };
 /* what follows a song by itself: the next one and after the last the first again; the song once more; the next one, and after
    the last nothing: it stands at the first song, paused */
 enum { PLAYER_REPEAT_LIST = 0, PLAYER_REPEAT_SONG = 1, PLAYER_REPEAT_OFF = 2 };
@@ -180,9 +180,17 @@ void player_task(void *arg);
    PLAYER_OFF: before the power goes. The music fades out, then the DAC, the amplifier and their lines go down in an
    order that shouldn't click, and nothing plays again until the next start. arg: enum player_off_order. It is done when
    player_st.off is 1, about 0.2 s later while music plays; the caller waits for that with a limit of its own, as a card
-   read or a stopped core B may come first. The place stays, as paused. Not for apps */
+   read or a stopped core B may come first. The place stays, as paused. Not for apps.
+   PLAYER_OUTPUT: where the sound goes, with that output's own volume: arg = PLAYER_OUT_ARG(output, limit, level). The
+   music fades out and is paused where it is, whatever was asked for just before; then player_st.output says the new one,
+   and the old one is silent. A PLAYER_PAUSE sent after it, also before that, goes on with the music. The last of several
+   counts. The Bluetooth module takes its sound from the DAC's analog output: so the DAC plays on with the level and limit
+   given for it, and only the headphones' line is muted, all the time. Neither output ever plays the other's level. Not
+   for apps */
 enum player_off_order { PLAYER_OFF_DAC_FIRST = 0,        /* the data sheet's: the DAC's output, then the amplifier */
                         PLAYER_OFF_AMP_FIRST };          /* as the stock firmware: the amplifier, then the DAC */
+enum { PLAYER_OUT_CABLE = 0, PLAYER_OUT_BT = 1 };
+#define PLAYER_OUT_ARG(output, limit, level) ((int)((uint32_t)(output) << 16 | (uint32_t)(limit) << 8 | (uint32_t)(level)))
 void player_cmd(enum player_cmd c, int arg);
 /* the track and frame at the play head (before its first sample is heard: the track about to play, at its start);
    0 = nothing playing */
@@ -292,6 +300,7 @@ struct player_stats {
     volatile uint8_t open_fail;                 /* PLAYER_OPEN_*: why the folder last opened has no list; 0
                                                    again once the card is out or its folder is listed anew */
     volatile uint8_t off;                       /* 1: the output is down for good (PLAYER_OFF) */
+    volatile uint8_t output;                    /* PLAYER_OUT_*: changed once the other one is silent (PLAYER_OUTPUT) */
     volatile uint16_t off_ms;                   /* how long that took, from the player's task taking the command */
 };
 extern struct player_stats player_st;

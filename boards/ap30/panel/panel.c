@@ -59,9 +59,10 @@ void panel_init(void)
     gpio_set_output(BOARD_PIN_LCD_RESET, 1);
     delay_ms(10);
     lcd_reset(0);
-    delay_ms(100);
+    delay_ms(10);                               /* at least 10 us (JD9853 10.7) */
     lcd_reset(1);
-    delay_ms(10);
+    delay_ms(120);                              /* no SLPOUT before (note 7), and a panel that was on takes as long to reset (note 6): what
+                                                   it was told after 10 ms was lost at a restart (T40) */
 
     rk_vop_mode(RK_VOP_BYTE);
     const uint8_t *p = init_seq, *end = init_seq + sizeof init_seq;

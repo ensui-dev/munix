@@ -230,8 +230,7 @@ part = "JieLi Bluetooth SoC"
 on = ["uart1"]
 roles = ["bt_power", "console_tx", "bt_uart_rx"]
 power = true
-none = "only in test images so far (services/bt)"
-kind = "todo"
+driver = "board-ap30-radio"
 safe = "held"
 held_by = "board-ap30-base"
 

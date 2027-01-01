@@ -14,6 +14,7 @@
 #define GRF_PVTM_CON0       0x60u
 #define GRF_USBPHY_CON(n)   (0x80u + 4u * (n))
 #define GRF_UOC_CON(n)      (0xB0u + 4u * (n))
+#define   GRF_UOC2_ID_SENSE  (1u << 3) /* utmi_idpullup: the cable's ID line is read. The TRM says 0 after reset, the chip has 1 (T40) */
 #define GRF_IOMUX_CON       0xBCu
 #define GRF_INTER_CON0      0xC4u /* bit 0 force_jtag, bit 8 noc_remap: never written by T0 */
 #define GRF_VREF_CON        0xCCu
