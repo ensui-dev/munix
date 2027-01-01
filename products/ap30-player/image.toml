@@ -76,6 +76,7 @@ code_limit = 0x03084000                         # the player's sector buffer lie
 data_limit = 0x03012000                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
 
 [options]
+"player.log" = false                             # only what went wrong: its log shows on one screen, when the UI has stopped
 "player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)
 "soc-rknanod-mshc.presence" = true               # a card pulled during a read ends it in ms, not after 200 ms
 "ap30-player.flash_settings" = true               # the settings survive switching off (M12b's store)

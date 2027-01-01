@@ -61,6 +61,7 @@ static struct k_task *me;
 /* ---- log lines ------------------------------------------------------------------------------------- */
 #define LINE_CH 49
 struct line { char s[LINE_CH + 1]; int n; };
+#if CFG_PLAYER_LOG
 static void l_init(struct line *l) { l->n = 0; l->s[0] = 0; }
 static void l_str(struct line *l, const char *s) { while (*s && l->n < LINE_CH) l->s[l->n++] = *s++; l->s[l->n] = 0; }
 static void l_up(struct line *l, const char *s, int max)
@@ -84,6 +85,30 @@ static void l_hex(struct line *l, uint32_t v)
 }
 static void log_line(struct line *l) { if (cfg->log) cfg->log(l->s); }
 static void log_msg(const char *s) { if (cfg->log) cfg->log(s); }
+#define fail(what, n) ((void)0)                  /* (the full line says it) */
+#define fail_msg(s) log_msg(s)
+#else
+/* only what went wrong, each a few words and at most one number: the texts and their making take 3 KB */
+#define l_init(l) ((void)(l))
+#define l_str(l, s) ((void)0)
+#define l_up(l, s, max) ((void)0)
+#define l_dec(l, v) ((void)(v))
+#define l_hex(l, v) ((void)(v))
+#define log_line(l) ((void)(l))
+#define log_msg(s) ((void)0)
+static void fail_msg(const char *s) { if (cfg->log) cfg->log(s); }
+static __attribute__((noinline)) void fail(const char *what, uint32_t n)
+{
+    char b[LINE_CH + 1], d[10];
+    int i = 0, k = 0;
+    while (*what && i < LINE_CH - 11) b[i++] = *what++;
+    b[i++] = ' ';
+    do { d[k++] = (char)('0' + n % 10u); n /= 10u; } while (n);
+    while (k) b[i++] = d[--k];
+    b[i] = 0;
+    fail_msg(b);
+}
+#endif
 static void phase(uint32_t p) { if (cfg->phase) cfg->phase(p); }
 static uint32_t now_ms(void) { return (uint32_t)(port_now() / MS); }
 
@@ -267,6 +292,7 @@ static void refuse(int k, int e)
 {
     struct line l; l_init(&l); l_str(&l, "MODULE "); l_up(&l, cat[k].name, 4); l_str(&l, " REFUSED ");
     l_dec(&l, (uint32_t)-e); l_str(&l, ": ITS FORMATS ARE LEFT OUT"); log_line(&l);
+    fail("MODULE REFUSED", (uint32_t)k);
     cat[k].fmt[0] = cat[k].fmt[1] = 0;
 }
 
@@ -917,6 +943,7 @@ static void mark_bad(int t, const char *why)
     tk[t].flags |= TK_BAD;
     tk[t].fw = (uint8_t)((tk[t].fw & 7u) | w << 3);
     struct line l; l_init(&l); l_str(&l, "SKIP "); l_up(&l, tk_name(t), 24); l_str(&l, ": "); l_str(&l, why); log_line(&l);
+    fail(why, wbase + (uint32_t)t + 1u);         /* (the song's place in the list; no names) */
 }
 
 static int next_from(int t, int dir_)
@@ -1225,6 +1252,7 @@ static int feed_step(void)
         for (uint32_t i = 0; i < n; i++) z[i] = 0;
         struct line l; l_init(&l); l_str(&l, "READ LOST AT "); l_dec(&l, fd.fpos); l_str(&l, " BYTES "); l_dec(&l, n);
         log_line(&l);
+        fail("READ LOST", wbase + (uint32_t)fd.t + 1u);
     } else {
         lost_run = 0;
     }
@@ -1409,9 +1437,9 @@ static int dac_start(void)
         id_rc = cs43198_identify(&dac, &id);
         if (id_rc != 1) k_sleep(20u * MS);
     }
-    if (id_rc != 1) { log_msg("NO CS43198"); return -1; }
+    if (id_rc != 1) { fail_msg("NO CS43198"); return -1; }
     struct cs43198_play pc = { rates[cur].sprate, 0x02u, 1u, 0x02u, vol_code(), 0x20u };
-    if (cs43198_play_setup(&dac, &pc, dac_sleep, &tr) < 0) { log_msg("DAC SETUP FAILED"); return -2; }
+    if (cs43198_play_setup(&dac, &pc, dac_sleep, &tr) < 0) { fail_msg("DAC SETUP FAILED"); return -2; }
     (void)cs43198_mute(&dac, 1);
     dac_up = 1;
     return 0;
@@ -1427,7 +1455,7 @@ static int output_at(unsigned ri)
     if (!dac_up) {
         cur = ri;
         if (dac_start()) return -1;
-        if (stream_start()) { log_msg("STREAM START FAILED"); return -2; }
+        if (stream_start()) { fail_msg("STREAM START FAILED"); return -2; }
         (void)cs43198_output_on(&dac, dac_sleep, &tr);
         for (int i = 0; i < 50 && !cmd_off; i++) k_sleep(10u * MS);
         if (cmd_off) return -4;                  /* still muted: off_now() next */
@@ -1447,7 +1475,7 @@ static int output_at(unsigned ri)
         fifo_wait_ms = 1u;
         int st = stream_start();
         k_time_t t2 = port_now();
-        if (st) { log_msg("STREAM START FAILED"); return -2; }
+        if (st) { fail_msg("STREAM START FAILED"); return -2; }
         (void)cs43198_output_on(&dac, dac_sleep, &tr);
         (void)cs43198_ramp(&dac, 1);
         k_time_t t3 = port_now();
@@ -1725,7 +1753,7 @@ static void jump(int t, uint32_t frame)
             dsp_place();
             log_msg("CORE B BACK");
         } else {
-            log_msg("CORE B FAILED");
+            fail_msg("CORE B FAILED");
         }
     }
     (void)cs43198_mute(&dac, 1);
@@ -1737,7 +1765,7 @@ static void jump(int t, uint32_t frame)
     struct coreb_rec x;
     unmute_armed = 0;
     if (player_st.out_on) play_poll();          /* core B places its silent lead from a fresh position */
-    if (call(COREB_R_FLUSH, 0, &x)) { log_msg("FLUSH FAILED"); jumping = 0; return; }
+    if (call(COREB_R_FLUSH, 0, &x)) { fail_msg("FLUSH FAILED"); jumping = 0; return; }
     in_wr = x.w[0];
     CB->in_wr = in_wr;
     fd.active = 0;
@@ -1797,7 +1825,7 @@ static void dsp_place(void)
         uint32_t w[6] = { COREB_DSP_SET, i, m.entry, 0, 0, 0 };
         if (!e && (call(COREB_R_DSP, w, &r) || r.w[0])) e = -10 - (int)r.w[0];
         struct line l; l_init(&l); l_str(&l, "DSP "); l_dec(&l, i);
-        if (e) { l_str(&l, " FAILED "); l_dec(&l, (uint32_t)-e); player_st.dsp_errors++; log_line(&l); continue; }
+        if (e) { l_str(&l, " FAILED "); l_dec(&l, (uint32_t)-e); player_st.dsp_errors++; log_line(&l); fail("DSP FAILED", (uint32_t)-e); continue; }
         l_str(&l, " "); l_up(&l, m.name, 12); l_str(&l, " CODE "); l_dec(&l, m.code_size); l_str(&l, " DATA ");
         l_dec(&l, m.data_size); log_line(&l);
         co += (m.code_size + 7u) & ~7u;
@@ -1980,7 +2008,7 @@ static void do_pause(void)
         k_sleep(30u * MS);
         play_poll();
         struct coreb_rec x;
-        if (call(COREB_R_FLUSH, 0, &x)) { log_msg("FLUSH FAILED"); return; }
+        if (call(COREB_R_FLUSH, 0, &x)) { fail_msg("FLUSH FAILED"); return; }
         in_wr = x.w[0];
         CB->in_wr = in_wr;
         fd.active = 0;
@@ -2645,6 +2673,7 @@ static void coreb_restart(const char *why)
     k_sleep(30u * MS);
     if (s->out_on) stream_stop();                /* the ring goes with core B's power domain */
     struct line l; l_init(&l); l_str(&l, "CORE B RESTART: "); l_str(&l, why); log_line(&l);
+    fail(why, s->coreb_restarts + 1u);           /* (core B is started anew) */
     s->coreb_restarts++;
     slot_owner[0] = slot_owner[1] = -1;
     dsp_ok = 0;
@@ -2672,6 +2701,7 @@ static void coreb_restart(const char *why)
     if (coreb_start()) {
         coreb_dead = 1;
         log_msg("CORE B FAILED: PLAYBACK STOPPED (one more try when playback is started)");
+        fail("CORE B FAILED", s->coreb_restarts);
         s->paused = 1;
         pause_t = t >= 0 && t < ntrk ? t : 0;
         pause_f = 0;
@@ -2716,6 +2746,7 @@ void player_task(void *arg)
             l_dec(&l, cat[i].code / 1024u); l_str(&l, "K");
         }
         log_line(&l);
+        if (e) fail("CORE B / MODULE FAILED", (uint32_t)-e);
     }
     if (e) { player_st.state = -1; idle_forever(); }
     if (cfg->tracks && cfg->ntracks && cfg->names && cfg->names_size && cfg->runs && cfg->nruns_max) {
@@ -2728,7 +2759,7 @@ void player_task(void *arg)
         pool = pool_own; pool_max = CFG_PLAYER_NAMES;
         runs = runs_own; runs_max = MAXRUNS;
 #else
-        log_msg("PLAYER: NO TRACK TABLES");     /* (an image without the own tables gives none in player_cfg) */
+        fail_msg("PLAYER: NO TRACK TABLES");     /* (an image without the own tables gives none in player_cfg) */
         player_st.state = -3;
         idle_forever();
 #endif
@@ -2802,6 +2833,8 @@ void player_task(void *arg)
             if (s->coreb_ok) {                   /* (its domain is up: the fault details can be read) */
                 struct line l; l_init(&l); l_str(&l, "CORE B FAULT PC "); l_hex(&l, CB->fault_pc); l_str(&l, " CFSR ");
                 l_hex(&l, CB->fault_cfsr); log_line(&l);
+                fail("CORE B FAULT PC", CB->fault_pc);
+                fail("CFSR", CB->fault_cfsr);
                 coreb_restart("FAULT");
             } else {
                 log_msg("CORE B FAULT WHILE IT IS DOWN: DROPPED");
@@ -2812,7 +2845,7 @@ void player_task(void *arg)
             ring_data();
             if (rk_i2s1_status() & 2u) { if (!s->paused) s->i2s_underruns++; rk_i2s1_clear_underrun(); }
             underrun_look();
-            if (!rk_dma_busy(DMA_CH)) { s->ring_stops++; s->out_on = 0; log_msg("DMA RING STOPPED"); }
+            if (!rk_dma_busy(DMA_CH)) { s->ring_stops++; s->out_on = 0; fail_msg("DMA RING STOPPED"); }
         }
         /* unmute once the play position reaches new audio: the stale frames and the silent lead pass muted */
         if (unmute_armed && s->out_on && !s->paused && (int32_t)(s->played - unmute_frame) >= 0) {
