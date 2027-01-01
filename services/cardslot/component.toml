@@ -16,7 +16,7 @@ include = ["include"]
 [options.files]
 type = "bool"
 default = false
-doc = "Let MUNIX's own files be written on the memory card, inside its volume and never its boot sector (design D-017 stage 1). Needs soc-rknanod-mshc.writes. Off in every product until the first files written on a card have been checked on the device."
+doc = "Let MUNIX's own files be written on the memory card, inside its volume and never its boot sector (design D-017 stage 1). Needs soc-rknanod-mshc.writes. Checked on the device on 2026-12-29: a card written by T25 and by a day's use of the library stayed whole."
 
 [about]
 title = "Memory card slot"

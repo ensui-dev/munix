@@ -11,6 +11,7 @@
 
 int cs43198_write(struct cs43198 *d, uint32_t reg, uint8_t val)
 {
+    if ((reg == CS43198_PCM_VOL_A || reg == CS43198_PCM_VOL_B) && val < d->loudest) val = d->loudest;
     uint8_t f[5] = { (uint8_t)(reg >> 16), (uint8_t)(reg >> 8), (uint8_t)reg, 0x00u, val };
     d->last_err = rk_i2c_write(d->bus, d->addr7, f, 5);
     return d->last_err;
@@ -156,13 +157,17 @@ int cs43198_output_off(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43
         }
         sleep_us(500u);
     }
-    TRY(rmw(d, CS43198_PDN, 0, CS43198_PDN_ASP, &t->pdn_after));
-    return t->pdn_done ? 0 : 1;
+    if (!t->pdn_done) return 1;                          /* its serial port needs its clocks until then (DS 4.1.7, 4.5.1) */
+    return rmw(d, CS43198_PDN, 0, CS43198_PDN_ASP, &t->pdn_after);
 }
 
 int cs43198_power_down_all(struct cs43198 *d)
 {
+    uint8_t v;
     TRY(cs43198_write(d, CS43198_INT_MASK1, 0xFFu));
+    TRY(cs43198_write(d, CS43198_CLK_CTRL, 0x06u));      /* off the crystal first, 150 us (DS 5.12.7): two reads take longer */
+    TRY(cs43198_read(d, CS43198_CLK_CTRL, &v));
+    TRY(cs43198_read(d, CS43198_CLK_CTRL, &v));
     return cs43198_write(d, CS43198_PDN, 0xFEu);
 }
 
@@ -177,9 +182,9 @@ int cs43198_mute(struct cs43198 *d, int on)
     return rmw(d, CS43198_PCM_PATH1, 0x03u, on ? 0x03u : 0x00u, 0);
 }
 
-int cs43198_ramp(struct cs43198 *d, int soft)
+int cs43198_ramp(struct cs43198 *d, int how)
 {
-    return rmw(d, CS43198_PCM_PATH1, 0x30u, soft ? 0x20u : 0x00u, 0);   /* PCM_SZC: 10 soft ramp, 00 immediate */
+    return rmw(d, CS43198_PCM_PATH1, 0x30u, how == 2 ? 0x30u : how ? 0x20u : 0x00u, 0);   /* PCM_SZC */
 }
 
 int cs43198_set_rate(struct cs43198 *d, uint8_t sprate)

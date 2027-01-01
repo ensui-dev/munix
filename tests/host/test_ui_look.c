@@ -181,7 +181,7 @@ static int lhome(void *x, int go)
 static int ldone(void *x) { (void)x; return !lib_in && lib_none == 2 ? lib_done : -1; }
 static int lagain(void *x, int go, char *v, unsigned vs) { (void)x; if (vs) snprintf(v, vs, "%d of 4,010", lib_done); (void)go; return lib_done & 1; }
 static int lwaits(void *x) { (void)x; return !lib_in && lib_none == 2; }
-static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain };
+static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain, 0 };
 static const struct ui_shell_ops ops = { .lib = &lib, .folder_count = fcount, .folder_item = fitem, .folder_open = fopen_, .folder_up = fup, .play_pause = pp };
 
 /* what the look promises of every screen: its four shades and no other colour; under the glass's round corners only areas

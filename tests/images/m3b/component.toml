@@ -19,13 +19,19 @@ uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 # B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
 [[irq]]
 line = 9
+prio = 0x80
+band = "kernel"
 
 [[irq]]
 line = 11
+prio = 0x80
+band = "kernel"
 
 [[buffer]]
 name = "m3b_persist"

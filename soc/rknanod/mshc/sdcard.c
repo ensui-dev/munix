@@ -109,7 +109,14 @@ static uint32_t aligned_buf[128];                /* 512 bytes: SCR, SD status, s
 int sd_identify(struct sd_card *c, unsigned host)
 {
     *c = (struct sd_card){ .host = host, .width = 1 };
+    k_time_t from = port_now();
     int e = mshc_init(host);
+#if MSHC_WRITES
+    int busy = mshc_ready(host);                 /* still programming: no CMD0, whatever became of the start */
+    if (busy || port_now() - from > 200u * MS)   /* (it was until just now: the caller checks in first, as what */
+        e = busy == MSHC_ETIMEOUT ? busy : MSHC_EBUSY; /* follows takes up to 1.5 s of its own) */
+#endif
+    (void)from;
     if (e) {
         c->err = e;
         return e;
@@ -298,6 +305,13 @@ int sd_read_multi(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
 void sd_go_idle(struct sd_card *c)
 {
     struct mshc_cmd m = { .idx = 0, .resp = MSHC_R_NONE };
+#if MSHC_WRITES
+    int e;
+    while ((e = mshc_ready(c->host)) == MSHC_EBUSY) {
+    }
+    if (e)
+        return;                                  /* it hangs in its busy phase: no CMD0 then either */
+#endif
     c->clk_hz = mshc_set_clock(c->host, 400000u);
     mshc_set_width(c->host, 1);
     (void)mshc_cmd(c->host, &m);
@@ -331,8 +345,11 @@ int sd_write(struct sd_card *c, uint32_t lba, uint32_t n, const void *buf)
                 e = e2;
             break;
         }
-        if (R1_STATE(st) != ST_PRG || port_now() > end)
+        if (R1_STATE(st) != ST_PRG || port_now() > end) {
+            if (e == MSHC_ETIMEOUT && R1_STATE(st) == ST_TRAN)
+                e = MSHC_EDATA;                  /* it answers and is ready: this write failed, the card isn't silent */
             break;
+        }
     }
     if (!e && ((st & R1_ERRORS) || R1_STATE(st) != ST_TRAN))
         e = MSHC_EDATA;

@@ -11,7 +11,8 @@
 
 #include <stdint.h>
 
-/* watch stores to [base, base + 2^bits), base a multiple of its size, bits 2 to 15; with watchpoint n (0 = the null pointer's).
+/* watch stores to [base, base + 2^bits), base a multiple of its size, bits 2 to 15; with watchpoint n (0 = the null pointer's: an app's store
+   there ends the app. The others are for the system's own memory: an app's store there ends the run, k_corrupt()).
    0 = on, < 0 = the core has no such watchpoint, or not one that large. A reset switches it off */
 int port_watch_stores(unsigned n, uint32_t base, unsigned bits);
 

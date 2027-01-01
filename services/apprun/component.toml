@@ -10,8 +10,8 @@ helper = true
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["app-run"]
-requires = ["kernel", "kernel-user", "app-loader", "res", "sdk-headers"]
-sources = ["apprun.c"]
+requires = ["kernel", "kernel-user", "kernel-confine", "app-loader", "res", "sdk-headers"]
+sources = ["apprun.c", "appsafe.c"]
 include = ["include"]
 
 [about]

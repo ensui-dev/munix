@@ -9,6 +9,9 @@
  * mode on PSP, so the return always uses EXC_RETURN 0xFFFFFFFD (the very first
  * switch comes from thread mode on MSP, which is abandoned).
  *
+ * The DSB comes first: a store of the task that is leaving may still be on its way, and if it faults, it does so here, while
+ * that task is still the current one (fault_user_hook knows the place: up to port_switch_own).
+ *
  * struct k_task has the saved SP as its first member and its privilege state (the CONTROL value: nPRIV for a
  * user task, which is privileged only inside a syscall) as its second.
  */
@@ -21,7 +24,10 @@
     .type PendSV_Handler, %function
     .thumb_func
 PendSV_Handler:
+    dsb
     ldr     r2, =k_cur
+    .global port_switch_own
+port_switch_own:
     ldr     r1, [r2]                /* r1 = current task (NULL at start) */
     cbz     r1, 1f
     mrs     r0, psp

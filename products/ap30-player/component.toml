@@ -22,6 +22,18 @@ uses = ["card_detect"]
 # SYSRAM0 to the app arena): the pager's keys (F-005), one chunk's tracks (128 x 16 B), their names (128 x 40 B) and
 # the extents of the track being fed (256). CPU only (no DMA into them); NOLOAD and kept through a reset: the player
 # reads them only up to the counts it sets
+[[dma]]
+controller = "dmac1"
+channel = 0
+
+[[dma]]
+controller = "dmac1"
+channel = 1
+
+[[dma]]
+controller = "dmac1"
+channel = 2
+
 [[buffer]]
 name = "ap30_player_pagekeys"
 region = "PMUSRAM"
@@ -79,30 +91,30 @@ size = 0x1100
 [[buffer]]
 name = "ap30_player_sectors"
 region = "SYSRAM1"
-base = 0x03084000
+base = 0x03084B00
 size = 0x4000
 
 # the frame buffer (296 x 240 RGB565, columns-rtl): the display's, leased to the UI app
 [[buffer]]
 name = "ap30_player_fb"
 region = "SYSRAM0"
-base = 0x03012000
+base = 0x03011A00
 size = 0x22B00
 
 # the app arena, to the end of SYSRAM0 (its top 24 KiB are the boot loader's while it loads the image: NOLOAD only)
 [[buffer]]
 name = "ap30_player_arena"
 region = "SYSRAM0"
-base = 0x03034B00
+base = 0x03034500
 size = 0x1E500
-across = true                                   # its last 12 KiB lie in SYSRAM1, below the code
+across = true                                   # its last 10.5 KiB lie in SYSRAM1, below the code
 
 # the browser's second folder chunk (F-004: a screen across a chunk border reads nothing), in the boot loader's data
 # area (NOLOAD; the browser writes it before it reads it)
 [[buffer]]
 name = "ap30_player_brchunk"
 region = "SYSRAM1"
-base = 0x03089000
+base = 0x03089400
 size = 0x2000
 
 # the browser's state, its folder list and directory window, in the boot loader's data area too (NOLOAD: brapp_init
@@ -111,7 +123,7 @@ size = 0x2000
 [[buffer]]
 name = "ap30_player_brapp"
 region = "SYSRAM1"
-base = 0x0308B000
+base = 0x0308B400
 size = 0x4C00
 
 # core-B memory the engine uses (coreb_proto.h): module slots, input ring, PCM ring, scratch
@@ -168,6 +180,11 @@ name = "ap30_player_dsp_data"
 region = "HIGHRAM1"
 base = 0x0105C000
 size = 0x4000
+
+[options.checked_apps]
+type = "bool"
+default = false
+doc = "Start native apps from storage that the kernel checks first (docs/building.md, container type 4). Off: from storage only apps that run in the VM start. Off until the checker has passed everything on its list."
 
 [options.flash_settings]
 type = "bool"

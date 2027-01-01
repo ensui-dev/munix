@@ -8,6 +8,7 @@
 #define UART_DLL            0x00u     /* divisor low (LCR.DLAB = 1) */
 #define UART_DLH            0x04u     /* divisor high (LCR.DLAB = 1) */
 #define UART_IER            0x04u
+#define UART_IIR            0x08u     /* read: why it interrupts */
 #define UART_FCR            0x08u     /* write: FIFO control */
 #define UART_LCR            0x0Cu     /* bit 7 DLAB; bits 1:0 = 3 for 8 data bits */
 #define UART_LSR_DR         (1u << 0) /* a received byte waits */

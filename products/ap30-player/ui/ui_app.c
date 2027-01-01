@@ -133,11 +133,13 @@ static int nvols, cur_v, vlist;
    kept path (the volume went or did not answer), so keep_n is not taken from path_n */
 static int want_v, keep_n, lost;
 static const char *const vol_names[2] = { "microSD", "Internal" };
-static int vol_root(int v)
+static int32_t vol_open(int v)                   /* SYS_ESTATE: it is there, and its top can't be read */
 {
     sys_msg m;
-    return brs_call(BRS_ROOT, (uint32_t)v, 0, 0, 0, &m) == APP_OK;
+    return brs_call(BRS_ROOT, (uint32_t)v, 0, 0, 0, &m);
 }
+static int vol_root(int v) { return vol_open(v) == APP_OK; }
+static const char *cant_read(int v) { return v ? "Can't read this storage" : "Can't read this card"; }
 /* which volumes are there (BRS_VOLS: nothing read), and the counter that changes with them */
 static uint32_t vols_gen;
 static void vols_probe(void)
@@ -173,7 +175,7 @@ static void folder_info(void)
     if (!bad) again_n = 0;
     else if (!bad_folder) again_n = AGAIN_BAD;
     bad_folder = bad;
-    sh.folder_empty = bad ? "Can't read this folder" : 0;
+    sh.folder_empty = !bad ? 0 : r == APP_OK && !m.w[1] ? cant_read(cur_v) : "Can't read this folder";
     if (r == APP_OK) entries = (int)m.w[2];
     else { entries = 0; ftitle_s[0] = 0; }
     list_id = r == APP_OK && brs_call(BRS_ID, 0, 0, 0, 0, &m) == APP_OK ? m.w[1] : 0u;
@@ -267,12 +269,14 @@ static int f_open(void *c, int i)
     (void)c;
     bad_folder = 0;                              /* (opened by the user: worth all its looks) */
     if (vlist) {                                 /* a volume: its root */
-        if (i < 0 || i >= nvols || !vol_root(vols[i])) return 0;
+        int32_t e = i < 0 || i >= nvols ? SYS_EINVAL : vol_open(vols[i]);
+        if (e != APP_OK && e != SYS_ESTATE) return 0;
         cur_v = want_v = vols[i];
         lost = 0;
         vlist = 0;
         path_n = 0;
         folder_info();
+        if (e != APP_OK) again_n = 0;            /* (it stays and says so; looking again would show the other volume) */
         return 1;
     }
     const struct brs_item *b = item_at(i);
@@ -402,7 +406,7 @@ static void browser_reopen(void)
         vlist = 0;
         bad_folder = 0;
         again_n = AGAIN_ALWAYS;
-        sh.folder_empty = 0;
+        sh.folder_empty = want ? cant_read(want_v) : 0;
         scpy(ftitle_s, sizeof ftitle_s, want ? vol_names[want_v] : "No microSD");
     }
     /* the kept folder again, with as many rows: its selection too, so a card that stopped answering for a moment moves
@@ -1158,6 +1162,7 @@ static void parts_news(void)
     uint32_t can = ssp && SYSI_STATUS_HAS(ss.size, can) ? ss.can : 0u;
     ui_shell_lacks(&sh, (can & SYSI_CAN_EQ ? 0u : UI_SHELL_NO_EQ) | (gc_on ? 0u : UI_SHELL_NO_LARGE));
     ul_no_favs(!(can & SYSI_CAN_FAVS));
+    ul_apps((can & SYSI_CAN_APPS) != 0);
 }
 
 /* somebody wants memory: what nothing on the screen needs goes back, the least missed first, until they have enough */
@@ -1241,9 +1246,10 @@ int app_main(const struct app_start *st)
     }
 #endif
     if (ul_init(&lib_ops)) ops.lib = &lib_ops;   /* (its first screen is the home) */
+    const char *said = sh.folder_empty;
     ui_shell_init(&sh, &cv, inset, inset_rows, &p, &ops, &now);
     sh.light = light_try;
-    sh.folder_empty = bad_folder ? "Can't read this folder" : 0;   /* (the folder was read before the shell began) */
+    sh.folder_empty = said;                      /* (the folder was read before the shell began) */
     sh.eq_note = eq_note;                        /* (the EQ row's note, kept current by now_from_page: L-13) */
     parts_news();
     fonts_news();          /* (Large only while the image's strikes are there: F-5) */
@@ -1251,6 +1257,10 @@ int app_main(const struct app_start *st)
     if (p.theme_file[0]) (void)theme_use(sh.p.theme_file);   /* (not there: the built-in theme until it is) */
 #endif
     state_load();
+    if (ops.lib) {                               /* an app has ended: back to where it was opened */
+        int row;
+        if (ul_apps_back(&row)) { sh.scr = UI_SCR_LIB; fresh = 0; ui_shell_lib_row(&sh, row); }
+    }
     ui_scene_init(&scene, &cost);
     logs("UI: RUNNING");
     uint32_t again_ms = 0;
@@ -1362,6 +1372,7 @@ int app_main(const struct app_start *st)
         }
         if (got & APP_EV_MEMORY) mem_asked = 1;
         if (got & APP_EV_INPUT) input(ms);
+        if (ops.lib && ul_leaving()) { state_save(); return 0; }   /* (an app was opened: the system starts us again after it) */
         (void)ui_shell_time(&sh, ms);
         if (ms - gc_seen_ms >= 1000u) {          /* a new font set (a card swap): the cache starts over */
             gc_seen_ms = ms;

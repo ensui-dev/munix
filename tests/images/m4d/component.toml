@@ -14,13 +14,11 @@ sources = ["main.c"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power"]
 
-# DMAC1 completion
-[[irq]]
-line = 6
-
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[dma]]
 controller = "dmac1"

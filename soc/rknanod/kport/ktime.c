@@ -80,6 +80,7 @@ void rk_irq19_handler(void)
     REG32(CH0 + TIMER_CTRL) = 0;                 /* one deadline at a time */
     REG32(CH0 + TIMER_INTSTATUS) = 1u;
     k_timer_isr();                               /* runs due timers, sets the next deadline */
+    cpu_dsb();                                   /* (r2p0, erratum 838469: no store on its way at the return) */
 }
 
 /* ---- watchdog ------------------------------------------------------------- */

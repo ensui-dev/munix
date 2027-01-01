@@ -28,7 +28,7 @@ static int identify(struct cardslot *s)          /* the block server's task only
         if (sd_set_high_speed(c) == 0) sd_set_clock(c, 50000000u);
     }
     c->dma = 1;
-    if (e) return -1;
+    if (e) return e == MSHC_EBUSY ? e : -1;
     s->pio = *c;
     s->pio.dma = 0;
     if (sd_read(c, 0, 1, s->conf->sect) || !part_map_sd0(&s->map, (const uint8_t *)s->conf->sect, c->sectors)) return -1;
@@ -41,7 +41,9 @@ static int identify(struct cardslot *s)          /* the block server's task only
 int cardslot_identify(struct blk_srv *b)
 {
     uint32_t none;
-    return blk_read(b, IDENTIFY, 0, &none);
+    int e;
+    while ((e = blk_read(b, IDENTIFY, 0, &none)) == MSHC_EBUSY) k_wd_checkin();   /* 3 s at most (mshc_ready) */
+    return e;
 }
 
 static void silent(struct cardslot *s)           /* no answer, still in the slot (design review S5) */

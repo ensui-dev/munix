@@ -36,9 +36,14 @@ struct fs_share {
     int (*run)(void *ctx, int (*step)(void *arg), void *arg);   /* step(arg) in the device's task; its result, or
                                                     FS_EIO when it could not run */
     void *ctx;
+    /* (step is one of the three below: the block server runs no other) */
     fs_read_fn raw;                              /* the device itself, for steps: called only in its task */
     void *raw_ctx;
 };
+
+int fs_mount_step(void *arg);                    /* for the block server's list only */
+int fs_chain_step(void *arg);
+int fsw_write_step(void *arg);
 
 /* FAT sectors read and kept at a time (the image option storage.fat_window, default 8 = 4 KiB per volume): a card
  * answers a single-sector read in about the time of an 8-sector one (~0.65 ms of access against 0.55 us a sector,
@@ -153,6 +158,24 @@ void fs_dir_filter(struct fs_dir *d, const char *const *exts, unsigned n);
 /* after fs_opendir: turn is called before each read of the folder's sectors, for a caller with something to keep going
    through a long pass; not 0 ends the pass (FS_EIO) */
 static inline void fs_dir_turn(struct fs_dir *d, int (*turn)(void)) { d->turn = turn; }
+/* a place in an open folder, to come back to after the same struct fs_dir was used for another one. The filter and turn are
+   the caller's to set again; a volume that changed meanwhile answers FS_ESTALE as ever */
+struct fs_dir_pos { uint32_t gen, cluster, sec, seen, off, left; uint8_t contiguous, end, root; };
+static inline void fs_dir_tell(const struct fs_dir *d, struct fs_dir_pos *p)
+{
+    *p = (struct fs_dir_pos){ d->gen, d->cluster, d->sec, d->seen, d->off, d->left, d->contiguous, d->end, d->root };
+}
+static inline void fs_dir_back(struct fs_dir *d, const struct fs_dir_pos *p)
+{
+    d->gen = p->gen; d->cluster = p->cluster; d->sec = p->sec; d->seen = p->seen; d->off = p->off; d->left = p->left;
+    d->contiguous = p->contiguous; d->end = p->end; d->root = p->root;
+    d->buf_lba = 0xFFFFFFFFu;                    /* (another folder's sectors) */
+}
+/* For a task that mustn't be kept long: asked before each step along a chain and each read of a folder, by whatever task walks.
+   Not 0: the walk ends with FS_EIO. NULL: never */
+extern int (*fs_late)(void);
+
+#define FS_STEPS 16384u                          /* fs_extents(): pieces of a chain it follows; more, or a ring: FS_ERANGE */
 /* the file's cluster runs as device sectors (coalesced); *n = runs written; FS_ENOSPC if max was too small
    (then *n = max and *total = the runs needed). Of a shared volume: the runs hold while v->gen and v->changes stay as
    they were before e was read */

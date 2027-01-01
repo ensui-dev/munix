@@ -25,6 +25,7 @@ enum {
     APP_LOAD_EHASH = -3,                /* the body's SHA-256 does not match */
     APP_LOAD_ENOMEM = -4,               /* does not fit the arena */
     APP_LOAD_ERELOC = -5,               /* a relocation outside its image */
+    APP_LOAD_EUNSAFE = -6,              /* a confined app whose code could leave its memory */
 };
 
 struct app_image {

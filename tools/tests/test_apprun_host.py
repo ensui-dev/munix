@@ -18,7 +18,7 @@ class ApprunHost(unittest.TestCase):
             exe = os.path.join(tmp, "test_apprun")
             subprocess.run([CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function", "-O1", "-g",
                             "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Iservices/apprun/include", "-Iservices/apps/include", "-Iservices/res/include", "-Isdk/include",
-                            "-Ikernel/include", "-Ikernel/user/include", "-Itests/host", "tests/host/test_apprun.c", "services/apprun/apprun.c",
+                            "-Ikernel/include", "-Ikernel/user/include", "-Ikernel/confine/include", "-Itests/host", "tests/host/test_apprun.c", "services/apprun/apprun.c",
                             "-o", exe], cwd=ROOT, check=True)
             r = subprocess.run([exe], capture_output=True, text=True, timeout=60)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

@@ -31,7 +31,9 @@ void rk_i2s1_init(void)
     }
     cru_reset(RST_I2S1, 0);
     GRF_REG(GRF_IOMUX_CON) = RK_MASKED(1u << 13, 0u);            /* I2S1 on route A */
-    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x00FFu, 0x0055u);       /* GPIO1_0..1_3 mux 1; GPIO1_4 (SDI) untouched */
+    GRF_REG(GRF_IOMUX(1, 0)) = RK_MASKED(0x00FCu, 0x0054u);       /* GPIO1_1..1_3 mux 1. Not GPIO1_0, its master clock: the
+                                                                    DAC runs on its own crystal (the tone went on without it
+                                                                    in T24), and the board has another use for that pin */
     R(I2S_XFER) = 0;
     R(I2S_DMACR) = 0;
     /* underrun flag enabled so INTSR reports it (the NVIC line stays off: polled), cleared */

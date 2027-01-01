@@ -40,7 +40,7 @@
  * chip as after power-on. M13a R2 [AP30, 2026-12-22]: after rk_usbd_stop() (USB held in reset, clocks gated, the PHY
  * suspended under GRF control) a 0x18AF reboot left the loader invisible on USB. Pin muxes and pulls are left as they
  * are (their reset values are not in our notes; the loader sets the pins it uses).
- * Peripheral shutdown (backlight, USB, DMA, core B's work) belongs to the caller, which knows what it started. The
+ * Peripheral shutdown (backlight, USB, DMA, core B's work, a radio module: board_radio_off()) belongs to the caller, which knows what it started. The
  * loader serves USB while VBUS is present and stops for good once the cable is pulled [AP30 docs/loader.md]: no
  * re-plug. The panel keeps its last picture unless the backlight is off. */
 static inline void rk_reboot_spin(unsigned n)
@@ -64,7 +64,7 @@ static inline __attribute__((noreturn)) void rk_reboot(uint32_t marker)
     rk_reboot_spin(100u);
     CRU_REG(CRU_CLKSEL_CON(0)) = RK_MASKED(0x0007u, 0u);
     CRU_REG(CRU_CLKSEL_CON(1)) = RK_MASKED(0x0300u, 1u << 8);
-    GRF_REG(GRF_INTER_CON0) = RK_MASKED(0xF040u, 0u);
+    GRF_REG(GRF_INTER_CON0) = RK_MASKED(0xF140u, 0u);         /* (bit 8, noc_remap: the boot ROM at 0) */
     /* the USB PHY under its own control, not suspended from the GRF (reset values: UOC_CON1 / 2 = 0, USBPHY_CON6 bit 2
      * set; TRM ch4) */
     GRF_REG(GRF_UOC_CON(1)) = RK_MASKED(0xFFFFu, 0u);

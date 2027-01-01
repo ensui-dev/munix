@@ -67,7 +67,8 @@ int ff_open(struct fontfile *f, ff_read_fn read, void *ctx, uint32_t sectors, st
         s->table = rd32(e + 8);
         s->count = rd32(e + 12);
         s->flags = e[16];
-        if ((s->bpp != 1 && s->bpp != 4) || s->table % 512u) return -2;
+        unsigned kind = (unsigned)s->bpp << 8 | s->mask_bits;       /* a pixel font with its mask, or a smooth one without */
+        if ((kind != 0x110u && kind != 0x120u && kind != 0x400u) || s->table % 512u) return -2;
     }
     f->nstrikes = h[7];
     return 0;
@@ -83,6 +84,18 @@ int ff_find(const struct fontfile *f, unsigned style, unsigned size)
         if (d < bd) { bd = d; best = (int)k; }
     }
     return best;
+}
+
+/* the glyph's lines (columns or rows, as the file is made) lie within its len bytes: whoever draws it goes by w and h alone */
+static int lines_fit(const struct fontfile *f, const struct ff_glyph_hdr *g, const uint8_t *b, uint32_t len)
+{
+    uint32_t n = f->columns ? g->w : g->h, at = 0;
+    if (g->mask_bits) return n * g->mask_bits / 8u <= len && (f->columns ? g->h : g->w) <= g->mask_bits;     /* (a line is one mask) */
+    for (; n; n--) {                             /* a smooth line: its first pixel, their number, half a byte for each */
+        if (at + 2u > len) return 0;
+        at += 2u + (b[at + 1u] + 1u) / 2u;
+    }
+    return at <= len;
 }
 
 int ff_glyph(struct fontfile *f, unsigned s, uint32_t cp, uint8_t *out, unsigned max)
@@ -115,6 +128,7 @@ int ff_glyph(struct fontfile *f, unsigned s, uint32_t cp, uint8_t *out, unsigned
     g->flags = 0;
     g->len = (uint16_t)padded;
     if (len && bytes(f, blk + at + 8u, out + sizeof *g, len)) return -1;
+    if (!lines_fit(f, g, out + sizeof *g, len)) return -2;
     for (unsigned i = len; i < padded; i++) out[sizeof *g + i] = 0;
     return (int)(sizeof *g + padded);
 }

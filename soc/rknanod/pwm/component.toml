@@ -8,6 +8,7 @@ layer = "soc-driver"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["pwm"]
+drives = ["pwm0", "pwm1"]
 sources = ["pwm.c"]
 include = ["include", "../include"]
 

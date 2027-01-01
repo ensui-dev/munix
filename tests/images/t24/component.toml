@@ -17,6 +17,8 @@ uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "t24_persist"

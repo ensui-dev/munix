@@ -10,21 +10,36 @@
 static int checks, bad;
 #define CHECK(c) do { checks++; if (!(c)) { if (bad++ < 12) printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 static struct bt b;
-static int pw, changes, keys, lastkey, sends;
+static int pw, changes, keys, lastkey, tells;
 static uint8_t sent[10];
-static uint32_t nsent, t;
+static uint32_t nsent, t, ytime, ygap = ~0u;
+static int agains;
+static void again(void) { agains++; }
 static void power(int on) { pw = on; }
+static void m_send(const uint8_t *p);
+static int m_on;
 static void send(const uint8_t *p, uint32_t n)
 {
+    if (m_on) m_send(p);
     CHECK(pw == 1 && n >= 5 && n <= 10 && p[0] == 'C');       /* nothing is driven into a module that is off */
-    memcpy(sent, p, n); nsent = n; sends++;
+    memcpy(sent, p, n); nsent = n; tells += p[1] == 'Y';
+    if (p[1] == 'Y') { if (t - ytime < ygap) ygap = t - ytime; ytime = t; }
 }
 static void changed(void) { changes++; }
-static void key(unsigned k) { keys++; lastkey = (int)k; }
-static const struct bt_ops ops = { power, send, changed, key };
+static int follow;                               /* the player does what a key says */
+static void key(unsigned k)
+{
+    keys++; lastkey = (int)k;
+    if (follow && (k == BT_K_PLAY || k == BT_K_PAUSE)) bt_playing(&b, k == BT_K_PLAY);
+}
+static const struct bt_ops ops = { power, send, changed, key, again };
 static void rx(const char *s) { bt_rx(&b, (const uint8_t *)s, (uint32_t)strlen(s), t); }
 static void run(uint32_t ms) { for (uint32_t e = t + ms; t != e;) { t += 100; bt_tick(&b, t); } }
 static int was(const char *s, uint32_t n) { int r = nsent == n && !memcmp(sent, s, n); nsent = 0; return r; }
+/* everything it is told, answered at once */
+static void gap(void) { t += 300; }                 /* the last command is long done */
+static void ok(void) { if (nsent) { char c = (char)sent[1]; nsent = 0; rx(c == 'Y' ? "CKKKCYOK" : c == 'Q' ? "CQO06\1\2\3C\5\6" : "CKKK"); } }
+static void calm(uint32_t ms) { for (uint32_t i = 0; i < ms; i += 100) { run(100); ok(); } }
 static const struct bt_dev A = { { 1, 2, 3, 'C', 5, 6 }, "Ear" }, B = { { 1, 2, 3, 6, 5, 'C' }, "" };
 
 static void start(uint32_t t0, const struct bt_dev *last)
@@ -40,6 +55,77 @@ static void start(uint32_t t0, const struct bt_dev *last)
     rx("CV1");
 }
 static void link(void) { CHECK(bt_connect(&b, &A, t) == 0); rx("CLOK"); CHECK(b.state == BT_CONNECTED); }
+
+/* ---- a module as the AP30's behaves (M-144): it takes one command from its queue each time the line wakes it. A command
+   that comes while it is at work, or speaks by itself, stays in the queue: from then on it is late by one more */
+static char mq[64];
+static uint8_t mv[64];
+static uint32_t mt, mn, mbusy, mdue, mdepth, msends;
+static int mlink, mstream, mpend, mpw, restarts;
+static int mflag, msus;                          /* what the module believes of the stream: with its flag set a start does nothing,
+                                                    also when the speaker stopped it (msus: this one does, with its pause key) */
+static uint32_t mup;
+static void m_wake(void) { mbusy = t + 108; mdue = t + 108; mpend = 1; }
+static void m_send(const uint8_t *p)
+{
+    msends++;
+    CHECK(mn < 60);
+    mq[mn] = (char)p[1]; mv[mn++] = p[3];
+    if ((int32_t)(t - mbusy) >= 0) m_wake();
+    if (mn > mdepth) mdepth = mn;
+}
+static void m_run(uint32_t ms)
+{
+    for (uint32_t e = t + ms; t != e;) {
+        t += 20;
+        if (pw != mpw) {                         /* the power: it starts with nothing queued, and says so after 1.3 s */
+            mpw = pw; mup = t + 1300; mn = 0; mpend = mlink = mstream = mflag = 0;
+        }
+        if (mup && pw && (int32_t)(t - mup) >= 0) { mup = 0; restarts++; mbusy = t; rx("CV13"); }
+        if (mpend && (int32_t)(t - mdue) >= 0) {
+            char c = mq[0]; uint8_t v = mv[0];
+            mpend = 0;
+            memmove(mq, mq + 1, mn); memmove(mv, mv + 1, mn); mn--;
+            if (c == 'Y') { if (!v) mflag = mstream = 0; else if (!mflag) mflag = mstream = mlink; rx("CKKKCYOK"); }
+            else if (c == 'T') { mlink = mstream = mflag = 0; rx(msus ? "CKKKCLOK" : "CKKKCTOK"); }
+            else if (c == 'Q') { if (mlink) bt_rx(&b, (const uint8_t *)"CQO06\1\2\3C\5\6", 11, t); else rx(msus ? "CKKK" : "CQI"); }
+            else if (c == 'L') { mlink = 1; rx("CKKKCLOK"); }
+            else rx("CKKK");
+        }
+        if (++mt % 5u == 0) bt_tick(&b, t);
+    }
+}
+static void m_key(void) { if (!mlink) return; if (mn && mpend && msends % 3u == 0) { mq[mn] = 'Q'; mv[mn++] = 0; } mbusy = t + 108; int on = b.playing; if (on && msus) mstream = 0; rx(on ? "CPOK" : "CCOK"); if (b.playing == on) rx(on ? "CPOK" : "CCOK"); }
+static void late(uint32_t t0, int sus)
+{
+    uint32_t most = 0;
+    msus = sus; follow = 1;
+    start(t0, 0);
+    mn = mdepth = 0; mpend = 0; mbusy = t; mlink = 1; mstream = mflag = 0; m_on = 1; mpw = 1; mup = 0; restarts = 0;
+    link();
+    m_run(1500); CHECK(b.sure && !mstream);
+    /* without anything in between it never falls behind */
+    for (int i = 0; i < 20; i++) { bt_playing(&b, !b.playing); m_run(2000); CHECK(b.sure && mstream == b.playing && b.lag == 0); }
+    /* keys, 0.1 to 1.5 s apart: some seconds after the last it does what is wanted, whatever is queued */
+    for (int i = 0; i < 300; i++) {
+        for (uint32_t k = 1u + (uint32_t)i % 7u; k--;) { m_key(); m_run(100u + 20u * ((uint32_t)i * 37u % 70u)); }
+        m_run(7000);                             /* (a restart in it) */
+        CHECK(b.state == BT_CONNECTED && b.sure && mstream == b.playing);
+        if (b.lag > most) most = b.lag;
+        if (bad) return;
+    }
+    CHECK(most >= 3 && restarts > 0);
+    if (getenv("BT_SHOW")) printf("late: %u deep, %u polls at most, started again %d times\n", mdepth, most, restarts);
+    /* late by four: start, stop and disconnect get through all the same */
+    while (mn < 4) { mq[mn] = 'Q'; mv[mn++] = 0; }
+    bt_playing(&b, !b.playing); m_run(4000); CHECK(b.sure && mstream == b.playing && b.lag >= 3);
+    CHECK(bt_disconnect(&b, t) == 0); m_run(3500); CHECK(!mlink && b.state == BT_IDLE);
+    /* later than we care to wait: the power ends it */
+    m_on = 0; start(t0, 0); link(); bt_playing(&b, 1);
+    CHECK(bt_disconnect(&b, t) == 0);
+    for (int i = 0; i < 40; i++) { run(100); if (nsent) { nsent = 0; rx("CQO06\1\2\3C\5\6"); } }
+    CHECK(b.state == BT_RESET && pw == 0); run(200); rx("CV13"); CHECK(b.state == BT_IDLE);
+}
 
 static void talk(uint32_t t0)
 {
@@ -72,35 +158,55 @@ static void talk(uint32_t t0)
     run(100); CHECK(b.state == BT_IDLE && was("CP00\0", 5));
     bt_scan(&b, t); rx("CSER"); CHECK(b.state == BT_IDLE && b.fail == BT_F_SCAN);
 
-    /* connecting: asked again after 5 s, given up after 30 */
-    nsent = 0; CHECK(bt_connect(&b, &A, t) == 0 && was("CL06\1\2\3C\5\6", 10));
+    /* connecting: asked again after 9 s, given up after 30 */
+    gap(); nsent = 0; CHECK(bt_connect(&b, &A, t) == 0 && was("CL06\1\2\3C\5\6", 10));
     int saw = 0;
     for (int i = 0; i < 299; i++) { run(100); if (nsent == 10) saw += was("CH06\1\2\3C\5\6", 10); if (nsent == 5 && sent[1] == 'Q') rx("CQL"); }
     CHECK(saw == 1 && b.state == BT_CONNECTING);
-    run(100); CHECK(b.state == BT_IDLE && b.fail == BT_F_TIMEOUT && was("CT00\0", 5));
-    bt_connect(&b, &A, t); rx("CLER"); CHECK(b.state == BT_IDLE && b.fail == BT_F_CONNECT);
+    run(100); CHECK(b.state == BT_IDLE && b.fail == BT_F_TIMEOUT && was("CT00\0", 5)); rx("CKKK"); gap();
+    bt_connect(&b, &A, t); rx("CLER"); CHECK(b.state == BT_IDLE && b.fail == BT_F_CONNECT); gap();
     bt_connect(&b, &A, t); rx("CQI"); CHECK(b.state == BT_CONNECTING);
-    nsent = 0; rx("CLOK"); CHECK(b.state == BT_CONNECTED && was("CY0\0\0", 5));
-    bt_playing(&b, 1); CHECK(was("CY0\x14\0", 5));
+    nsent = 0; rx("CLOK"); CHECK(b.state == BT_CONNECTED && !nsent);
+    run(400); CHECK(!nsent); run(100); CHECK(was("CY0\0\0", 5)); rx("CKKKCYOK");
+    bt_playing(&b, 1); CHECK(!nsent); run(900); CHECK(!nsent); run(100); CHECK(was("CY0\x14\0", 5));
     bt_playing(&b, 1); CHECK(!nsent);
     /* the headphones' keys, two in one burst */
-    rx("CP"); CHECK(keys == 1 && lastkey == BT_K_PLAY);
+    rx("CP"); CHECK(keys == 1 && lastkey == BT_K_PAUSE);
     rx("CACB"); CHECK(keys == 3 && lastkey == BT_K_PREV && !b.bad);
     /* the poll, and a name that comes with its answer */
-    int c0 = changes; run(3000); CHECK(was("CQ00\0", 5));
+    rx("CYOK"); CHECK(!b.sure);                  /* (a key since it was told: told again, stopped first) */
+    int n1 = tells; calm(3500); CHECK(b.sure && b.said && tells == n1 + 2);
+    nsent = 0; for (int i = 0; i < 90 && !nsent; i++) run(100);
+    CHECK(was("CQ00\0", 5) && t - b.noise >= 10000u); int c0 = changes;      /* no poll for 10 s after a key */
     bt_rx(&b, (const uint8_t *)"CQO10\1\2\3C\5\6Ears", 15, t); CHECK(!strcmp(b.dev.name, "Ears") && changes == c0 + 1);
     bt_rx(&b, (const uint8_t *)"CQO10\1\2\3C\5\6Ears", 15, t); CHECK(changes == c0 + 1);
     bt_rx(&b, (const uint8_t *)"CQO06\1\2\3C\5\6", 11, t); CHECK(!strcmp(b.dev.name, "Ears"));
     /* gone by itself; by us, with its last words late */
     rx("CQI"); CHECK(b.state == BT_IDLE && b.fail == BT_F_LOST);
     link(); rx("CL"); CHECK(b.state == BT_IDLE && b.fail == BT_F_LOST);
-    link(); nsent = 0; CHECK(bt_disconnect(&b, t) == 0 && was("CT00\0", 5));
+    link(); run(500); ok(); gap(); nsent = 0; CHECK(bt_disconnect(&b, t) == 0 && was("CT00\0", 5));
     bt_rx(&b, (const uint8_t *)"CQO06\1\2\3C\5\6", 11, t); CHECK(b.state == BT_LEAVING);
     rx("CTOK"); CHECK(b.state == BT_IDLE && b.fail == BT_F_NONE);
-    link(); bt_disconnect(&b, t); run(3000); CHECK(b.state == BT_IDLE && !b.fail);
+    link(); nsent = 0; bt_disconnect(&b, t); CHECK(!nsent); run(500); CHECK(was("CT00\0", 5)); run(300); CHECK(was("CQ00\0", 5)); rx("CQI"); CHECK(b.state == BT_IDLE && !b.fail);
+    /* "left" in the words of a connect (a sister module): two polls that find nothing confirm it; one that does: told again */
+    link(); run(500); ok(); gap(); bt_disconnect(&b, t); CHECK(was("CT00\0", 5)); rx("CKKKCLOK"); CHECK(b.state == BT_LEAVING);
+    for (int i = 0; i < 12 && b.state == BT_LEAVING; i++) { run(100); if (nsent) { CHECK(was("CQ00\0", 5)); rx("CKKK"); } }
+    CHECK(b.state == BT_IDLE && !b.fail && pw == 1);
+    link(); run(500); ok(); gap(); bt_disconnect(&b, t); rx("CKKKCLOK"); nsent = 0; run(400); CHECK(was("CQ00\0", 5));
+    bt_rx(&b, (const uint8_t *)"CQO06\1\2\3C\5\6", 11, t); run(400); CHECK(was("CT00\0", 5) && b.state == BT_LEAVING); rx("CKKKCTOK"); CHECK(b.state == BT_IDLE);
+    /* "connected", and then that it is not: true until a poll has found it connected */
+    gap(); link(); rx("CHERCLER"); CHECK(b.state == BT_IDLE && b.fail == BT_F_CONNECT);
+    gap(); link(); bt_rx(&b, (const uint8_t *)"CQO06\1\2\3C\5\6", 11, t); rx("CLER"); CHECK(b.state == BT_CONNECTED); rx("CTOK"); gap();
     /* the module started again; the module went deaf */
     link(); rx("CV1"); CHECK(b.state == BT_IDLE && b.fail == BT_F_LOST);
-    link(); run(20000); CHECK(b.state == BT_OFF && b.fail == BT_F_LOST && pw == 0);
+    CHECK(b.playing); link(); calm(2000); agains = 0; run(20000);
+    CHECK(b.state == BT_CONNECTED && b.deaf == 1 && pw == 1 && agains == 1);      /* it streams: left alone */
+    bt_playing(&b, 0); run(100); CHECK(b.state == BT_RESET && pw == 0); run(100); CHECK(b.state == BT_STARTING && pw == 1);
+    nsent = 0; rx("CV13"); CHECK(b.state == BT_CONNECTING && was("CL06\1\2\3C\5\6", 10)); rx("CLOK"); CHECK(b.state == BT_CONNECTED);
+    for (int i = 0; i < 130 && b.state == BT_CONNECTED; i++) run(100);
+    CHECK(b.state == BT_RESET && b.want); run(7000);               /* resting: started again; no answer: off */
+    CHECK(b.state == BT_OFF && b.fail == BT_F_SILENT && pw == 0);
+    start(t0, 0); link(); bt_playing(&b, 1); calm(2000); run(20000); CHECK(b.deaf == 1); rx("CKKK"); CHECK(!b.deaf && b.state == BT_CONNECTED);
     /* nobody connects: off after 45 s, not while its screen is open */
     start(t0, 0);
     for (int i = 0; i < 449; i++) { run(100); if (nsent) { nsent = 0; rx("CQI"); } }
@@ -114,6 +220,54 @@ static void talk(uint32_t t0)
     rx("CP"); CHECK(b.state == BT_OFF);
     start(t0, 0); bt_scan(&b, t); bt_rx(&b, (const uint8_t *)"CQO09\1\2\3C\5\6Ear", 14, t);
     CHECK(b.state == BT_CONNECTED && !strcmp(b.dev.name, "Ear"));
+    /* as the AP30's module says it: noise, "CV13"; the connect waits for the end of the search; "CH" with a device is
+       the call, "CHOK" the link */
+    t = t0; bt_init(&b, &ops); bt_on(&b, 0, t); run(100); rx("\xFF"); rx("\xFF"); rx("CV13");
+    CHECK(b.state == BT_IDLE && !b.bad);
+    bt_scan(&b, t); rx("CKKK"); gap(); nsent = 0;
+    CHECK(bt_connect(&b, &A, t) == 0 && was("CP00\0", 5)); gap();
+    rx("CKKKCPOK"); CHECK(was("CL06\1\2\3C\5\6", 10) && b.state == BT_CONNECTING);
+    rx("CKKKCL09\1\2\3C\5\6Ear"); CHECK(b.state == BT_CONNECTING);
+    rx("CKKKCH09\1\2\3C\5\6Ear"); CHECK(b.state == BT_CONNECTING && !b.bad);
+    rx("CHOK"); CHECK(b.state == BT_CONNECTED); rx("CKKKCYOK"); CHECK(b.state == BT_CONNECTED && !b.bad);
+    /* told whether music runs, then polled until it confirms that; then started again */
+    calm(1700); bt_playing(&b, 1); run(100); CHECK(was("CY0\x14\0", 5));
+    for (int i = 0; i < 5; i++) { rx("CKKK"); run(200); CHECK(!nsent); run(100); CHECK(was("CQ00\0", 5) && b.pushes == i + 1); }
+    { int n0 = tells; rx("CKKKCYOK"); CHECK(b.sure && b.lag == 5);
+      bt_playing(&b, 0); bt_playing(&b, 1); run(1000); CHECK(tells == n0);         /* back in time */
+      bt_playing(&b, 0); for (int i = 0; i < 80 && b.state == BT_CONNECTED; i++) { run(100); if (nsent) { nsent = 0; rx("CKKK"); } }
+      CHECK(b.state == BT_RESET && tells == n0 + 1 && b.want); run(100); rx("CV13"); rx("CKKK"); rx("CLOK"); CHECK(b.state == BT_CONNECTED); calm(1500); CHECK(b.sure);
+      bt_playing(&b, 1); calm(1500); CHECK(b.sure && b.said); }
+    /* one that never confirms: told once, and left at that */
+    { struct bt keep = b; int n0 = tells; b.confirms = 0; bt_playing(&b, 0);
+      for (int i = 0; i < 90; i++) { run(100); if (nsent) { nsent = 0; rx("CKKK"); } }
+      CHECK(tells == n0 + 1 && b.state == BT_CONNECTED && b.sure); b = keep; b.now = t; }
+    /* a key pressed again and again: at most one change a second, the last wish wins */
+    ygap = ~0u; for (int i = 0; i < 100; i++) { if (i < 50 && i % 3 == 0) bt_playing(&b, !b.playing); calm(100); }
+    CHECK(ygap >= 1000 && b.sure && b.said == b.playing);
+    /* its keys as the AP30's module says them; "CPOK" is a key unless a search was just stopped */
+    { int k0 = keys; uint32_t b0 = b.bad;
+      bt_playing(&b, 1); calm(4000); CHECK(b.sure && b.said);
+      follow = 1;
+      rx("CPOK"); CHECK(keys == k0 + 1 && lastkey == BT_K_PAUSE && !b.playing && !b.sure); calm(400); int n0 = tells;
+      rx("CCOK"); CHECK(keys == k0 + 2 && lastkey == BT_K_PLAY && b.playing);   /* back in time: the stream may have stopped all the same */
+      calm(500); CHECK(tells == n0 + 1); calm(500); CHECK(tells == n0 + 2 && b.sure && b.said);
+      /* what is so already: a report right after a change; later a key of headphones that only send one of the two */
+      rx("CCOK"); CHECK(keys == k0 + 2 && b.playing); calm(6000); CHECK(b.sure && b.said);
+      rx("CCOK"); CHECK(keys == k0 + 3 && lastkey == BT_K_PAUSE && !b.playing); calm(6000); CHECK(b.sure && !b.said);
+      rx("CCOK"); CHECK(keys == k0 + 4 && lastkey == BT_K_PLAY && b.playing); calm(6000);
+      k0 = keys - 2; follow = 0;
+      rx("CAOK"); CHECK(lastkey == BT_K_NEXT); rx("CBOKCUOK"); CHECK(lastkey == BT_K_PREV && keys == k0 + 4 && b.bad == b0); }
+    start(t0, 0); bt_scan(&b, t); gap(); bt_rx(&b, (const uint8_t *)"CQO09\1\2\3C\5\6Ear", 14, t);
+    CHECK(b.state == BT_CONNECTED && !keys); rx("CPOK"); CHECK(!keys); calm(4000); rx("CPOK"); CHECK(keys == 1);
+    /* the search's end is not said: the connect goes out all the same, once */
+    start(t0, 0); bt_scan(&b, t); rx("CKKK"); gap(); bt_connect(&b, &A, t); nsent = 0; run(200); CHECK(!nsent);
+    run(200); CHECK(was("CL06\1\2\3C\5\6", 10)); run(1000); CHECK(!nsent);
+    /* given up before it went out: never sent */
+    start(t0, 0); bt_scan(&b, t); rx("CKKK"); gap(); bt_connect(&b, &A, t); bt_disconnect(&b, t); nsent = 0; rx("CPOK"); run(300);
+    CHECK(was("CT00\0", 5)); run(1000); CHECK(nsent == 5 && sent[1] == 'Q');
+    start(t0, 0); bt_scan(&b, t); bt_rx(&b, (const uint8_t *)"CQO09\1\2\3C\5\6Ear", 14, t);
+    keys = 0; calm(4000);
     /* not understood: counted, and what follows is */
     uint32_t bad0 = b.bad;
     rx("??CS99zzCP"); CHECK(b.bad == bad0 + 1 && keys == 1);          /* (one run of them) */
@@ -209,6 +363,11 @@ int main(int argc, char **argv)
 {
     talk(1000);
     talk(0xFFFFF000u);                                         /* over the clock's end */
+    late(1000, 0);
+    late(0xFFFFF000u, 0);
+    late(1000, 1);
+    follow = msus = 0;
+    m_on = 0;
     known();
     anything(argc > 1 ? (uint32_t)atoi(argv[1]) : 200000u);
     printf("%s %d checks, %d failed\n", bad ? "FAIL" : "PASS", checks, bad);

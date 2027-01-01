@@ -47,6 +47,8 @@
 #define DMAC_CTL_SINC_FIXED     (2u << 9)
 #define DMAC_CTL_DST_MSIZE(m)   ((uint32_t)(m) << 11) /* 0 1, 1 4, 2 8, 3 16 items */
 #define DMAC_CTL_SRC_MSIZE(m)   ((uint32_t)(m) << 14)
+#define DMAC_CTL_SCATTER        (1u << 18)            /* destination scatter */
+#define DMAC_CTL_TT_PER_FC      (1u << 22)            /* the peripheral ends a block, not BLOCK_TS */
 #define DMAC_CTL_TT_M2P         (1u << 20)            /* memory to peripheral, DMAC flow control */
 #define DMAC_CTL_TT_M2M         (0u << 20)
 #define DMAC_CTL_TT_P2M         (2u << 20)            /* peripheral to memory, DMAC flow control */
@@ -64,6 +66,7 @@
 #define DMAC_CFG_FIFO_EMPTY     (1u << 9)
 #define DMAC_CFG_HS_SEL_DST     (1u << 10) /* 1 = software handshake */
 #define DMAC_CFG_HS_SEL_SRC     (1u << 11)
+#define DMAC_CFG_RELOAD_DST     (1u << 31)
 /* CFG high word */
 #define DMAC_CFG_HI_FCMODE      (1u << 0)
 #define DMAC_CFG_HI_FIFO_MODE   (1u << 1)

@@ -7,11 +7,16 @@
 #include <stdint.h>
 
 struct k_task;
-struct rk_uart_stats { uint32_t bytes, lost, errors; };    /* lost: the ring was full; errors: framing, parity, overrun, break */
+struct rk_uart_stats {
+    uint32_t bytes, lost, errors;                /* lost: the ring was full; errors: framing, parity, overrun, break */
+    uint8_t again, ier, iir, lsr, usr, waiting;  /* rk_uart1_again(): how often, the registers and the ring just before */
+};
 
 /* Clock (24 MHz), reset, rate, the pins to the UART (TX idles high), the receive interrupt: t gets bit when bytes
    came. Returns the rate actually set. */
 uint32_t rk_uart1_on(uint32_t baud, struct k_task *t, uint32_t bit);
+/* The UART reset and set up as before, the pins untouched: for a line that has gone silent. */
+void rk_uart1_again(void);
 /* The interrupt and the clocks off, the pins GPIOs again: what they then carry is the caller's (set it before). */
 void rk_uart1_off(void);
 /* What came, once the line has been quiet for gap_us (or max bytes are there); 0 while nothing or still coming. */

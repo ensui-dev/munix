@@ -26,6 +26,10 @@ SYS_WASM_IMPORT("sleep") void sys_sleep(uint32_t ms);
 SYS_WASM_IMPORT("time_us") uint64_t sys_time_us(void);
 SYS_WASM_IMPORT("time_ms") uint32_t sys_time_ms(void);
 SYS_WASM_IMPORT("wait") int32_t sys_wait_wasm(uint32_t mask, uint32_t timeout_ms, uint32_t *got);
+/* memory that can go back, as for a native app: at most 8 pieces at a time. The module's own memory never shrinks */
+SYS_WASM_IMPORT("mem_get") void *sys_mem_get(uint32_t bytes, uint32_t flags);
+SYS_WASM_IMPORT("mem_put") int32_t sys_mem_put(void *piece, uint32_t bytes);
+SYS_WASM_IMPORT("mem_info") int32_t sys_mem_info(struct sys_mem_info *i);
 SYS_WASM_IMPORT("log") int32_t sys_log(const char *text, uint32_t len);
 static inline int32_t sys_wait(uint32_t mask, uint32_t timeout_ms, uint32_t *got)
 {
@@ -44,7 +48,13 @@ static inline uint64_t sys_call4(uint32_t nr, uint32_t a0, uint32_t a1, uint32_t
     register uint32_t r2 __asm("r2") = a2;
     register uint32_t r3 __asm("r3") = a3;
     register uint32_t r12 __asm("r12") = nr;
+#ifdef MUNIX_CONFINED                            /* (its stores all end in its own memory: none can fail late) */
     __asm volatile("svc #0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r12) : : "memory", "cc");
+#else
+    /* dsb: a store of the app that fails late still counts as the app's own, not as the system's (which would restart).
+       inline: two lines, but no reason for the compiler to move the call into a function */
+    __asm volatile inline("dsb\n\tsvc #0" : "+r"(r0), "+r"(r1), "+r"(r2), "+r"(r3), "+r"(r12) : : "memory", "cc");
+#endif
     return r0 | (uint64_t)r1 << 32;
 }
 #else

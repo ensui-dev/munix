@@ -23,6 +23,7 @@ void port_switch_request(void);
 
 /* Build the initial stack frame so the first switch to t starts entry(arg). */
 void port_task_init(struct k_task *t, void (*entry)(void *), void *arg);
+void port_task_regs(struct k_task *t, const uint32_t *r);      /* after it: r9-r11 at its start */
 
 /* Switch to the first task and never return. */
 void port_start(struct k_task *first) __attribute__((noreturn));

@@ -3,7 +3,7 @@
 /*
  * libFuzzer harness for services/image/jpeg.c: cover art comes from untrusted files. One input = one file; the box
  * comes from its last byte. Per input: jpeg_info, a decode into a work buffer of exactly jpeg_work_size() bytes
- * (capped), the same in slices (same rows, same result), a decode into a buffer one byte too small (must refuse, not
+ * (capped), the same in slices (same rows, same result), a decode into a buffer one word too small (must refuse, not
  * overrun). Checked besides
  * AddressSanitizer / UBSan: rows arrive in order, each out_w wide, never more than out_h of them.
  *   clang -g -O1 -fsanitize=fuzzer,address,undefined -Iservices/image/include -Iservices/image \
@@ -76,7 +76,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (g != e || rows != rows1 || sum != sum1 || jpeg_slice(&d, row, 0) != e || rows != rows1)
         __builtin_trap();
     free(w);
-    if (need > 4u) {                            /* one byte short: refused before any row */
+    if (need > 4u) {                            /* one word short: refused before any row */
         void *w2 = malloc(need - 4u);
         f_pos = 0;
         rows = 0;

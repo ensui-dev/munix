@@ -9,8 +9,24 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["i2c"]
 requires = ["port-soc", "clk", "kernel"]
+drives = ["i2c0", "i2c1", "i2c2"]
 sources = ["i2c.c"]
 include = ["include", "../include"]
+
+[[irq]]
+line = 29
+prio = 0xB8
+band = "kernel"
+
+[[irq]]
+line = 30
+prio = 0xB8
+band = "kernel"
+
+[[irq]]
+line = 31
+prio = 0xB8
+band = "kernel"
 
 [about]
 title = "Control bus"

@@ -50,6 +50,9 @@ enum { PART_EARLY = 0,                           /* the settings can be read; be
        PART_READY,                               /* storage and services run; before the first app */
        PART_LATE };                              /* the same, for parts that build on another part */
 struct svc_part { void (*start)(void); uint32_t stage; };
+/* before such a function's type: it runs once, at the start, so it may lie in front of the code that is watched
+   (soc/rknanod/ld/sections.ld) */
+#define SVC_ONCE __attribute__((section(".text.part_start")))
 #define SVC_PART(name, stage, fn) \
     static const struct svc_part svc_part_##name __attribute__((used, section(".munix_part." #name))) = \
         { fn, stage }

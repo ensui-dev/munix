@@ -12,6 +12,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["input"]
 requires = ["kernel", "port-soc", "adc"]
+drives = ["wheel", "power_key", "keys"]
 sources = ["input.c"]
 include = ["include"]
 uses = ["power_key", "wheel_a", "wheel_b"]
@@ -24,6 +25,13 @@ doc = "1: low-wake input sampling from the start (design review I2, T12 passed);
 
 [[irq]]
 line = 36
+prio = 0x20
+band = "unaware"
+
+[[exception]]
+name = "systick"
+prio = 0x20
+band = "unaware"
 
 [about]
 title = "Keys and wheel"

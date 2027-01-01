@@ -857,6 +857,8 @@ int ui_shell_help(struct ui_shell *sh, const char *t[2])
         [UI_SET_ABOUT] = { "This player and its firmware.", "" },
         [UI_SET_POWER] = { "Your place in the song is kept.", "" },
     };
+    const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
+    if (l && l->help) return l->help(l->ctx, sh->sel[UI_SCR_LIB], t);
     int k = grouped() && sh->scr == UI_SCR_SETTINGS && !sh->sub && !group_top(sh) ? set_sel(sh) : -1;
     if (k < 0) return 0;
     t[0] = help[k][0];
@@ -1590,8 +1592,8 @@ int ui_shell_view(struct ui_shell *sh, struct ui_shell_view *w)
     w->n = w->total - w->first < rows ? w->total - w->first : rows;
     if (w->n > 0) list_items(sh, w->it, w->lab, w->val, w->first, w->n);
     else w->n = 0;
-    if (!w->n && !w->total && empty_row(sh, w->it)) { w->n = w->total = 1; w->sel = w->first - 1; }
     w->msg = lib_msg(sh, &w->m);
+    if (!w->n && !w->total && !w->msg && empty_row(sh, w->it)) { w->n = w->total = 1; w->sel = w->first - 1; }
     w->done = w->msg ? sh->ops->lib->done(sh->ops->lib->ctx) : -1;
     w->wait = w->msg && sh->ops->lib->waits && sh->ops->lib->waits(sh->ops->lib->ctx) ? 1 + sh->wait_at : 0;
     w->home = at_home(sh);

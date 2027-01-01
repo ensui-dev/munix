@@ -53,11 +53,14 @@ void inapp_push(struct inapp *a, uint8_t key, uint8_t type, int16_t detents, uin
         port_crit_exit(k);
         return;
     }
-    if (a->head - a->tail < INAPP_Q) {
+    /* the last two places are for releases (two keys at most are down): that of a press in the queue always fits. A press without
+       room takes the rest of it along */
+    if (a->head - a->tail < INAPP_Q - (type == APP_IN_RELEASE ? 0u : 2u)) {
         a->q[a->head % INAPP_Q] = (struct inapp_ev){ key, type, detents, t_ms };
         a->head++;
     } else {
         a->dropped++;
+        if (type == APP_IN_PRESS) a->mute |= bit;
     }
     port_crit_exit(k);
     appsrv_signal(a->srv, APP_EV_INPUT);

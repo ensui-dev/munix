@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+#
+# Stuck: a test
+[component]
+name = "app-stuck-vm"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["../stuck_safe/stuck.c", "../../sdk/src/libc.c"]
+
+[app]
+file = "stuckvm"
+name = "Stuck VM"
+id = "org.munix.stuck.vm"
+version = "1.0.0"
+perms = ["display", "input"]
+vm = "wasm"

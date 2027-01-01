@@ -10,6 +10,7 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["power-manager"]
+drives = ["battery"]
 sources = ["pm.c", "battery.c", "plug.c"]
 include = ["include"]
 

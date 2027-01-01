@@ -20,11 +20,21 @@
 #define MAPP_VERSION      1u
 #define MAPP_TYPE_APP     1u
 #define MAPP_TYPE_WASM    2u            /* a WebAssembly module for the VM (M11b): the code image is the module padded
-                                           to 4 bytes, `entry` its exact length; no data image, bss, relocations */
+                                           to 4 bytes, `entry` its exact length; bss_size: the bytes of its
+                                           memory it uses (0: whole pages), what lies behind them is out of bounds;
+                                           no data image, relocations */
+#define MAPP_VM_FAILED    0x564D0000u   /* the VM's exit code when it ended the module, with why in the lower half (apps/wasmvm):
+                                           no code of a module's own can be told apart from it by accident */
 #define MAPP_TYPE_SERVICE 3u            /* a service of the system, loaded on demand (services/svcmod): laid out as an
                                            app; only from the firmware slot's resource store, never from a card. perms
                                            is 0: its capability slots are the ones its host grants, slot 0 = the host */
 #define MAPP_SVC_EV_STOP  0x80000000u   /* sys_wait() bit of a service: end soon (return from app_main), or be ended */
+#define MAPP_TYPE_CONFINED 4u           /* native code that can't leave its own memory, which the system checks at every start
+                                           (sdk/tools/confine.py makes it). The data image is linked MAPP_CONFINED_LOW behind
+                                           MAPP_DATA_LINK and relocations are in the data only; stack_size is the app's own
+                                           stack; flags bits 8-12 and 16-20: the windows, 2^n bytes for code and data */
+#define MAPP_CONFINED_LOW  256u
+#define MAPP_CONFINED_SLOP 256u
 #define MAPP_DATA_LINK    0x40000000u
 #define MAPP_REL_IN_DATA  0x80000000u
 #define MAPP_REL_TO_DATA  0x40000000u

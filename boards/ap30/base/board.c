@@ -11,6 +11,16 @@
 #include "munix/backlight.h"
 #include "munix/board.h"
 
+/* The Bluetooth module without its supply, and its serial lines low: a line left high would feed it through its input. A
+   restart keeps the pins, and the boot loader writes its text to that same line */
+void board_radio_off(void)
+{
+    gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
+    GRF_REG(GRF_IOMUX(2, 2)) = RK_MASKED(0x000Fu, 0u);             /* GPIO2_16 / 17 as GPIO */
+    gpio_set_output(BOARD_PIN_CONSOLE_TX, 0);
+    gpio_set_output(BOARD_PIN_BT_UART_RX, 0);
+}
+
 void board_early_init(void)
 {
     cru_gate(CLK_PCLK_GPIO0, 0);
@@ -19,8 +29,12 @@ void board_early_init(void)
     cru_reset(RST_GPIO0, 0);
     cru_reset(RST_GPIO1, 0);
     gpio_set_output(BOARD_PIN_POWERHOLD, BOARD_POWERHOLD_ACTIVE_HIGH);
+    /* After a crash the amplifier would still play what the DAC makes of it, and the DAC, never off, would wait half a second
+       for a crystal that runs already (it reports the start only). The amplifier first */
+    gpio_set_output(BOARD_PIN_AMP_ENABLE, 0);
+    gpio_set_output(BOARD_PIN_DAC_POWER, 0);
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
-    gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
+    board_radio_off();
     gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
     GRF_REG(GRF_INTER_CON0) = RK_MASKED(0x0001u, 0u);
     GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0xF000u, 0u);
@@ -29,6 +43,7 @@ void board_early_init(void)
     GRF_REG(GRF_IOMUX(2, 1)) = RK_MASKED(0x000Cu, 0u);
     GRF_REG(GRF_PULL(2, 0)) = (0x21u << 16) | 0x21u;
     GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
+    gpio_set_input(BOARD_PIN_CHARGER_STAT);
 }
 
 void board_backlight(unsigned percent)
@@ -44,4 +59,6 @@ void board_backlight(unsigned percent)
 }
 
 int board_usb_power(void) { return (GRF_REG(GRF_SOC_USB_STATUS) >> 1) & 1u; }
+int board_charging(void) { return !gpio_read(BOARD_PIN_CHARGER_STAT); }     /* the charger holds it low while it charges */
+void board_amp_off(void) { gpio_write(BOARD_PIN_AMP_ENABLE, 0); }
 void board_power_drop(void) { gpio_write(BOARD_PIN_POWERHOLD, !BOARD_POWERHOLD_ACTIVE_HIGH); }

@@ -10,9 +10,11 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["board"]
 requires = ["startup", "pwm", "clk"]
+drives = ["backlight", "power_hold", "charger"]
 sources = ["board.c"]
 include = ["include"]
-uses = ["powerhold", "backlight", "bt_power"]
+uses = ["powerhold", "backlight", "bt_power", "console_tx", "bt_uart_rx", "charger_stat"]
+parks = ["amp_enable", "dac_power"]
 
 [about]
 title = "Board basics"

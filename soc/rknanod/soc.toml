@@ -83,3 +83,265 @@ requests = 15                # TRM table 2-2: 0..14
 controller = "dmac2"
 channels = 2
 requests = 2
+
+# The blocks of the SoC (TRM fig 2-1, tables 2-1 and 2-2), each with its driver or the reason why it has none:
+# tools/hardware.py. Parts outside the SoC are the board's ([[device]] in board.toml), whatever pin they end at.
+# master: it can write memory by itself. always: every firmware needs it.
+
+[[block]]
+id = "cru"
+base = 0x40180000
+always = true
+driver = "soc-rknanod-clk"
+
+[[block]]
+id = "grf"
+base = 0x50010000
+none = "only register names (rknanod/grf.h): every user sets its pin functions itself"
+kind = "todo"
+
+[[block]]
+id = "pmu"
+base = 0x50020000
+irq = [35]
+none = "only register names (rknanod/pmu.h): power domains and the reset record have no owner"
+kind = "todo"
+
+[[block]]
+id = "gpio0"
+base = 0x40160000
+irq = [38]
+none = "only register names (rknanod/gpio.h): no owner per pin, no interrupt interface"
+kind = "todo"
+
+[[block]]
+id = "gpio1"
+base = 0x40170000
+irq = [37]
+none = "only register names (rknanod/gpio.h): no owner per pin, no interrupt interface"
+kind = "todo"
+
+[[block]]
+id = "gpio2"
+base = 0x50030000
+irq = [36]
+none = "only register names (rknanod/gpio.h): no owner per pin, no interrupt interface"
+kind = "todo"
+
+[[block]]
+id = "timer"
+base = 0x400e0000
+irq = [18, 19]
+always = true
+driver = "soc-rknanod-kport"
+
+[[block]]
+id = "wdt"
+base = 0x40120000
+irq = [8]
+always = true
+driver = "soc-rknanod-system"
+
+[[block]]
+id = "saradc"
+base = 0x400d0000
+irq = [20]
+driver = "soc-rknanod-adc"
+
+[[block]]
+id = "pwm0"
+base = 0x400f0000
+irq = [17]
+driver = "soc-rknanod-pwm"
+
+[[block]]
+id = "pwm1"
+base = 0x40100000
+irq = [16]
+driver = "soc-rknanod-pwm"
+
+[[block]]
+id = "mailbox"
+base = 0x40110000
+irq = [9, 10, 11, 12]
+driver = "soc-rknanod-coreb"
+
+[[block]]
+id = "dmac1"
+base = 0x60000000
+irq = [6]
+always = true
+master = true
+driver = "soc-rknanod-dmac"
+
+[[block]]
+id = "dmac2"
+base = 0x01070000
+irq = [40]
+master = true
+driver = "coreb-exec"
+
+[[block]]
+id = "hifiacc"
+base = 0x01060000
+irq = [34]
+driver = "coreb-exec"
+
+[[block]]
+id = "i2c0"
+base = 0x40040000
+irq = [31]
+driver = "soc-rknanod-i2c"
+
+[[block]]
+id = "i2c1"
+base = 0x40050000
+irq = [30]
+driver = "soc-rknanod-i2c"
+
+[[block]]
+id = "i2c2"
+base = 0x40060000
+irq = [29]
+driver = "soc-rknanod-i2c"
+
+[[block]]
+id = "i2s0"
+base = 0x40020000
+irq = [33]
+dma = [0, 1]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "i2s1"
+base = 0x40030000
+irq = [32]
+dma = [2, 3]
+driver = "soc-rknanod-i2s"
+
+[[block]]
+id = "sdmmc"
+base = 0x60020000
+irq = [4]
+dma = [12]
+driver = "soc-rknanod-mshc"
+
+[[block]]
+id = "emmc"
+base = 0x60030000
+irq = [3]
+dma = [13]
+driver = "soc-rknanod-mshc"
+
+[[block]]
+id = "usb"
+base = 0x60080000
+irq = [5]
+master = true
+driver = "soc-rknanod-usb"
+
+[[block]]
+id = "vop"
+base = 0x60070000
+irq = [39]
+dma = [14]
+driver = "soc-rknanod-vop"
+
+[[block]]
+id = "uart0"
+base = 0x400a0000
+irq = [26]
+dma = [8, 9]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "uart1"
+base = 0x400b0000
+irq = [25]
+dma = [10, 11]
+driver = "soc-rknanod-uart"
+
+[[block]]
+id = "uart2"
+base = 0x400c0000
+irq = [24]
+none = "nothing known is wired to it (it shares DMA requests 8 and 9 with uart0)"
+kind = "unused"
+
+[[block]]
+id = "uart3"
+base = 0x40130000
+irq = [23]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "uart4"
+base = 0x40140000
+irq = [22]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "uart5"
+base = 0x40150000
+irq = [21]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "spi0"
+base = 0x40070000
+irq = [28]
+dma = [4, 5]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "spi1"
+base = 0x40080000
+irq = [27]
+dma = [6, 7]
+none = "nothing known is wired to it"
+kind = "unused"
+
+[[block]]
+id = "acodec"
+base = 0x40090000
+driver = "soc-rknanod-acodec"
+
+[[block]]
+id = "sfc"
+base = 0x60060000
+irq = [0]
+master = true
+none = "serial flash: no board has one"
+kind = "unused"
+safe = "held"
+held_by = "soc-rknanod-dmac"
+
+[[block]]
+id = "ebc"
+base = 0x60040000
+irq = [2]
+master = true
+none = "e-paper screens: no board has one"
+kind = "unused"
+safe = "held"
+held_by = "soc-rknanod-dmac"
+
+[[block]]
+id = "imdct36"
+base = 0x60010000
+irq = [7]
+none = "MP3 helper: its power domain and number format are not settled"
+kind = "unused"
+
+[[block]]
+id = "synth"
+base = 0x60050000
+irq = [1]
+none = "MP3 helper: its output is 16 bits and not exact, so the decoder does without"
+kind = "unused"

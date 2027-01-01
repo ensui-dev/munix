@@ -122,9 +122,19 @@ class AppFilesHost(unittest.TestCase):
         self.run_on(self.fat32([(n + ".mapp", app(n), 0) for n in names]),
                     [(OK, n, app(n)) for n in ("alfa", "Bravo", "Charlie", "delta")], maximum=4, more=3)
 
+    def test_full_list_keeps_what_can_start(self):
+        """files that can't start never take the place of one that can, in whatever order the card has them"""
+        junk, good = [f"a{i}" for i in range(6)], ["Echo", "Golf", "zulu"]
+        bad, fine = [(n + ".mapp", b"no app", 0) for n in junk], [(n + ".mapp", app(n), 0) for n in good]
+        want = [(NOT_APP, "a0", None)] + [(OK, n, app(n)) for n in good]
+        for files in (bad + fine, fine + bad, bad[::-1] + fine[::-1], bad[:3] + fine[:2] + bad[3:] + fine[2:]):
+            self.run_on(self.fat32(files), want, maximum=4, more=5)
+        self.run_on(self.fat32(bad + fine), [(OK, n, app(n)) for n in good[:2]], maximum=2, more=7)
+        self.run_on(self.fat32(bad), [(NOT_APP, n, None) for n in junk[:4]], maximum=4, more=2)
+
     def test_no_folder(self):
         self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], folder="GAMES"), [])
-        self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], top="OTHER"), [])
+        self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], top="OTHER"), [])      # (a folder inside a folder)
         self.run_on(self.fat32([("snake.mapp", app("Snake"), 0)], folder="apps", top=".Munix"), [(OK, "Snake", app("Snake"))])
         self.run_on(self.fat32([]), [])
         img = os.path.join(self.tmp, "f.img")           # a file where the folder should be
@@ -132,6 +142,33 @@ class AppFilesHost(unittest.TestCase):
         f.add_file(f.add_dir(f.root, ".munix"), "APPS", app("Snake"), path="/.munix")
         f.finish()
         self.run_on(img, [])
+
+    def test_anywhere_at_the_top(self):
+        """at the top and in any folder there, beside music; not deeper, not in hidden folders. The places after a folder
+        in the root's own list are still found: the walk comes back to where it was"""
+        img = os.path.join(self.tmp, "t.img")
+        f = fsimage.Fat32(img, 80000)
+        want = []
+        def put(d, name, path, show=True, gap=0):
+            blob = app(name)
+            f.add_file(d, name.lower().replace(" ", "") + ".mapp", blob, gap=gap, path=path)
+            if show:
+                want.append((OK, name, blob))
+        put(f.root, "Top first", "/")
+        for i in range(34):                             # the root fills more than one read
+            d = f.add_dir(f.root, f"Some artist {i:02}", path="/")
+            f.add_file(d, "01 song.flac", b"x" * 700, path=f"/Some artist {i:02}")
+            if i in (0, 9, 33):
+                put(d, f"In folder {i:02}", f"/Some artist {i:02}", gap=1)
+            if i == 9:
+                put(f.add_dir(d, "deeper", path=f"/Some artist {i:02}"), "Too deep", "/d", show=False)
+        put(f.add_dir(f.root, ".Trashes", path="/"), "Thrown away", "/t", show=False)
+        home = f.add_dir(f.root, ".munix", path="/")
+        put(home, "Not here", "/.munix", show=False)
+        put(f.add_dir(home, "apps", path="/.munix"), "In our own", "/.munix/apps")
+        put(f.root, "Top last", "/", gap=2)
+        f.finish()
+        self.run_on(img, sorted(want, key=lambda x: x[1].lower()))
 
     def test_exfat(self):
         x = fsimage.ExFat(40000)

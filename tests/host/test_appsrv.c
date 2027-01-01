@@ -22,6 +22,7 @@
 #include "munix/appsrv_system.h"
 #include "munix/svc_browser.h"
 #include "munix/svc_settings.h"
+#include "munix/svc_library.h"
 #include "munix/disp.h"
 #include "munix/player.h"
 #include "munix/port.h"
@@ -280,6 +281,17 @@ int main(int argc, char **argv)
     m = msg(APP_GFX_INFO, 0, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == SYS_ESTATE);        /* not the front app yet */
     appsrv_set_front(&srv, &app);
+    /* news only of what the app may ask about, whichever server has the slot */
+    const uint32_t always = APP_EV_INPUT | APP_EV_LEASE | APP_EV_MEMORY, all = always | APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LIBRARY;
+    signalled = 0; appsrv_signal(&srv, all); CHECK(signalled == (always | APP_EV_PLAYER | APP_EV_LIBRARY));
+    int g0 = ngrants;
+    appsrv_grant(&srv, &app, MAPP_P_DISPLAY | MAPP_P_INPUT);
+    signalled = 0; appsrv_signal(&srv, all); CHECK(signalled == always);
+    signalled = 0; appsrv_signal(&srv, APP_EV_PLAYER | APP_EV_SYSTEM | APP_EV_LIBRARY); CHECK(signalled == 0);
+    appsrv_grant(&srv, &app, MAPP_P_SYSTEM);
+    signalled = 0; appsrv_signal(&srv, all); CHECK(signalled == (always | APP_EV_SYSTEM));
+    appsrv_grant(&srv, &app, MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_PLAYER | MAPP_P_MUSIC);
+    ngrants = g0; signalled = 0;
     dispapp_window(&dsp, 0, 20, DISP_W, DISP_H - 20, 0);
     m = msg(APP_GFX_INFO, 0, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_DISPLAY, &m) == APP_OK && m.w[1] == DISP_W && m.w[2] == DISP_H - 20u);
@@ -367,7 +379,34 @@ int main(int argc, char **argv)
     CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK && m.w[1] == 0);
     CHECK(call(&srv, &other, APP_CAP_INPUT, &m) == SYS_ESTATE);
     for (int i = 0; i < 40; i++) inapp_push(&inp, APP_KEY_A, APP_IN_PRESS, 0, 200);
-    CHECK(inp.dropped == 8);
+    CHECK(inp.dropped == 10);                    /* (the last two places wait for releases) */
+    inapp_push(&inp, APP_KEY_A, APP_IN_PRESS, 0, 205);
+    inapp_clear(&inp);
+    inapp_push(&inp, APP_KEY_A, APP_IN_RELEASE, 0, 206);
+    /* two keys and the wheel, an app that reads too slowly: each key it is told of goes down and up in turn, whatever is lost */
+    {
+        uint32_t rnd = 1, down = 0, seen = 0, lost = inp.dropped;
+        for (int i = 0; i < 200000; i++) {
+            rnd = rnd * 1664525u + 1013904223u;
+            uint8_t key = rnd >> 30 & 1u ? APP_KEY_A : APP_KEY_B;
+            uint32_t b = 1u << key, act = rnd >> 24 & 7u;
+            if (act < 3u) { inapp_push(&inp, key, down & b ? APP_IN_RELEASE : APP_IN_PRESS, 0, 207); down ^= b; }
+            else if (act < 5u) { if (down & b) inapp_push(&inp, key, APP_IN_REPEAT, 0, 207); }
+            else if (act < 6u) inapp_push(&inp, APP_KEY_WHEEL, APP_IN_TURN, 1, 207);
+            else if (i % 2000 > 900 || act == 6u) {
+                m = msg(APP_IN_GET, 0, 0, 0, 0, 0);
+                CHECK(call(&srv, &app, APP_CAP_INPUT, &m) == APP_OK);
+                if (!m.w[1] || m.w[2] == APP_KEY_WHEEL) continue;
+                b = 1u << m.w[2];
+                CHECK(m.w[3] == APP_IN_PRESS ? !(seen & b) : (seen & b) != 0);
+                if (m.w[3] == APP_IN_PRESS) seen |= b;
+                if (m.w[3] == APP_IN_RELEASE) seen &= ~b;
+            }
+        }
+        CHECK(inp.dropped > lost + 1000u);
+        for (unsigned k = APP_KEY_A; k <= APP_KEY_B; k++) if (down >> k & 1u) inapp_push(&inp, (uint8_t)k, APP_IN_RELEASE, 0, 208);
+    }
+    inapp_push(&inp, APP_KEY_A, APP_IN_PRESS, 0, 209);
     inapp_clear(&inp);
     /* A is still held when the next app starts: nothing of it reaches that app until it is pressed again */
     inapp_push(&inp, APP_KEY_A, APP_IN_REPEAT, 0, 210);
@@ -851,9 +890,12 @@ int main(int argc, char **argv)
     sysapp_app(&sya, "org.munix.ui", 12);                             /* restarted: offered again */
     m = msg(SYSI_STATE_LOAD, (uint32_t)(uintptr_t)(region + 3100), 64, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 8 && memcmp(region + 3100, "screen=2", 8) == 0);
-    sysapp_app(&sya, "org.example.game", 16);                         /* another app: nothing, and dropped */
+    sysapp_app(&sya, "org.example.game", 16);                         /* another app: nothing */
     m = msg(SYSI_STATE_LOAD, (uint32_t)(uintptr_t)(region + 3100), 64, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 0);
+    sysapp_app(&sya, "org.munix.ui", 12);                             /* and the first one again: its own is still there */
+    m = msg(SYSI_STATE_LOAD, (uint32_t)(uintptr_t)(region + 3100), 64, 0, 0, 0);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 8);
     m = msg(SYSI_POWER_OFF, 0, 0, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && powered_off == 1);
     CHECK(SYSI_STATUS_HAS(ss->size, can) && ss->can == SYSI_CAN_POWER_OFF);

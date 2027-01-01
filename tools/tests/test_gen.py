@@ -4,6 +4,7 @@
 import copy
 import os
 import sys
+import tempfile
 import unittest
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,11 +46,19 @@ BOARD = {
 def comp(name, **kw):
     c = {"component": {"name": name, "layer": "test", "origin": "own", "licence": "GPL-2.0-only",
                        "sources": []}}
-    for k in ("uses", "requires", "provides"):
+    for k in ("uses", "parks", "requires", "provides"):
         if k in kw:
             c["component"][k] = kw.pop(k)
     c.update(kw)
     return c
+
+
+def irq(line, prio=0xA0, band="kernel"):
+    return {"line": line, "prio": prio, "band": band}
+
+
+def exc(name, prio=0xF8, band="kernel", **kw):
+    return {"name": name, "prio": prio, "band": band, **kw}
 
 
 PRODUCT = {"product": {"name": "p", "board": "x"}}
@@ -64,6 +73,13 @@ class GenChecks(unittest.TestCase):
             self.resolve(comps, **kw)
         self.assertTrue(any(needle in e for e in cm.exception.errors),
                         f"{needle!r} not in {cm.exception.errors}")
+
+    def test_image_layout(self):
+        self.resolve([], product={**PRODUCT, "image": {"stack_top": 0x03003000}})
+        for img, needle in (({"stack_top": 0x03006000}, "overlaps the"), ({"stack_base": 0x03004000, "stack_top": 0x03000000}, "upside down"),
+                            ({"stack_base": 0x02000000, "stack_top": 0x02001000}, "not inside one memory"),
+                            ({"records": 4}, "image.records is fixed"), ({"slot_size": 0x100000}, "image.slot_size is fixed")):
+            self.assertGenError([], needle, product={**PRODUCT, "image": img})
 
     def test_helper(self):
         for ok in (True, False):
@@ -119,7 +135,7 @@ class GenChecks(unittest.TestCase):
 
     def test_clean_config_resolves(self):
         cfg = self.resolve([comp("a", uses=["backlight"], pin=[{"pin": "GPIO2_8", "role": "x"}],
-                                 irq=[{"line": 19}], dma=[{"controller": "dmac1", "channel": 0, "request": 2}],
+                                 irq=[irq(19)], dma=[{"controller": "dmac1", "channel": 0, "request": 2}],
                                  buffer=[{"name": "b", "region": "PMUSRAM", "size": 0x100}])])
         self.assertEqual(cfg.roles_used["backlight"], "a")
         self.assertEqual(cfg.buffers[0].base, 0x03090000)
@@ -170,16 +186,45 @@ class GenChecks(unittest.TestCase):
         self.assertGenError([comp("a", uses=["backlight"]), comp("b", uses=["backlight"])],
                             "already used by a")
 
+    def test_parked_role(self):
+        self.assertGenError([comp("a", parks=["laser"])], "parks unknown board role")
+        self.assertGenError([comp("a", parks=["backlight"])], "only a board component parks")
+
     def test_unknown_role(self):
         self.assertGenError([comp("a", uses=["laser"])], "unknown board role")
 
     # ---- IRQ
     def test_irq_conflict(self):
-        self.assertGenError([comp("a", irq=[{"line": 19}]), comp("b", irq=[{"line": 19}])],
+        self.assertGenError([comp("a", irq=[irq(19)]), comp("b", irq=[irq(19)])],
                             "IRQ 19 already claimed by a")
 
     def test_irq_out_of_range(self):
-        self.assertGenError([comp("a", irq=[{"line": 41}])], "out of range")
+        self.assertGenError([comp("a", irq=[irq(41)])], "out of range")
+
+    def test_irq_priority(self):
+        for bad in ({"line": 19}, irq(19, 0x84), irq(19, 0x100), irq(19, "0x80"), irq(19, True)):
+            self.assertGenError([comp("a", irq=[bad])], "prio must be a multiple of 8")
+        self.assertGenError([comp("a", irq=[irq(19, 0x38, "kernel")])], 'needs band = "unaware"')
+        self.assertGenError([comp("a", irq=[irq(19, 0x40, "unaware")])], 'needs band = "kernel"')
+        self.assertGenError([comp("a", irq=[{"line": 19, "prio": 0x80}])], 'needs band = "kernel"')
+        self.assertGenError([comp("a", irq=[dict(irq(19), level=1)])], "unknown key 'level'")
+        cfg = self.resolve([comp("a", irq=[irq(19, 0x38, "unaware"), irq(20, 0x40)])])
+        self.assertEqual(cfg.irqs, {19: ("a", 0x38, "unaware"), 20: ("a", 0x40, "kernel")})
+
+    def test_exceptions(self):
+        port = comp("port", exception=[exc("pendsv"), exc("systick", default=True)])
+        self.assertEqual(self.resolve([port]).exceptions["systick"], ("port", 0xF8, "kernel"))
+        tick = comp("keys", exception=[exc("systick", 0x20, "unaware")])
+        for order in ([port, tick], [tick, port]):
+            self.assertEqual(self.resolve(order).exceptions["systick"], ("keys", 0x20, "unaware"))
+        self.assertGenError([port, tick, comp("b", exception=[exc("systick")])], "systick already claimed by keys")
+        self.assertGenError([port, comp("b", exception=[exc("systick", default=True)])], "systick already claimed by port")
+        self.assertGenError([comp("a", exception=[exc("hardfault")])], "unknown exception 'hardfault'")
+        self.assertGenError([comp("a", exception=[exc("pendsv", 0xFC)])], "prio must be a multiple of 8")
+        text = gen.emit_memory_report(self.resolve([port, tick, comp("a", irq=[irq(19)])]))
+        rows = [line.split() for line in text.split("Interrupt priorities", 1)[1].splitlines()[1:]]
+        self.assertEqual(rows, [["0x20", "systick", "unaware", "keys"], ["0xa0", "IRQ", "19", "kernel", "a"],
+                                ["0xf8", "pendsv", "kernel", "port"]])
 
     # ---- DMA
     def test_dma_channel_conflict(self):
@@ -335,9 +380,26 @@ class GenChecks(unittest.TestCase):
         p["options"] = {"a.nope": True}
         self.assertGenError([comp("a")], "matches no component option", product=p)
 
+    def test_test_only_option(self):
+        a = comp("a", options={"poke": {"type": "bool", "default": False, "test_only": True}})
+        p = copy.deepcopy(PRODUCT)
+        self.resolve([a], product=p)                             # off: everybody may
+        p["options"] = {"a.poke": True}
+        self.assertGenError([a], "only for test images", product=p)
+        p["product"]["test"] = True
+        self.assertTrue(self.resolve([a], product=p).options["a.poke"])
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        self.assertTrue(gen.load_product(os.path.join(root, "tests/images/m3/image.toml"), root)[3]["product"]["test"])
+        with tempfile.TemporaryDirectory() as tmp:               # a firmware can't call itself a test
+            f = os.path.join(tmp, "image.toml")
+            with open(f, "w") as o:
+                o.write('[product]\ntest = true\nboard = "boards/ap30/board.toml"\n')
+            with self.assertRaises(gen.GenError):
+                gen.load_product(f, root)
+
     def test_errors_are_collected(self):
         with self.assertRaises(gen.GenError) as cm:
-            self.resolve([comp("a", irq=[{"line": 99}], pin=[{"pin": "GPIO1_0", "role": "x"}])])
+            self.resolve([comp("a", irq=[irq(99)], pin=[{"pin": "GPIO1_0", "role": "x"}])])
         self.assertGreaterEqual(len(cm.exception.errors), 2)
 
 
@@ -489,7 +551,7 @@ class CoreB(unittest.TestCase):
         self.assertTrue(any("board roles" in e for e in errs(c)))
 
     def test_core_b_claims_rejected(self):
-        errs = self.errors([self.exec_comp(irq=[{"line": 9}])])
+        errs = self.errors([self.exec_comp(irq=[irq(9)])])
         self.assertTrue(any("not supported for core B" in e for e in errs), errs)
 
     def test_core_b_options_allowed(self):

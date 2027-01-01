@@ -141,7 +141,7 @@ dir = "in"
 
 [[pin]]
 pin = "GPIO2_3"
-role = "charge_full"
+role = "charger_stat"
 dir = "in"
 
 [[pin]]
@@ -182,3 +182,176 @@ loader_key = "RIGHT"
 # decoder (A = low bit); turning "volume up" counts negative, so the up sign is -1.
 wheel_steps_per_detent = 2
 wheel_up_sign = -1
+
+# The parts on the board besides the SoC, each a chip or component of its own with its own behaviour: the SoC only
+# talks to them through the block in `on` or the pins in `roles`. Each has a driver or the reason why it has none:
+# tools/hardware.py. power: it can be switched on. blocked_pins: its pins under never_touch.
+
+[[device]]
+id = "storage"
+part = "SD NAND, soldered (internal storage)"
+on = ["emmc"]
+driver = "soc-rknanod-mshc"
+
+[[device]]
+id = "card_slot"
+part = "microSD slot"
+on = ["sdmmc"]
+roles = ["card_detect"]
+driver = "soc-rknanod-mshc"
+
+[[device]]
+id = "dac"
+part = "CS43198"
+on = ["i2c1", "i2s1"]
+addr7 = 0x33
+roles = ["dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power"]
+driver = "cs43198"
+
+[[device]]
+id = "amp"
+part = "RT6863 headphone amplifier"
+roles = ["amp_enable"]
+power = true
+none = "the player service switches its pin itself"
+kind = "todo"
+safe = "untouched"
+
+[[device]]
+id = "jack"
+part = "headphone jacks, plug detection"
+roles = ["hp_detect_a", "hp_detect_b"]
+none = "driver not written"
+kind = "todo"
+
+[[device]]
+id = "bluetooth"
+part = "JieLi Bluetooth SoC"
+on = ["uart1"]
+roles = ["bt_power", "console_tx", "bt_uart_rx"]
+power = true
+none = "only in test images so far (services/bt)"
+kind = "todo"
+safe = "held"
+held_by = "board-ap30-base"
+
+[[device]]
+id = "usb_audio"
+part = "ALC5686 USB audio chip with microphone"
+roles = ["usb_audio_sel"]
+power = true
+none = "USB DAC mode is not built yet; the player service holds the pin low"
+kind = "blocked"
+safe = "untouched"
+
+[[device]]
+id = "usb_switch"
+part = "7227 USB data switch"
+blocked_pins = ["GPIO0_14"]
+none = "loader mode needs the USB lines on the SoC"
+kind = "blocked"
+
+[[device]]
+id = "usb_port"
+part = "USB-C connector, data to the SoC"
+on = ["usb"]
+driver = "soc-rknanod-usb"
+
+[[device]]
+id = "rtc"
+part = "AT85163S clock with its own crystal"
+on = ["i2c0"]
+addr7 = 0x51
+roles = ["rtc_i2c_scl", "rtc_i2c_sda"]
+none = "driver not written"
+kind = "todo"
+
+[[device]]
+id = "charger"
+part = "battery charger, part not identified"
+roles = ["charger_stat"]
+blocked_pins = ["GPIO1_0"]
+driver = "board-ap30-base"
+
+[[device]]
+id = "battery"
+part = "Li-ion cell, voltage divider"
+on = ["saradc"]
+roles = ["battery"]
+driver = "service-power"
+
+[[device]]
+id = "panel"
+part = "2.0 inch IPS panel, 296 x 240"
+on = ["vop"]
+roles = ["lcd_reset"]
+driver = "board-ap30-panel"
+
+[[device]]
+id = "backlight"
+part = "backlight driver"
+on = ["pwm0"]
+roles = ["backlight"]
+driver = "board-ap30-base"
+
+[[device]]
+id = "power_hold"
+part = "supply latch"
+roles = ["powerhold"]
+driver = "board-ap30-base"
+
+[[device]]
+id = "wheel"
+part = "ALPS quadrature encoder (volume wheel)"
+roles = ["wheel_a", "wheel_b"]
+driver = "input"
+
+[[device]]
+id = "power_key"
+part = "push switch of the wheel"
+roles = ["power_key"]
+driver = "input"
+
+[[device]]
+id = "keys"
+part = "resistor ladder with 8 keys"
+on = ["saradc"]
+roles = ["key_ladder"]
+driver = "input"
+
+[[device]]
+id = "pin_gpio2_14"
+part = "not known what is at GPIO2_14"
+roles = ["gpio2_14_unknown"]
+none = "not identified"
+kind = "unknown"
+
+[[device]]
+id = "u7"
+part = "marking: A80Q"
+none = "not identified"
+kind = "unknown"
+
+[[device]]
+id = "u9"
+part = "marking: 4576"
+none = "not identified"
+kind = "unknown"
+
+[[device]]
+id = "u10"
+part = "marking: mBJ3H"
+none = "not identified"
+kind = "unknown"
+
+[[device]]
+id = "u14"
+part = "marking: DP1/165"
+none = "not identified"
+kind = "unknown"
+
+[[device]]
+id = "u19"
+part = "no marking, 8 leads"
+none = "not identified"
+kind = "unknown"

@@ -10,5 +10,11 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["uart"]
 requires = ["port-soc", "kernel"]
+drives = ["uart1"]
 sources = ["uart.c"]
 include = ["include", "../include"]
+
+[[irq]]
+line = 25
+prio = 0xC0
+band = "kernel"

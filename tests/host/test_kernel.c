@@ -303,6 +303,33 @@ static void test_watchdog(void)
     (void)b;
 }
 
+/* a server's check-in counts for whoever waits for its answer, received or queued, also through another server; not for
+   anyone else, and a server that doesn't check in keeps nobody alive */
+static void test_watchdog_callers(void)
+{
+    reset();
+    struct k_endpoint ep, dev;
+    k_ep_init(&ep); k_ep_init(&dev);
+    struct k_task *disk = mk(0, "disk", 12), *fs = mk(1, "fs", 8), *base = mk(2, "base", 5), *ui = mk(3, "ui", 4), *other = mk(4, "other", 3);
+    k_msg_t m = {{1}}, in, o1, o2, o3;
+    uint32_t tok;
+    k_wd_register(base, 100); k_wd_register(ui, 100);
+    fs->ep = &ep; ep.owner = fs; disk->ep = &dev; dev.owner = disk;
+    k_cur = base; k_call(&ep, &m, &o1);
+    k_cur = fs; CHECK(k_recv(&ep, &in, &tok) == K_OK && base->state == K_WAIT_REPLY);
+    k_call(&dev, &m, &o2);                      /* base waits for fs, fs waits for disk */
+    k_cur = ui; k_call(&dev, &m, &o3);          /* queued at disk */
+    fake_time = 90;
+    k_cur = disk; CHECK(k_recv(&dev, &in, &tok) == K_OK);
+    k_wd_checkin();
+    CHECK(base->wd_last == 90 && ui->wd_last == 90 && fs->wd_last == 90 && other->wd_last == 0);
+    fake_time = 180; CHECK(k_wd_all_ok(fake_time));
+    fake_time = 191; CHECK(!k_wd_all_ok(fake_time));          /* disk hangs: nothing hides it */
+    k_wd_checkin(); CHECK(k_wd_all_ok(fake_time));
+    k_wd_register(other, 100);
+    fake_time = 292; k_wd_checkin(); CHECK(!k_wd_all_ok(fake_time));   /* one that doesn't wait here is late on its own */
+}
+
 static void test_create_limits(void)
 {
     reset();
@@ -451,7 +478,7 @@ static void test_stack_unused(void)
 
 static int log_calls;
 static char log_text[16];
-static void log_hook(struct k_task *t, const char *text, uint32_t len)
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len)
 {
     (void)t;
     log_calls++;
@@ -466,7 +493,6 @@ static void test_syscalls(void)
     struct k_task *s = mk(0, "s", 2);
     struct k_task *u = mk_user(1, "u", 5, 0, 0);
     k_cur = u;
-    k_sys_log = log_hook;
     CHECK((uint32_t)k_syscall(0, 0, 0, 0, SYS_ABI) == SYS_ABI_VERSION);
     CHECK(r0of(k_syscall(0, 0, 0, 0, 99)) == K_ENOSYS);
     /* a log line from inside the region; outside or too long is refused */
@@ -502,6 +528,8 @@ static void test_syscalls(void)
     CHECK(r0of(k_syscall(SYS_CAPS, req, rep, 0, SYS_CALL)) == K_EINVAL);
     CHECK(k_cap_grant(u, 0, &ep) == K_OK);
     CHECK(r0of(k_syscall(0, (uintptr_t)stacks[2], rep, 0, SYS_CALL)) == K_EFAULT);
+    for (unsigned i = 1; i < 4u; i++)            /* messages are words */
+        CHECK(r0of(k_syscall(0, req + i, rep, 0, SYS_CALL)) == K_EFAULT && r0of(k_syscall(0, req, rep + i, 0, SYS_CALL)) == K_EFAULT);
     CHECK(r0of(k_syscall(0, req, (uintptr_t)&stacks[1][60], 0, SYS_CALL)) == K_EFAULT);
     k_syscall(0, req, rep, 0, SYS_CALL);
     CHECK(u->state == K_WAIT_SEND && ep.callers == u);
@@ -524,18 +552,31 @@ static void test_syscalls(void)
     CHECK(r0of(k_syscall(0, req, rep, 0, SYS_CALL)) == K_EINVAL);
     /* badges (ABI 1.3): the kernel stamps the slot's badge over bits 24-31 of word 0, whatever the app wrote */
     k_msg_t m = { { 0xAB000005u, 1, 2, 3, 4, 5 } };
-    CHECK(k_cap_stamp(u, 1, &m) == 0);                                    /* slot 1 is empty */
+    CHECK(k_cap_stamp(u, 1) == 0 && !u->stamp);                           /* slot 1 is empty */
     CHECK(k_cap_grant_badge(u, 1, &ep, 3) == K_OK && k_cap_grant(u, 2, &ep) == K_OK);
-    CHECK(k_cap_stamp(u, 1, &m) == &ep && m.w[0] == 0x03000005u && SYS_REQ_BADGE(m.w[0]) == 3u && m.w[1] == 1u);
-    m.w[0] = 0xFF000007u;
-    CHECK(k_cap_stamp(u, 2, &m) == &ep && m.w[0] == 0x00000007u);       /* an unbadged slot: bits cleared */
-    CHECK(k_cap_stamp(u, SYS_CAPS, &m) == 0);
+    k_msg_t got, answer;
+    uint32_t tok;
+    for (unsigned cap = 1; cap <= 2; cap++) {
+        CHECK(k_cap_stamp(u, cap) == &ep);
+        k_call(&ep, &m, &answer);                                         /* (the fake port comes back at once) */
+        CHECK(u->state == K_WAIT_SEND && ep.callers == u);
+        m.w[0] = 0xAB000007u;                                             /* changed while it waits: the badge stays the slot's */
+        k_cur = s;
+        CHECK(k_recv(&ep, &got, &tok) == K_OK && got.w[0] == (cap == 1 ? 0x03000007u : 0x00000007u) && got.w[1] == 1u && !u->stamp);
+        CHECK(k_reply(tok, &got) == K_OK);
+        k_cur = u;
+    }
+    m.w[0] = 0xAB000005u;                                                 /* the kernel's own calls keep word 0 as it is */
+    k_call(&ep, &m, &answer);
+    k_cur = s;
+    CHECK(k_recv(&ep, &got, &tok) == K_OK && got.w[0] == 0xAB000005u && k_reply(tok, &got) == K_OK);
+    k_cur = u;
+    CHECK(k_cap_stamp(u, SYS_CAPS) == 0);
     k_cur = s;
     k_task_kill(u);
-    CHECK(mk_user(1, "u", 5, 0, 0) == u && k_cap_stamp(u, 1, &m) == 0);   /* gone with the task */
+    CHECK(mk_user(1, "u", 5, 0, 0) == u && k_cap_stamp(u, 1) == 0 && !u->stamp);      /* gone with the task */
     k_cur = u;
     /* exit: the code is kept */
-    k_sys_log = 0;
 }
 
 /* The watchdog timer kicks while every critical task is on time, also when the idle task never runs. */
@@ -564,7 +605,7 @@ static void test_wd_timer_kick(void)
 static jmp_buf corrupt_jmp;
 static uint32_t corrupt_what;
 static uintptr_t corrupt_where;
-static void corrupt_hook(uint32_t what, uintptr_t where)
+void k_corrupt_report(uint32_t what, uintptr_t where)
 {
     corrupt_what = what;
     corrupt_where = where;
@@ -609,7 +650,6 @@ static void test_guard_zones(void)
 static void test_seals_and_monitor(void)
 {
     reset();
-    k_corrupt_hook = corrupt_hook;
     struct k_task *a = mk(0, "a", 5), *b = mk(1, "b", 3);
     CHECK(k_task_seal_ok(a) && k_task_seal_ok(b));
     /* a kernel task's struct hit by a stray store: not checked as it leaves (design review K6) ... */
@@ -693,7 +733,6 @@ static void test_seals_and_monitor(void)
     CHECK(corrupt_what == K_CORRUPT_REGION && corrupt_where == (uintptr_t)mem + 8192);
     ((uint8_t *)mem)[8192 + 100] ^= 0x10;
     CHECK(kg_add(0, 4) < 0 && kg_add(mem, 0) < 0 && kg_add((uint8_t *)mem + 1, 4) < 0);
-    k_corrupt_hook = 0;
 }
 
 int main(void)
@@ -707,6 +746,7 @@ int main(void)
     test_ipc_rendezvous_and_inheritance();
     test_ipc_queue_order();
     test_watchdog();
+    test_watchdog_callers();
     test_create_limits();
     test_wd_kick_interval();
     test_user_create();

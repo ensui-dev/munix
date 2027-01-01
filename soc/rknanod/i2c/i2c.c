@@ -116,13 +116,13 @@ unsigned rk_i2c_recover(unsigned bus)
     gpio_set_input(r->sda);
     GRF_REG(GRF_IOMUX(r->bank, r->port)) = RK_MASKED(r->mask, 0);
     for (int i = 0; i < 9 && !gpio_read(r->sda); i++) {
-        REG32(gpio_bank_base(GPIO_PIN_BANK(r->scl)) + GPIO_DDR) |= 1u << GPIO_PIN_NUM(r->scl);   /* SCL low */
+        gpio_drive(r->scl);                      /* SCL low */
         i2c_delay_us(10);
-        gpio_set_input(r->scl);                                                                  /* release */
+        gpio_set_input(r->scl);                  /* release */
         i2c_delay_us(10);
     }
     /* STOP: SDA low while SCL is high, then release SDA */
-    REG32(gpio_bank_base(GPIO_PIN_BANK(r->sda)) + GPIO_DDR) |= 1u << GPIO_PIN_NUM(r->sda);
+    gpio_drive(r->sda);
     i2c_delay_us(10);
     gpio_set_input(r->sda);
     i2c_delay_us(10);
@@ -193,6 +193,7 @@ static void i2c_irq(unsigned bus)
     struct k_task *t = waiter[bus];
     if (t)
         k_unpark(t);
+    cpu_dsb();                                   /* (r2p0, erratum 838469: no store on its way at the return) */
 }
 void rk_irq29_handler(void) { i2c_irq(2); }
 void rk_irq30_handler(void) { i2c_irq(1); }

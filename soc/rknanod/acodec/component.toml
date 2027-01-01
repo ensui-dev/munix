@@ -10,5 +10,6 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["acodec_adc"]
 requires = ["port-soc", "clk"]
+drives = ["acodec"]
 sources = ["acodec.c"]
 include = ["include", "../include"]

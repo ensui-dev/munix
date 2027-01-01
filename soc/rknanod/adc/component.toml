@@ -10,8 +10,14 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["adc"]
 requires = ["port-soc"]
+drives = ["saradc"]
 sources = ["adc.c"]
 include = ["include", "../include"]
+
+[[irq]]
+line = 20
+prio = 0xC0
+band = "kernel"
 
 [about]
 title = "Voltage input"

@@ -41,7 +41,7 @@ static void tick(void *ctx, uint32_t t_ms)       /* a card swap: LUN 1 follows *
 static void off(void *ctx) { (void)ctx; usbdisk_stop(); }
 static struct svc_hook hook = { .tick = tick, .off = off };
 
-static void start(void)
+static SVC_ONCE void start(void)
 {
     make_serial();
     seen = ap30_card_changes();

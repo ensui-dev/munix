@@ -111,6 +111,25 @@ class Small(unittest.TestCase):
         with self.assertRaisesRegex(link.LinkError, "code at its place"):
             link.link("x.ld", objs, self.read)
 
+    def test_asserts_as_gnu_ld(self):
+        """inside SECTIONS, with the objects' own symbols, and one that may not be there"""
+        self.put("e.c", '__asm__(".global edge\\n.set edge, 0x1004");')
+        for text, edge, want in (("a_ >= (DEFINED(edge) ? edge : a_)", True, True), ("a_ < (DEFINED(edge) ? edge : a_)", True, False),
+                                 ("a_ == (DEFINED(edge) ? edge : a_)", False, True), ("DEFINED(edge) ? edge == 0x1004 : 0", True, True),
+                                 ("DEFINED(edge) ? edge == 0x1004 : 0", False, False), ("(a_ + 4) > a_", False, True), ("DEFINED(not_reached)", False, None)):
+            self.put("parts.ld", PARTS.replace("  /DISCARD/", f'  ASSERT({text}, "as it should be")\n  /DISCARD/'))
+            objs = self.objects("a", "b", *(["e"] if edge else []))
+            r = self.gcc("-nostartfiles", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-T", "x.ld", *objs, "-o", "ref")
+            if want is None:
+                want = r.returncode == 0         # (whatever ld says of one that was left out)
+            self.assertEqual(r.returncode == 0, want, (text, r.stderr))
+            if want:
+                self.assertEqual(core.Builder(ROOT).mkimage.read_elf_sections(link.link("x.ld", objs, self.read).elf()),
+                                 core.Builder(ROOT).mkimage.read_elf_sections(self.read("ref")))
+            else:
+                with self.assertRaisesRegex(link.LinkError, "as it should be", msg=text):
+                    link.link("x.ld", objs, self.read)
+
 
 class Pick(unittest.TestCase):
     """a piece compiled for other settings is never used"""

@@ -78,7 +78,7 @@ int input_key_down(void);                       /* decided key held now, or KEY_
 int input_power_down(void);                     /* debounced PLAYON */
 uint32_t input_power_held_ms(void);             /* 0 when up */
 int input_adc_last(unsigned ch);                /* last code, -1 if never sampled */
-uint32_t input_battery_mv(void);                /* mean of the last 16 channel-0 samples */
+uint32_t input_battery_mv(void);                /* mean of the last 16 channel-0 samples; 0 = unknown: no answer for 10 s */
 void input_adc_watch(uint32_t mask);            /* extra channels sampled every 50 ms */
 void input_get_stats(struct input_stats *s);
 /* low-wake mode (design review I2): the wheel's 10 kHz sampling only while it moves (GPIO2 edge interrupts start

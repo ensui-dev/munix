@@ -10,6 +10,8 @@
 #include "config.h"
 #include "rknanod/gpio.h"
 #include "rknanod/pmu.h"
+#include "munix/confine.h"
+#include "munix/rk_dmac.h"
 #include "munix/kernel.h"
 #include "munix/ksys.h"
 #include "munix/port.h"
@@ -61,7 +63,7 @@ static void log_n(const char *s, uint32_t n)
     port_crit_exit(c);
 }
 static void log_msg(const char *s) { log_n(s, sizeof lines[0]); }
-static void app_log(struct k_task *t, const char *s, uint32_t n) { (void)t; log_n(s, n); }
+void k_sys_log_line(struct k_task *t, const char *s, uint32_t n) { (void)t; log_n(s, n); }
 
 /* ---- the card and the internal storage ------------------------------------------------------------------------------- */
 static int dma_ok(const void *p) { uintptr_t a = (uintptr_t)p; return a >= 0x03000000u && a < 0x03090000u; }
@@ -159,14 +161,15 @@ static uint32_t app_started(const struct app_image *img, struct k_task *t)
     appsrv_set_front(&srv_brs, t);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img->h.flags & MAPP_F_FULLSCREEN) ? t : 0);
     brapp_reset(&bra);
-    appmem_start(&amem, img, t, arena_own, sizeof arena_own);
+    static const struct mem_holder who[] = { [APPMEM_APP] = APPMEM_HOLDER_APP, [APPMEM_BASE] = { 0 } };
+    appmem_start(&amem, img, t, arena_own, sizeof arena_own, who);
     return g;
 }
 static int served(void) { return srv.busy || srv_brs.busy; }
 static struct apprun_conf app_conf = {
-    .name = "home.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect, .w = DISP_W, .h = DISP_H,
+    .name = "home.mapp", .vm = "wasmvm.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect, .w = DISP_W, .h = DISP_H,
     .prio = 5, .owner = &t_base, .owner_bits = BIT_END, .log = log_msg, .clear = app_clear, .started = app_started,
-    .served = served };
+    .served = served, .written = rk_dma_writes, .bare = 1 };                /* a test of what native apps do; not for a player */
 
 static void stopped_screen(void)
 {
@@ -224,6 +227,7 @@ static void base_entry(void *arg)
     k_wd_checkin();
     if (!power_start(&power, &ops, &policy)) system_power_off(input_power_down, 0);
     app.conf = &app_conf;
+    k_confine_arena((uintptr_t)ARENA, ARENA_SIZE);
     brapp_init(&bra, &srv_brs, card ? &cvol : 0, inside ? &ivol : 0);
     appsapp_init(&apps, &bra, &app, MAPP_P_DISPLAY | MAPP_P_INPUT, now_ms);
     home();
@@ -267,7 +271,6 @@ void firmware_start(uint32_t core_hz)
 {
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     port_user_init();
-    k_sys_log = app_log;
     appsrv_init(&srv);
     appsrv_init(&srv_brs);
     dispapp_init(&dispa, &srv, APP_FB_COLUMNS_RTL, 0x30335041u /* "AP30" */, 0, 0);

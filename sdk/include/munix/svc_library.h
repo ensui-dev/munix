@@ -144,6 +144,7 @@ enum {
     LIB_P_LEFT_OUT,     /* more songs than fit: `left_out` of them are only in their folders */
     LIB_P_FOLDER,       /* the index's folder has no free entry */
     LIB_P_HOME,         /* the player's internal storage, where the lists are kept, can't be used */
+    LIB_P_DAMAGED,      /* the folders where the lists are kept are damaged: a computer can repair them */
 };
 enum { LIB_FP_NONE = 0, LIB_FP_FULL, LIB_FP_NOT_KEPT };    /* LIB_FP_NOT_KEPT stays until the change is kept */
 /* lib_vol.busy, with LIB_ST_FIRST, LIB_ST_READY or LIB_ST_EMPTY */
@@ -157,7 +158,7 @@ enum {
 struct lib_vol {                        /* 36 bytes */
     uint16_t c_lists;                   /* moves when the lists change: at an update's end, with a card swap */
     uint8_t state, problem;             /* LIB_ST_*, LIB_P_*; a problem can come with LIB_ST_READY (old lists) */
-    uint8_t busy, pad;                  /* LIB_B_* */
+    uint8_t busy, on_card;              /* LIB_B_*; 1: `problem` is about the card, 0: about the player's own storage */
     uint32_t read, to_read;             /* songs read, songs to read; the same: the lists are being sorted. to_read 0: the
                                            folders are looked through, and `read` songs were found so far (always 0 from an
                                            older library); then it begins again at 0 */

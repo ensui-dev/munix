@@ -23,9 +23,9 @@
 #define CON2_4PHASE_PD (1u << 27)                /* no write mask on CON2 */
 #define MODE_PLL       (1u << 0)
 /* GRF_INTER_CON0: one more SRAM response cycle for SYSRAM0 (12), SYSRAM1 (13)
- * and PMU-SRAM (6); stock sets them together at >= 180 MHz system clock */
+ * and PMU-SRAM (6); stock sets them together, from 180 MHz on */
 #define RESP_SYS_BITS  ((1u << 12) | (1u << 13) | (1u << 6))
-#define RESP_SYS_HZ    180000000u
+#define RESP_SYS_HZ      150000000u              /* the SRAMs answer in one cycle up to about here (TRM 12.3.1) */
 
 static void delay_us(uint32_t us)
 {
@@ -194,7 +194,8 @@ static const struct audio_pll audio_plls[] = {
     { 48000u, 61440000u, 0x00u, 0x30u, 0x19u, 0xAu },    /* VCO 368.64 MHz / 6 */
     { 88200u, 56448000u, 0x06u, 0x24u, 0x19u, 0x3u },
     { 96000u, 122880000u, 0x00u, 0x30u, 0x19u, 0x9u },   /* VCO 368.64 MHz / 3 */
-    { 176400u, 112896000u, 0x04u, 0x49u, 0x19u, 0x3u },  /* VCO 564.48 MHz / 5 */
+    { 176400u, 112888889u, 0x07u, 0x0Fu, 0x09u, 0x9u },  /* VCO 338.67 MHz / 3: 63 ppm slow. The stock row asks for a
+                                                            VCO of 564.48 MHz and runs 0.68 % fast (M7b) */
     { 192000u, 122880000u, 0x00u, 0x30u, 0x19u, 0x9u },
 };
 #define I2S1_CRU_DIV 5u

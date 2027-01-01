@@ -19,13 +19,19 @@ uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac
 # A->B control doorbell (core B's replies)
 [[irq]]
 line = 9
+prio = 0x80
+band = "kernel"
 
 # reserved lines with no source: pended by software for the exception timings (C2, D)
 [[irq]]
 line = 13
+prio = 0x00
+band = "unaware"
 
 [[irq]]
 line = 14
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "t10_persist"

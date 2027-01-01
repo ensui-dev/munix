@@ -16,6 +16,8 @@ uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "t33_persist"

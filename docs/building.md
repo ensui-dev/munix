@@ -33,8 +33,8 @@ sources (from components) ── arm-none-eabi-gcc ──> build/<p>/<p>.elf (+ 
 <p>.map ── tools/linkcheck.py (post-link provenance check)
 <p>.elf ── tools/mkimage.py build ──> build/<p>/<IMAGE>.IMG ── mkimage.py info (pre-flight)
 ```
-Compiler flags: `-mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib`, `-Wall -Wextra
--Werror`, garbage-collected sections; linked with `-nostdlib -nostartfiles` and **no libraries at all**: no libgcc, no libc. The
+Compiler flags: `-mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib -fno-delete-null-pointer-checks
+-freorder-blocks-algorithm=stc`, `-Wall -Wextra -Werror`, garbage-collected sections; linked with `-nostdlib -nostartfiles` and **no libraries at all**: no libgcc, no libc. The
 few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are our own, in
 `soc/rknanod/src/` (D-012: kernel-side code is 100 % our own).
 
@@ -46,8 +46,10 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
 * **`boards/<board>/board.toml`**: bonded pins, **never-touch pins** (GPIO0_14, GPIO1_0 on the
   AP30), board pin roles (`powerhold`, `backlight`, …), ADC channels, key ladder.
 * **`component.toml`** (one per directory): name, layer, `origin` (`"own"` or
-  `"third-party"`), SPDX licence, sources, include dirs, `requires`/`provides`, board roles it `uses` (exclusive), raw `[[pin]]`, `[[irq]]`,
+  `"third-party"`), SPDX licence, sources, include dirs, `requires`/`provides`, board roles it `uses` (exclusive) or
+  `parks` (board components only: put in a safe state at start, before their user runs), raw `[[pin]]`, `[[irq]]`,
   `[[dma]]` claims, `[[buffer]]` placements (`load = false` = NOLOAD), typed `[options.*]`.
+  An option with `test_only = true` can only be on in an image of `tests/` that says `[product] test = true`.
   Optional `helper = true`: of no use by itself (e.g. shared memory for others); the builder leaves it out together with
   the last part that requires it. A product's own list stays as it is written.
   Optional `[about]`: `title` (at most 40 characters) and `text`, one or two plain sentences on what somebody gets or

@@ -10,8 +10,14 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["dmac"]
 requires = ["port-soc"]
+drives = ["dmac1"]
 sources = ["dmac.c"]
 include = ["include", "../include"]
+
+[[irq]]
+line = 6
+prio = 0xA0
+band = "kernel"
 
 [about]
 title = "Data mover"

@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * Apps that lie as files on the card or the internal volume, for the app that offers them (a home screen): the .mapp
- * files in the folder /.munix/apps, and the change-over to one of them and back. Requests of the folder browser's capability
+ * files at the top, in any folder there and in /.munix/apps, and the change-over to one of them and back. Requests of the folder browser's capability
  * (APP_CAP_MUSIC, permission MAPP_P_MUSIC), without a session; an image without them answers SYS_EINVAL.
  *
  *   apps_list(it, max, &left, &bad)    every file, also those that can't run, with the reason
@@ -21,13 +21,14 @@
 
 enum {
     /* w1 = struct app_item[], w2 = room for how many (<= APPS_MAX) -> w1 = listed, w2 = left out (no room), w3 = bit v: volume v
-       could not be read to its end, and the list holds what was found before. Read anew every time: the folder, and one
-       sector a file. SYS_ESTATE: a volume went or came meanwhile (list again) */
+       could not be read to its end, and the list holds what was found before. Read anew every time: the folders at the
+       top, and one sector a file. SYS_ESTATE: a volume went or came meanwhile (list again) */
     APPS_LIST = 40,
     /* w1 = struct app_item, as listed -> checked again: SYS_ESTATE when its volume has changed since (list again), SYS_EINVAL
        when it can't run. After APP_OK the caller has APPS_LEAVE_MS to end by itself, then it is ended */
     APPS_OPEN = 41,
-    /* w1 = struct app_item, filled -> w1 = APPS_END_*, w2 = its exit code (LEFT only). Said once: the next call gives NONE */
+    /* w1 = struct app_item, filled -> w1 = APPS_END_*, w2 = its exit code (LEFT), the VM's reason (CRASHED),
+       APP_WHY_UNSAFE or 0 (NOT_STARTED). Said once: the next call gives NONE */
     APPS_LAST = 42,
 };
 #define APPS_MAX      64u
@@ -38,10 +39,12 @@ enum app_why {
     APP_WHY_READ,                                /* its first sector could not be read */
     APP_WHY_NOT_APP,                             /* no .mapp inside, or one only the firmware may bring (a service) */
     APP_WHY_CUT,                                 /* shorter or longer than its own sizes: a copy that broke off */
-    APP_WHY_KIND,                                /* a module for the VM, which isn't started here */
+    APP_WHY_KIND,                                /* a module for the VM, and this image has none */
     APP_WHY_NEWER,                               /* built for a newer MUNIX, or for one this isn't compatible with */
     APP_WHY_BIG,                                 /* needs more memory than there is */
     APP_WHY_ASKS,                                /* wants something apps from a file don't get */
+    APP_WHY_BARE,                                /* native code that nothing would keep in its own memory: never run from a file */
+    APP_WHY_UNSAFE,                              /* only from APPS_LAST: it was read, and its code didn't pass the check (munix/confine.h) */
 };
 enum {
     APPS_END_NONE = 0,                           /* nothing was opened since */
@@ -51,11 +54,15 @@ enum {
     APPS_END_NOT_STARTED,                        /* it could not be read whole, or is damaged */
 };
 
+#define APP_ITEM_RUN 1u                          /* the system's: its clusters follow each other */
+#define APP_ITEM_VM  2u                          /* a module: runs in the VM */
+#define APP_ITEM_CONFINED 4u                     /* native code that is checked. Neither: native code, which no file may bring */
+
 struct app_item {                                /* 44 bytes */
     char name[MAPP_NAME_LEN + 1];                /* ASCII; the file's name when the app has none */
     uint8_t why;                                 /* enum app_why. OK: its first sector says so; the rest is checked at its start */
     uint8_t vol;                                 /* 0 the microSD, 1 the internal volume, as BRS_ROOT's */
-    uint8_t contiguous;
+    uint8_t how;                                 /* APP_ITEM_* */
     uint32_t cluster, size;                      /* the system's: where it lies; its length */
     uint32_t perms, version;                     /* MAPP_P_* it asks for; major << 16 | minor << 8 | patch */
     uint32_t gen, changes;                       /* the system's: the volume as it was listed */

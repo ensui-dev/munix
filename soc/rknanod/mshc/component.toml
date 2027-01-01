@@ -11,6 +11,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["mshc", "sdcard"]
 requires = ["port-soc", "clk", "kernel", "dmac"]
+drives = ["sdmmc", "emmc", "storage", "card_slot"]
 sources = ["mshc.c", "sdcard.c"]
 include = ["include", "../include"]
 
@@ -28,6 +29,21 @@ doc = "Compile in the block-write path (mshc_write / sd_write: CMD24 / CMD25, PI
 type = "int"
 default = 8
 doc = "Sectors per mshc_write / sd_write at most, 1 to 256 (with writes). More than 8 is for measuring (T28): the sleep between looks (mshc_sleep_while_waiting) would slow a longer transfer down."
+
+[options.internal_first]
+type = "int"
+default = 0x83800
+doc = "The first sector of the internal flash that mshc_write writes, as a constant in the code: whatever the guard or the card's record in RAM say, no write lands before it (with writes). The default is where the AP30's own area for MUNIX begins."
+
+[options.internal_end]
+type = "int"
+default = 0x84000
+doc = "The sector after the last one of the internal flash that mshc_write writes. The default ends the AP30's own area for MUNIX; an image that writes the internal storage's files sets the end of the flash."
+
+[options.internal_byte_addressed]
+type = "bool"
+default = true
+doc = "The internal flash takes byte addresses (an SD card up to 2 GB, as in the AP30). A write asked for with the other kind is refused: its sector would be another one."
 
 [about]
 title = "Card connection"

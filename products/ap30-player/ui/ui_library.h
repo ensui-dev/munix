@@ -20,6 +20,12 @@ void ui_chosen(const char *name, int file);
 int ul_init(struct ui_lib_ops *o);
 /* 1: the image has no favourites, so the playlists don't begin with them */
 void ul_no_favs(int none);
+/* 1: apps can be opened from the card (munix/svc_apps.h): a row at home */
+void ul_apps(int can);
+/* at a start, after ul_apps: an app that was opened here has ended. 1: its list is open again, *row = its row */
+int ul_apps_back(int *row);
+/* an app was opened: the UI has to end by itself now */
+int ul_leaving(void);
 /* the status page again. 0: nothing to draw; 1: something changed, the same lists; 2: the lists changed: the opened
    ones are found again (or left, down to the deepest still there) and *row = the row to select */
 int ul_news(int *row);

@@ -10,6 +10,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["system"]
 requires = ["startup", "vectors", "kernel", "port-soc", "clk", "board"]
+drives = ["wdt"]
 sources = ["system.c"]
 include = ["include"]
 
@@ -21,6 +22,8 @@ doc = "Watch for stores through a null pointer (address 0 to 0x3FFF), which this
 # the watchdog's warning: recorded, then its second timeout resets
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "system_record"

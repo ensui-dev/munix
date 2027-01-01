@@ -20,6 +20,9 @@
 struct apprun_conf {
     const struct res_store *files;               /* the slot's, NULL: none could be read */
     const char *name;                            /* the app's among them */
+    const char *vm;                              /* the VM's name among them (apps/wasmvm), NULL: no modules */
+    uint8_t bare;                                /* 1: apprun_start_from() takes native code too, which nothing keeps in its
+                                                    own memory. For tests only: what a user copies onto the device must be safe */
     void *arena;                                 /* its code, data and stack; the guards around it are not in here */
     uint32_t arena_size, guard;                  /* guard: k_user_def's */
     void *sect;                                  /* 512 bytes, 4-byte aligned, while it starts */
@@ -35,6 +38,8 @@ struct apprun_conf {
        the service goes on writing to its memory, the arena, until it is done: apprun_ended() and apprun_closed() wait for it,
        and nothing starts before. NULL: no service writes to an app's memory */
     int (*served)(void);
+    /* rk_dma_writes(), or another SoC's: munix/confine.h. NULL: no confined app is started */
+    int (*written)(uintptr_t lo, uintptr_t hi);
 };
 
 struct apprun {
@@ -54,11 +59,21 @@ int apprun_start(struct apprun *r);
 
 /* the same for an app from anywhere else (munix/appfiles.h: a file on the card). It is hashed at every start: nothing
    vouches for a file. An app that asks for more than allow is refused. -1 as above */
+enum { APPRUN_BARE = 0, APPRUN_VM, APPRUN_CONFINED };
 struct apprun_src {
     int32_t (*load)(void *ctx, void *dst, uint32_t max);          /* the whole container; its size, or < 0 */
     void *ctx;
     uint32_t allow;                              /* MAPP_P_* */
+    uint32_t size;                               /* vm: the file's bytes */
+    uint8_t vm;                                  /* APPRUN_VM: a module (container type 2), run in the VM. APPRUN_CONFINED: native code that
+                                                    is checked (type 4). A file of another kind is refused then: what a list said about
+                                                    it can't be wrong */
 };
+/* what a module may need in all: its file and the memory it says it uses. The rest is the VM itself (22.4 KB with its stack),
+   what it works with (apps/wasmvm/vm.c's WORK) and the rounding to whole sectors and KiB */
+#define APPRUN_VM_WORK 12288u
+#define APPRUN_VM_ROOM(arena_size) ((arena_size) > 24576u + APPRUN_VM_WORK + 4096u ? (arena_size) - 24576u - APPRUN_VM_WORK - 4096u : 0u)
+#define APPRUN_UNSAFE (-2)                       /* its code didn't pass the check; everything else that keeps it from starting is -1 */
 int apprun_start_from(struct apprun *r, const struct apprun_src *s);
 
 #define APPRUN_SERVED_MS 5000u                   /* so long, longer than any card may take; then APPRUN_STOP */

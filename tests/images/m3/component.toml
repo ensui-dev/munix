@@ -15,13 +15,19 @@ uses = ["powerhold", "backlight", "bt_power"]
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 # B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
 [[irq]]
 line = 9
+prio = 0x80
+band = "kernel"
 
 [[irq]]
 line = 11
+prio = 0x80
+band = "kernel"
 
 # Survives a reset: boot counter and the previous boot's record.
 [[buffer]]

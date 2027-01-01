@@ -19,14 +19,20 @@ uses = ["powerhold", "backlight", "bt_power", "card_detect", "dac_i2c_sda", "dac
 # A->B control doorbell (core B's replies)
 [[irq]]
 line = 9
+prio = 0x80
+band = "kernel"
 
 # reserved lines with no source: pended by software for the interrupt-entry rows (8.1); their handlers are in
 # timing.S, the first with its BX LR at halfword 0 of a word, the second at halfword 2
 [[irq]]
 line = 13
+prio = 0x00
+band = "unaware"
 
 [[irq]]
 line = 14
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "t22_persist"

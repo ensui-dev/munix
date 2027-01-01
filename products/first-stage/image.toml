@@ -5,6 +5,7 @@
 # put in front of that product's image (tools/mkimage.py --first-stage). It is not an image by itself.
 [product]
 name = "first-stage"
+kind = "stage"                                  # not a firmware: it starts one
 board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "soc/rknanod/kport", "soc/rknanod/clk", "soc/rknanod/dmac", "soc/rknanod/mshc",
               "services/res", "soc/rknanod/first"]

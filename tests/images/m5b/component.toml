@@ -11,11 +11,13 @@ licence = "GPL-2.0-only"
 requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "adc", "panel", "console", "input"]
 sources = ["main.c"]
 include = ["."]
-uses = ["powerhold", "backlight", "bt_power", "charge_full", "card_detect", "hp_detect_a", "hp_detect_b"]
+uses = ["powerhold", "backlight", "bt_power", "charger_stat", "card_detect", "hp_detect_a", "hp_detect_b"]
 
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "m5b_persist"

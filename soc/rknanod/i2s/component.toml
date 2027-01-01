@@ -9,6 +9,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["i2s"]
 requires = ["port-soc", "clk"]
+drives = ["i2s1"]
 sources = ["i2s.c"]
 include = ["include", "../include"]
 

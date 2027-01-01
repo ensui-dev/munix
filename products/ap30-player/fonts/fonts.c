@@ -81,7 +81,8 @@ static int look(struct fs_vol *v)
         uint32_t total = 0;
         if (fs_extents(v, &e, F.ext, EXTENTS, &used, &total) || !used) continue;
         on = v;
-        if (ff_open(&F.ff, file_read, 0, (uint32_t)((e.size + 511u) / 512u), F.cache, CACHE)) {
+        if (ff_open(&F.ff, file_read, 0, (uint32_t)((e.size + 511u) / 512u), F.cache, CACHE) ||
+            !F.ff.columns) {                     /* (made for a display drawn in rows) */
             on = 0;
             continue;
         }
@@ -146,13 +147,15 @@ static const char *image_font(void)              /* what is wrong with it, NULL:
     return 0;
 }
 
-static void start(void)
+static SVC_ONCE void start(void)
 {
     fontapp_init(&app, ap30_browser()->srv);
     const char *e = image_font();
     if (e) ap30_log(e);
     struct fs_vol *v = ap30_internal(0);
-    if (!(v && look(v)) && ap30_card_read()) (void)look(ap30_card());
+    int have = v && look(v);
+    k_wd_checkin();                              /* each look has its own time (main.c, walk_late) */
+    if (!have && ap30_card_read()) (void)look(ap30_card());
     fontapp_finder(&app, find, 0);
     hooks_add(&hook);
 }

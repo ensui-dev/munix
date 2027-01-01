@@ -12,6 +12,27 @@ requires = ["kernel"]
 sources = ["src/port.c", "src/switch.S"]
 include = ["include"]
 
+[[exception]]
+name = "svcall"
+prio = 0x80
+band = "kernel"
+
+[[exception]]
+name = "pendsv"
+prio = 0xF8
+band = "kernel"
+
+[[exception]]                                   # free for one component that needs the tick
+name = "systick"
+prio = 0xF8
+band = "kernel"
+default = true
+
+[[exception]]                                   # the watch on the code: also inside critical sections
+name = "debugmonitor"
+prio = 0x00
+band = "unaware"
+
 [about]
 title = "Processor support"
 text = "Lets the kernel run on this kind of processor. Every firmware needs it."

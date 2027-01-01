@@ -191,12 +191,11 @@ static uint32_t seal_of(const struct k_task *t)
 int k_task_seal_ok(const struct k_task *t) { return t->seal == seal_of(t); }
 struct k_task *k_task_at(unsigned i) { return i < ntasks ? k_tasks[i] : 0; }
 
-void (*k_corrupt_hook)(uint32_t what, uintptr_t where);
+__attribute__((weak)) void k_corrupt_report(uint32_t what, uintptr_t where) { (void)what; (void)where; }
 void k_corrupt(uint32_t what, uintptr_t where)
 {
     (void)port_crit_enter();
-    if (k_corrupt_hook)
-        k_corrupt_hook(what, where);
+    k_corrupt_report(what, where);
     for (;;)
         ;                                       /* the hardware watchdog resets */
 }
@@ -268,8 +267,8 @@ static struct k_task *create(struct k_task *t, const struct k_task_def *def, con
     if (u) {
         uintptr_t lo = (uintptr_t)def->stack, hi = lo + def->stack_words * 4u;
         if (!u->region_size || u->region_base + u->region_size < u->region_base ||
-            lo < u->region_base || hi > u->region_base + u->region_size)
-            return 0;                           /* a user task's stack lies inside its region */
+            (u->confined ? lo < u->region_base + u->region_size : lo < u->region_base || hi > u->region_base + u->region_size))
+            return 0;                           /* a user task's stack lies inside its region, a confined one's behind it */
         if ((u->guard & 3u) || u->guard > 256u || ((u->region_base | u->region_size) & 3u) ||
             u->region_base < u->guard)
             return 0;
@@ -290,7 +289,7 @@ static struct k_task *create(struct k_task *t, const struct k_task_def *def, con
     t->stack_base = def->stack;
     t->stack_words = def->stack_words;
     if (u) {
-        t->flags = K_TASK_USER;
+        t->flags = (uint8_t)(K_TASK_USER | (u->confined ? K_TASK_CONFINED : 0u));
         t->ctrl = 1u;                           /* port: unprivileged thread mode */
         t->region_base = u->region_base;
         t->region_end = u->region_base + u->region_size;
@@ -545,10 +544,29 @@ void k_wd_register(struct k_task *t, uint32_t period)
     port_crit_exit(c);
 }
 
+/* t is on time, and so is whoever waits for its answer, over any number of servers: they can't check in themselves */
+static int wd_pass_on(struct k_task *t, k_time_t now)
+{
+    int more = 0;
+    for (struct k_task *c = t->served; c; c = c->served_next)
+        if (c->wd_last != now) { c->wd_last = now; more = 1; }
+    if (t->ep && t->ep->owner == t)
+        for (struct k_task *c = t->ep->callers; c; c = c->next)
+            if (c->wd_last != now) { c->wd_last = now; more = 1; }
+    return more;
+}
+
 void k_wd_checkin(void)
 {
     uint32_t c = port_crit_enter();
-    k_cur->wd_last = port_now();
+    k_time_t now = port_now();
+    k_cur->wd_last = now;
+    for (int more = wd_pass_on(k_cur, now); more;) {
+        more = 0;
+        for (unsigned i = 0; i < ntasks; i++)
+            if (k_tasks[i] && k_tasks[i]->wd_last == now)
+                more |= wd_pass_on(k_tasks[i], now);
+    }
     port_crit_exit(c);
 }
 

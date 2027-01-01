@@ -43,7 +43,8 @@ int ap30_keys_in_use(void);                      /* a key was pressed just now: 
 int ap30_playing_song(struct player_track *x, uint32_t *path, unsigned *depth, struct fs_vol **v, uint16_t *c_track);
 int ap30_card_read(void);                        /* the card's volume can be read now */
 struct fs_dir;
-struct fs_dir *ap30_dir(void);                   /* room for one open folder: in PART_READY, later in the folders' task only */
+struct fs_dir *ap30_dir(void);                   /* room for one open folder, one user at a time: the parts in PART_READY, the
+                                                    player when a card comes back, then the folders' task */
 struct res_store;
 const struct res_store *ap30_slot(void);         /* the files in the firmware slot that was started, NULL: none readable */
 void ap30_can(uint32_t bits);                    /* SYSI_CAN_*: the part is there, for the apps; before the first app */
@@ -64,6 +65,13 @@ struct ap30_lists {                              /* playing from lists (munix/pl
     int (*waiting)(void);
 };
 void ap30_play_lists(const struct ap30_lists *l);        /* PART_READY or PART_LATE; copied */
+/* apps from files in the UI's place. ended: the running app has ended, what comes next; start: that file's app, 0 = it
+   runs, else the UI is started; leave: the key for home, 1 = a file's app ran and is being ended */
+struct apprun;
+struct apprun *ap30_app(void);
+enum { AP30_NEXT_HOME, AP30_NEXT_FILE, AP30_NEXT_AGAIN, AP30_NEXT_STOP };
+struct ap30_apps { int (*ended)(uint32_t t_ms); int (*start)(void); int (*leave)(void); };
+void ap30_apps(const struct ap30_apps *a);       /* before the first app */
 void ap30_log(const char *text);
 void ap30_usb_state(int up, int computer);       /* for the clock and the apps' system page */
 void ap30_before_loader(int dark);               /* a reboot into loader mode follows: 0 apps and sound end, 1 dark */

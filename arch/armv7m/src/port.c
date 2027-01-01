@@ -56,7 +56,7 @@ void port_task_init(struct k_task *t, void (*entry)(void *), void *arg)
     /* hardware frame, popped on exception return */
     *--sp = XPSR_THUMB;                         /* xPSR */
     *--sp = (uint32_t)(uintptr_t)entry & ~1u;   /* PC (halfword address) */
-    *--sp = (uint32_t)(uintptr_t)task_return;   /* LR */
+    *--sp = t->flags & K_TASK_USER ? 0u : (uint32_t)(uintptr_t)task_return;     /* LR. 0: an app that returns faults, by itself */
     *--sp = 0;                                  /* R12 */
     *--sp = 0;                                  /* R3 */
     *--sp = 0;                                  /* R2 */
@@ -66,6 +66,13 @@ void port_task_init(struct k_task *t, void (*entry)(void *), void *arg)
     for (int i = 0; i < 8; i++)
         *--sp = 0;
     t->sp = sp;
+    cpu_dsb();                                   /* the task's code may have been put into RAM just now: written, then */
+    cpu_isb();                                   /* fetched anew (DDI 0403E A3.7.3) */
+}
+
+void port_task_regs(struct k_task *t, const uint32_t *r)
+{
+    for (unsigned i = 0; i < 3u; i++) t->sp[5u + i] = r[i];     /* R4-R11, R4 lowest */
 }
 
 void port_start(struct k_task *first)

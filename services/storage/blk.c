@@ -3,6 +3,21 @@
 /* Block server: munix/blk.h. Request: w0 = lba, w1 = sectors, w2 = destination (or source), w3 = 1 for a write; w3 = 2:
    w0 = a function, w1 = its argument. Reply: w0 = the result. */
 #include "munix/blk.h"
+#include "munix/fs.h"
+
+/* what may run in the device's task. Fixed in the image: a message says which one, never where to jump to. Weak: an image
+   (or a test) may do without some of them */
+extern __typeof__(fs_mount_step) fs_mount_step __attribute__((weak));
+extern __typeof__(fs_chain_step) fs_chain_step __attribute__((weak));
+extern __typeof__(fsw_write_step) fsw_write_step __attribute__((weak));
+static int (*const steps[])(void *arg) = { fs_mount_step, fs_chain_step, fsw_write_step };
+
+static int run(uint32_t fn, void *arg)
+{
+    for (unsigned i = 0; fn && i < sizeof steps / sizeof steps[0]; i++)
+        if ((uint32_t)(uintptr_t)steps[i] == fn) return steps[i](arg);
+    return -1;
+}
 
 static void blk_entry(void *arg)
 {
@@ -19,7 +34,7 @@ static void blk_entry(void *arg)
             continue;
         }
         if (m.w[3] == 2u) {
-            m.w[0] = (uint32_t)((int (*)(void *))(uintptr_t)m.w[0])((void *)(uintptr_t)m.w[1]);
+            m.w[0] = (uint32_t)run(m.w[0], (void *)(uintptr_t)m.w[1]);
             (void)k_reply(tok, &m);
             continue;
         }

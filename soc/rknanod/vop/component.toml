@@ -11,6 +11,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["vop"]
 requires = ["port-soc"]
+drives = ["vop"]
 sources = ["vop.c"]
 include = ["include", "../include"]
 

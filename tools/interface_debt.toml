@@ -1,0 +1,76 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Known exceptions to tools/hardware.py's rules. The list may only get shorter: an entry that is no longer true stops
+# the build. Parts without a driver are not here but where they are described (kind = "todo" in soc.toml and board.toml).
+# A driver that someone leaves out in the builder is no exception here: the builder names it in the image it makes
+# ([product] left_out).
+
+# A firmware without the driver of something its board has.
+[[absent]]
+product = "ap30-player"
+drivers = ["soc-rknanod-uart"]
+reason = "Bluetooth is not in the player yet"
+
+[[absent]]
+product = "stopwatch"
+drivers = ["cs43198", "soc-rknanod-i2c", "soc-rknanod-i2s", "soc-rknanod-mshc", "soc-rknanod-uart", "soc-rknanod-usb"]
+reason = "written before the rule: it uses the screen and the keys only"
+
+# A service that does a driver's work.
+[[layer]]
+component = "input"
+reason = "reads the wheel, the keys and Power itself; to be split into drivers and the key service"
+
+[[layer]]
+component = "service-power"
+reason = "holds the cell's voltage curve; the reading itself comes from services/input"
+
+# A service, app or product that uses the hardware past a driver's interface.
+
+[[reach]]
+component = "ap30-player"
+headers = ["armv7m.h", "munix/rk_coreb.h", "munix/rk_dmac.h", "munix/rk_kport.h", "munix/rk_mshc.h", "munix/rk_pwm.h", "rknanod/cru.h", "rknanod/entry.h", "rknanod/gpio.h", "rknanod/grf.h", "rknanod/memmap.h", "rknanod/pmu.h"]
+reason = "starts the drivers and hands out DMA channels itself"
+
+[[reach]]
+component = "ap30-player-guard"
+headers = ["rknanod/entry.h"]
+reason = "watches the vector table and the start code"
+
+[[reach]]
+component = "ap30-player-library"
+headers = ["munix/rk_mshc.h"]
+reason = "uses the storage driver directly: there is no block device interface yet"
+
+[[reach]]
+component = "cardslot"
+headers = ["munix/rk_mshc.h"]
+reason = "uses the card driver directly: there is no block device interface yet"
+
+[[reach]]
+component = "inflash"
+headers = ["munix/rk_mshc.h"]
+reason = "uses the storage driver directly: there is no block device interface yet"
+
+[[reach]]
+component = "input"
+headers = ["armv7m.h", "munix/rk_adc.h", "rknanod/cru.h", "rknanod/gpio.h", "rknanod/grf.h", "rknanod/memmap.h"]
+irq = [36]
+reason = "reads the wheel, the keys and Power itself; to be split into drivers and the key service"
+
+[[reach]]
+component = "player"
+headers = ["armv7m.h", "munix/rk_clk.h", "munix/rk_coreb.h", "munix/rk_dmac.h", "munix/rk_i2c.h", "munix/rk_i2s.h", "rknanod/cru.h", "rknanod/gpio.h", "rknanod/grf.h", "rknanod/mailbox.h", "rknanod/memmap.h"]
+irq = [9, 10, 11]
+reason = "sets up the DAC, the amplifier, the sound stream and core B itself; to be split into a sound output driver and the player"
+
+[[reach]]
+component = "service-display"
+headers = ["armv7m.h", "munix/rk_dmac.h", "munix/rk_vop.h", "rknanod/memmap.h", "rknanod/vop.h"]
+reason = "writes the frame to the panel through DMA itself"
+
+[[reach]]
+component = "service-usbdisk"
+headers = ["munix/rk_usbd.h", "rknanod/pmu.h"]
+reason = "restarts the device through the PMU record, and uses the USB driver directly"

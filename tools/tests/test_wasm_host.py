@@ -105,6 +105,64 @@ class WasmHost(unittest.TestCase):
             self.assertEqual(out[:2], ["err", code], f"{fn}: {out}")
         self.assertEqual(self.call("t_oob", [65536 - 4]), ["ok", "0"])     # the last word is still inside
 
+    def test_work_area(self):
+        """every size of the work area: the module loads and gives its results, or is refused as too big; nothing between"""
+        seen = set()
+        for n in list(range(4080, 4120)) + list(range(4120, 9000, 97)) + [20480, 65536]:
+            r = subprocess.run([self.exe, self.wasm, "fib", "12"], capture_output=True, text=True, timeout=60,
+                               env=dict(os.environ, WASM_WORK=str(n)))
+            self.assertEqual(r.returncode, 0, f"{n}: {r.stdout}{r.stderr}")
+            out = r.stdout.split()
+            self.assertIn(out[:2], (["ok", "144"], ["load", "-4"]), f"{n}: {out}")
+            self.assertFalse(out[0] == "load" and "ok" in seen, f"{n}: refused, a smaller one was enough")
+            seen.add(out[0])
+        self.assertEqual(seen, {"ok", "load"})
+
+    LOANS = """
+#define IMP(n) __attribute__((import_module("munix"), import_name(n)))
+IMP("lend") int lend(unsigned at, unsigned n); IMP("take") void take(void);
+#define X(n) __attribute__((export_name(n)))
+#define AT 0x3020000u
+X("sum") int sum(int n) { volatile unsigned char *p = (void *)lend(AT, 1024); int s = 0; for (int i = 0; i < n; i++) p[i] = i;
+                   for (int i = 0; i < n; i++) s += p[i]; return s; }
+X("edge") int edge(int off) { lend(AT, 1024); return *(volatile int *)(AT + off); }
+X("gone") int gone(void) { lend(AT, 1024); *(volatile int *)AT = 5; take(); return *(volatile int *)AT; }
+X("own") int own(int off) { return *(volatile int *)off; }
+X("pages") int pages(int n) { return n < 0 ? __builtin_wasm_memory_size(0) : __builtin_wasm_memory_grow(0, n); }
+"""
+
+    def test_lent_memory(self):
+        """a piece the host lends, at its own address: whole, nothing around it, nothing once it is taken back"""
+        w = self.build_wasm(self.LOANS_SRC(), "loans", ("-Wno-int-to-pointer-cast",))
+        self.assertEqual(self.call("sum", [1024], w), ["ok", str(sum(i & 255 for i in range(1024)))])
+        self.assertEqual(self.call("sum", [1025], w)[:2], ["err", "-21"])
+        for off, ok in ((0, 1), (1020, 1), (1021, 0), (1024, 0), (-1, 0), (-4, 0)):
+            self.assertEqual(self.call("edge", [off], w)[0], "ok" if ok else "err", off)
+        self.assertEqual(self.call("gone", [], w)[:2], ["err", "-21"])
+
+    def LOANS_SRC(self):
+        p = os.path.join(self.tmp, "loans.c")
+        with open(p, "w") as f:
+            f.write(self.LOANS)
+        return p
+
+    def test_part_of_a_page(self):
+        """a module of one page in less: what is there works to its last byte, the rest is out of bounds; it can't grow"""
+        w = self.build_wasm(self.LOANS_SRC(), "loans2", ("-Wno-int-to-pointer-cast",))
+
+        def run(fn, arg, mem):
+            r = subprocess.run([self.exe, w, fn, str(mask(arg, 32))], capture_output=True, text=True, timeout=60,
+                               env=dict(os.environ, WASM_MEM=str(mem)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            return r.stdout.split()[:2]
+        for mem in (20000, 20480, 65528):
+            self.assertEqual(run("own", mem - 4, mem), ["ok", "0"])
+            self.assertEqual(run("own", mem - 3, mem), ["err", "-21"])
+            self.assertEqual(run("pages", -1, mem), ["ok", "1"])
+            self.assertEqual(run("pages", 0, mem), ["ok", "1"])
+            self.assertEqual(run("pages", 1, mem), ["ok", "4294967295"])
+        self.assertEqual(run("pages", 1, 131072), ["ok", "1"])
+
     def test_memory_grow(self):
         self.assertEqual(self.call("size", []), ["ok", "1"])
         self.assertEqual(self.call("grow", [1]), ["ok", "1"])               # the harness gives 2 pages

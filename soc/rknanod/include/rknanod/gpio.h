@@ -32,29 +32,28 @@ static inline uintptr_t gpio_bank_base(unsigned bank)
 #define GPIO_PIN_BANK(p)    ((unsigned)(p) >> 5)
 #define GPIO_PIN_NUM(p)     ((unsigned)(p) & 31u)
 
-static inline void gpio_set_output(unsigned pin, int level)
-{
-    uintptr_t b = gpio_bank_base(GPIO_PIN_BANK(pin));
-    uint32_t m = 1u << GPIO_PIN_NUM(pin);
-    if (level)
-        REG32(b + GPIO_DR) |= m;
-    else
-        REG32(b + GPIO_DR) &= ~m;
-    REG32(b + GPIO_DDR) |= m;
-}
+/* DR and DDR hold all pins of a bank and have no write mask, and several tasks drive pins of one bank: the change is made
+   with interrupts off, or a task switch in the middle would take another task's change back. (Core B drives no pin.) */
+void gpio_reg_bits(uintptr_t reg, uint32_t clear, uint32_t set);      /* gpio.c */
 static inline void gpio_write(unsigned pin, int level)
 {
-    uintptr_t b = gpio_bank_base(GPIO_PIN_BANK(pin));
     uint32_t m = 1u << GPIO_PIN_NUM(pin);
-    if (level)
-        REG32(b + GPIO_DR) |= m;
-    else
-        REG32(b + GPIO_DR) &= ~m;
+    gpio_reg_bits(gpio_bank_base(GPIO_PIN_BANK(pin)) + GPIO_DR, m, level ? m : 0u);
+}
+static inline void gpio_drive(unsigned pin)      /* an output, at the level last written */
+{
+    uint32_t m = 1u << GPIO_PIN_NUM(pin);
+    gpio_reg_bits(gpio_bank_base(GPIO_PIN_BANK(pin)) + GPIO_DDR, 0u, m);
+}
+static inline void gpio_set_output(unsigned pin, int level)
+{
+    gpio_write(pin, level);
+    gpio_drive(pin);
 }
 static inline void gpio_set_input(unsigned pin)
 {
-    uintptr_t b = gpio_bank_base(GPIO_PIN_BANK(pin));
-    REG32(b + GPIO_DDR) &= ~(1u << GPIO_PIN_NUM(pin));
+    uint32_t m = 1u << GPIO_PIN_NUM(pin);
+    gpio_reg_bits(gpio_bank_base(GPIO_PIN_BANK(pin)) + GPIO_DDR, m, 0u);
 }
 static inline int gpio_read(unsigned pin)
 {

@@ -134,7 +134,7 @@ static const struct rate rates[] = {
 static int rate_index(uint32_t fs) { for (unsigned i = 0; i < NRATES; i++) if (rates[i].fs == fs) return (int)i; return -1; }
 
 /* ---- DAC state ------------------------------------------------------------------------------- */
-static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0, 0 };
 static struct cs43198_trace tr;
 static struct cs43198_id id;
 static int id_rc = 99, setup_rc = 99, on_rc = 99;

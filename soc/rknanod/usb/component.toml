@@ -11,8 +11,14 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["usbd"]
 requires = ["port-soc"]
+drives = ["usb", "usb_port"]
 sources = ["usbd.c"]
 include = ["include", "../include"]
+
+[[irq]]
+line = 5
+prio = 0xA0
+band = "kernel"
 
 [about]
 title = "USB connection"

@@ -11,8 +11,23 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["coreb-ctl"]
 requires = ["port-soc", "coreb-exec"]
+drives = ["mailbox"]
 sources = ["coreb.c", "coreb_mod.c", "exec_blob.S"]
 include = ["include", "../include", "../../../coreb/include"]
+
+# core B's own memory, at the places coreb_proto.h has: the executive; its control block and stack, up to where modules
+# may load (COREB_LOAD_MIN)
+[[buffer]]
+name = "coreb_exec"
+region = "HIGHRAM0"
+base = 0x01000000
+size = 0x2000
+
+[[buffer]]
+name = "coreb_ctrl"
+region = "HIGHRAM1"
+base = 0x01020000
+size = 0x3000
 
 [about]
 title = "Second core control"

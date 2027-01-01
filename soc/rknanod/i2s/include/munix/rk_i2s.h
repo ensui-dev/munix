@@ -21,7 +21,7 @@ struct rk_i2s_fmt {
     unsigned sclk_per_fs; /* SCLK per frame, 32..256 */
 };
 
-/* clocks on, block reset, I2S1A pins (GPIO1_0 CLK, 1_1 LRCK, 1_2 SCLK, 1_3 SDO), route A in GRF_IOMUX_CON */
+/* clocks on, block reset, I2S1A pins (GPIO1_1 LRCK, 1_2 SCLK, 1_3 SDO; no master clock goes out), route A in GRF_IOMUX_CON */
 void rk_i2s1_init(void);
 /* transmit format: I2S normal, MSB first, master; only while stopped. 0 = OK, -1 = bad arguments */
 int rk_i2s1_config(const struct rk_i2s_fmt *f);

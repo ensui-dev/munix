@@ -185,6 +185,16 @@ class Small(unittest.TestCase):
 
 
 class ThisRepository(unittest.TestCase):
+    def test_a_driver_left_out_is_named(self):
+        """so that the build's hardware rule takes it for a choice, not for one that was forgotten"""
+        b = core.Builder(ROOT)
+        for base in b.bases():
+            self.assertNotIn("left_out", b.resolve(core.Choice(base), full=False).product["product"])
+            for name, why in b.optional(base).items():
+                if why is None:
+                    r = b.resolve(core.Choice(base, "driver-test", [name]), full=False)
+                    self.assertEqual(r.product["product"].get("left_out", []), sorted(p.name for p in r.removed if p.meta.get("drives")))
+
     def test_every_firmware_resolves_whole(self):
         b = core.Builder(ROOT)
         self.assertTrue(b.bases())

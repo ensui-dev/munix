@@ -29,6 +29,8 @@ void rk_adc_init(void)
 {
     cru_gate(CLK_PCLK_SARADC, 0);
     cru_gate(CLK_SARADC, 0);
+    cru_reset(RST_SARADC, 1);                    /* also for one that stopped answering */
+    for (k_time_t t0 = port_now(); port_now() - t0 < 2u * TICKS_PER_US;) { }
     cru_reset(RST_SARADC, 0);
     /* CRU_CLKSEL6_CON bits 7:0 saradc_div_con: clk = 24 MHz / (div + 1) */
     CRU_REG(CRU_CLKSEL_CON(6)) = RK_MASKED(0x00FFu, 23u);
@@ -54,6 +56,7 @@ void rk_irq20_handler(void)
     struct k_task *t = waiter;
     if (t)
         k_unpark(t);
+    cpu_dsb();                                   /* (r2p0, erratum 838469: no store on its way at the return) */
 }
 
 void rk_adc_sleep_waits(int on)

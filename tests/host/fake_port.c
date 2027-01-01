@@ -18,6 +18,7 @@ k_time_t fake_deadline_now;
 uint32_t port_crit_enter(void) { return (uint32_t)fake_crit_depth++; }
 void port_crit_exit(uint32_t old) { fake_crit_depth = (int)old; }
 void port_switch_request(void) { fake_switch_pending = 1; }
+void port_task_regs(struct k_task *t, const uint32_t *r) { (void)t; (void)r; }
 void port_task_init(struct k_task *t, void (*entry)(void *), void *arg)
 {
     (void)entry; (void)arg;

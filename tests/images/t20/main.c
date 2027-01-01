@@ -177,9 +177,10 @@ static void ui_entry(void *arg)
     rk_vop_timing(1, 1, 1);
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
-    for (;;) {
+    for (int shown = 0;;) {
         uint32_t got;
         (void)k_wait(BIT_INPUT | BIT_DRAW, 500u * MS, &got);
+        if (done && !shown) { shown = 1; panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK); }
         struct input_event e;
         while (input_get(&e)) {
             if (!done || e.type != INPUT_PRESS) continue;

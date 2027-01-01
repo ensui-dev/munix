@@ -205,7 +205,7 @@ static void scan_other(void)
 
 struct pinwatch { const char *name; unsigned pin; int last; };
 static struct pinwatch pwatch[] = {
-    { "CHG", BOARD_PIN_CHARGE_FULL, -1 },
+    { "CHG", BOARD_PIN_CHARGER_STAT, -1 },
     { "CARD", BOARD_PIN_CARD_DETECT, -1 },
     { "HPB 3.5 0_13", BOARD_PIN_HP_DETECT_B, -1 },
     { "HPA 2_8", BOARD_PIN_HP_DETECT_A, -1 },
@@ -643,7 +643,7 @@ static void pins(void)
     cru_gate(CLK_PCLK_GPIO2, 0);
     cru_reset(RST_GPIO0, 0);
     cru_gate(CLK_PCLK_GPIO1, 0);                 /* read only; its reset is left as found */
-    gpio_set_input(BOARD_PIN_CHARGE_FULL);
+    gpio_set_input(BOARD_PIN_CHARGER_STAT);
     gpio_set_input(BOARD_PIN_CARD_DETECT);
     gpio_set_input(BOARD_PIN_HP_DETECT_A);
     gpio_set_input(BOARD_PIN_HP_DETECT_B);

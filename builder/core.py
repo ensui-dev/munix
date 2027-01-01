@@ -255,6 +255,9 @@ class Builder:
         kept = [p for p in parts if p.name not in gone]
         removed = [p for p in parts if p.name in gone]
         product["product"]["components"] = [p.dir for p in kept]
+        drivers = sorted(p.name for p in removed if p.meta.get("drives"))
+        if drivers:                              # (tools/hardware.py: a driver that is missing by choice, not forgotten)
+            product["product"]["left_out"] = drivers
         product["resource"], dropped = self._resources(product.get("resource", []), removed)
         product["resource"], remade = self._without(product, removed)
         if not product["resource"]:

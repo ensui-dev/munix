@@ -18,6 +18,8 @@ uses = ["powerhold", "backlight", "bt_power", "card_detect", "dac_i2c_sda", "dac
 # WDT pre-warning (records, then the second timeout resets)
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "m8a_persist"

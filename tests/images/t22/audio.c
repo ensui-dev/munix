@@ -29,7 +29,7 @@ static const uint8_t sprates[AUD_RATES] = { 1, 2, 3, 4, 5, 6 };
 #define VOL_14 28u
 #define RING_WORDS 2048u
 #define RING_BLOCKS 8u
-static struct cs43198 dac = { DAC_BUS, 0x33u, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, 0x33u, RK_I2C_READ_TRX, 0, 0 };
 static struct cs43198_trace tr;
 static struct cs43198_id id;
 static uint32_t ring[RING_WORDS] __attribute__((aligned(8)));

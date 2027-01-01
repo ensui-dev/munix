@@ -10,8 +10,12 @@
 #include "munix/ksys.h"
 #include "munix/port.h"
 
-void (*k_sys_log)(struct k_task *t, const char *text, uint32_t len);
-const struct k_mem_ops *k_sys_mem;
+#define WEAK __attribute__((weak))
+WEAK void k_sys_log_line(struct k_task *t, const char *text, uint32_t len) { (void)t; (void)text; (void)len; }
+WEAK int k_mem_get(struct k_task *t, uint32_t b, uint32_t f, uintptr_t *p) { (void)t; (void)b; (void)f; (void)p; return K_ENOSYS; }
+WEAK int k_mem_put(struct k_task *t, uintptr_t p, uint32_t b) { (void)t; (void)p; (void)b; return K_ENOSYS; }
+WEAK int k_mem_info(struct k_task *t, struct sys_mem_info *i) { (void)t; (void)i; return K_ENOSYS; }
+WEAK int k_mem_owns(const struct k_task *t, uintptr_t p, uint32_t n) { (void)t; (void)p; (void)n; return 0; }
 
 /* capability slots per task id; a slot is valid only for the life of the task it was granted to (k_task.life, not
    the reply-token generation, which every call changes), so a restarted task starts with none */
@@ -35,14 +39,14 @@ int k_cap_grant(struct k_task *t, unsigned cap, struct k_endpoint *ep)
     return k_cap_grant_badge(t, cap, ep, 0);
 }
 
-struct k_endpoint *k_cap_stamp(const struct k_task *t, unsigned cap, k_msg_t *m)
+struct k_endpoint *k_cap_stamp(struct k_task *t, unsigned cap)
 {
     if (cap >= SYS_CAPS || t->id >= K_MAX_TASKS)
         return 0;
     struct cap cp = caps[t->id][cap];
     if (!cp.ep || cp.life != t->life)
         return 0;
-    m->w[0] = (m->w[0] & SYS_REQ_MASK) | (uint32_t)cp.badge << 24;
+    t->stamp = 0x100u | cp.badge;
     return cp.ep;
 }
 
@@ -63,7 +67,7 @@ int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n)
     uintptr_t low = (uintptr_t)t->stack_base;
     if (p < t->usr_sp && (p >= low || n > low - p)) return 0;
     if (p >= t->region_base && p <= t->region_end && n <= t->region_end - p) return 1;
-    return k_sys_mem && k_sys_mem->owns(t, p, n);
+    return !(t->flags & K_TASK_CONFINED) && k_mem_owns(t, p, n);
 }
 
 static uint32_t ms_to_ticks(uint32_t ms)
@@ -105,13 +109,13 @@ uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint3
         return ret(r, got);
     }
     case SYS_CALL: {
-        if (a0 >= SYS_CAPS || !k_user_range(me, a1, sizeof(k_msg_t)) || !k_user_range(me, a2, sizeof(k_msg_t)))
+        if (a0 >= SYS_CAPS || ((a1 | a2) & 3u) || !k_user_range(me, a1, sizeof(k_msg_t)) || !k_user_range(me, a2, sizeof(k_msg_t)))
             return ret(a0 >= SYS_CAPS ? K_EINVAL : K_EFAULT, 0);
         k_msg_t req, rep;
         const uint32_t *src = (const uint32_t *)a1;
         for (unsigned i = 0; i < K_MSG_WORDS; i++)
             req.w[i] = src[i];
-        struct k_endpoint *ep = k_cap_stamp(me, (unsigned)a0, &req);
+        struct k_endpoint *ep = k_cap_stamp(me, (unsigned)a0);
         if (!ep)
             return ret(K_EINVAL, 0);
         int r = k_call(ep, &req, &rep);
@@ -124,21 +128,23 @@ uint64_t k_syscall(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uint3
     case SYS_LOG:
         if (a1 > 128u || !k_user_range(me, a0, (uint32_t)a1))
             return ret(K_EFAULT, 0);
-        if (k_sys_log)
-            k_sys_log(me, (const char *)a0, (uint32_t)a1);
+        k_sys_log_line(me, (const char *)a0, (uint32_t)a1);
         return ret(K_OK, 0);
     case SYS_MEM_GET: {
         uintptr_t p = 0;
-        int r = k_sys_mem ? k_sys_mem->get(me, (uint32_t)a0, (uint32_t)a1, &p) : K_ENOSYS;
+        int r = !(me->flags & K_TASK_CONFINED) ? k_mem_get(me, (uint32_t)a0, (uint32_t)a1, &p) : K_ENOSYS;
         return ret(r, (uint32_t)p);
     }
     case SYS_MEM_PUT:
-        return ret(k_sys_mem ? k_sys_mem->put(me, a0, (uint32_t)a1) : K_ENOSYS, 0);
-    case SYS_MEM_INFO:
-        if (!k_sys_mem) return ret(K_ENOSYS, 0);
+        return ret(k_mem_put(me, a0, (uint32_t)a1), 0);
+    case SYS_MEM_INFO: {
         if ((a0 & 3u) || !k_user_range(me, a0, sizeof(struct sys_mem_info))) return ret(K_EFAULT, 0);
-        k_sys_mem->info(me, (struct sys_mem_info *)a0);
+        struct sys_mem_info i;                  /* app memory is written from here only, when the calls below are over: */
+        int r = k_mem_info(me, &i);             /* it may be the stack they ran on */
+        if (r) return ret(r, 0);
+        *(struct sys_mem_info *)a0 = i;
         return ret(K_OK, 0);
+    }
     default:
         return ret(K_ENOSYS, 0);
     }

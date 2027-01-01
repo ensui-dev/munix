@@ -89,6 +89,8 @@ int rk_dma_block_take(unsigned ch);
 uint32_t rk_dma_src_now(unsigned ch);
 
 int rk_dma_busy(unsigned ch);
+/* 1 if a channel that is on, running or held, writes into lo..hi-1 now or with a later block of its chain */
+int rk_dma_writes(uintptr_t lo, uintptr_t hi);
 /* Busy-wait until done: RK_DMA_OK, RK_DMA_ETIMEOUT (channel aborted) or
  * RK_DMA_EERROR. Timeout in TIMER ch1 ticks. */
 int rk_dma_wait_poll(unsigned ch, uint32_t timeout);
@@ -110,9 +112,10 @@ void rk_dma_on_done(unsigned ch, rk_dma_done_fn fn);
  * masks it again. While a hook is set the block bit is the handler's: rk_dma_block_take() sees nothing. */
 typedef void (*rk_dma_block_fn)(unsigned ch);
 void rk_dma_on_block(unsigned ch, rk_dma_block_fn fn);
-/* Stop a channel (suspend, wait for its FIFO to empty, disable). */
 /* Suspend (on = 1) or resume a running channel; it keeps its position (pause of an audio ring). */
 void rk_dma_pause(unsigned ch, int on);
+/* Stop a channel (suspend, wait for its FIFO to empty, disable). One that doesn't stop within 1 ms stays suspended and busy:
+   nothing starts on it until another rk_dma_abort() has stopped it. */
 void rk_dma_abort(unsigned ch);
 
 #endif

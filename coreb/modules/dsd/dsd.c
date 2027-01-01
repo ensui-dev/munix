@@ -159,7 +159,7 @@ static int open_dsf(void)
     if (fsize < 52u)
         return COREB_DEC_ECORRUPT;
     uint32_t version = le32(h + 12), fmt = le32(h + 16), ch = le32(h + 24), rate = le32(h + 28),
-             bits = le32(h + 32), count = le64c(h + 36);
+             bits = le32(h + 32), count = le32(h + 36), count_hi = le32(h + 40);
     block = le32(h + 44);
     if (fsize > 52u && svc->skip(fsize - 52u) != fsize - 52u)
         return COREB_DEC_ESHORT;
@@ -180,7 +180,8 @@ static int open_dsf(void)
             uint32_t avail = total > data_start ? total - data_start : 0u, n = size - 12u;
             if (n > avail) n = avail;
             data_bytes = n / (block * ch) * block;          /* whole block groups, per channel */
-            audio_bytes = count / 8u;                       /* a partial last byte is dropped */
+            /* samples of one bit: more than 32 bits hold after 25 minutes. A partial last byte is dropped */
+            audio_bytes = count_hi > 7u ? 0xFFFFFFFFu : count_hi << 29 | count >> 3;
             if (audio_bytes > data_bytes) audio_bytes = data_bytes;
             is_dsf = 1;
             return (int)(rate & 0x7FFFFFFFu);

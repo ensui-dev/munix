@@ -11,8 +11,11 @@ static int bad;
 static int in_slot = 1, pull, answers = 1, id_e, read_e, map_ok = 1, reads, pio_reads, said, is_sd = 1, hs_ok = 1;
 static uint32_t now = 1000, clock_hz;
 static uint32_t sect[128], buf[512], cpu_buf[128];
+static int programs, beats;                      /* the card is busy with a write for so many tries; watchdog check-ins */
+void k_wd_checkin(void) { beats++; }
 int sd_identify(struct sd_card *c, unsigned host)
 {
+    if (programs) { programs--; memset(c, 0, sizeof *c); return MSHC_EBUSY; }
     memset(c, 0, sizeof *c); c->host = host; c->is_sd = (uint8_t)is_sd; c->sectors = 5000; CHECK(host == 7);
     return answers ? id_e : MSHC_ETIMEOUT;
 }
@@ -118,7 +121,9 @@ int main(void)
     map_ok = 0; CHECK(cardslot_identify(&blk) == -1 && !s.ok && rd(1) == -1); map_ok = 1;
     id_e = -3; CHECK(cardslot_identify(&blk) == -1 && !s.ok); id_e = 0;
     in_slot = 0; CHECK(cardslot_identify(&blk) == -1 && !s.ok); in_slot = 1;
-    CHECK(cardslot_identify(&blk) == 0);
+    /* still programming an earlier write: asked again until it is free, with the watchdog told each time */
+    beats = 0; programs = 5; CHECK(cardslot_identify(&blk) == 0 && s.ok && !programs && beats == 5);
+    CHECK(cardslot_identify(&blk) == 0 && beats == 5);
     /* an error that isn't silence changes nothing */
     read_e = MSHC_EDATA; CHECK(rd(5) == MSHC_EDATA && s.ok && !said); read_e = 0;
     /* pulled: reads fail before anyone noticed; the reader counts it as an insertion when it is back */

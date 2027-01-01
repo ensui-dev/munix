@@ -30,13 +30,22 @@ int inflash_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     return -1;
 }
 
+/* the image's own files: a read the storage gave no answer to is tried once more (sd_read does so itself only for errors
+   in the data, as a card may have been pulled; this storage can't be) */
+int inflash_file_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
+{
+    return inflash_read(ctx, lba, n, dst) ? inflash_read(ctx, lba, n, dst) : 0;
+}
+
 int inflash_up(struct inflash *f, uint32_t *stack, uint32_t stack_words, uint8_t prio)
 {
     static uint32_t idb[256] __attribute__((aligned(8)));
     f->up = 0;
     f->map.valid = f->user.valid = 0;
     f->files_err = RES_ENONE;
-    if (sd_identify(&f->card, f->conf->host)) return no(f, "INTERNAL FLASH: IDENTIFY FAILED");
+    int e;
+    while ((e = sd_identify(&f->card, f->conf->host)) == MSHC_EBUSY) k_wd_checkin();
+    if (e) return no(f, "INTERNAL FLASH: IDENTIFY FAILED");
     if (sd_set_width4(&f->card) == 0) {
         sd_set_clock(&f->card, 25000000u);
         if (sd_set_high_speed(&f->card) == 0) sd_set_clock(&f->card, 50000000u);
@@ -61,7 +70,7 @@ int inflash_slot(struct inflash *f, int fw2)
 {
     if (!f->up) return RES_ENONE;
     f->slot_lba = fw2 ? f->map.fw2 : f->map.fw1;
-    return f->files_err = res_open(&f->files, inflash_read, f, f->slot_lba, f->conf->sect);
+    return f->files_err = res_open(&f->files, inflash_file_read, f, f->slot_lba, f->conf->sect);
 }
 
 int inflash_mount(struct inflash *f, struct fs_vol *v)

@@ -22,33 +22,39 @@ _Static_assert(CFG_BUF_SYSTEM_RECORD_SIZE >= sizeof(struct record), "record");
 static struct system_last last;
 
 static void note(uint32_t code) { rec->magic = MAGIC; rec->code = code; cpu_dsb(); }
+/* The amplifier first: a restart keeps the pins, and the start code runs only after the boot loader. Until then the DAC,
+   its clocks gone, would be heard */
+static void __attribute__((noreturn)) end(uint32_t code)
+{
+    board_amp_off();
+    note(code);
+    cpu_system_reset();
+}
 void system_phase(uint32_t phase) { rec->phase = phase; cpu_dsb(); }
 const struct system_last *system_last(void) { return &last; }
 
-static void corrupt(uint32_t what, uintptr_t where)   /* the kernel found its own state changed: nothing here is safe */
+void k_corrupt_report(uint32_t what, uintptr_t where)   /* the kernel found its own state changed: nothing here is safe */
 {
     system_phase((uint32_t)where);
-    note(SYS_END_CORRUPT | what);
-    cpu_system_reset();
+    end(SYS_END_CORRUPT | what);
 }
 
 void rk_irq8_handler(void)
 {
     note(SYS_END_WATCHDOG);
     REG32(NVIC_ICER(0)) = 1u << 8;
+    cpu_dsb();
 }
 
 void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
 {
     (void)frame; (void)exc_return;
-    note(SYS_END_FAULT | (ipsr & 15u));
-    cpu_system_reset();
+    end(SYS_END_FAULT | (ipsr & 15u));
 }
 
 void irq_unexpected(uint32_t ipsr)
 {
-    note(SYS_END_IRQ | ((ipsr - 16u) & 15u));
-    cpu_system_reset();
+    end(SYS_END_IRQ | ((ipsr - 16u) & 15u));
 }
 
 /* something always checks in, so the watchdog also covers a firmware that registers no task */
@@ -71,6 +77,12 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
         REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;
         REG32(NVIC_ICPR(i)) = 0xFFFFFFFFu;
     }
+    /* watches of whatever ran before, off: a reset may leave them on. Only where the unit answers (an emulator may not
+       have it) */
+    REG32(SCB_DEMCR) = DEMCR_TRCENA;
+    cpu_dsb();
+    if (REG32(SCB_DEMCR) & DEMCR_TRCENA)
+        for (unsigned n = REG32(DWT_CTRL) >> 28; n--;) REG32(DWT_FUNCTION(n)) = DWT_FN_OFF;
     cpu_dsb();
     cpu_isb();
     board_early_init();
@@ -93,7 +105,6 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
                                             .apb_log2 = 3 };
     (void)rk_clk_set(&c200, 0);
     k_init();
-    k_corrupt_hook = corrupt;
     k_task_create(&t_beat, &beat_def);
     firmware_start(rk_clk_sys_hz());
     REG8(NVIC_IPR_BYTE(8)) = 0x00u;
@@ -107,6 +118,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
 void system_power_off(int (*down)(void), void (*before_restart)(void))
 {
     board_backlight(0);
+    board_radio_off();
     board_power_drop();
     for (int up = 0;;) {
         k_sleep(50u * MS);

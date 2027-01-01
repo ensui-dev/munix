@@ -492,7 +492,7 @@ static void run_set(int set)
 }
 
 /* ---- part 3: A16, I2S frame alignment after an underrun ------------------------------------------------ */
-static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0, 0 };
 static struct cs43198_trace tr;
 static struct cs43198_id id;
 static uint32_t tone[40];                        /* 1102.5 Hz at 44.1 kHz, -6 dBFS, 24-bit MSB-aligned */

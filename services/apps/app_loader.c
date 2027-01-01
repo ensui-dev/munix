@@ -15,8 +15,22 @@ const char *app_load_error(int e)
     case APP_LOAD_EHASH: return "HASH MISMATCH";
     case APP_LOAD_ENOMEM: return "TOO BIG";
     case APP_LOAD_ERELOC: return "BAD RELOCATION";
+    case APP_LOAD_EUNSAFE: return "NOT SAFE";
     default: return "?";
     }
+}
+
+static int hash_ok(const uint8_t *a, const struct mapp_header *h, uint32_t body)
+{
+    struct sha256 s;
+    uint8_t d[32];
+    sha256_init(&s);
+    sha256_update(&s, a + sizeof *h, body);
+    sha256_final(&s, d);
+    unsigned diff = 0;
+    for (unsigned i = 0; i < 32; i++)
+        diff |= d[i] ^ h->sha256[i];
+    return !diff;
 }
 
 int app_check(const void *file, uint32_t len, uint32_t abi, struct mapp_header *hp)
@@ -27,25 +41,17 @@ int app_check(const void *file, uint32_t len, uint32_t abi, struct mapp_header *
         return APP_LOAD_EFORMAT;
     for (unsigned i = 0; i < sizeof h; i++)
         ((uint8_t *)&h)[i] = a[i];
-    if (h.magic != MAPP_MAGIC || h.version != MAPP_VERSION || (h.type != MAPP_TYPE_APP && h.type != MAPP_TYPE_WASM))
+    if (h.magic != MAPP_MAGIC || h.version != MAPP_VERSION || (h.type != MAPP_TYPE_APP && h.type != MAPP_TYPE_WASM && h.type != MAPP_TYPE_CONFINED))
         return APP_LOAD_EFORMAT;
     if ((h.abi >> 16) != (abi >> 16) || (h.abi & 0xFFFFu) > (abi & 0xFFFFu))
         return APP_LOAD_EABI;
     uint64_t body = (uint64_t)h.code_size + h.data_size + (uint64_t)h.nrel * 4u;
     if ((h.code_size | h.data_size | h.bss_size) & 3u || sizeof h + body != len)
         return APP_LOAD_EFORMAT;
-    if (h.type == MAPP_TYPE_WASM && (h.data_size || h.bss_size || h.nrel || h.entry > h.code_size ||
+    if (h.type == MAPP_TYPE_WASM && (h.data_size || h.nrel || h.entry > h.code_size ||
                                      h.entry + 4u <= h.code_size || h.entry < 8u))
         return APP_LOAD_EFORMAT;
-    struct sha256 s;
-    uint8_t d[32];
-    sha256_init(&s);
-    sha256_update(&s, a + sizeof h, (uint32_t)body);
-    sha256_final(&s, d);
-    unsigned diff = 0;
-    for (unsigned i = 0; i < 32; i++)
-        diff |= d[i] ^ h.sha256[i];
-    if (diff)
+    if (!hash_ok(a, &h, (uint32_t)body))
         return APP_LOAD_EHASH;
     *hp = h;
     return APP_LOAD_OK;
@@ -98,18 +104,8 @@ int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, s
     }
     uint32_t stack_at = top - h.stack_size;
 
-    if (!(flags & APP_PLACE_TRUSTED)) {
-        struct sha256 s;
-        uint8_t d[32];
-        sha256_init(&s);
-        sha256_update(&s, a + sizeof h, (uint32_t)body);
-        sha256_final(&s, d);
-        unsigned diff = 0;
-        for (unsigned i = 0; i < 32; i++)
-            diff |= d[i] ^ h.sha256[i];
-        if (diff)
-            return APP_LOAD_EHASH;
-    }
+    if (!(flags & APP_PLACE_TRUSTED) && !hash_ok(a, &h, (uint32_t)body))
+        return APP_LOAD_EHASH;
 
     uintptr_t code = (uintptr_t)(a + sizeof h), data = code + h.code_size;
     const uint8_t *rel = a + sizeof h + h.code_size + h.data_size;
@@ -147,6 +143,6 @@ int app_place_ex(void *arena, uint32_t arena_size, uint32_t len, uint32_t abi, s
     img->region_base = (uintptr_t)a;
     img->region_size = top;
     img->pool_base = (uintptr_t)a + pool_at;
-    img->pool_size = pool_at == top ? 0 : ((arena_size & ~7u) - pool_at) & ~1023u;
+    img->pool_size = ((arena_size & ~7u) - pool_at) & ~1023u;
     return APP_LOAD_OK;
 }

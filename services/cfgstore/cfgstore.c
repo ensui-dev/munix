@@ -50,7 +50,7 @@ static int slot_valid(const struct cfg_store *s, uint32_t *seq, uint32_t *ver)
         return 0;
     *ver = rd16(b + 4);
     *seq = rd32(b + 8);
-    if (*seq == 0)
+    if ((int32_t)*seq <= 0)                      /* no store gets to 2^31 saves; and nothing newer could follow the last number */
         return 0;
     if (*ver == CFG_VERSION && !image_ok(b + CFG_HDR, len))
         return 0;
@@ -159,9 +159,11 @@ int cfg_del(struct cfg_store *s, uint16_t key)
     uint32_t o;
     if (!key || !find(s, key, &o))
         return CFG_ENOENT;
-    uint32_t n = 4u + rd16(s->image + o + 2);
-    __builtin_memmove(s->image + o, s->image + o + n, s->len - o - n);
-    s->len = (uint16_t)(s->len - n);
+    do {                                         /* every copy: a stored image may hold a key twice, and the one left would count */
+        uint32_t n = 4u + rd16(s->image + o + 2);
+        __builtin_memmove(s->image + o, s->image + o + n, s->len - o - n);
+        s->len = (uint16_t)(s->len - n);
+    } while (find(s, key, &o));
     s->dirty = 1;
     return CFG_OK;
 }

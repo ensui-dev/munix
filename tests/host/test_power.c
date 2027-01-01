@@ -17,6 +17,7 @@ uint32_t input_battery_mv(void) { return now < 200u ? 0u : mv; }      /* no read
 int input_power_down(void) { return power_key; }
 int input_key_down(void) { return other; }
 int board_usb_power(void) { return usb; }
+int board_charging(void) { return usb; }
 static void light(int on) { lit = on; }
 static const struct pm_ops ops = { .backlight = light };
 static const struct pm_policy pol = { .other_wakes = 1, .off_after_ms = 3000u };

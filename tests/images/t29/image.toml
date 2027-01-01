@@ -8,9 +8,9 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "soc/rknanod/dmac", "soc/rknanod/mshc", "soc/rknanod/system", "boards/ap30/base", "boards/ap30/panel",
               "boards/ap30/screen", "ui/console", "services/input", "services/display", "services/power", "services/powerloop",
               "services/storage", "services/cfgstore", "services/cardslot", "services/inflash", "services/library", "services/browser",
-              "services/apps", "services/res", "services/apprun", "services/appmem", "services/appfiles", "services/appsrv",
+              "services/apps", "services/res", "kernel/confine", "services/apprun", "services/appmem", "services/appfiles", "services/appsrv",
               "services/appsrv/display", "services/appsrv/input", "services/appsrv/browser", "services/appsrv/apps",
-              "apps/appmenu", "apps/hello", "apps/crash", "apps/snake", "apps/memory", "tests/images/t29"]
+              "apps/appmenu", "apps/hello", "apps/crash", "apps/snake", "apps/memory", "apps/wasmvm", "apps/snake_safe", "apps/bench", "apps/bench_safe", "apps/stuck_safe", "apps/stuck_vm", "tests/images/t29"]
 image = "T29.IMG"
 # Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).
 mkimage_flags = "--storage-in mshc_"
@@ -20,6 +20,11 @@ name = "home.mapp"
 app = "appmenu"
 arena = "t29_arena"
 arena_reserve = 128                             # main.c's two 64-byte guards
+
+# modules from files run in it
+[[resource]]
+name = "wasmvm.mapp"
+app = "wasmvm"
 
 [image]
 data_limit = 0x03011000

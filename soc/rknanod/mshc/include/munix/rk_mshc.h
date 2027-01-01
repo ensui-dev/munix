@@ -44,6 +44,7 @@
 #define MSHC_ECRC     (-3)                       /* response CRC */
 #define MSHC_EDATA    (-4)                       /* data CRC, data timeout, FIFO or start-bit error */
 #define MSHC_EPARAM   (-5)
+#define MSHC_EBUSY    (-7)                       /* sd_identify: the card still programs. Nothing was sent to it: ask again */
 #define MSHC_ENODATA  (-6)                       /* sd_read*: the data of a read never came, but the card still answers
                                                     (a sector it cannot read); each try costs the read's time limit */
 
@@ -107,6 +108,9 @@ void mshc_set_write_guard(unsigned id, int (*allow)(void *ctx, uint32_t lba, uin
 /* n (1..MSHC_WRITE_MAX) sectors from buf (4-byte aligned) to card sector lba: CMD24 or CMD25 + CMD12, then the
    busy phase. byte_addr = 1 for byte-addressed cards (SDSC / MMC <= 2 GB). r1 = the write command's card status. */
 int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void *buf, uint32_t *r1);
+/* before a card is reset: MSHC_OK when it is free, MSHC_EBUSY while it programs (up to 0.5 s a call),
+   MSHC_ETIMEOUT when that took 3 s: it hangs */
+int mshc_ready(unsigned id);
 uint32_t mshc_writes_done(void);                 /* sectors written since boot (for the report) */
 #endif
 

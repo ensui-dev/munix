@@ -161,6 +161,8 @@ struct ui_lib_ops {
     int (*waits)(void *ctx);                     /* with msg: it works on it, and the screen shows that */
     /* Settings' row for reading the card again: its value; 1: it can be asked for. go 1: ask */
     int (*again)(void *ctx, int go, char *val, unsigned vsz);
+    /* may be NULL. 1: the open list has two lines under it about row i (the apps), in place of the playing song */
+    int (*help)(void *ctx, int i, const char *t[2]);
 };
 /* what UI_TRK_FAV answers: -1 no favourites in this image, else UI_FAV_YES when the track is one, UI_FAV_NONE with no
    track to ask about, and why the last change was not made (or not kept) in UI_FAV_WHY: 1 the list is full, 2 busy,

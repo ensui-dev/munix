@@ -310,7 +310,7 @@ static void __attribute__((unused)) card_index(uint32_t songs)
     CHECK(run(50) == 1);
     card_bad = home_bad = 1;
     CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && !writes && !card_writes);
-    CHECK(la.at_card && v->state == LIB_ST_READY && v->problem == LIB_P_WRITE && !v->busy && v->songs == songs && whole(LIB_L_SONGS, 0) == songs);
+    CHECK(la.at_card && v->state == LIB_ST_READY && v->problem == LIB_P_WRITE && !v->on_card && !v->busy && v->songs == songs && whole(LIB_L_SONGS, 0) == songs);      /* (the home's, tried last) */
     what = "card: asked again when both can";
     card_bad = home_bad = 0;
     CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && card_writes && !writes);
@@ -322,13 +322,14 @@ static void __attribute__((unused)) card_index(uint32_t songs)
     start();
     CHECK(run(50) < 50 && !card_writes && writes && !la.at_card);
     good(songs);
+    CHECK(!v->on_card);
     uint8_t *athome = malloc(hd_n);              /* the internal volume with an index */
     CHECK(athome);
     memcpy(athome, hd, hd_n);
     what = "card: nor is there a home";
     homeless = 1;
     start();
-    CHECK(run(5) == 6 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_HOME && !v->busy);
+    CHECK(run(5) == 6 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_HOME && !v->on_card && !v->busy);
     homeless = 0;
     what = "card: the index at home serves on";
     card_bad = 0;
@@ -354,10 +355,10 @@ static void __attribute__((unused)) card_index(uint32_t songs)
     good(songs);
     card_bad = 1;
     CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && !writes && la.at_card);
-    CHECK(v->state == LIB_ST_READY && v->problem == LIB_P_WRITE && !v->busy && v->songs == songs);
+    CHECK(v->state == LIB_ST_READY && v->problem == LIB_P_WRITE && v->on_card && !v->busy && v->songs == songs);
     memcpy(img, bare, img_n);
     start();
-    CHECK(run(50) < 50 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_WRITE && !v->busy);
+    CHECK(run(50) < 50 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_WRITE && v->on_card && !v->busy);
     card_bad = 0;
     memcpy(hd, athome, hd_n);                    /* an old one there is left alone: it couldn't be kept up to date */
     start();
@@ -1037,7 +1038,7 @@ static int test(int argc, char **argv)
         CHECK(run(50) < 50 && (!writes || want == LIB_P_ROOM));      /* (an empty folder may be there then) */
         writes = 0;
         const struct lib_vol *v = &la.st.vol[0];
-        CHECK(v->state == LIB_ST_FAILED && v->problem == want && !v->busy && v->need_mb == (want == LIB_P_ROOM ? 8 : 0));
+        CHECK(v->state == LIB_ST_FAILED && v->problem == want && !v->on_card && !v->busy && v->need_mb == (want == LIB_P_ROOM ? 8 : 0));
         CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && !writes && v->problem == want);
         if (want == LIB_P_EJECT) {               /* repaired, and asked again: looked at anew, without a restart */
             hd[(size_t)home.start * 512u + 106u] &= (uint8_t)~2u;

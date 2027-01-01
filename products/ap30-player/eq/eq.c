@@ -17,7 +17,7 @@ static void apply(void)
 static void setting(void *ctx, uint16_t key) { (void)ctx; if (key == SET_K_EQ) apply(); }
 static struct svc_hook hook = { .setting = setting };
 
-static void early(void)
+static SVC_ONCE void early(void)
 {
     if (ap30_dsp_add(&eq_stage)) { ap30_log("EQ: NO ROOM FOR ITS STAGE"); return; }
     apply();

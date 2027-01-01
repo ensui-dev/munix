@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Apps from the card in the player (specs services.md § 12.1): the UI app lists and opens them (munix/svc_apps.h), and is
+# started again when one ends. Off the product's list: the apps are told so (no SYSI_CAN_APPS).
+[component]
+name = "ap30-player-apps"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "appsrv-apps", "hooks"]
+sources = ["apps.c"]
+include = []
+
+[about]
+title = "Apps from the card"
+text = "Runs apps and games that you copy to the memory card. The music goes on meanwhile."

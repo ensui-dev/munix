@@ -17,7 +17,9 @@ static int bad;
 static int id_e, w4_e, hs_e, rd_e, map_ok = 1, srv_e, mount_e, res_e, said, dma_reads, cpu_reads;
 static uint32_t hz, last_lba, last_n, res_lba, mnt_start, mnt_n, card_n = CARD, vol_n = 400000u;
 static uint32_t sect[128], cpu_buf[128], buf[1024];
-int sd_identify(struct sd_card *c, unsigned host) { memset(c, 0, sizeof *c); c->host = host; c->sectors = card_n; CHECK(host == 1); return id_e; }
+static int programs, beats;                      /* the chip is busy with a write for so many tries; watchdog check-ins */
+void k_wd_checkin(void) { beats++; }
+int sd_identify(struct sd_card *c, unsigned host) { if (programs) { programs--; return MSHC_EBUSY; } memset(c, 0, sizeof *c); c->host = host; c->sectors = card_n; CHECK(host == 1); return id_e; }
 int sd_set_width4(struct sd_card *c) { (void)c; return w4_e; }
 int sd_set_high_speed(struct sd_card *c) { (void)c; return hs_e; }
 uint32_t sd_set_clock(struct sd_card *c, uint32_t h) { (void)c; return hz = h; }
@@ -26,11 +28,12 @@ k_time_t k_now(void) { return ticks; }
 /* what the device says it took (struct blk_watch) */
 static uint32_t took_us[2], took_n[2], took_ms;
 static void took(void *ctx, unsigned write, uint32_t us, uint32_t at) { CHECK(ctx == &ticks && write < 2u); took_us[write] = us; took_n[write]++; took_ms = at; }
+static int rd_bad = -1;                          /* how many reads fail with rd_e; -1: all */
 int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *b)
 {
     if (c->dma) dma_reads++; else cpu_reads++;
     last_lba = lba; last_n = n; ticks += 300u * K_TICKS_PER_US;
-    if (rd_e) return rd_e;
+    if (rd_e && (rd_bad < 0 || rd_bad-- > 0)) return rd_e;
     uint8_t *p = b;
     memset(p, 0, n * 512u);
     if (lba == 64 && n == 2 && map_ok) { memcpy(p, "\x3B\x8C\xDC\xFC", 4); p[512 + 2] = 60; memcpy(p + 512 + 10, "NANO", 4); }
@@ -77,6 +80,9 @@ static int up(void) { return inflash_up(&f, buf, 256, 12); }
 
 int main(void)
 {
+    /* still programming an earlier write: asked again until it is free, with the watchdog told each time */
+    programs = 5; CHECK(up() == 0 && !programs && beats == 5);
+    memset(&f, 0, sizeof f); f.conf = &conf; said = dma_reads = cpu_reads = 0; hz = 0;
     struct cfg_io io; uint32_t lba = 7;
     /* nothing before it is up */
     CHECK(inflash_read(&f, 0, 1, buf) == -1 && f.errors == 1 && inflash_slot(&f, 0) && inflash_mount(&f, &v) == -1);
@@ -90,6 +96,11 @@ int main(void)
     CHECK(!took_n[0]); blk_watch(&f.watch, took, &ticks);
     rd_e = -2; CHECK(inflash_read(&f, 6, 1, buf) == -1 && f.errors == 2 && !took_n[0]); rd_e = 0;
     CHECK(inflash_read(&f, 6, 1, buf) == 0 && took_n[0] == 1 && took_us[0] == 300u && !took_n[1]);
+    /* the image's own files: one read without an answer doesn't count for them, two do */
+    uint32_t was = f.errors;
+    rd_e = -2; rd_bad = 1; CHECK(inflash_file_read(&f, 6, 1, buf) == 0 && f.errors == was + 1u && last_lba == 6 && last_n == 1);
+    rd_bad = 2; CHECK(inflash_file_read(&f, 6, 1, buf) == -1 && f.errors == was + 3u);
+    rd_e = 0; rd_bad = -1; CHECK(inflash_file_read(&f, 6, 1, buf) == 0 && f.errors == was + 3u);
     /* the slot that was booted */
     CHECK(inflash_slot(&f, 0) == 0 && res_lba == 0x2000 && f.slot_lba == 0x2000 && !f.files_err);
     CHECK(inflash_slot(&f, 1) == 0 && res_lba == 0x11000);

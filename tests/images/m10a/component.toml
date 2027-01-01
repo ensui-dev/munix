@@ -16,6 +16,8 @@ uses = ["powerhold", "backlight", "bt_power"]
 # WDT pre-warning
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 [[buffer]]
 name = "m10a_persist"

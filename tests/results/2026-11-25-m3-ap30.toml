@@ -106,7 +106,8 @@ PD_HIGH times are as reported by PMU_PWRDN_ST.
 Earlier runs the same day, images built from the uncommitted tree (not reproducible from a commit), kept
 because they found the bugs fixed in 8d121ad:
 1. M3.IMG 400516ef...: mailbox probed before PD_HIGH was powered. Backlight steady for 81 s, no watchdog
-   reset: the mailbox access with PD_HIGH off stalls the bus past the watchdog.
+   reset seen. Read at the time as a hang on a mailbox access with PD_HIGH off; not proven (2027-01-01): later runs
+   found PD_HIGH on at entry, and without progress marks a reset loop would look the same.
 2. 376d985a...: PD_HIGH first, progress marks. Marks 1-3, then a watchdog reset loop: the first core-A store
    to HIGHRAM never completed.
 3. 997f74e1...: hang points in PMU-SRAM. First hang 0x31 bank 0 (HIGHRAM0 fill), then the executive copy;

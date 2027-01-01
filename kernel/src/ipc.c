@@ -62,6 +62,10 @@ static uint8_t server_prio(const struct k_task *s)
 static void take_caller(struct k_task *s, struct k_task *c, k_msg_t *req, uint32_t *token)
 {
     copy_msg(req, c->msg_in);
+    if (c->stamp) {                             /* only now, in the server's memory: the request lies on the app's stack */
+        req->w[0] = (req->w[0] & 0x00FFFFFFu) | c->stamp << 24;
+        c->stamp = 0;
+    }
     if (token)
         *token = token_of(c);
     c->state = K_WAIT_REPLY;

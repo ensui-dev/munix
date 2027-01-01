@@ -75,7 +75,7 @@ static void power(int on)
 static void send(const uint8_t *b, uint32_t n) { (void)rk_uart1_send(b, n); rec(b, n, 1); }
 static void changed(void) { dirty = 1; }
 static void key(unsigned k) { keys[k & 3u]++; dirty = 1; }
-static const struct bt_ops ops = { power, send, changed, key };
+static const struct bt_ops ops = { power, send, changed, key, rk_uart1_again };
 
 static int row_y;
 static void row(struct line *l, uint16_t fg)

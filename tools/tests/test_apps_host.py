@@ -240,6 +240,41 @@ class AppsHost(unittest.TestCase):
         with self.assertRaisesRegex(mkapp.AppError, "stack"):
             mkapp.build(self.elf_blob, "X", "org.munix.x", stack=1000)
 
+    def test_mkapp_damaged(self):
+        """whatever is wrong with the file: AppError or a container, never another exception, never a part of it"""
+        blob = self.elf_blob
+        secs, _syms = mkapp.read_elf(blob)
+        shoff, = struct.unpack_from("<I", blob, 32)
+        text = next(s for s in secs if s["name"] == ".text")
+        symtab = next(s for s in secs if s["type"] == mkapp.SHT_SYMTAB)
+
+        def changed(at, fmt, v):
+            b = bytearray(blob)
+            struct.pack_into(fmt, b, at, v)
+            return bytes(b)
+        bad = [blob[:n] for n in (0, 4, 10, 40, 52, len(blob) // 2, len(blob) - 1)]
+        bad += [changed(32, "<I", len(blob)), changed(46, "<H", 0), changed(48, "<H", 0xFFFF), changed(50, "<H", len(secs)),
+                changed(shoff + 40 * text["index"], "<I", 0x7FFFFFFF), changed(shoff + 40 * text["index"] + 20, "<I", 0x7FFFFFF0),
+                changed(shoff + 40 * symtab["index"] + 20, "<I", symtab["size"] - 1),
+                changed(shoff + 40 * symtab["index"] + 24, "<I", 999)]
+        for i, b in enumerate(bad):
+            with self.assertRaises(mkapp.AppError, msg=i):
+                mkapp.build(b, "X", "org.munix.x")
+        rnd = random.Random(1)
+        good = 0
+        for _ in range(3000):
+            b = bytearray(blob)
+            for _ in range(rnd.randint(1, 3)):
+                at = rnd.randrange(16, 52) if rnd.random() < 0.3 else shoff + rnd.randrange(40 * len(secs))
+                b[at] = rnd.randrange(256)
+            for make in (mkapp.build, mkapp.build_confined):
+                try:
+                    make(bytes(b), "X", "org.munix.x")
+                    good += 1
+                except mkapp.AppError:
+                    pass
+        self.assertGreater(good, 0)
+
     def test_mkapp_header(self):
         m = self.mapp
         (magic, ver, typ, abi, flags, perms, appver) = struct.unpack_from("<IHHIIII", m, 0)

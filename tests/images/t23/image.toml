@@ -25,7 +25,7 @@ name = "ui.mapp"
 app = "ui"
 arena = "t23_arena"            # it is placed there: the build checks that it fits (tools/appfit.py)
 arena_reserve = 128           # main.c's two 64-byte guards
-arena_pool = 27               # KiB the UI borrows from the rest
+arena_pool = 16               # KiB the UI borrows from the rest: nothing here (no library, covers, font files or card apps)
 
 # data + bss end below the sector buffer
 [image]

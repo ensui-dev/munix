@@ -129,6 +129,33 @@ uint64_t sys_call4(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
 #define lib_letters t_letters
 #define lib_play t_play
 #define lib_update t_update
+/* the apps from the card: ap[] in the order the service finds them */
+#include "munix/svc_apps.h"
+#include "munix/sys.h"
+static struct app_item ap[APPS_MAX], opened, last_app;
+static int ap_n, ap_state, ap_lists, last_end, mem_out, mem_no;
+static uint32_t ap_unread, ap_left;
+static uint32_t pool[APPS_MAX * sizeof(struct app_item) / 4u];
+static int32_t t_apps(struct app_item *it, uint32_t max, uint32_t *left_out, uint32_t *unread)
+{
+    ap_lists++;
+    if (left_out) *left_out = ap_left;
+    *unread = ap_unread;
+    if (ap_state) { ap_state--; return SYS_ESTATE; }
+    int n = ap_n < (int)max ? ap_n : (int)max;
+    memcpy(it, ap, (size_t)n * sizeof *it);
+    return n;
+}
+static int open_ans, last_code;
+static int32_t t_open(const struct app_item *it) { opened = *it; return open_ans; }
+static int32_t t_last(struct app_item *it, int32_t *code) { *code = last_code; int e = last_end; last_end = 0; *it = last_app; return e; }
+static void *t_get(uint32_t n, uint32_t how) { (void)how; if (mem_no || n > sizeof pool) return 0; mem_out++; memset(pool, 0xA5, sizeof pool); return pool; }
+static int32_t t_put(void *p, uint32_t n) { (void)n; mem_out -= p == (void *)pool; memset(pool, 0x5A, sizeof pool); return 0; }
+#define apps_list t_apps
+#define apps_open t_open
+#define apps_last t_last
+#define sys_mem_get t_get
+#define sys_mem_put t_put
 #include "../../products/ap30-player/ui/ui_library.c"
 
 #include "munix/ui_scene.h"
@@ -189,6 +216,154 @@ static void news(void)
     int r = 0, k = ul_news(&r);
     if (k == 2) ui_shell_lib_row(&sh, r);
     else if (k) sh.dirty = UI_DIRTY_ALL;
+    draw();
+}
+
+/* the apps' row at home, their list, opening one and the way back */
+static void apps_run(void)
+{
+    struct ui_item it;
+    char l[64], v[UI_VAL_MAX];
+    const char *t[3];
+    static const struct { const char *n; uint8_t why; } a[] = {
+        { "snake", 0 }, { "Drums", APP_WHY_ASKS }, { "Mines", 0 }, { "Chess", APP_WHY_BIG }, { "Snake", 0 }, { "Abacus", 0 } };
+    int r;
+    while (lops.up(0)) { }
+    ui_shell_lib_row(&sh, 0);
+    CHECK(lops.count(0) == 7 && is(6, "Settings"));     /* an image without them: no row */
+    ul_apps(1);
+    CHECK(lops.count(0) == 8 && is(5, "Folders") && is(6, "Apps") && is(7, "Settings"));
+    ap_n = 0;
+    ui_shell_lib_row(&sh, 6);
+    key(UI_KEY_A);
+    CHECK(!strcmp(lops.title(0), "Apps") && lops.count(0) == 0 && lops.msg(0, t) == 1 && !strcmp(t[0], "No apps yet") && mem_out == 1);
+    CHECK(!lops.help(0, 0, t));
+    key(UI_KEY_A);                               /* nothing to open */
+    key(UI_KEY_B);
+    CHECK(SEL() == 6 && mem_out == 0 && !strcmp(lops.title(0), "Home"));
+    mem_no = 1;
+    key(UI_KEY_A);
+    CHECK(lops.msg(0, t) == 1 && !strncmp(t[0], "Not enough", 10));
+    key(UI_KEY_B);
+    mem_no = 0;
+    for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) {
+        ap[i] = (struct app_item){ .why = a[i].why, .vol = i == 2, .cluster = 100u + i, .size = 2000, .version = 1u << 16 | 2u << 8, .how = i == 4 ? APP_ITEM_CONFINED : APP_ITEM_VM };
+        strcpy(ap[i].name, a[i].n);
+    }
+    ap_n = 6;
+    ap_state = 1;                                /* (a card moved meanwhile: asked again) */
+    key(UI_KEY_A);
+    static const char *const order[] = { "Abacus", "Mines", "snake", "Snake", "Chess", "Drums" };
+    CHECK(lops.count(0) == 6 && SEL() == 0 && !lops.msg(0, t));
+    for (int i = 0; i < 6; i++) {
+        row(i, &it, l, v);
+        CHECK(!strcmp(l, order[i]) && (it.enabled & 1u) == (i < 4) && !v[0] == (i < 4));
+        CHECK(lops.help(0, i, t) == 1 && t[0][0]);
+    }
+    CHECK(lops.help(0, 0, t) && !strcmp(t[0], "Abacus 1.2, on the card"));
+    CHECK(lops.help(0, 1, t) && !strcmp(t[0], "Mines 1.2, in the player"));
+    CHECK(lops.help(0, 4, t) && !strcmp(t[0], "It needs more memory"));
+    key(UI_KEY_FN);                              /* home, and back to it: its row stays */
+    CHECK(!strcmp(lops.title(0), "Home") && SEL() == 6 && mem_out == 0);
+    key(UI_KEY_FN);
+    CHECK(!strcmp(lops.title(0), "Apps") && mem_out == 1 && lops.count(0) == 6);
+    ui_shell_lib_row(&sh, 4);
+    opened = (struct app_item){ 0 };
+    key(UI_KEY_A);                               /* one that can't run */
+    CHECK(!opened.cluster && !ul_leaving() && sh.scr == UI_SCR_LIB);
+    ui_shell_lib_row(&sh, 3);
+    draw();
+    ap[5] = ap[4]; ap[4] = ap[0]; ap[0] = ap[5]; ap_n = 5;       /* the card has others now: the chosen one is found again */
+    srv.vol[0].c_lists++; srv.c_state++;
+    news();
+    CHECK(lops.count(0) == 5 && SEL() == 1 + (app[1].cluster != 104u) && app[SEL()].cluster == 104u);
+    open_ans = SYS_ESTATE;                       /* it went at that moment: the list is read again, no app starts */
+    r = ap_lists;
+    key(UI_KEY_A);
+    news();
+    CHECK(!ul_leaving() && ap_lists == r + 1);
+    open_ans = APP_OK;
+    int q = SEL();
+    app[q].why = APP_WHY_BARE;                   /* native code without protection: said, and never opened */
+    opened = (struct app_item){ 0 };
+    row(q, &it, l, v);
+    CHECK(!(it.enabled & 1u) && !strcmp(v, "Unprotected") && lops.help(0, q, t) == 1 && strstr(t[0], "protected"));
+    key(UI_KEY_A);
+    CHECK(!ul_leaving() && !opened.cluster);
+    app[q].why = 0;
+    key(UI_KEY_A);                               /* any other opens at once, of either kind */
+    CHECK(ul_leaving() && opened.cluster == 104u && !(opened.how & APP_ITEM_VM));
+    for (int end = APPS_END_LEFT; end <= APPS_END_NOT_STARTED; end++) {     /* started again after it */
+        mem_out = 0;
+        CHECK(ul_init(&lops) == 1 && !ul_leaving());
+        last_app = ap[0];
+        last_end = end;
+        CHECK(ul_apps_back(&r) == 1 && app_same(&app[r], &last_app) && !strcmp(lops.title(0), "Apps"));
+        ui_shell_lib_row(&sh, r);
+        draw();
+        CHECK(lops.help(0, r, t) && !!strstr(t[0], "had to be stopped") == (end == APPS_END_CRASHED) &&
+              !!strstr(t[0], "couldn't be started") == (end == APPS_END_NOT_STARTED));
+        CHECK(ul_apps_back(&r) == 0);            /* (said once) */
+        key(UI_KEY_B);
+        CHECK(SEL() == 6 && mem_out == 0);
+    }
+    for (int crash = 0; crash < 2; crash++) {    /* what counts is how it ended, not the number: 121 is the VM's reason or the app's own */
+        CHECK(ul_init(&lops) == 1);
+        last_app = ap[0];
+        last_app.how = crash ? APP_ITEM_VM : APP_ITEM_CONFINED;
+        last_end = crash ? APPS_END_CRASHED : APPS_END_LEFT;
+        last_code = 121;
+        CHECK(ul_apps_back(&r) == 1 && lops.help(0, r, t) == 1 && !!strstr(t[0], "had to be stopped") == crash);
+        ui_shell_lib_row(&sh, r);
+        draw();
+        key(UI_KEY_B);
+    }
+    CHECK(ul_init(&lops) == 1);                  /* read, but its code didn't pass the check: said, without "copy it again" */
+    last_app = ap[0];
+    last_end = APPS_END_NOT_STARTED;
+    last_code = APP_WHY_UNSAFE;
+    CHECK(ul_apps_back(&r) == 1 && lops.help(0, r, t) == 1 && strstr(t[0], "safety") && strstr(t[1], "check") && !strstr(t[1], "again"));
+    ui_shell_lib_row(&sh, r);
+    draw();
+    key(UI_KEY_B);
+    last_code = 0;
+    for (int i = 0; i < (int)APPS_MAX; i++) {    /* as many as fit, and the wheel through all */
+        ap[i] = (struct app_item){ .cluster = 100u + (unsigned)i, .size = 2000 };
+        snprintf(ap[i].name, sizeof ap[i].name, "App %d", (i * 37) % 64);
+    }
+    ap_n = APPS_MAX;
+    key(UI_KEY_A);
+    for (int i = 0; i < 70; i++) key(UI_KEY_DOWN);
+    CHECK(lops.count(0) == 64 && SEL() == 6);
+    key(UI_KEY_B);
+    for (int i = 0; i < 3; i++) {                /* not all of them: a last row says so and why, and nothing opens there */
+        ap_left = i == 0 ? 3 : 0;
+        ap_unread = i == 0 ? 0 : 1;
+        ap_n = i == 2 ? 0 : APPS_MAX;
+        key(UI_KEY_A);
+        if (i == 2) {
+            CHECK(lops.count(0) == 0 && lops.msg(0, t) == 1 && !strcmp(t[0], "No apps found.") && !strcmp(t[1], "Not all files could be read."));
+        } else {
+            CHECK(lops.count(0) == 65);
+            key(UI_KEY_UP);
+            row(64, &it, l, v);
+            CHECK(SEL() == 64 && !(it.enabled & 1u) && !strcmp(l, "Some may be missing") && lops.help(0, 64, t) == 1 &&
+                  !strcmp(t[0], i ? "Not all files could be read." : "The list ends after 64 apps."));
+            draw();
+            opened = (struct app_item){ 0 };
+            key(UI_KEY_A);
+            CHECK(!ul_leaving() && !opened.cluster);
+            srv.vol[0].c_lists++; srv.c_state++; /* (read anew while that row is selected: the card has changed) */
+            news();
+            CHECK(lops.count(0) == 65);
+        }
+        key(UI_KEY_B);
+    }
+    ap_unread = ap_left = 0;
+    ap_n = APPS_MAX;
+    ul_apps(0);
+    ui_shell_lib_row(&sh, 0);
+    CHECK(lops.count(0) == 7);
     draw();
 }
 
@@ -525,19 +700,26 @@ static void run(int theme)
     srv.c_state++;                               /* it failed again */
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[0], "No room for your lists.") && lops.count(0) == 3);
-    for (unsigned q = 0; q <= LIB_P_HOME; q++) {
-        srv.vol[0].problem = (uint8_t)q; srv.vol[0].need_mb = 9999; srv.c_state++;
+    for (unsigned q = 0; q <= 2 * LIB_P_DAMAGED + 1; q++) {      /* (each about the player's storage, then about the card) */
+        srv.vol[0].problem = (uint8_t)(q / 2); srv.vol[0].on_card = q & 1; srv.vol[0].need_mb = 9999; srv.c_state++;
         news();
         CHECK(lops.msg(0, t) && t[0][0] && ui_text_width(sh.u.ty->label, t[0]) <= W - 2 * 16);
         CHECK(ui_text_width(sh.u.ty->caption, t[1]) <= W - 2 * 16);
-        CHECK(lops.count(0) == (q == LIB_P_HOME ? 2 : 3));     /* (the storage itself failed: no "Try again") */
+        CHECK(lops.count(0) == (q / 2 >= LIB_P_HOME || q == 2 * LIB_P_EJECT ? 2 : 3)); /* (trying again wouldn't help: no "Try again") */
+        CHECK(!(q & 1) || q / 2 == LIB_P_HOME || !strstr(t[1], "player"));
+        CHECK((q & 1) || (!strstr(t[0], "omputer") && !strstr(t[1], "omputer")));    /* (it can't repair the player's) */
     }
+    CHECK(!strcmp(t[0], "Damaged folders found.") && !strcmp(t[1], "Repair the card on a computer."));
+    srv.vol[0].problem = 200; srv.c_state++;     /* a reason this page doesn't know */
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[0], "Your lists can't be saved.") && !t[1][0]);
+    srv.vol[0].on_card = 0;
     srv.vol[0].state = LIB_ST_READY; srv.vol[0].problem = 0; srv.vol[0].c_lists++; srv.c_state++;
     news();
     key(UI_KEY_A);
     CHECK(sh.scr == UI_SCR_LIB && lops.count(0) == 306 && !lops.msg(0, t));
     key(UI_KEY_B);
-    for (unsigned q = 0; q <= LIB_P_HOME; q++) {  /* a later reading failed: the old lists stay, Settings says so */
+    for (unsigned q = 0; q <= LIB_P_DAMAGED; q++) {  /* a later reading failed: the old lists stay, Settings says so */
         srv.vol[0].problem = (uint8_t)q; srv.c_state++;
         news();
         ui_shell_setting_value(&sh, UI_SET_READ, v, sizeof v);
@@ -576,6 +758,7 @@ static void run(int theme)
     big = 0;
     srv.vol[0].songs = 900; srv.vol[0].left_out = 0; srv.vol[0].c_lists++; srv.c_state++;
     news();
+    apps_run();
     sops.lib = 0;                                /* an image without the library: the menu is its home */
     ui_shell_init(&sh, &ca, inset, 62, &p, &sops, &now);
     ui_scene_init(&sc, &cost);

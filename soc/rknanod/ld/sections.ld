@@ -12,6 +12,11 @@ SECTIONS
         __text_start = .;
         KEEP(*(.text.vectors))      /* must be first: the code's base */
         *(.text.reset)
+        /* Next, what runs once, at the start. A core's store watch covers whole powers of two, so it can't cover the
+           first part of the code when the code doesn't begin on such a boundary: nothing used later may lie there */
+        *(.text.firmware_start .text.board_early_init .text.rk_dmac1_init .text.rk_kport_time_init .text.k_init .text.kg_start
+          .text.part_start)
+        __text_often = .;
         *(.text .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
@@ -34,6 +39,8 @@ SECTIONS
         . = ALIGN(4);
         __bss_end = .;
     } > DATA
+
+    ASSERT(__text_often >= (DEFINED(guard_watch_base) ? guard_watch_base : __text_often), "code used after the start lies below what the guard watches")
 
     /DISCARD/ : {
         *(.ARM.exidx*) *(.ARM.extab*) *(.comment) *(.note*)

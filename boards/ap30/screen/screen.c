@@ -11,7 +11,8 @@ void board_screen_init(void)
 {
     rk_vop_init();
     panel_init();
-    rk_vop_timing(1, 1, 1);
+    rk_vop_timing(1, 2, 1);                      /* as the stock firmware; 1/1/1 drew right too, further from the panel's
+                                                    limits (66 ns a byte) */
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
 }
 

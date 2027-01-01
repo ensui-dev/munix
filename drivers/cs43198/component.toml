@@ -10,6 +10,7 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["dac"]
 requires = ["i2c", "port-soc", "kernel"]
+drives = ["dac"]
 sources = ["cs43198.c"]
 include = ["include"]
 

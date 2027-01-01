@@ -25,8 +25,12 @@ struct appmem {
     volatile uint32_t wanted;                    /* bytes in one piece that somebody waits for */
 };
 
-/* own: a byte for each KiB of the arena, own_bytes of them; one appmem in a firmware */
-void appmem_start(struct appmem *m, const struct app_image *img, struct k_task *t, uint8_t *own, uint32_t own_bytes);
+/* own: a byte for each KiB of the arena, own_bytes of them; one appmem in a firmware. base: NULL, or the table of a firmware
+   whose base borrows too: [APPMEM_APP] = APPMEM_HOLDER_APP, [APPMEM_BASE] = its own */
+void appmem_ask_app(void *ctx, uint32_t bytes);
+#define APPMEM_HOLDER_APP { .want = appmem_ask_app }
+void appmem_start(struct appmem *m, const struct app_image *img, struct k_task *t, uint8_t *own, uint32_t own_bytes,
+                  const struct mem_holder *base);
 void appmem_end(struct appmem *m);
 /* somebody in the base wants a piece this large (0: no longer): the app is told, if there is none (APP_EV_MEMORY) */
 void appmem_want(struct appmem *m, uint32_t bytes);

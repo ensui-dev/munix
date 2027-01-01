@@ -98,7 +98,7 @@ static void log_line(const struct line *l)
     port_crit_exit(c);
 }
 static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
-static void app_log(struct k_task *t, const char *text, uint32_t len)
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len)
 {
     (void)t;
     struct line l;
@@ -318,7 +318,7 @@ static int start_app(void)
     dispapp_window(&dispa, 0, 0, PANEL_W, PANEL_H, (img.h.flags & MAPP_F_FULLSCREEN) ? &t_app : 0);
     brapp_reset(&bra);
     sysapp_app(&sysa, img.h.id, MAPP_ID_LEN);
-    appmem_start(&amem, &img, &t_app, arena_own, sizeof arena_own);
+    appmem_start(&amem, &img, &t_app, arena_own, sizeof arena_own, 0);
     l_init(&l); l_str(&l, "UI APP STARTED, GRANTED "); l_hex(&l, g); log_line(&l);
     app_running = 1;
     starts++;
@@ -420,7 +420,7 @@ static void base_entry(void *arg)
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
     mshc_use_dma_for(MSHC_EMMC, (int)IFLASH_DMA_CH);   /* their own channels: the two are read from two tasks */
     mshc_sleep_while_waiting(1);
-    bat_init(&bat, 0);
+    bat_init(&bat);
     phase(0x10);
     iflash_up();
     int card = card_up();
@@ -540,7 +540,6 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     sys_hz = rk_clk_sys_hz();
     port_user_init();
     k_init();
-    k_sys_log = app_log;
 
     (void)cfg_open(&store, &io, 0, 8, 2);
     settings_load(&set, &store);

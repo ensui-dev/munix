@@ -109,7 +109,8 @@ class Config:
     image: dict
     pins: dict = field(default_factory=dict)        # (bank,num) -> (owner, role)
     roles_used: dict = field(default_factory=dict)  # role -> component
-    irqs: dict = field(default_factory=dict)
+    irqs: dict = field(default_factory=dict)        # line -> (component, priority, band)
+    exceptions: dict = field(default_factory=dict)  # name -> (component, priority, band)
     dma: dict = field(default_factory=dict)
     buffers: list = field(default_factory=list)
     options: dict = field(default_factory=dict)     # "comp.opt" -> value
@@ -280,6 +281,14 @@ def check_unit_compat(components) -> list:
 APP_PERMS = ("display", "input", "player", "music", "settings", "system", "font")   # munix/mapp.h MAPP_P_*
 
 
+CONFINED_KIB = (4, 8, 16, 32, 64)
+
+
+def confined_bits(app: dict) -> str:
+    """A confined app's two windows, in confine.py's and mkapp.py's words. Small ones fit into more places."""
+    return " ".join(f"--{n}-bits {(app.get(n + '_kib', 32) * 1024).bit_length() - 1}" for n in ("code", "data"))
+
+
 def check_app_manifest(c: dict, cname: str) -> list:
     """An app component (layer "app"): its own ELF and container (sdk/tools/mkapp.py), never part of the image.
     It compiles against the SDK only (sdk/include), so it must not claim kernel resources."""
@@ -288,9 +297,14 @@ def check_app_manifest(c: dict, cname: str) -> list:
     vm = app.get("vm")
     if vm not in (None, "wasm"):
         errors.append(f"{cname}: [app] vm must be \"wasm\" (a module for the VM) or absent (native)")
-    if not vm and not meta.get("ldscript"):
+    if app.get("confined") and (vm or app.get("service") or app.get("pool") or meta.get("ldscript")):
+        errors.append(f"{cname}: [app] confined: a native app by sdk/tools/confine.py, without vm, service, pool and ldscript")
+    for key in ("code_kib", "data_kib"):
+        if key in app and (not app.get("confined") or app[key] not in CONFINED_KIB):
+            errors.append(f"{cname}: [app] {key} is a confined app's room: one of {', '.join(map(str, CONFINED_KIB))}")
+    if not vm and not app.get("confined") and not meta.get("ldscript"):
         errors.append(f"{cname}: an app needs an ldscript (sdk/app.ld)")
-    for key in ("irq", "pin", "dma", "buffer", "options"):
+    for key in ("irq", "exception", "pin", "dma", "buffer", "options"):
         if c.get(key):
             errors.append(f"{cname}: an app cannot claim [{key}]: it reaches the system through syscalls only")
     if meta.get("uses"):
@@ -310,7 +324,9 @@ def check_app_manifest(c: dict, cname: str) -> list:
     if app.get("service") and (vm or app.get("perms") or app.get("fullscreen")):
         errors.append(f"{cname}: [app] a service (loaded on demand, D-041) is native, without perms and not fullscreen")
     if app.get("pool") and (vm or app.get("service")):
-        errors.append(f"{cname}: [app] pool is for native apps: the VM and the services have their memory from their host")
+        errors.append(f"{cname}: [app] pool is for native apps: a module has its own way (heap, sys_mem_get), a service its host")
+    if "heap" in app and (not vm or not isinstance(app["heap"], int) or not 0 <= app["heap"] <= 0x100000):
+        errors.append(f"{cname}: [app] heap is for a module (vm = \"wasm\"): bytes it uses behind its own data")
     st = app.get("stack", 2048)
     if not isinstance(st, int) or st < 1024 or st % 8:
         errors.append(f"{cname}: [app] stack must be a multiple of 8, at least 1024")
@@ -739,6 +755,27 @@ def check_without(without, cname: str) -> list:
     return errors + [e.replace("product: ", f"{cname}: without: ", 1) for e in check_ui(without.get("ui", {}))]
 
 
+# Interrupt priorities: 0 is the most urgent, this chip has the upper five bits. The kernel's critical sections hold
+# back BASEPRI and everything after it: only those handlers ("kernel") may call the kernel, the ones before it
+# ("unaware") are never held back and may not.
+PRIO_STEP = 8
+BASEPRI = 0x40
+EXCEPTIONS = ("svcall", "pendsv", "systick", "debugmonitor")
+
+
+def check_prio(entry: dict, who: str, keys: tuple) -> list:
+    """An [[irq]] or [[exception]] claim's prio and band."""
+    errors = [f"{who}: unknown key {k!r}" for k in sorted(set(entry) - set(keys))]
+    prio, band = entry.get("prio"), entry.get("band")
+    if type(prio) is not int or not 0 <= prio <= 0xFF or prio % PRIO_STEP:
+        return errors + [f"{who}: prio must be a multiple of {PRIO_STEP} from 0x00 to 0xF8"]
+    right = "unaware" if prio < BASEPRI else "kernel"
+    if band != right:
+        errors.append(f"{who}: priority {prio:#04x} needs band = \"{right}\" (the kernel holds back {BASEPRI:#04x} and up), "
+                      f"not {band!r}")
+    return errors
+
+
 def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
     errors: list[str] = []
     s = soc.get("soc", {})
@@ -773,6 +810,21 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                         f"loader-owned {lo['name']} {lo['base']:#x}-{lo['end']:#x}")
         if image["code_base"] > soc["image"]["code_base"] and not product.get("product", {}).get("first_stage"):
             errors.append("image: code_base above the SoC's needs a first_stage: the boot loader is given the SoC's")
+        # the layout the SoC fixes stays, and code, data and stack lie in RAM, apart from each other
+        for k in ("vectors", "stage3_base", "slot_size", "records"):
+            if product.get("image", {}).get(k, soc["image"][k]) != soc["image"][k]:
+                errors.append(f"product: image.{k} is fixed by the SoC ({soc['image'][k]:#x})")
+        if image["stack_top"] <= image["stack_base"]:
+            errors.append(f"image: stack range {image['stack_base']:#x}-{image['stack_top']:#x} is empty or upside down")
+        spans = loaded_ranges + [("stack", image["stack_base"], image["stack_top"])]
+        for what, a0, a1 in spans:
+            if not any(m["base"] <= a0 and a1 <= m["base"] + m["size"] for m in memories.values()):
+                errors.append(f"image: {what} range {a0:#x}-{a1:#x} not inside one memory")
+        apart = spans if product.get("product", {}).get("sections", "sections.ld") == "sections.ld" else spans[1:]
+        for i, (wa, a0, a1) in enumerate(apart):
+            for wb, b0, b1 in apart[i + 1:]:
+                if overlaps(a0, a1, b0, b1):
+                    errors.append(f"image: {wa} range {a0:#x}-{a1:#x} overlaps the {wb} range {b0:#x}-{b1:#x}")
         if image["vectors"] != image["data_base"]:
             errors.append("image: the vector table must start section 0 data")
         if image["vectors"] & 0xFF:
@@ -856,7 +908,7 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             part = meta.get("layer") == "codec-module" and "module" not in c
             if not meta.get("ldscript") and not part:   # (a module part links into the modules that require it)
                 errors.append(f"{cname}: a core-B component needs an ldscript")
-            for key in ("irq", "pin", "dma", "buffer"):     # options are only defines in config.h, which
+            for key in ("irq", "exception", "pin", "dma", "buffer"):     # options are only defines in config.h, which
                 if c.get(key):                               # the core-B build includes too
                     errors.append(f"{cname}: [{key}] claims are not supported for core B yet")
             if meta.get("uses"):
@@ -899,6 +951,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
 
     roles_used: dict = {}
     irqs: dict = {}
+    exceptions: dict = {}
+    fallback: dict = {}
     dma: dict = {}
     buffers: list[Buffer] = []
     options: dict = {}
@@ -918,6 +972,11 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                 errors.append(f"{cname}: role {role!r} already used by {roles_used[role]}")
             else:
                 roles_used[role] = cname
+        for role in meta.get("parks", []):       # put in a safe state at start, before their owner runs: shared
+            if role not in roles:
+                errors.append(f"{cname}: parks unknown board role {role!r}")
+            elif meta.get("layer") != "board":
+                errors.append(f"{cname}: only a board component parks a role ({role!r})")
         for entry in c.get("pin", []):
             p = check_pin(entry["pin"], cname)
             if p is None:
@@ -933,9 +992,20 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             if not 0 <= line < irq_lines:
                 errors.append(f"{cname}: IRQ {line} out of range 0..{irq_lines - 1}")
             elif line in irqs:
-                errors.append(f"{cname}: IRQ {line} already claimed by {irqs[line]}")
+                errors.append(f"{cname}: IRQ {line} already claimed by {irqs[line][0]}")
             else:
-                irqs[line] = cname
+                irqs[line] = (cname, entry.get("prio"), entry.get("band"))
+            errors += check_prio(entry, f"{cname}: IRQ {line}", ("line", "prio", "band"))
+        for entry in c.get("exception", []):
+            exc = entry.get("name")
+            into = fallback if entry.get("default") is True else exceptions
+            if exc not in EXCEPTIONS:
+                errors.append(f"{cname}: unknown exception {exc!r} (known: {', '.join(EXCEPTIONS)})")
+            elif exc in into:
+                errors.append(f"{cname}: exception {exc} already claimed by {into[exc][0]}")
+            else:
+                into[exc] = (cname, entry.get("prio"), entry.get("band"))
+            errors += check_prio(entry, f"{cname}: exception {exc}", ("name", "prio", "band", "default"))
         for entry in c.get("dma", []):
             ctl = entry["controller"]
             if ctl not in dma_ctl:
@@ -979,6 +1049,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                     errors.append(f"option {key}: expected a text of printable ASCII (no quotes, no backslash), got {val!r}")
                 elif "pattern" in spec and not re.fullmatch(spec["pattern"], val):
                     errors.append(f"option {key}: {val!r} isn't {spec.get('form', 'of the form ' + spec['pattern'])}")
+            if spec.get("test_only") and val and not product.get("product", {}).get("test"):
+                errors.append(f"option {key}: only for test images ([product] test = true), never in a firmware people use")
             options[key] = val
     for key in overrides:
         errors.append(f"product: option {key!r} matches no component option")
@@ -1018,6 +1090,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             if overlaps(b.base, b.base + b.size, fz["base"], fz["end"]):
                 errors.append(f"{tag}: overlaps forbidden {fz['name']}")
         if b.load:
+            if image and not any(a0 <= b.base and b.base + b.size <= a1 for _, a0, a1 in loaded_ranges):
+                errors.append(f"{tag}: a loaded buffer must lie inside the image's code or data range")
             for lo in loader:
                 if overlaps(b.base, b.base + b.size, lo["base"], lo["end"]):
                     errors.append(f"{tag}: loaded buffer overlaps loader-owned "
@@ -1084,6 +1158,7 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         raise GenError(errors)
     return Config(product=product, soc=soc, board=board, components=components,
                   image=image, pins=pins, roles_used=roles_used, irqs=irqs,
+                  exceptions={**fallback, **exceptions},
                   dma=dma, buffers=buffers, options=options)
 
 
@@ -1192,6 +1267,9 @@ def emit_config_h(cfg: Config) -> str:
         ident = c_ident(buf.name)
         out.append(f"#define CFG_BUF_{ident}_BASE {buf.base:#010x}u\n")
         out.append(f"#define CFG_BUF_{ident}_SIZE {buf.size:#x}u\n")
+    for r in cfg.product.get("resource", []):    # what tools/appfit.py leaves out, for the product to compare
+        if "app" in r and "arena" in r:
+            out.append(f"#define CFG_RES_{c_ident(r['name'])}_RESERVE {r.get('arena_reserve', 0):#x}u\n")
     out.append("\n/* Options */\n")
     for key, val in cfg.options.items():
         v = (1 if val else 0) if isinstance(val, bool) else f'"{val}"' if isinstance(val, str) else val
@@ -1233,6 +1311,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     srcs, incs, stamps, rules, generated = [], [], [], [], []
     b_srcs, b_incs, b_ld = [], [], []
     mods, apps, wasm_apps = [], [], []
+    confined_apps = []
     # module parts (codec-module components without [module], e.g. a third-party table set): no build of their own,
     # their sources and include dirs go into each module that requires them
     parts = {}
@@ -1252,6 +1331,8 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             flags = [f"--name '{app['name']}'", f"--id {app['id']}", f"--version {app.get('version', '1.0.0')}"]
             if app.get("vm") == "wasm":
                 flags.append("--wasm")
+                if app.get("heap"):
+                    flags.append(f"--heap {app['heap']}")
             else:
                 flags.append(f"--stack {app.get('stack', 2048)}")
             if app.get("perms"):
@@ -1262,9 +1343,11 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                 flags.append("--pool")
             if app.get("service"):
                 flags.append("--service")
+            if app.get("confined"):
+                flags.append("--confined " + confined_bits(app))
             entry = (app["file"], [rel(x) for x in meta.get("sources", [])], [rel(x) for x in meta.get("include", [])],
                      rel(meta["ldscript"]) if meta.get("ldscript") else "", " ".join(flags))
-            (wasm_apps if app.get("vm") == "wasm" else apps).append(entry)
+            (wasm_apps if app.get("vm") == "wasm" else confined_apps if app.get("confined") else apps).append(entry)
             continue
         if meta.get("core", "a") == "b" and meta.get("layer") in ("codec-module", "dsp-module"):
             # a codec module or DSP stage: its own ELF and container (tools/mkmod.py), embedded by name
@@ -1372,6 +1455,12 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
         out.append(f"GEN_WAPP_{name}_SRCS := " + " ".join(asrcs) + "\n")
         out.append(f"GEN_WAPP_{name}_INCS := " + " ".join(aincs) + "\n")
         out.append(f"GEN_WAPP_{name}_FLAGS := {aflags}\n")
+    out.append("GEN_CONFINED_APPS := " + " ".join(a[0] for a in confined_apps) + "\n")
+    for name, asrcs, aincs, _ld, aflags in confined_apps:
+        out.append(f"GEN_CAPP_{name}_SRCS := " + " ".join(asrcs) + "\n")
+        out.append(f"GEN_CAPP_{name}_INCS := " + " ".join(aincs) + "\n")
+        out.append(f"GEN_CAPP_{name}_FLAGS := {aflags}\n")
+        out.append(f"GEN_CAPP_{name}_BITS := " + aflags[aflags.index("--code-bits"):].strip() + "\n")
     out.append("GEN_APPS := " + " ".join(a[0] for a in apps) + "\n")
     for name, asrcs, aincs, ald, aflags in apps:
         out.append(f"GEN_APP_{name}_SRCS := " + " ".join(asrcs) + "\n")
@@ -1400,8 +1489,12 @@ def emit_memory_report(cfg: Config) -> str:
     for p, (owner, role) in sorted(cfg.pins.items()):
         user = cfg.roles_used.get(role)
         out.append(f"  {pin_str(p):<9} {role:<18} {owner}{' -> ' + user if user else ''}\n")
-    if cfg.irqs:
-        out.append("\nIRQ lines:\n" + "".join(f"  {k:>2} {v}\n" for k, v in sorted(cfg.irqs.items())))
+    levels = [(prio, f"IRQ {line}", band, owner) for line, (owner, prio, band) in cfg.irqs.items()] + \
+        [(prio, exc, band, owner) for exc, (owner, prio, band) in cfg.exceptions.items()]
+    if levels:
+        out.append("\nInterrupt priorities (the most urgent first; the kernel's critical sections hold back "
+                   f"{BASEPRI:#04x} and up):\n")
+        out += [f"  {prio:#04x} {what:<13} {band:<8} {owner}\n" for prio, what, band, owner in sorted(levels)]
     return "".join(out)
 
 
@@ -1483,9 +1576,19 @@ def load_toml(path):
         return tomllib.load(f)
 
 
+def load_debt(root):
+    """the known exceptions to the hardware rule (tools/hardware.py)"""
+    path = os.path.join(root, "tools", "interface_debt.toml")
+    return load_toml(path) if os.path.exists(path) else {}
+
+
 def load_product(path, root):
     product = load_toml(path)
     p = product.get("product", {})
+    if p.get("test") and not _under(os.path.abspath(path), os.path.join(os.path.abspath(root), "tests")):
+        raise GenError([f"{path}: [product] test = true is only for images in tests/"])
+    if _under(os.path.abspath(path), os.path.join(os.path.abspath(root), "tests")):
+        p["kind"] = "test"
     board_path = os.path.join(root, p["board"])
     board = load_toml(board_path)
     soc_name = board["board"]["soc"]
@@ -1507,6 +1610,8 @@ def write_if_changed(path, text):
 
 
 def main(argv=None):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import hardware                              # (not at the top: the builder loads this file alone)
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("product", nargs="?", help="product manifest (TOML)")
     ap.add_argument("--out", help="output directory")
@@ -1530,6 +1635,8 @@ def main(argv=None):
         errors = check_provenance(comps, dirs, args.root, load_registry(args.root))
         with open(os.path.join(args.root, "NOTICE"), encoding="utf-8") as f:
             errors += notice_missing(f.read(), comps)
+        found, devices = hardware.check(soc, board, comps, dirs, product, load_debt(args.root))
+        errors += found
         if errors:
             raise GenError(errors)
     except GenError as e:
@@ -1549,6 +1656,7 @@ def main(argv=None):
     write_if_changed(os.path.join(args.out, "sources.mk"),
                      emit_sources_mk(cfg, dirs, args.root, vendor_out, args.out,
                                      os.path.relpath(args.product, args.root)))
+    write_if_changed(os.path.join(args.out, "devices.txt"), devices)
     write_if_changed(os.path.join(args.out, "memory.txt"), emit_memory_report(cfg))
     write_if_changed(os.path.join(args.out, "licences.txt"), emit_licences(cfg))
     write_if_changed(args.notice or os.path.join(args.out, "NOTICE.generated"),

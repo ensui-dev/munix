@@ -17,6 +17,9 @@ static unsigned bad, checks;
 static _Alignas(1024) uint8_t room[66 * KB];
 static uint8_t own[64];
 static struct appmem m;
+static int told;
+static void want(void *c, uint32_t bytes) { (void)c; (void)bytes; told++; }
+static const struct mem_holder who[] = { [APPMEM_APP] = APPMEM_HOLDER_APP, [APPMEM_BASE] = { .want = want } };
 static struct k_task app, other;
 static uint32_t ostack[64];
 static void entry(void *a) { (void)a; }
@@ -67,6 +70,7 @@ static int32_t r0(uint64_t v) { return (int32_t)(uint32_t)v; }
 static uint8_t *piece(uint64_t v) { return room + ((uint32_t)(v >> 32) - (uint32_t)(uintptr_t)room); }
 static uint32_t seen(void) { uint32_t got = 0; k_cur = &app; k_wait(APP_EV_MEMORY, K_NOWAIT, &got); return got; }
 
+static int late;
 static void start(uint32_t flags)
 {
     memset(&app, 0, sizeof app);
@@ -78,16 +82,21 @@ static void start(uint32_t flags)
                                                          .stack_words = img.stack_words, .prio = 5 },
                              &(struct k_user_def){ .region_base = img.region_base, .region_size = img.region_size,
                                                    .owner = &other, .owner_bits = 1, .guard = 64 }) != 0);
-    appmem_start(&m, &img, &app, own, sizeof own);
+    if (!late) appmem_start(&m, &img, &app, own, sizeof own, who);
+}
+
+/* before appmem_start has ever run: the calls exist but nothing answers them */
+static void not_started(void)
+{
+    late = 1;
+    start(0);
+    late = 0;
+    CHECK(r0(sys(KB, 0, SYS_MEM_GET)) == SYS_ENOSYS && r0(sys(0, 0, SYS_MEM_PUT)) == SYS_ENOSYS && r0(sys(img.region_base + 512, 0, SYS_MEM_INFO)) == SYS_ENOSYS);
 }
 
 static void calls(void)
 {
     struct sys_mem_info *i = (struct sys_mem_info *)(uintptr_t)img.start->heap_base;     /* (in the app's own memory) */
-    k_sys_mem = 0;                                                         /* a system without this part */
-    start(0);
-    k_sys_mem = 0;
-    CHECK(r0(sys(KB, 0, SYS_MEM_GET)) == SYS_ENOSYS && r0(sys(0, 0, SYS_MEM_PUT)) == SYS_ENOSYS && r0(sys(0, 0, SYS_MEM_INFO)) == SYS_ENOSYS);
     start(0);                                                              /* an app from before 1.4 */
     CHECK(r0(sys(KB, 0, SYS_MEM_GET)) == SYS_ENOSYS && !k_user_range(&app, img.region_base + img.region_size, 1));
 
@@ -142,18 +151,16 @@ static void calls(void)
 }
 
 /* the app asks with SYS_MEM_ASK: the base's borrower is told */
-static int told;
-static void want(void *c) { (void)c; told++; }
 static void asks(void)
 {
     start(MAPP_F_POOL);
-    mem_holder(&m.pool, APPMEM_BASE, &(struct mem_holder){ want, 0, 0 });
+    told = 0;
     void *b = mem_get(&m.pool, APPMEM_BASE, img.pool_size, MEM_SPARE);
     CHECK(b && r0(sys(KB, 0, SYS_MEM_GET)) == SYS_ENOMEM && !told);
     CHECK(r0(sys(KB, SYS_MEM_ASK, SYS_MEM_GET)) == SYS_ENOMEM && told == 1 && !seen());
     CHECK(!mem_put(&m.pool, APPMEM_BASE, b, img.pool_size) && r0(sys(KB, SYS_MEM_ASK, SYS_MEM_GET)) == SYS_OK && told == 1);
     /* an arena larger than the owner table: only what the table covers */
-    appmem_start(&m, &img, &app, own, 8);
+    appmem_start(&m, &img, &app, own, 8, who);
     CHECK(m.pool.steps == 8);
 }
 
@@ -165,7 +172,7 @@ static unsigned any_order(uint32_t brief)
     uint8_t *at[3] = { 0, 0, 0 };
     unsigned refused = 0;
     start(MAPP_F_POOL);
-    appmem_start(&m, &img, &app, own, 29);
+    appmem_start(&m, &img, &app, own, 29, who);
     for (int i = 0; i < 20000; i++) {
         unsigned k = rnd() % 3u;
         uint64_t v = at[k] ? sys((uintptr_t)at[k], size[k], SYS_MEM_PUT) : sys(size[k], k ? 0 : brief, SYS_MEM_GET);
@@ -178,6 +185,7 @@ static unsigned any_order(uint32_t brief)
 
 int main(void)
 {
+    not_started();
     CHECK(any_order(SYS_MEM_BRIEF) == 0);
     CHECK(any_order(0) > 0);
     layout();

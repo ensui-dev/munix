@@ -280,6 +280,7 @@ void rk_irq5_handler(void)
         if (!(d & ~own) && !(own && (USB_REG(USB_DIEPINT(tx.ep)) & USB_REG(USB_DIEPMSK))))
             g = 0;
     }
+    cpu_dsb();                                   /* (r2p0, erratum 838469: no store on its way at the return) */
     if (!g)
         return;
     REG32(NVIC_ICER(0)) = 1u << RK_USB_IRQ;      /* level interrupt: masked until the task has served it */

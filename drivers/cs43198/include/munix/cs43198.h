@@ -74,6 +74,8 @@ struct cs43198 {
     unsigned bus, addr7;
     int read_mode;                      /* RK_I2C_READ_* that worked last */
     int last_err;
+    uint8_t loudest;                    /* no volume register gets less attenuation than this (its code, 0.5 dB a step), from
+                                           whatever code it is written; 0: no limit. The caller sets it before the first use */
 };
 
 struct cs43198_id { uint8_t ab, cd, e, rev, subrev; };
@@ -110,7 +112,8 @@ int cs43198_play_setup(struct cs43198 *d, const struct cs43198_play *p, cs43198_
                        struct cs43198_trace *t);
 /* DS 5.6.1 pop-free PCM power-up: ASP on, output on, 12 ms */
 int cs43198_output_on(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43198_trace *t);
-/* DS 5.5.1: output off, wait for PDN_DONE (up to 300 ms), ASP off */
+/* DS 5.5.1: output off, wait for PDN_DONE (up to 300 ms), ASP off. 1: no PDN_DONE; the ASP is left on, and its clocks must
+   go on (without them the part may need a reset): silence the lines behind it, then take its supply away */
 int cs43198_output_off(struct cs43198 *d, cs43198_sleep_fn sleep_us, struct cs43198_trace *t);
 /* everything back to the reset power-down value (0xFE) */
 int cs43198_power_down_all(struct cs43198 *d);
@@ -121,7 +124,8 @@ int cs43198_mute(struct cs43198 *d, int on);
    setup's choice) or immediate. Immediate is only for moments when the input is already silent, such as a re-clock
    after the ring has played out: a soft-ramped mute then only delays PDN_DONE (M7b: ~50 ms after a 30 ms wait;
    M7c: at once after 150 ms). */
-int cs43198_ramp(struct cs43198 *d, int soft);
+int cs43198_ramp(struct cs43198 *d, int how);    /* 0 at once, 1 soft, 2 soft and only where the signal crosses zero: while
+                                                    it plays. A mute wants 1: with 2 it may wait for a crossing */
 /* new rate with the ASP powered down (DS 4.8.1): caller mutes and powers the output off first */
 int cs43198_set_rate(struct cs43198 *d, uint8_t sprate);
 

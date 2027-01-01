@@ -1085,12 +1085,14 @@ static int xing(const struct hdr *h)
     if (!((x[0] == 'X' && x[1] == 'i' && x[2] == 'n' && x[3] == 'g') || (x[0] == 'I' && x[1] == 'n' && x[2] == 'f' && x[3] == 'o')))
         return 0;
     vbr = x[0] == 'X';
-    uint32_t flags = be32(x + 4), p = 8;
-    if (flags & 1u) { stream_frames = be32(x + p); p += 4; }
+    uint32_t flags = be32(x + 4), p = 8;         /* (each field only as far as the frame goes) */
+    if (flags & 1u) { if (at + p + 4u <= h->len) stream_frames = be32(x + p); p += 4; }
     if (flags & 2u) p += 4;
     if (flags & 4u) {
-        for (unsigned i = 0; i < 100u; i++) toc[i] = x[p + i];
-        have_toc = 1;
+        if (at + p + 100u <= h->len) {
+            for (unsigned i = 0; i < 100u; i++) toc[i] = x[p + i];
+            have_toc = 1;
+        }
         p += 100;
     }
     if (flags & 8u) p += 4;

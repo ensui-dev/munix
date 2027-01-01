@@ -22,25 +22,23 @@ int k_cap_grant(struct k_task *t, unsigned cap, struct k_endpoint *ep);
    (SYS_REQ_BADGE), stamped by the kernel over whatever the app wrote there. One server endpoint can then serve
    several services and still know which capability each request came through (as seL4's badged endpoints). */
 int k_cap_grant_badge(struct k_task *t, unsigned cap, struct k_endpoint *ep, uint8_t badge);
-/* SYS_CALL's lookup: the endpoint of t's slot `cap` (NULL: none or revoked), with the slot's badge stamped into m */
-struct k_endpoint *k_cap_stamp(const struct k_task *t, unsigned cap, k_msg_t *m);
+/* SYS_CALL's lookup: the endpoint of t's slot `cap` (NULL: none or revoked). t's next k_call() reaches the server with the
+   slot's badge, put in as the request is copied */
+struct k_endpoint *k_cap_stamp(struct k_task *t, unsigned cap);
 void k_cap_revoke_all(struct k_task *t);
 
 /* 1 if [p, p + n) lies inside t's region, or inside memory it got by SYS_MEM_GET */
 int k_user_range(const struct k_task *t, uintptr_t p, uint32_t n);
 
-/* SYS_LOG lines go here (set by the system; NULL drops them) */
-extern void (*k_sys_log)(struct k_task *t, const char *text, uint32_t len);
+/* What the system adds to the calls, each defined at link time (a pointer in RAM would be a way into privileged code).
+   SYS_LOG lines go here; without it they are dropped */
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len);
 
-
-/* SYS_MEM_*: by a part of the system that knows about pools (services/appmem); NULL: SYS_ENOSYS. Called in the app's task,
-   whose pointers are already checked */
-struct k_mem_ops {
-    int (*get)(struct k_task *t, uint32_t bytes, uint32_t flags, uintptr_t *piece);
-    int (*put)(struct k_task *t, uintptr_t piece, uint32_t bytes);
-    void (*info)(struct k_task *t, struct sys_mem_info *i);
-    int (*owns)(const struct k_task *t, uintptr_t p, uint32_t n);
-};
-extern const struct k_mem_ops *k_sys_mem;
+/* SYS_MEM_*: by a part of the system that knows about pools (services/appmem); without it, and before it has started:
+   K_ENOSYS (owns: 0). Called in the app's task, whose pointers are already checked */
+int k_mem_get(struct k_task *t, uint32_t bytes, uint32_t flags, uintptr_t *piece);
+int k_mem_put(struct k_task *t, uintptr_t piece, uint32_t bytes);
+int k_mem_info(struct k_task *t, struct sys_mem_info *i);
+int k_mem_owns(const struct k_task *t, uintptr_t p, uint32_t n);
 
 #endif

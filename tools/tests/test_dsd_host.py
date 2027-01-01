@@ -168,6 +168,32 @@ class DsdHost(unittest.TestCase):
                     want = full[target * 2:(target + 256) * 2]
                     self.assertEqual(part, want)
 
+    def test_long_dsf(self):
+        """A DSF's length is in samples of one bit: above 2^32 after 25 minutes of DSD64 (M-170)"""
+        rnd = random.Random(5)
+        part = bytes(rnd.choice((0x69, 0x96, 0xA5, 0x5A)) for _ in range(3 * 4096))
+        short = os.path.join(self.tmp.name, "short.dsf")
+        write_dsf(short, [part], 2822400)
+        with open(short, "rb") as f:
+            head, data = bytearray(f.read(92)), f.read()
+        groups, at = 243000, 242000                 # 47 minutes, mono; the sound lies at 46:49
+        head[12:20] = struct.pack("<Q", 92 + groups * 4096)
+        head[64:72] = struct.pack("<Q", groups * 4096 * 8)
+        head[84:92] = struct.pack("<Q", 12 + groups * 4096)
+        long = os.path.join(self.tmp.name, "long.dsf")
+        with open(long, "wb") as f:                 # (sparse)
+            f.write(head)
+            f.seek(92 + at * 4096)
+            f.write(data)
+            f.truncate(92 + groups * 4096)
+        _, head, want = self.decode(short, 1500, 256)
+        rc, got_head, got = self.decode(long, at * 1024 + 1500, 256)
+        self.assertEqual(rc, 0, got_head)
+        self.assertEqual(int(got_head[3]), groups * 1024)
+        self.assertEqual(int(got_head[4]), at * 1024 + 1500)
+        self.assertTrue(any(want))
+        self.assertEqual(got, want)
+
     def chain(self, mode, out, *files):
         r = subprocess.run([self.mod, mode, out] + list(files), capture_output=True, text=True, timeout=120, env=ENV)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

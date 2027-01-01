@@ -74,7 +74,7 @@ static void log_line(struct line *l)
 }
 
 /* SYS_LOG lines from the app (the text is in its region, checked by the kernel) */
-static void app_log(struct k_task *t, const char *text, uint32_t len)
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len)
 {
     (void)t;
     struct line l;
@@ -134,17 +134,17 @@ static void echo_entry(void *arg)
 #define ARENA_SIZE CFG_BUF_M10A_ARENA_SIZE
 #define APP_STACK_WORDS 1008u
 #define APP_STACK (ARENA + (ARENA_SIZE / 4u - 16u - APP_STACK_WORDS))
+uint32_t *const m10a_stack_low = APP_STACK;
 uint32_t *const m10a_stack_end = APP_STACK + APP_STACK_WORDS;
 static const char *const mode_name[M_COUNT] = {
     "RUN (LOG, IPC, SLEEP)", "WRITE NVIC", "UNDEFINED INSTR", "BX TO ARM STATE", "DIVIDE BY ZERO",
     "STACK OVERRUN", "HANG (KILL)", "CPSID + HANG (KILL)", "BAD SYSCALL ARGS", "SVC #1 FROM APP",
     "WRITE SYSTICK", "EXIT 7", "WRITE KERNEL DATA",
-    "ANSWER UNDER CALL", "CALL OFF THE STACK",
-};
+    "ANSWER UNDER CALL", "CALL OFF THE STACK", "CALL IN AN IT BLOCK",
+    "RETURN FROM ENTRY", "CALL 1 WORD PAST END", "CALL AT LOW END" };
 static const char *const expect[M_COUNT] = {
     "EXIT 0", "FAULT", "FAULT", "FAULT", "FAULT", "STACK", "KILLED", "KILLED", "EXIT 0", "SYSCALL", "FAULT",
-    "EXIT 7", "EXIT 0", "EXIT 0", "STACK",
-};
+    "EXIT 7", "EXIT 0", "EXIT 0", "STACK", "EXIT 0", "FAULT", "STACK", "STACK" };
 struct result { uint8_t done, death; int32_t code; uint32_t pc, info; uint32_t beats_during; uint8_t ok; };
 static struct result res[M_COUNT];
 static volatile int app_mode = -1, app_running;
@@ -400,7 +400,6 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     port_user_init();
     k_init();
     k_ep_init(&ep_echo);
-    k_sys_log = app_log;
     k_task_create(&t_beat, &beat_def);
     k_task_create(&t_echo, &echo_def);
     k_task_create(&t_ui, &ui_def);

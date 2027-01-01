@@ -68,6 +68,7 @@ static void reboot_to_loader(void)
     k_sleep(400u * MS);                          /* the host has the CSW */
     rk_usbd_stop();
     if (conf->before_loader) conf->before_loader(1);
+    board_radio_off();
     board_backlight(0);                          /* black screen: the cue, as stock (and the PWM stopped) */
     k_sleep(50u * MS);
     rk_reboot(PMU_MARK_LOADER_REQ);              /* clocks, resets and the PHY back to reset values first */

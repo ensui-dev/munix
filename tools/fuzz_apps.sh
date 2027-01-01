@@ -6,9 +6,11 @@
 # WebAssembly interpreter (apps/wasmvm/wasm.c; tests/host/fuzz_wasm.c) on the host with libFuzzer + AddressSanitizer
 # + UBSan. The loader harness fixes up the body hash, so mutations reach the size, layout and relocation checks.
 #
-#   tools/fuzz_apps.sh [SECONDS] [app|wasm|tags|usb ...]     default 300 s each, app and wasm
+#   tools/fuzz_apps.sh [SECONDS] [app|wasm|tags|usb|font|cfg|favs ...]     default 300 s each, app and wasm
 #   (tags: the tag readers, services/library/tags.c, seeded with tools/fuzz_modules.sh's audio files;
-#    usb: the USB mass-storage class, services/usb/msc.c, fed event streams from a host and the controller)
+#    usb: the USB mass-storage class, services/usb/msc.c, fed event streams from a host and the controller;
+#    font: a font file through its reader, its service, the UI's store of characters and the drawing;
+#    cfg, favs: the settings' and the favourites' stores, services/cfgstore, settings and favs, their CRCs made right)
 #
 # Seeds: the .mapp files of a built product (build/*/apps/*.mapp; build M10b / M11b first) and the .wasm modules
 # (build/*/apps/*.wasm). Work files in build/fuzz/app/ and build/fuzz/wasm/.
@@ -69,8 +71,37 @@ PY
         "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
             -Iservices/usb/include -Itests/host tests/host/fuzz_usbmsc.c services/usb/msc.c -o "$W/fuzz"
         maxlen=4096
+    elif [ "$t" = font ]; then
+        # font files (tests/host/fuzz_font.c): the stroke font's complete strikes in both line orders, built by
+        # tools/fontfile.py (no downloaded font needed), and the regression inputs
+        for order in columns-rtl rows; do
+            printf '[board]\ndisplay = { w = 296, h = 240, fb = "%s" }\n' "$order" > "$W/board_$order.toml"
+            python3 -I tools/fontfile.py build --board "$W/board_$order.toml" --out "$W/seeds/stroke_$order.mfnt" \
+                --stroke ui/fonts/munix-sans.strokes --tokens ui/theme/tokens.toml --stored
+        done
+        cp -f tests/host/fuzz_regress/font/*.mfnt "$W/seeds/"
+        "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -DGC_HOST -DGC_CHECK \
+            -Iservices/appsrv/font/include -Iservices/appsrv/include -Iservices/res/include -Isdk/include \
+            -Ikernel/include -Iui/core/include -Iui/glyphs tests/host/fuzz_font.c services/res/fontfile.c \
+            services/appsrv/font/font_app.c ui/glyphs/glyph_cache.c ui/core/text.c -o "$W/fuzz"
+        maxlen=131072
+    elif [ "$t" = cfg ] || [ "$t" = favs ]; then
+        # the stores (tests/host/fuzz_cfg.c, fuzz_favs.c), from what their own code wrote (fuzz_stores_seeds.c)
+        I="-Iservices/cfgstore/include -Iservices/settings/include -Iservices/favs/include -Iservices/storage/include -Isoc/rknanod/include -Isdk/include"
+        mkdir -p "$W/all/cfg" "$W/all/favs"
+        "$CLANG" -std=c11 -O1 $I tests/host/fuzz_stores_seeds.c services/cfgstore/cfgstore.c services/settings/settings.c \
+            services/favs/favs.c soc/rknanod/src/crc32.c -o "$W/make_seeds"
+        "$W/make_seeds" "$W/all"
+        cp -f "$W/all/$t/"* "$W/seeds/"
+        if [ "$t" = cfg ]; then
+            src="services/cfgstore/cfgstore.c services/settings/settings.c"; maxlen=10241
+        else
+            src="services/favs/favs.c"; maxlen=147456
+        fi
+        "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all $I \
+            "tests/host/fuzz_$t.c" $src soc/rknanod/src/crc32.c -o "$W/fuzz"
     else
-        echo "unknown target $t (app, wasm, tags, usb)" >&2; exit 2
+        echo "unknown target $t (app, wasm, tags, usb, font, cfg, favs)" >&2; exit 2
     fi
     (cd "$W" && ./fuzz -max_total_time="$SECS" -max_len=$maxlen -print_final_stats=1 corpus seeds 2>&1 | tail -6)
     for c in "$W"/crash-* "$W"/leak-* "$W"/timeout-*; do

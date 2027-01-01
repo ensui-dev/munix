@@ -124,7 +124,7 @@ static void log_line(struct line *l)
 static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
 
 /* SYS_LOG lines from the app (the text is in its region, checked by the kernel) */
-static void app_log(struct k_task *t, const char *text, uint32_t len)
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len)
 {
     (void)t;
     struct line l;
@@ -544,7 +544,7 @@ static void probe_entry(void *arg)
 }
 
 /* corruption of kernel state: record, silence the DAC, reset (the player resumes after the reboot) */
-static void corrupt_hook(uint32_t what, uintptr_t where)
+void k_corrupt_report(uint32_t what, uintptr_t where)
 {
     persist->what = what;
     persist->where = (uint32_t)where;
@@ -674,7 +674,7 @@ static void app_ended(void)
     struct app_ent *a = &apps[cur_app];
     a->ran = 1;
     a->death = t_app.death;
-    a->code_ret = t_app.exit_code;
+    a->code_ret = (uint32_t)t_app.exit_code >> 16 == MAPP_VM_FAILED >> 16 ? t_app.exit_code & 0xFFFF : t_app.exit_code;
     k_cap_revoke_all(&t_app);
     app_running = 0;
     aq_clear();
@@ -1044,8 +1044,6 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     k_init();
     k_ep_init(&ep_gfx);
     k_ep_init(&ep_inp);
-    k_sys_log = app_log;
-    k_corrupt_hook = corrupt_hook;
     k_ep_init(&ep_probe);
     k_task_create(&t_probe, &probe_def);
     /* never written after boot: the code and read-only data (embedded modules included) and the boot vector table */

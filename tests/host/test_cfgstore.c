@@ -170,6 +170,26 @@ int main(void)
     CHECK(cfg_open(&st, &io, BASE, 4, 1) == CFG_ERDONLY && st.rdonly && st.len == 0);
     CHECK(cfg_set_u32(&st, 1, 2) == CFG_OK && cfg_commit(&st) == CFG_ERDONLY && dk.writes == w0);
 
+    /* a sequence no store reaches: the slot doesn't count, whatever its CRC says, and saving goes on */
+    static const uint32_t far[3] = { 0x80000000u, 0xFFFFFFFFu, 0x7FFFFFFFu };
+    for (unsigned i = 0; i < 3u; i++) {
+        disk_reset();
+        CHECK(cfg_open(&st, &io, BASE, 4, 1) == CFG_FRESH);
+        CHECK(cfg_set_u32(&st, 1, 5) == CFG_OK && cfg_commit(&st) == CFG_OK);
+        uint8_t *b = dk.d + (BASE + 1) * 512u;
+        memset(b, 0, 512);
+        memcpy(b, "MXST", 4);
+        b[4] = 1;
+        for (unsigned k = 0; k < 4u; k++) b[8 + k] = (uint8_t)(far[i] >> 8 * k);
+        uint32_t crc = cfg_crc32(b + 16, 0, cfg_crc32(b, 12, 0));
+        for (unsigned k = 0; k < 4u; k++) b[12 + k] = (uint8_t)(crc >> 8 * k);
+        CHECK(cfg_open(&st, &io, BASE, 4, 1) == CFG_OK);
+        if (i == 2u) { CHECK(st.seq == far[2] && st.len == 0); continue; }      /* the last one that counts */
+        CHECK(st.seq == 1 && cfg_get_u32(&st, 1, 0) == 5);
+        CHECK(cfg_set_u32(&st, 1, 6) == CFG_OK && cfg_commit(&st) == CFG_OK);
+        CHECK(cfg_open(&st, &io, BASE, 4, 1) == CFG_OK && cfg_get_u32(&st, 1, 0) == 6);
+    }
+
     /* a slot that reads back wrong is skipped; the last good slot is never the target (two slots) */
     disk_reset();
     CHECK(cfg_open(&st, &io, BASE, 2, 1) == CFG_FRESH);
@@ -244,6 +264,19 @@ int main(void)
     CHECK(cfg_set(&st, 5, big, 493) == CFG_ENOSPC && cfg_get(&st, 5, NULL, 0) == 492);
     CHECK(cfg_commit(&st) == CFG_OK && cfg_open(&st, &io, BASE, 4, 1) == CFG_OK && cfg_get(&st, 5, NULL, 0) == 492);
     CHECK(cfg_open(&st, &io, BASE, 4, 5) == CFG_EPARAM && cfg_open(&st, &io, BASE, 4, 0) == CFG_EPARAM);
+
+    /* a stored image that holds a key twice (the store writes none): a change and a removal take out both */
+    for (int del = 0; del < 2; del++) {
+        disk_reset();
+        CHECK(cfg_open(&st, &io, BASE, 4, 1) == CFG_FRESH);
+        CHECK(cfg_set_u32(&st, 1, 10) == CFG_OK && cfg_set_u32(&st, 8, 80) == CFG_OK && cfg_set_u32(&st, 9, 11) == CFG_OK);
+        for (uint32_t o = 0; o < st.len; o += 8) if (st.image[o] == 9) st.image[o] = 1;      /* key 9 becomes a second 1 */
+        CHECK(cfg_commit(&st) == CFG_OK && cfg_open(&st, &io, BASE, 4, 1) == CFG_OK && st.len == 24);
+        CHECK(cfg_get_u32(&st, 1, 0) == 10);
+        CHECK((del ? cfg_del(&st, 1) : cfg_set_u32(&st, 1, 12)) == CFG_OK);
+        CHECK(cfg_commit(&st) == CFG_OK && cfg_open(&st, &io, BASE, 4, 1) == CFG_OK);
+        CHECK(cfg_get_u32(&st, 1, 0) == (del ? 0u : 12u) && cfg_get_u32(&st, 8, 0) == 80 && st.len == (del ? 8 : 16));
+    }
 
     /* CRC-32 check value */
     CHECK(cfg_crc32("123456789", 9, 0) == 0xCBF43926u);

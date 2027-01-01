@@ -26,7 +26,7 @@ void lk_sc_help(struct ui_scene *s, struct ui *u, const struct ui_item *it, int 
 void lk_sc_options(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, const struct ui_now *now);
 /* the home without lists: what is going on and a line more, how far it is (0 to 1000, -1: not shown), and under them the
    n rows, the last above the playing song */
-void lk_sc_home(struct ui_scene *s, struct ui *u, const char *head, const char *line, int done, int wait, const struct ui_item *it, int n,
+void lk_sc_home(struct ui_scene *s, struct ui *u, const char *head, const char *line, const char *line2, int done, int wait, const struct ui_item *it, int n,
                 int sel, const struct ui_now *now);
 void lk_sc_song(struct ui_scene *s, struct ui *u, const struct ui_now *now);
 /* a message in place of a screen: what happened, why, what to do (each NULL: left out) */

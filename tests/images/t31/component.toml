@@ -13,10 +13,6 @@ sources = ["main.c", "poke.S"]
 include = ["."]
 uses = ["powerhold", "backlight", "bt_power"]
 
-# USB OTG (device mode)
-[[irq]]
-line = 5
-
 # which store is under way, and which ones never came back: read again after a watchdog reset
 [[buffer]]
 name = "t31_persist"

@@ -5,6 +5,8 @@
 #include "munix/appsrv.h"
 #include "munix/ksys.h"
 #include "munix/app.h"
+#include "munix/mapp.h"
+#include "munix/svc_library.h"
 
 void appsrv_init(struct appsrv *s)
 {
@@ -24,6 +26,9 @@ void appsrv_add(struct appsrv *s, unsigned cap, appsrv_fn fn, void *ctx)
 uint32_t appsrv_grant(struct appsrv *s, struct k_task *app, uint32_t perms)
 {
     uint32_t got = 0;
+    /* by what the app may use, not by what this server serves: another one may serve the slot */
+    s->events = APP_EV_INPUT | APP_EV_LEASE | APP_EV_MEMORY | (perms & MAPP_P_PLAYER ? APP_EV_PLAYER : 0) |
+                (perms & MAPP_P_SYSTEM ? APP_EV_SYSTEM : 0) | (perms & MAPP_P_MUSIC ? APP_EV_LIBRARY : 0);
     for (unsigned cap = 0; cap < SYS_CAPS; cap++)
         if (s->fn[cap] && (perms & s->perm[cap]) &&
             k_cap_grant_badge(app, cap, &s->ep, (uint8_t)(cap + 1u)) == K_OK)
@@ -35,7 +40,8 @@ void appsrv_set_front(struct appsrv *s, struct k_task *t) { s->front = t; }
 
 void appsrv_signal(const struct appsrv *s, uint32_t bits)
 {
-    if (s->front) k_signal(s->front, bits);
+    bits &= s->events;
+    if (s->front && bits) k_signal(s->front, bits);
 }
 
 int appsrv_range(const struct appsrv_caller *c, uintptr_t p, uint32_t n)

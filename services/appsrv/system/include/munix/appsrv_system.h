@@ -33,7 +33,8 @@ struct sysapp {
 
 void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *ctx),
                  void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct), void *ctx);
-/* the launcher: the app now running (its MAPP id); its kept state is offered to it, any other's is dropped */
+/* the launcher: the app now running (its MAPP id); its kept state is offered to it, another's
+   isn't, and waits until that app is back */
 void sysapp_app(struct sysapp *a, const char *id, unsigned idlen);
 void sysapp_update(struct sysapp *a, const struct sysapp_now *now);
 /* a part of the image says that it is there (SYSI_CAN_*): after sysapp_init, before the first app starts */

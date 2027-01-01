@@ -3,6 +3,8 @@
 /* The Library screens' data: ui_library.h. */
 #include "ui_library.h"
 #include "munix/svc_library.h"
+#include "munix/svc_apps.h"
+#include "munix/sys.h"
 
 #define LEVELS 4                                 /* lists open at most: genres, a genre, its artist, an album */
 struct level {
@@ -64,6 +66,8 @@ static void cat_year(char *d, unsigned n, uint32_t y)
 static struct level *top(void) { return &lv[n_lv - 1]; }
 /* "All songs" stands above an artist's albums and a genre's artists */
 #define NOT_NOW (LIB_F_MISSING | LIB_F_CANT)      /* a song listed that can't be played now */
+#define L_APPS 0xF0u                             /* struct lib_list list: the apps, a list of our own */
+static int in_apps(void) { return n_lv && top()->l.list == L_APPS; }
 static uint8_t no_favs;
 void ul_no_favs(int none) { no_favs = none != 0; }
 static int favs(void) { return !no_favs && st.c_favs; }  /* (0: the service has no list of them) */
@@ -80,6 +84,7 @@ static void drop(void) { win_n = 0; letters_n = -1; known = 0; }
 static int load(uint32_t i)
 {
     struct level *v = top();
+    if (v->l.list == L_APPS) return 0;
     if (i >= win_first && i < win_first + win_n) return 1;
     if (v->l.list == LIB_L_PLAYLISTS && !st.vol[vol].playlists) {    /* (without any the service has no such list) */
         v->len = 0;
@@ -110,6 +115,8 @@ static const char *text_of(const struct lib_row *r)
     return r->kind == LIB_R_ALBUM ? "Unknown album" : r->kind == LIB_R_GENRE ? "Unknown genre" : "Unknown artist";
 }
 
+enum { R_ARTISTS, R_ALBUMS, R_SONGS, R_GENRES, R_LISTS, R_FOLDERS, R_AGAIN, R_APPS, R_SETTINGS, R_N };
+static int root_at(int r);
 static int left;                                 /* how many lists were open when the home was asked for, still as they were */
 static int enter(unsigned list, uint32_t a, uint32_t b, const uint32_t *id, uint32_t row, uint32_t songs, const char *title)
 {
@@ -125,9 +132,152 @@ static int enter(unsigned list, uint32_t a, uint32_t b, const uint32_t *id, uint
     return 1;
 }
 
+/* ---- the apps on the card and the internal volume (munix/svc_apps.h) ---------------------------------------------- */
+#define APPS_BYTES (APPS_MAX * (unsigned)sizeof(struct app_item))
+static struct app_item *app;                     /* APPS_MAX of them, borrowed while the list is open; NULL: no room for them */
+static struct app_item app_end;                  /* the one that ended last, while app_ended says how */
+static uint8_t can_apps, app_ended, app_unsafe, app_go;
+static uint32_t app_n, app_cut, app_unread;     /* the apps in the list; more than fit; bit v: volume v not read to its end */
+static char h1[48];
+void ul_apps(int can) { can_apps = can != 0; }
+int ul_leaving(void) { return app_go; }
+static void apps_drop(void)
+{
+    if (app) (void)sys_mem_put(app, APPS_BYTES);
+    app = 0;
+    app_ended = 0;
+}
+static int app_same(const struct app_item *a, const struct app_item *b) { return a->vol == b->vol && a->cluster == b->cluster && a->size == b->size; }
+/* those that run first, each part by name */
+static int app_after(const struct app_item *a, const struct app_item *b)
+{
+    if (!a->why != !b->why) return a->why != 0;
+    for (unsigned i = 0; i < sizeof a->name; i++) {
+        int x = a->name[i], y = b->name[i];
+        if (x >= 'a' && x <= 'z') x -= 32;
+        if (y >= 'a' && y <= 'z') y -= 32;
+        if (x != y || !x) return x > y;
+    }
+    return 0;
+}
+/* the list anew; returns the row of the app at (NULL: none) in it, else row, kept in the list */
+static int apps_read(const struct app_item *at, int row)
+{
+    struct app_item was = { 0 };
+    if (at) was = *at;                           /* (it may lie in the list) */
+    if (!app) app = sys_mem_get(APPS_BYTES, SYS_MEM_ASK);
+    app_unread = app_cut = 0;
+    int32_t n = app ? apps_list(app, APPS_MAX, &app_cut, &app_unread) : 0;
+    if (n == SYS_ESTATE) n = apps_list(app, APPS_MAX, &app_cut, &app_unread);
+    if (n < 0) { n = 0; app_unread = 1; }
+    for (int i = 1; i < n; i++) {
+        struct app_item t = app[i];
+        int k = i;
+        for (; k && app_after(&app[k - 1], &t); k--) app[k] = app[k - 1];
+        app[k] = t;
+    }
+    app_n = (uint32_t)n;
+    if (n && (app_unread || app_cut)) n++;       /* (a last row says that some may be missing) */
+    top()->len = (uint32_t)n;
+    known = 1;
+    for (int i = 0; at && i < (int)app_n; i++) if (app_same(&app[i], &was)) return i;
+    return row < n ? row : n ? n - 1 : 0;
+}
+static int apps_enter(int row)
+{
+    left = 0;
+    n_lv = 1;
+    lv[0] = (struct level){ .l = { .list = L_APPS }, .row = (uint32_t)row };
+    cat(lv[0].title, sizeof lv[0].title, "Apps");
+    drop();
+    (void)apps_read(0, 0);
+    return 1;
+}
+static void app_item(int i, struct ui_item *it, char *l, unsigned ls, char *val, unsigned vs)
+{
+    static const char *const why[] = { "", "Can't read", "Not an app", "Incomplete", "Not yet", "Other version", "Too big", "Not allowed", "Unprotected" };
+    if (!app || i >= (int)top()->len) return;
+    if (i >= (int)app_n) { cat(l, ls, "Some may be missing"); it->enabled = 0; return; }
+    cat(l, ls, app[i].name);
+    if (!app[i].why) return;
+    it->enabled = 0;
+    cat(val, vs, app[i].why < sizeof why / sizeof why[0] ? why[app[i].why] : "Can't run");
+}
+static int l_help(void *c, int i, const char *t[2])
+{
+    static const char again[] = "Copy it to the card again.";
+    static const char *const why[][2] = {
+        [APP_WHY_OK] = { h1, "Function brings you back here." },
+        [APP_WHY_READ] = { "The card can't read this file.", again },
+        [APP_WHY_NOT_APP] = { "There is no app in this file.", "" },
+        [APP_WHY_CUT] = { "A part of this file is missing.", again },
+        [APP_WHY_KIND] = { "This player can't run apps", "of this kind yet." },
+        [APP_WHY_NEWER] = { "It was made for another", "version of MUNIX." },
+        [APP_WHY_BIG] = { "It needs more memory", "than this player has." },
+        [APP_WHY_ASKS] = { "It asks for more than apps", "from a card may use." },
+        [APP_WHY_BARE] = { "The player isn't protected from", "this app, so it can't run here." },
+        [APP_WHY_UNSAFE] = { "This app didn't pass the safety", "check, so it can't run here." },
+    };
+    (void)c;
+    if (!in_apps() || !app || !top()->len || i < 0 || i >= (int)top()->len) return 0;
+    if (i >= (int)app_n) {
+        t[0] = app_unread ? "Not all files could be read." : "The list ends after 64 apps.";
+        t[1] = app_unread ? "Go back and try again." : "Remove some to see the others.";
+        return 1;
+    }
+    const struct app_item *a = &app[i];
+    h1[0] = 0;
+    cat(h1, sizeof h1, a->name);
+    if (app_ended >= APPS_END_CRASHED && app_same(a, &app_end)) {
+        if (app_unsafe) { t[0] = why[APP_WHY_UNSAFE][0]; t[1] = why[APP_WHY_UNSAFE][1]; return 1; }
+        int crash = app_ended == APPS_END_CRASHED;
+        cat(h1, sizeof h1, crash ? " had to be stopped." : " couldn't be started.");
+        t[0] = h1;
+        t[1] = crash ? "It failed or didn't answer." : again;
+        return 1;
+    }
+    cat(h1, sizeof h1, " ");
+    cat_year(h1, sizeof h1, a->version >> 16);
+    cat(h1, sizeof h1, ".");
+    cat_year(h1, sizeof h1, a->version >> 8 & 255u);
+    cat(h1, sizeof h1, a->vol ? ", in the player" : ", on the card");
+    t[0] = "It can't run on this player.";
+    t[1] = "";
+    if (a->why < sizeof why / sizeof why[0]) { t[0] = why[a->why][0]; t[1] = why[a->why][1]; }
+    return 1;
+}
+static int apps_msg(const char *t[3])
+{
+    if (top()->len) return 0;
+    t[0] = "No apps yet";
+    t[1] = "Search online for \xe2\x80\x9cMUNIX apps\xe2\x80\x9d";
+    t[2] = "and copy the files onto your card.";
+    if (!app) { t[0] = "Not enough memory just now."; t[1] = "Go back and try again."; t[2] = 0; }
+    else if (st.vol[0].state == LIB_ST_USB) { t[0] = "Connected to a computer."; t[1] = "Unplug the cable to see your apps."; t[2] = 0; }
+    else if (st.vol[0].state == LIB_ST_NONE) { t[0] = "No card."; t[1] = "Put one in to use its apps."; t[2] = 0; }
+    else if (app_unread) { t[0] = "No apps found."; t[1] = "Not all files could be read."; t[2] = "Go back and try again."; }
+    return 1;
+}
+static int app_open(int i)
+{
+    if (!app || i >= (int)app_n || app[i].why) return 0;
+    if (apps_open(&app[i]) == APP_OK) { app_go = 1; return 0; }
+    stale = 1;                                   /* (the card changed: the list is read again) */
+    return 0;
+}
+int ul_apps_back(int *row)
+{
+    int32_t code = 0, end = can_apps ? apps_last(&app_end, &code) : 0;
+    if (end <= APPS_END_NONE) return 0;
+    (void)apps_enter(root_at(R_APPS));
+    app_ended = (uint8_t)end;
+    app_unsafe = end == APPS_END_NOT_STARTED && code == APP_WHY_UNSAFE;      /* (any other number is not for the screen) */
+    *row = apps_read(&app_end, 0);
+    return 1;
+}
+
 /* ---- the first screen: the player's home ------------------------------------------------------------------------- */
-enum { R_ARTISTS, R_ALBUMS, R_SONGS, R_GENRES, R_LISTS, R_FOLDERS, R_AGAIN, R_SETTINGS, R_N };
-static const char *const root_name[R_N] = { "Artists", "Albums", "Songs", "Genres", "Playlists", "Folders", "Try again", "Settings" };
+static const char *const root_name[R_N] = { "Artists", "Albums", "Songs", "Genres", "Playlists", "Folders", "Try again", "Apps", "Settings" };
 static const uint8_t root_list[R_FOLDERS] = { LIB_L_ARTISTS, LIB_L_ALBUMS, LIB_L_SONGS, LIB_L_GENRES, LIB_L_PLAYLISTS };
 static int seen_root;                            /* R_*: the row selected there */
 static uint8_t asked;                            /* a new reading was asked for and the service hasn't begun (it may wait for
@@ -138,8 +288,10 @@ static int root_has(int r)
     const struct lib_vol *v = &st.vol[vol];
     if (r == R_LISTS) return ready(vol) && (favs() || v->playlists);
     if (r < R_FOLDERS) return ready(vol);
-    /* (the storage itself failed: asking again changes nothing) */
-    if (r == R_AGAIN) return v->state == LIB_ST_FAILED && v->problem != LIB_P_HOME && !asked;
+    if (r == R_APPS) return can_apps;
+    if (r == R_AGAIN)                            /* (not where asking again changes nothing) */
+        return v->state == LIB_ST_FAILED && v->problem != LIB_P_HOME && v->problem != LIB_P_DAMAGED &&
+               (v->problem != LIB_P_EJECT || v->on_card) && !asked;
     return 1;                                    /* (Folders: the lists have one volume's music, the folders both's) */
 }
 static int root_row(int i)                       /* the i-th row that is there: R_*, -1 past the last */
@@ -218,6 +370,7 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
 {
     (void)c;
     if (!n_lv) { root_item(i, it, l, ls, v, vs); return; }
+    if (in_apps()) { app_item(i, it, l, ls, v, vs); return; }
     const struct level *t = top();
     if (has_all(t) && i-- == 0) {
         int fav = t->l.list == LIB_L_PLAYLISTS;
@@ -258,7 +411,7 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
 static int l_why(void *c, int i, const char *t[2])
 {
     (void)c;
-    if (!n_lv || i < has_all(top())) return 0;
+    if (!n_lv || in_apps() || i < has_all(top())) return 0;
     const struct lib_row *r = row_at((uint32_t)(i - has_all(top())));
     if (!r || r->kind != LIB_R_SONG || !(r->flags & NOT_NOW)) return 0;
     int gone = (r->flags & LIB_F_MISSING) != 0;
@@ -275,10 +428,12 @@ static int l_open(void *c, int i)
         int r = root_row(i);
         if (r == R_FOLDERS) return 4;
         if (r == R_SETTINGS) return 5;
+        if (r == R_APPS) return apps_enter(i);
         if (r == R_AGAIN) ask();                 /* (its status says the rest) */
         if (r >= 0 && r < R_FOLDERS) return enter(root_list[r], 0, 0, 0, (uint32_t)i, 0, root_name[r]);
         return 0;
     }
+    if (in_apps()) return app_open(i);
     const struct level *t = top();
     if (has_all(t) && i-- == 0 && t->l.list == LIB_L_PLAYLISTS) return enter(LIB_L_FAVS, 0, 0, 0, 0, 0, "Favourites");
     if (i < 0)
@@ -309,6 +464,7 @@ static int l_up(void *c)
     (void)c;
     if (!n_lv) return 0;
     int r = (int)top()->row;
+    if (in_apps()) { apps_drop(); r = root_at(R_APPS); }
     n_lv--;
     drop();
     return 1 + r;
@@ -322,10 +478,12 @@ static int l_home(void *c, int go)
         n_lv = left;
         left = 0;
         drop();
+        if (in_apps()) (void)apps_read(0, 0);
         return 1;
     }
     if (!n_lv) return 0;
     int r = (int)lv[0].row;
+    if (go && in_apps()) { apps_drop(); r = root_at(R_APPS); }
     if (go) { left = n_lv; n_lv = 0; drop(); }
     return 1 + r;
 }
@@ -333,7 +491,7 @@ _Static_assert(LIB_LETTERS_N == UI_LETTERS, "the shell's letters are the service
 static const uint32_t *l_letters(void *c, int *names, int *off, const char **unit)
 {
     (void)c;
-    if (!n_lv) return 0;
+    if (!n_lv || in_apps()) return 0;
     if (letters_n < 0) {
         int32_t n = lib_letters(&top()->l, mem.letter);
         if (n == SYS_ESTATE) stale = 1;
@@ -356,19 +514,24 @@ static const char *l_empty(void *c)
 static int l_msg(void *c, const char *t[3])
 {
     static const char unsaved[] = "Your lists can't be saved.";
-    static const char *const why[][2] = {        /* LIB_P_*: about the player's own storage, where the lists are kept */
-        [LIB_P_NONE] = { unsaved, "" },
-        [LIB_P_ROOM] = { "No room for your lists.", m1 },
-        [LIB_P_PIECES] = { "No room in one piece.", m1 },
-        [LIB_P_READONLY] = { unsaved, "The player's storage is locked." },
-        [LIB_P_EJECT] = { "The player wasn't ejected.", "Eject it on the computer." },
-        [LIB_P_WRITE] = { unsaved, "Writing to the player failed." },
-        [LIB_P_LEFT_OUT] = { unsaved, "" },
-        [LIB_P_FOLDER] = { unsaved, "The library's folder is full." },
-        [LIB_P_HOME] = { unsaved, "The player's storage failed." },
+    static const char *const why[][2][2] = {     /* LIB_P_*: about the player's own storage, about the card.
+                                                    A computer can only read the player's: no advice to repair or eject it */
+        [LIB_P_NONE] = { { unsaved, "" }, { unsaved, "" } },
+        [LIB_P_ROOM] = { { "No room for your lists.", m1 }, { "No room for your lists.", m1 } },
+        [LIB_P_PIECES] = { { "No room in one piece.", m1 }, { "No room in one piece.", m1 } },
+        [LIB_P_READONLY] = { { unsaved, "The player's storage is locked." }, { unsaved, "The card is locked." } },
+        [LIB_P_EJECT] = { { unsaved, "The player wasn't ejected." },
+                          { "The card wasn't ejected.", "Eject it on the computer." } },
+        [LIB_P_WRITE] = { { unsaved, "Writing to the player failed." }, { unsaved, "Writing to the card failed." } },
+        [LIB_P_LEFT_OUT] = { { unsaved, "" }, { unsaved, "" } },
+        [LIB_P_FOLDER] = { { unsaved, "The library's folder is full." }, { unsaved, "The library's folder is full." } },
+        [LIB_P_HOME] = { { unsaved, "The player's storage failed." }, { unsaved, "The player's storage failed." } },
+        [LIB_P_DAMAGED] = { { unsaved, "The player's storage is damaged." },
+                            { "Damaged folders found.", "Repair the card on a computer." } },
     };
     (void)c;
     const struct lib_vol *v = &st.vol[vol];
+    if (in_apps()) return apps_msg(t);
     if (n_lv) return 0;                          /* (lists that go are left at once: ul_news) */
     m1[0] = 0;
     t[0] = ""; t[1] = m1; t[2] = 0;
@@ -392,10 +555,12 @@ static int l_msg(void *c, const char *t[3])
     case LIB_ST_EMPTY: t[0] = "No music on this card."; t[1] = "Copy some to it with a computer."; return 1;
     case LIB_ST_FAILED:
         if (asked) { t[0] = "Looking for your music"; t[1] = "You can play from Folders."; return 1; }
-        if (v->problem < sizeof why / sizeof why[0]) { t[0] = why[v->problem][0]; t[1] = why[v->problem][1]; }
+        t[0] = unsaved;                          /* (a reason this page doesn't know: without one) */
+        t[1] = "";
+        if (v->problem < sizeof why / sizeof why[0]) { t[0] = why[v->problem][v->on_card != 0][0]; t[1] = why[v->problem][v->on_card != 0][1]; }
         cat(m1, sizeof m1, "They need ");        /* (the lists' whole file, not what is missing) */
         cat_n(m1, sizeof m1, v->need_mb);
-        cat(m1, sizeof m1, " MB inside the player.");
+        cat(m1, sizeof m1, v->on_card ? " MB on the card." : " MB inside the player.");
         return 1;
     default: return 1;                           /* its index is being looked for: nothing yet */
     }
@@ -432,6 +597,7 @@ static void pick_volume(void)
 static int resync(int v0)
 {
     int keep = 0, r = seen_row, cut = 0, first = !n_lv;
+    if (in_apps()) return apps_read(app && seen_row >= 0 && seen_row < (int)app_n ? &app[seen_row] : 0, seen_row);
     left = 0;
     uint32_t row = LIB_NOROW;
     drop();
@@ -518,9 +684,11 @@ int ul_init(struct ui_lib_ops *o)
     page = lib_status_page();
     if (!page) return 0;
     n_lv = left = vol = stale = seen_row = seen_root = asked = 0;
+    app = 0;
+    app_ended = app_go = 0;
     drop();
     (void)app_page_read(page, &st, sizeof st);
     pick_volume();
-    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again };
+    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again, l_help };
     return 1;
 }

@@ -59,6 +59,7 @@ enum {
 
 /* task flags (k_task_def.flags) */
 #define K_TASK_USER     0x01u   /* unprivileged; syscalls only; killed on a fault */
+#define K_TASK_CONFINED 0x02u   /* with it: started by munix/confine.h; its region is all it may name, no pool memory */
 
 /* why a task ended (k_task.death) */
 enum k_death {
@@ -104,6 +105,8 @@ struct k_timer {
     uint8_t active;
 };
 
+#define K_CALL_WORDS 80u                        /* a system call runs on the task's own stack: what it must find there, canary included
+                                                   (tools/stackcheck.py stops the build if a call could need more) */
 #define K_CANARY_WORDS 16u                      /* the lowest 64 bytes of a user task's stack: its canary */
 
 struct k_task {
@@ -141,12 +144,15 @@ struct k_task {
     uint8_t death;                  /* enum k_death once the task has ended */
     uint8_t park;                   /* a k_unpark() came while the task was not parked: its next k_park() returns */
     uint32_t usr_pc;                /* port: where the syscall returns */
+    uint32_t usr_psr;               /* port: its flags and IT state at that call */
     uintptr_t usr_sp;               /* port: its stack pointer at that call: what lies below is the kernel's until then */
     uintptr_t region_base, region_end;      /* memory a user task may pass to syscalls */
     struct k_task *owner;           /* notified (owner_bits) when this task ends */
     uint32_t owner_bits;
     int32_t exit_code;
     uint32_t fault_pc, fault_info;
+    uint32_t stamp;                 /* a user task's call: 0x100 | badge of the slot it goes through, put into the request where
+                                       it is copied to the server. 0: no such call */
     uint32_t guard_words;           /* user task: guard zone words on each side of its region (0 = none) */
     uint32_t seal;                  /* hash of the fields fixed at creation (checked at every switch) */
 };
@@ -175,6 +181,7 @@ struct k_user_def {
     uint32_t guard;                 /* bytes of guard zone just below and just above the region (0 = none; multiple
                                        of 4, at most 256): filled at creation, checked whenever the task leaves the
                                        CPU; the memory belongs to the caller, outside the region */
+    uint8_t confined;               /* K_TASK_CONFINED: its stack lies apart from the region */
 };
 
 /* ---- setup -------------------------------------------------------------- */
@@ -227,6 +234,8 @@ void k_timer_isr(void);
 
 /* ---- watchdog ----------------------------------------------------------- */
 void k_wd_register(struct k_task *t, uint32_t period);
+/* the calling task is on time, and so are the tasks waiting for its answer (queued or received, also over further servers):
+   a server says so during a wait that has an end, and only then */
 void k_wd_checkin(void);
 /* 1 if every critical task checked in within its period (idle task use). */
 int k_wd_all_ok(k_time_t now);
@@ -241,9 +250,10 @@ struct k_task *k_switch(struct k_task *cur);
 
 /* ---- corruption (M11) ---------------------------------------------------- */
 /* Called with what / where when kernel state is found corrupted; it must not return (record, then reset). Runs in
- * whatever context found it: the context switch (handler mode) or the monitor task. NULL: the CPU stops in a loop
- * and the hardware watchdog resets it. */
-extern void (*k_corrupt_hook)(uint32_t what, uintptr_t where);
+ * whatever context found it: the context switch (handler mode) or the monitor task. The system defines it (at link time:
+ * a pointer in RAM could itself be what was changed); without one the CPU stops in a loop and the hardware watchdog
+ * resets it. */
+void k_corrupt_report(uint32_t what, uintptr_t where);
 void k_corrupt(uint32_t what, uintptr_t where) __attribute__((noreturn));
 /* 1 if t's seal still matches its fixed fields */
 int k_task_seal_ok(const struct k_task *t);

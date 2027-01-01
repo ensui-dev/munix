@@ -28,7 +28,7 @@ size = 0xC00
 [[buffer]]
 name = "ap30_fonts_image"
 region = "SYSRAM1"
-base = 0x03088000
+base = 0x03088B00
 size = 0x900
 
 [without]                       # nothing reads the font file then, so the sizes the screens need are built in instead

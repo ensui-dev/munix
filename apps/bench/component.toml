@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[component]
+name = "app-bench"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["bench.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+ldscript = "../../sdk/app.ld"
+
+[app]
+file = "bench"
+name = "Bench"
+id = "org.munix.bench"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048

@@ -102,6 +102,7 @@ void rk_irq36_handler(void)                       /* GPIO2: a wheel phase change
         wheel_runs++;
         systick_on(1);
     }
+    cpu_dsb();                                   /* (r2p0, erratum 838469: no store on its way at the return) */
 }
 
 void SysTick_Handler(void)
@@ -111,7 +112,7 @@ void SysTick_Handler(void)
     wh.samples = n;
     if (s == o) {
         if (lowwake && sampling && ++quiet >= WHEEL_QUIET)
-            wheel_arm();
+            wheel_arm(), cpu_dsb();
         return;
     }
     quiet = 0;
@@ -145,12 +146,12 @@ void input_set_lowwake(int on)
 {
     uint32_t c = port_crit_enter();
     if (on && !lowwake) {
+        quiet = 0;                               /* first: SysTick may come between any two of these */
         lowwake = 1;
         REG8(NVIC_IPR_BYTE(36)) = PRIO_FAST;
         REG32(NVIC_ICPR(1)) = 1u << (36u - 32u);
         REG32(NVIC_ISER(1)) = 1u << (36u - 32u);
         sampling = 1;                            /* SysTick ends it after 50 quiet ms and arms the edges */
-        quiet = 0;
         systick_on(1);
     } else if (!on && lowwake) {
         lowwake = 0;
@@ -178,12 +179,14 @@ static struct k_task *n_task;
 static uint32_t n_bits;
 static struct input_stats st;
 
-static void push(uint8_t key, uint8_t type, uint16_t aux, uint32_t t)
+/* 1: queued. The last two places are for releases: two keys at most are down (one of the ladder, and Power), so the release of
+   a press that was queued always fits */
+static int push(uint8_t key, uint8_t type, uint16_t aux, uint32_t t)
 {
     uint32_t h = q_head;
-    if (h - q_tail >= INPUT_QUEUE_LEN) {
+    if (h - q_tail >= INPUT_QUEUE_LEN - (type == INPUT_SHORT_RELEASE || type == INPUT_LONG_RELEASE ? 0u : 2u)) {
         st.dropped++;
-        return;
+        return 0;
     }
     struct input_event *e = &q[h % INPUT_QUEUE_LEN];
     e->t_ms = t;
@@ -195,6 +198,7 @@ static void push(uint8_t key, uint8_t type, uint16_t aux, uint32_t t)
     st.events++;
     if (n_task)
         k_signal(n_task, n_bits);
+    return 1;
 }
 
 int input_get(struct input_event *ev)
@@ -215,6 +219,7 @@ static struct input_timing tmg = INPUT_TIMING_DEFAULT;
 struct held {
     uint8_t key;                                 /* KEY_NONE = nothing decided */
     uint8_t long_sent;
+    uint8_t lost;                                /* its press found no room: nothing of it is told */
     uint32_t t_press, t_next;
 };
 
@@ -224,14 +229,14 @@ static void held_press(struct held *h, uint8_t key, uint16_t aux, uint32_t t)
     h->long_sent = 0;
     h->t_press = t;
     h->t_next = t + tmg.long_ms;
-    push(key, INPUT_PRESS, aux, t);
+    h->lost = !push(key, INPUT_PRESS, aux, t);
 }
 
 static void held_tick(struct held *h, uint32_t t)
 {
     if (h->key == KEY_NONE || (int32_t)(t - h->t_next) < 0)
         return;
-    push(h->key, h->long_sent ? INPUT_REPEAT : INPUT_LONG, 0, t);
+    if (!h->lost) push(h->key, h->long_sent ? INPUT_REPEAT : INPUT_LONG, 0, t);
     h->long_sent = 1;
     h->t_next += tmg.repeat_ms;
 }
@@ -239,7 +244,7 @@ static void held_tick(struct held *h, uint32_t t)
 static void held_release(struct held *h, uint32_t t)
 {
     uint32_t d = (t - h->t_press) / 10u;
-    push(h->key, h->long_sent ? INPUT_LONG_RELEASE : INPUT_SHORT_RELEASE, (uint16_t)(d > 0xFFFFu ? 0xFFFFu : d), t);
+    if (!h->lost) push(h->key, h->long_sent ? INPUT_LONG_RELEASE : INPUT_SHORT_RELEASE, (uint16_t)(d > 0xFFFFu ? 0xFFFFu : d), t);
     h->key = KEY_NONE;
 }
 
@@ -383,7 +388,7 @@ static void input_entry(void *arg)
     (void)arg;
     rk_adc_init();
     rk_adc_sleep_waits(1);                       /* sleep through each conversion (I3); every read here is ours */
-    uint32_t last_det = 0, bat_last = 0;
+    uint32_t last_det = 0, bat_last = 0, bat_good = (uint32_t)(port_now() / MS), again = 0;
     k_time_t next = port_now();
     uint32_t idle_since = 0;
     for (uint32_t n = 0;; n++) {
@@ -412,7 +417,12 @@ static void input_entry(void *arg)
         if (!bat_n || t - bat_last >= 50u) {
             bat_last = t;
             int b = adc(BOARD_ADC_BATTERY);
-            if (b >= 0) {
+            if (b < 0) {                         /* no answer: start it again each second; after ten, the voltage is unknown */
+                if (t - bat_good >= 1000u && t - again >= 1000u) { again = t; rk_adc_init(); }
+                if (t - bat_good >= 10000u) bat_mv = 0;
+            } else {
+                bat_good = t;
+                if (!bat_mv) bat_n = bat_i = 0;
                 bat[bat_i] = (uint16_t)b;
                 bat_i = (bat_i + 1u) & 15u;
                 if (bat_n < 16u)

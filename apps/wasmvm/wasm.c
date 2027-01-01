@@ -168,16 +168,33 @@ static int sig_match(const struct wasm_type *t, const char *sig)
 
 static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned nargs, uint64_t *ret);
 
-int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct wasm_host *hosts, unsigned nhosts,
-              uint8_t *mem, uint32_t mem_bytes, struct wasm_ctl *ctl, uint32_t ctl_cap)
+/* n bytes at ea in one lent piece, or NULL */
+static uint8_t *lent(const struct wasm_vm *vm, uint64_t ea, uint32_t n)
 {
+    for (const struct wasm_loan *l = vm->loan; l < vm->loan + WASM_LOANS; l++)
+        if (l->n && ea >= l->at && ea + n <= (uint64_t)l->at + l->n) return l->p + (ea - l->at);
+    return 0;
+}
+
+int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct wasm_host *hosts, unsigned nhosts,
+              uint8_t *mem, uint32_t mem_bytes, uint32_t least, void *work, uint32_t work_bytes)
+{
+    uint8_t *const w = work;
+    const uint32_t keep = WASM_STACK_MIN * 8u;
+    if (((uintptr_t)w & 7u) || work_bytes < keep) return WASM_ELIMIT;
+    uint32_t func_cap = (work_bytes - keep) / (uint32_t)sizeof(struct wasm_func);
+    if (func_cap > WASM_MAX_FUNCS) func_cap = WASM_MAX_FUNCS;
     vm->bin = bin;
     vm->len = len;
     vm->ntypes = vm->nfuncs = vm->nimports = vm->nglobals = vm->ntable = vm->nctl = 0;
-    vm->ctl = ctl;
-    vm->ctl_cap = ctl_cap;
+    vm->funcs = (struct wasm_func *)work;
+    vm->ctl = 0;
+    vm->ctl_cap = 0;
+    vm->stack = 0;
+    vm->nstack = 0;
     vm->mem = mem;
-    vm->mem_size = vm->mem_max = 0;
+    vm->mem_size = vm->mem_max = vm->pages = 0;
+    for (uint32_t i = 0; i < WASM_LOANS; i++) vm->loan[i].n = 0;
     vm->steps = vm->steps_hi = 0;
     vm->exit_code = 0;
     vm->fuel = 0;
@@ -233,7 +250,7 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
                 if (kind != 0) return WASM_EUNSUPPORTED;        /* tables, memories, globals: not imported */
                 uint32_t ti = u32(&s);
                 if (s.err) return WASM_EMALFORMED;
-                if (ti >= vm->ntypes || vm->nfuncs >= WASM_MAX_FUNCS || vm->nimports >= WASM_MAX_IMPORTS) return WASM_ELIMIT;
+                if (ti >= vm->ntypes || vm->nfuncs >= func_cap || vm->nimports >= WASM_MAX_IMPORTS) return WASM_ELIMIT;
                 const struct wasm_host *h = 0;
                 for (unsigned k = 0; mod_ok && k < nhosts && !h; k++) {
                     struct rd t = nr;
@@ -249,7 +266,7 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
         }
         case 3: {                                               /* functions: their types */
             uint32_t n = u32(&s);
-            if (n > WASM_MAX_FUNCS - vm->nfuncs) return WASM_ELIMIT;
+            if (n > func_cap - vm->nfuncs) return WASM_ELIMIT;
             for (uint32_t i = 0; i < n && !s.err; i++) {
                 uint32_t ti = u32(&s);
                 if (ti >= vm->ntypes) return WASM_EMALFORMED;
@@ -277,8 +294,9 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
             if (n) {
                 uint8_t fl = u8(&s);
                 uint64_t mn = u32(&s), mx = (fl & 1) ? u32(&s) : 65536u;
-                if (mn * WASM_PAGE > mem_bytes) return WASM_ELIMIT;
-                vm->mem_size = (uint32_t)(mn * WASM_PAGE);
+                if (mn * WASM_PAGE > mem_bytes && (mn > 65536u || mem_bytes < least)) return WASM_ELIMIT;
+                vm->pages = (uint32_t)mn;
+                vm->mem_size = mn * WASM_PAGE < mem_bytes ? (uint32_t)(mn * WASM_PAGE) : mem_bytes;
                 uint64_t cap = mx * WASM_PAGE < mem_bytes ? mx * WASM_PAGE : (mem_bytes / WASM_PAGE) * WASM_PAGE;
                 vm->mem_max = (uint32_t)cap;
             }
@@ -304,6 +322,10 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
         case 10: {                                              /* code */
             uint32_t n = u32(&s);
             if (n != ndefined) return WASM_EMALFORMED;
+            /* every function is counted by now (the order of the sections): the blocks go behind them */
+            uint32_t at = (vm->nfuncs + n) * (uint32_t)sizeof(struct wasm_func);
+            vm->ctl = (struct wasm_ctl *)(w + at);
+            vm->ctl_cap = (work_bytes - keep - at) / (uint32_t)sizeof(struct wasm_ctl);
             for (uint32_t i = 0; i < n && !s.err; i++) {
                 uint32_t sz = u32(&s);
                 if (s.err || sz > (uint32_t)(s.end - s.p)) return WASM_EMALFORMED;
@@ -338,6 +360,11 @@ int wasm_load(struct wasm_vm *vm, const uint8_t *bin, uint32_t len, const struct
     }
     if (r.err) return WASM_EMALFORMED;
     if (ndefined && !have_code) return WASM_EMALFORMED;
+    uint32_t used = (vm->nfuncs * (uint32_t)sizeof(struct wasm_func) + vm->nctl * (uint32_t)sizeof(struct wasm_ctl) + 7u) & ~7u;
+    uint32_t room = used <= work_bytes ? (work_bytes - used) / 8u : 0;
+    if (room < WASM_STACK_MIN - 1u) return WASM_ELIMIT;         /* (- 1: what the alignment may take) */
+    vm->stack = (uint64_t *)(void *)(w + used);
+    vm->nstack = room < WASM_STACK ? room : WASM_STACK;
     if (elem_sec) {                                             /* element segments: table entries */
         struct rd s = { elem_sec, elem_end, 0 };
         uint32_t n = u32(&s);
@@ -405,7 +432,7 @@ int64_t wasm_global(const struct wasm_vm *vm, const char *name)
 
 void *wasm_mem(struct wasm_vm *vm, uint32_t off, uint32_t n)
 {
-    return (uint64_t)off + n <= vm->mem_size ? vm->mem + off : 0;
+    return (uint64_t)off + n <= vm->mem_size ? vm->mem + off : lent(vm, off, n);
 }
 
 int wasm_call(struct wasm_vm *vm, const char *name, const uint64_t *args, unsigned nargs, uint64_t *ret)
@@ -491,12 +518,13 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
 {
     static struct label labels[WASM_LABELS];
     static struct frame frames[WASM_FRAMES];
-    uint64_t *st = vm->stack;
+    uint64_t *const st = vm->stack;
+    const uint32_t nst = vm->nstack;
     uint32_t sp = 0, nl = 0, nf = 0;
 
 #define TRAP(e) do { err = (e); goto out; } while (0)
 #define NEED(n) do { if (sp < (uint32_t)(n)) TRAP(WASM_TRAP_BAD_CODE); } while (0)
-#define ROOM(n) do { if (sp + (uint32_t)(n) > WASM_STACK) TRAP(WASM_TRAP_STACK); } while (0)
+#define ROOM(n) do { if (sp + (uint32_t)(n) > nst) TRAP(WASM_TRAP_STACK); } while (0)
 #define PUSH(v) do { ROOM(1); st[sp++] = (uint64_t)(v); } while (0)
 #define POP() (st[--sp])
 #define IMM32() ({ uint32_t v_ = u32(&r); if (r.err) TRAP(WASM_TRAP_BAD_CODE); v_; })
@@ -520,7 +548,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
     if (fidx >= vm->nfuncs) return WASM_TRAP_BAD_CODE;
     f = &vm->funcs[fidx];
     ft = &vm->types[f->type];
-    if (nargs != ft->np) return WASM_TRAP_BAD_CODE;
+    if (nargs != ft->np || nargs > nst) return WASM_TRAP_BAD_CODE;
     for (unsigned i = 0; i < nargs; i++) st[sp++] = args[i];
     if (f->import) {
         uint64_t v = 0;
@@ -661,13 +689,14 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             else { NEED(1); if (!vm->gmut[i]) TRAP(WASM_TRAP_BAD_CODE); vm->globals[i] = POP(); }
             break;
         }
-        case 0x3F: if (u8(&r) != 0) TRAP(WASM_TRAP_BAD_CODE); PUSH(vm->mem_size / WASM_PAGE); break;
+        case 0x3F: if (u8(&r) != 0) TRAP(WASM_TRAP_BAD_CODE); PUSH(vm->pages); break;
         case 0x40: {
             if (u8(&r) != 0) TRAP(WASM_TRAP_BAD_CODE);
             NEED(1);
-            uint64_t d = (uint32_t)POP(), old = vm->mem_size / WASM_PAGE;
-            if (vm->mem_size + d * WASM_PAGE > vm->mem_max) { PUSH(0xFFFFFFFFu); break; }
-            vm->mem_size += (uint32_t)(d * WASM_PAGE);  /* zeroed at load */
+            uint64_t d = (uint32_t)POP(), old = vm->pages;
+            if (d && (old + d) * WASM_PAGE > vm->mem_max) { PUSH(0xFFFFFFFFu); break; }
+            vm->pages += (uint32_t)d;
+            if (d) vm->mem_size = vm->pages * WASM_PAGE;        /* zeroed at load */
             PUSH(old);
             break;
         }
@@ -684,8 +713,8 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
                 if (op >= 0x36) { NEED(2); val = POP(); }
                 else NEED(1);
                 uint64_t ea = (uint64_t)(uint32_t)POP() + off;
-                if (ea + n > vm->mem_size) TRAP(WASM_TRAP_MEMORY);
-                uint8_t *p = vm->mem + ea;
+                uint8_t *p = ea + n <= vm->mem_size ? vm->mem + ea : lent(vm, ea, n);
+                if (!p) TRAP(WASM_TRAP_MEMORY);
                 if (op >= 0x36) {
                     for (unsigned k = 0; k < n; k++) p[k] = (uint8_t)(val >> (8u * k));
                     break;

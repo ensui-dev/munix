@@ -114,7 +114,7 @@ static void log_line(struct line *l)
 static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
 
 /* SYS_LOG lines from the app (the text is in its region, checked by the kernel) */
-static void app_log(struct k_task *t, const char *text, uint32_t len)
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len)
 {
     (void)t;
     struct line l;
@@ -895,7 +895,6 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     k_init();
     k_ep_init(&ep_gfx);
     k_ep_init(&ep_inp);
-    k_sys_log = app_log;
     k_task_create(&t_beat, &beat_def);
     k_task_create(&t_gfx, &gfx_def);
     k_task_create(&t_inp, &inp_def);

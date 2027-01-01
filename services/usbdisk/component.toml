@@ -20,9 +20,6 @@ title = "USB storage mode"
 text = "Lets a computer read the device's storage while the music plays on."
 
 # USB OTG (the device driver's interrupt)
-[[irq]]
-line = 5
-
 # the class's state
 [[buffer]]
 name = "usbdisk_msc"

@@ -17,10 +17,23 @@ uses = ["dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power", "gpio2_14_unknown
 
 # B->A mailbox doorbells: ch0 events, ch2 urgent (core-B fault)
 [[irq]]
+line = 10
+prio = 0x80
+band = "kernel"
+
+[[dma]]
+controller = "dmac1"
+channel = 5
+
+[[irq]]
 line = 9
+prio = 0x80
+band = "kernel"
 
 [[irq]]
 line = 11
+prio = 0x80
+band = "kernel"
 
 [options.own_tables]
 type = "bool"

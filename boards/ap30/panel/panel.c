@@ -9,6 +9,7 @@
 #include "config.h"
 #include "rknanod/gpio.h"
 #include "munix/kernel.h"
+#include "munix/port.h"
 #include "munix/rk_vop.h"
 #include "munix/panel.h"
 
@@ -120,14 +121,19 @@ void panel_pixel(int x, int y, uint16_t c)
     panel_fill(x, y, x, y, c);
 }
 
+/* JD9853 9.2.11-12: 5 ms after SLPIN before the next command, 120 ms before SLPOUT; the picture 120 ms after SLPOUT */
 void panel_sleep(int on)
 {
+    static k_time_t slept;
     rk_vop_mode(RK_VOP_BYTE);
     if (on) {
         rk_vop_cmd(0x28);                       /* DISPOFF */
         rk_vop_cmd(0x10);                       /* SLPIN */
-        delay_ms(120);
+        delay_ms(5);
+        slept = port_now();
     } else {
+        k_time_t was = slept ? port_now() - slept : 115u * K_TICKS_PER_MS;
+        if (was < 115u * K_TICKS_PER_MS) k_sleep(115u * K_TICKS_PER_MS - was);
         rk_vop_cmd(0x11);                       /* SLPOUT */
         delay_ms(120);
         rk_vop_cmd(0x29);                       /* DISPON */

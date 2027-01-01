@@ -27,6 +27,8 @@ struct appsapp {
     appsrv_fn next;                              /* requests that aren't ours */
     void *next_ctx;
     struct app_item item;                        /* the one to start, that runs, or that ran last */
+    uint32_t listed[APPS_MAX];                   /* where the last list's files begin: only those are opened */
+    uint32_t nlisted;
     uint32_t t_open;
     volatile uint8_t want;                       /* the home app has been told to leave for it */
     uint8_t file;                                /* the app that runs is a file's */

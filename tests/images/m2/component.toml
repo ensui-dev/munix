@@ -16,6 +16,8 @@ uses = ["powerhold", "backlight", "bt_power"]
 # second timeout resets.
 [[irq]]
 line = 8
+prio = 0x00
+band = "unaware"
 
 # Survives the watchdog reset: boot counter and the previous boot's record.
 [[buffer]]

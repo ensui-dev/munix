@@ -10,11 +10,14 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["port-soc"]
 requires = ["kernel"]
+drives = ["timer"]
 sources = ["ktime.c"]
 include = ["include", "../include"]
 
 [[irq]]
 line = 19
+prio = 0x80
+band = "kernel"
 
 [about]
 title = "Kernel clock"

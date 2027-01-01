@@ -281,8 +281,8 @@ static uint32_t rd32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (ui
 
 /* M-017: a module the placer or the executive refuses (a damaged or foreign container: its CRC, size or format; the
    executive's own checks) is left out for good, so one bad module costs only its formats (their tracks then say NO
-   DECODER), not the player. A store read that failed or core B not answering is not the module's fault: those stay
-   errors. */
+   DECODER), not the player. Core B not answering is not the module's fault: that stays an error. */
+#define MOD_UNREAD (-31)
 static int mod_refused(int e)
 {
     return e == RK_COREB_EVERIFY || e == RK_COREB_ESIZE || e == RK_COREB_EFORMAT || (e <= -21 && e >= -29);
@@ -313,7 +313,7 @@ static int place_in(unsigned slot, int k)
         uint32_t n = (len + 511u) & ~511u;
         if (!cfg->mod_read || n > COREB_CODE_SIZE(slot)) return -30;
         k_time_t t0 = k_now();
-        if (cfg->mod_read(cfg->mod_ctx, (unsigned)k, 0, (void *)(uintptr_t)COREB_CODE_SLOT(slot), n)) return -31;
+        if (cfg->mod_read(cfg->mod_ctx, (unsigned)k, 0, (void *)(uintptr_t)COREB_CODE_SLOT(slot), n)) return MOD_UNREAD;
         player_st.mod_read_us = (uint32_t)((k_now() - t0) / K_TICKS_PER_US);
         blob = (const uint8_t *)(uintptr_t)COREB_CODE_SLOT(slot);
     }
@@ -361,6 +361,7 @@ static int ensure_module(uint32_t fmt)
 static volatile uint8_t cat_known;              /* cat[] says which formats this image has */
 static int load_modules(void)
 {
+    int e = -1, later = 0;
     ncat = (int)(cfg->nmods < MAXCAT ? cfg->nmods : MAXCAT);
     for (int i = 0; i < ncat; i++) {            /* formats straight from each container header */
         cat[i].start = cfg->mods[i].start;
@@ -372,8 +373,11 @@ static int load_modules(void)
                                                    stage buffer is not streaming yet) */
             cat[i].size = cfg->mods[i].size;
             if (!cat[i].size) { cat[i].fmt[0] = cat[i].fmt[1] = 0; continue; }   /* not in this image: left out */
-            if (!cfg->mod_read || cat[i].size < 64u || cfg->mod_read(cfg->mod_ctx, (unsigned)i, 0, cfg->stage, 512))
-                return -40 - i;
+            if (!cfg->mod_read || cat[i].size < 64u || cfg->mod_read(cfg->mod_ctx, (unsigned)i, 0, cfg->stage, 512)) {
+                e = -40 - i;                    /* (which formats it has isn't known: as one that is refused) */
+                refuse(i, e);
+                continue;
+            }
             h = cfg->stage;
         }
         cat[i].fmt[0] = rd32(h + 24);
@@ -384,16 +388,17 @@ static int load_modules(void)
     }
     cat_known = 1;
     /* the first two that can be placed to start with; the others when a track needs them. A refused module is left
-       out (M-017); only core B or the store failing, or no module left, stops the player */
-    int e = -1;
+       out (M-017), one whose code can't be read now is tried again when a track needs it; only core B failing, or no
+       module left, stops the player */
     unsigned slot = 0;
     for (int k = 0; k < ncat && slot < 2u; k++) {
         if (!cat[k].fmt[0]) continue;
         e = place_in(slot, k);
         if (!e) slot++;
+        else if (e == MOD_UNREAD) later = 1;
         else if (!mod_refused(e)) return e;
     }
-    return slot ? 0 : e;
+    return slot || later ? 0 : e;
 }
 
 /* ---- the folder ------------------------------------------------------------------------------------------ */
@@ -1286,7 +1291,7 @@ int player_cant(unsigned kind, uint32_t rate, unsigned ch)
 
 #define RING_BLOCKS 16u
 static struct rk_dma_lli lli[RING_BLOCKS] __attribute__((aligned(8)));
-static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0, 0 };
 static struct cs43198_trace tr;
 static struct cs43198_id id;
 static int dac_up;
@@ -1429,6 +1434,47 @@ static void stream_stop(void)
     rk_dma_abort(DMA_CH);
 }
 
+/* muted for a flush: the DAC ramps down 1 dB a millisecond, and what is left when core B drops the stream is cut off
+   there. So the wait takes it 90 dB down, less what the volume already does. Not again while it is still muted from the
+   last one (a resume, a second skip before the first is heard) */
+static uint8_t dac_quiet;
+static void dac_fade(void)
+{
+    if (dac_quiet) return;
+    (void)cs43198_mute(&dac, 1);
+    if (!player_st.out_on) return;
+    uint32_t db = vol_code() / 2u;
+    k_sleep((db < 60u ? 90u - db : 30u) * MS);
+    dac_quiet = 1;
+}
+static void dac_mute(int on)
+{
+    if (!on) dac_quiet = 0;
+    (void)cs43198_mute(&dac, on);
+}
+
+/* The DAC's output stage ends its ramp on the serial clocks, and they may stop only once it says so (DS 4.1.7, 4.5.1).
+   down: it did. Otherwise its supply goes first, and the next start sets it up anew */
+static uint8_t dac_down;                         /* its output and serial port are off, dac_up still set */
+static void dac_cut(int down)
+{
+    if (down) stream_stop();
+    else {
+        gpio_write(BOARD_PIN_AMP_ENABLE, 0);     /* (first: the line known to silence the output) */
+        k_sleep(5u * MS);
+        gpio_write(BOARD_PIN_DAC_MUTE, 1);
+    }
+    gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 1);
+    gpio_write(BOARD_PIN_DAC_POWER, 0);
+    if (!down) {
+        stream_stop();
+        log_msg("DAC NOT DOWN: SUPPLY OFF");
+        k_sleep(20u * MS);                       /* (long enough for a reset: to be seen on the device) */
+    }
+    fifo_wait_ms = 20u;
+    dac_up = dac_down = 0;
+}
+
 static int dac_start(void)
 {
     audio_lines_stock_on();
@@ -1452,6 +1498,18 @@ static int output_at(unsigned ri)
 {
     struct line l;
     struct player_stats *s = &player_st;
+    k_time_t t0 = port_now();
+    if (dac_up && !dac_down) {
+        /* re-clock (audio.md § Gapless 6; DAC sequence DS 5.5.1 / 5.6.1). The old rate's ring has played out, so
+           the DAC gets silence: mute at once (no ramp to wait for), output off with PDN_DONE, ASP off, new rate,
+           PLL, I2S, ASP and output on with the 12 ms pop-free wait, then soft ramping again. Phases timed. */
+        (void)cs43198_ramp(&dac, 0);
+        (void)cs43198_mute(&dac, 1);
+        if (cs43198_output_off(&dac, dac_sleep, &tr)) {
+            s->rc_pdn_us = 0xFFFFFFFFu;
+            dac_cut(0);
+        }
+    }
     if (!dac_up) {
         cur = ri;
         if (dac_start()) return -1;
@@ -1461,13 +1519,6 @@ static int output_at(unsigned ri)
         if (cmd_off) return -4;                  /* still muted: off_now() next */
         unmute_lines();
     } else {
-        /* re-clock (audio.md § Gapless 6; DAC sequence DS 5.5.1 / 5.6.1). The old rate's ring has played out, so
-           the DAC gets silence: mute at once (no ramp to wait for), output off with PDN_DONE, ASP off, new rate,
-           PLL, I2S, ASP and output on with the 12 ms pop-free wait, then soft ramping again. Phases timed. */
-        k_time_t t0 = port_now();
-        (void)cs43198_ramp(&dac, 0);
-        (void)cs43198_mute(&dac, 1);
-        int off = cs43198_output_off(&dac, dac_sleep, &tr);
         stream_stop();
         k_time_t t1 = port_now();
         cur = ri;
@@ -1477,10 +1528,11 @@ static int output_at(unsigned ri)
         k_time_t t2 = port_now();
         if (st) { fail_msg("STREAM START FAILED"); return -2; }
         (void)cs43198_output_on(&dac, dac_sleep, &tr);
+        dac_down = 0;
         (void)cs43198_ramp(&dac, 1);
         k_time_t t3 = port_now();
         s->rc_off_us = (uint32_t)((t1 - t0) / K_TICKS_PER_US);
-        s->rc_pdn_us = off ? 0xFFFFFFFFu : tr.pdn_done_us;
+        s->rc_pdn_us = tr.pdn_done_us;
         s->rc_start_us = (uint32_t)((t2 - t1) / K_TICKS_PER_US);
         s->rc_on_us = (uint32_t)((t3 - t2) / K_TICKS_PER_US);
         s->rc_total_us = (uint32_t)((t3 - t0) / K_TICKS_PER_US);
@@ -1488,7 +1540,7 @@ static int output_at(unsigned ri)
         s->reclocks++;
         l_init(&l); l_str(&l, "RECLOCK "); l_dec(&l, s->rc_total_us / 1000u); l_str(&l, " MS: OFF ");
         l_dec(&l, s->rc_off_us / 1000u); l_str(&l, " (PDN ");
-        if (off) l_str(&l, "LATE"); else { l_dec(&l, tr.pdn_polls); l_str(&l, " POLLS"); }
+        l_dec(&l, tr.pdn_polls); l_str(&l, " POLLS");
         l_str(&l, ")"); l_str(&l, " START "); l_dec(&l, s->rc_start_us / 1000u); l_str(&l, " ON ");
         l_dec(&l, s->rc_on_us / 1000u); log_line(&l);
     }
@@ -1523,7 +1575,7 @@ static void unmute_new(void)
     if (pending_seek_frame || player_st.paused) return;       /* (unmute_at_seg is set) */
     unmute_at_seg = 0;
     unmute_armed = 0;
-    (void)cs43198_mute(&dac, player_st.muted);
+    dac_mute(player_st.muted);
 }
 static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
 static uint32_t fmt_rate;
@@ -1756,8 +1808,7 @@ static void jump(int t, uint32_t frame)
             fail_msg("CORE B FAILED");
         }
     }
-    (void)cs43198_mute(&dac, 1);
-    k_sleep(30u * MS);
+    dac_fade();
     /* a piece of work on the volume may be under way, begun while nothing played: between its commands the first reads
        would get in, and the next one could then last longer than what they brought. Before the flush, as the silence
        core B places there has to last for the opening only */
@@ -2004,8 +2055,7 @@ static void do_pause(void)
         if (!player_head(&t, &f)) return;
         pause_t = t;
         pause_f = f;
-        (void)cs43198_mute(&dac, 1);
-        k_sleep(30u * MS);
+        dac_fade();
         play_poll();
         struct coreb_rec x;
         if (call(COREB_R_FLUSH, 0, &x)) { fail_msg("FLUSH FAILED"); return; }
@@ -2029,20 +2079,21 @@ static void do_pause(void)
     }
 }
 
-/* the DAC's output stage down, then its serial port (DS 5.5.1): not cs43198_output_off(), which waits up to 300 ms */
-static void off_dac(void)
+/* the DAC's output stage down, then its serial port (DS 5.5.1): 1 = it is. Not cs43198_output_off(), which waits up to 300 ms */
+static int off_dac(void)
 {
     uint8_t v;
     if (cs43198_read(&dac, CS43198_INT_STATUS1, &v) || cs43198_read(&dac, CS43198_INT_MASK1, &v) ||
         cs43198_write(&dac, CS43198_INT_MASK1, (uint8_t)(v & ~CS43198_INT_PDN_DONE)) ||
         cs43198_read(&dac, CS43198_PDN, &v) || cs43198_write(&dac, CS43198_PDN, (uint8_t)(v | CS43198_PDN_HP)))
-        return;                                  /* it doesn't answer: the lines alone */
+        return 0;                                /* it doesn't answer: the lines alone */
     uint8_t pdn = (uint8_t)(v | CS43198_PDN_HP | CS43198_PDN_ASP), done = 0;
     for (int i = 0; i < 80 && !(done & CS43198_INT_PDN_DONE); i++) {
         k_sleep(1u * MS);                        /* seen: at once after a long mute, 50 ms after a short one */
-        if (cs43198_read(&dac, CS43198_INT_STATUS1, &done)) return;
+        if (cs43198_read(&dac, CS43198_INT_STATUS1, &done)) return 0;
     }
-    (void)cs43198_write(&dac, CS43198_PDN, pdn);
+    if (!(done & CS43198_INT_PDN_DONE)) return 0;
+    return !cs43198_write(&dac, CS43198_PDN, pdn);
 }
 
 /* PLAYER_OFF. A supply that goes while the amplifier is on may be heard as a click: so first silence, then every stage
@@ -2062,12 +2113,9 @@ static void off_now(void)
         if (amp_first) { gpio_write(BOARD_PIN_AMP_ENABLE, 0); k_sleep(5u * MS); }
         gpio_write(BOARD_PIN_DAC_MUTE, 1);
         k_sleep(2u * MS);
-        off_dac();
+        int down = dac_down || off_dac();
         if (!amp_first) { gpio_write(BOARD_PIN_AMP_ENABLE, 0); k_sleep(5u * MS); }
-        stream_stop();
-        gpio_write(BOARD_PIN_GPIO2_14_UNKNOWN, 1);
-        gpio_write(BOARD_PIN_DAC_POWER, 0);
-        dac_up = 0;
+        dac_cut(down);
     }
     player_st.off_ms = (uint16_t)((port_now() - t0) / K_TICKS_PER_MS);
     __asm volatile("" ::: "memory");
@@ -2112,8 +2160,7 @@ static void stop_streams(void)
     struct player_stats *s = &player_st;
     if (s->out_on && !s->paused) {
         play_poll();
-        (void)cs43198_mute(&dac, 1);
-        k_sleep(30u * MS);
+        dac_fade();
     }
     struct coreb_rec x;
     if (call(COREB_R_FLUSH, 0, &x) == 0) {
@@ -2204,7 +2251,10 @@ static void volume_cmd(void)
     cmd_vol.steps = cmd_vol.extra = 0;
     cmd_limit = 0;
     port_crit_exit(k);
-    if (limit) player_st.vol_limit = (uint8_t)limit;      /* (a lower one takes a louder volume down with it) */
+    if (limit) {
+        player_st.vol_limit = (uint8_t)limit;             /* (a lower one takes a louder volume down with it) */
+        dac.loudest = (uint8_t)pl_vol_hdb((unsigned)limit);
+    }
     uint8_t refused = player_st.vol_refused;
     unsigned v = vol_apply(&w, player_st.vol_level, player_st.vol_limit, &refused);
     player_st.vol_refused = refused;
@@ -2417,7 +2467,7 @@ static void commands(void)
     }
     if (cmd_mute >= 0) {
         player_st.muted = cmd_mute; cmd_mute = -1;
-        if (!player_st.paused) (void)cs43198_mute(&dac, player_st.muted);
+        if (!player_st.paused) dac_mute(player_st.muted);
         log_msg(player_st.muted ? "DAC MUTE ON" : "DAC MUTE OFF");
     }
 }
@@ -2438,8 +2488,7 @@ static void card_out(void)
     if (card_was_playing) {
         play_poll();
         if (player_head(&t, &f)) {
-            (void)cs43198_mute(&dac, 1);
-            k_sleep(30u * MS);
+            dac_fade();
         }
     } else if (s->paused) {
         t = pause_t;
@@ -2673,9 +2722,11 @@ static void coreb_restart(const char *why)
     uint32_t f = 0;
     if (s->out_on && !s->paused) { play_poll(); if (!player_head(&t, &f)) t = -1; }
     if (t < 0 && fd.active) t = fd.t;
-    (void)cs43198_mute(&dac, 1);
-    k_sleep(30u * MS);
-    if (s->out_on) stream_stop();                /* the ring goes with core B's power domain */
+    dac_fade();
+    if (s->out_on) {                             /* the ring goes with core B's power domain; the DAC first, on its clocks */
+        dac_down = !cs43198_output_off(&dac, dac_sleep, &tr);
+        if (dac_down) stream_stop(); else dac_cut(0);
+    }
     struct line l; l_init(&l); l_str(&l, "CORE B RESTART: "); l_str(&l, why); log_line(&l);
     fail(why, s->coreb_restarts + 1u);           /* (core B is started anew) */
     s->coreb_restarts++;
@@ -2728,6 +2779,7 @@ void player_task(void *arg)
     me = k_self();
     unsigned lim = cfg->vol_limit < 1 || cfg->vol_limit > (int)PL_VOL_MAX ? PL_VOL_LIMIT_DEF : (unsigned)cfg->vol_limit;
     player_st.vol_limit = (uint8_t)lim;
+    dac.loudest = (uint8_t)pl_vol_hdb(lim);      /* the DAC driver lets nothing louder through, whoever asks */
     vol_set(cfg->vol_level < 0 ? 0u : (unsigned)cfg->vol_level > lim ? lim : (unsigned)cfg->vol_level);
     player_st.repeat = cfg->repeat <= PLAYER_REPEAT_OFF ? cfg->repeat : PLAYER_REPEAT_LIST;
     player_st.folder[0] = '-';
@@ -2854,7 +2906,7 @@ void player_task(void *arg)
         /* unmute once the play position reaches new audio: the stale frames and the silent lead pass muted */
         if (unmute_armed && s->out_on && !s->paused && (int32_t)(s->played - unmute_frame) >= 0) {
             unmute_armed = 0;
-            (void)cs43198_mute(&dac, s->muted);
+            dac_mute(s->muted);
         }
         if (turn && s->out_on && !s->paused && !s->card_out) turn_look();
         /* a new rate: once the old one has played out, re-clock and let core B go on */

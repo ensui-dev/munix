@@ -35,6 +35,7 @@ enum { SYSI_USB_NONE = 0, SYSI_USB_CHARGER, SYSI_USB_PC };
 #define SYSI_STATUS_VERSION 1u
 #define SYSI_CAN_POWER_OFF 1u
 #define SYSI_CAN_EQ        2u           /* the image has the EQ; without it (or on an older system): show nothing of it */
+#define SYSI_CAN_APPS      8u           /* apps from the card can be listed and opened (munix/svc_apps.h) */
 #define SYSI_CAN_FAVS      4u           /* the image has favourites, whether or not they can be kept in this run */
 struct sys_status {
     volatile uint32_t seq;              /* odd while the system writes the page */

@@ -24,6 +24,7 @@ static volatile uint32_t tail;                   /* the task's */
 static struct k_task *task;
 static uint32_t task_bit;
 static struct rk_uart_stats st;
+static uint32_t divisor;
 
 void rk_irq25_handler(void)
 {
@@ -42,6 +43,27 @@ void rk_irq25_handler(void)
     k_signal(task, task_bit);
 }
 
+/* the UART's reset, format and rate */
+static void setup(void)
+{
+    cru_reset(RST_UART1, 1);
+    for (k_time_t t0 = port_now(); port_now() - t0 < 2u * TICKS_PER_US;) { }
+    cru_reset(RST_UART1, 0);
+    U(UART_IER) = 0;
+    U(UART_LCR) = 0x83u;
+    U(UART_DLL) = divisor & 0xFFu;
+    U(UART_DLH) = (divisor >> 8) & 0xFFu;
+    U(UART_LCR) = 0x03u;
+    U(UART_FCR) = 0x47u;                         /* FIFOs on and empty, the interrupt at 1/4 or after a pause */
+}
+static void listen(void)
+{
+    REG8(NVIC_IPR_BYTE(UART_IRQ)) = PRIO_UART;
+    REG32(NVIC_ICPR(0)) = 1u << UART_IRQ;
+    REG32(NVIC_ISER(0)) = 1u << UART_IRQ;
+    U(UART_IER) = 1u;                            /* data available, character timeout */
+}
+
 uint32_t rk_uart1_on(uint32_t baud, struct k_task *t, uint32_t bit)
 {
     uint32_t div = (CLK_HZ + 8u * baud) / (16u * baud);
@@ -50,25 +72,30 @@ uint32_t rk_uart1_on(uint32_t baud, struct k_task *t, uint32_t bit)
     task_bit = bit;
     head = tail = 0;
     st = (struct rk_uart_stats){ 0 };
+    divisor = div;
     CRU_REG(CRU_CLKSEL_CON(9)) = RK_MASKED(0x00FFu, 0x0040u);      /* uart1: the 24 MHz source, / 1 */
     cru_gate(CLK_PCLK_UART1, 0);
     cru_gate(CLK_UART1, 0);
-    cru_reset(RST_UART1, 1);
-    for (k_time_t t0 = port_now(); port_now() - t0 < 2u * TICKS_PER_US;) { }
-    cru_reset(RST_UART1, 0);
-    U(UART_IER) = 0;
-    U(UART_LCR) = 0x83u;
-    U(UART_DLL) = div & 0xFFu;
-    U(UART_DLH) = (div >> 8) & 0xFFu;
-    U(UART_LCR) = 0x03u;
-    U(UART_FCR) = 0x47u;                         /* FIFOs on and empty, the interrupt at 1/4 or after a pause */
+    setup();
     GRF_REG(GRF_IOMUX_CON) = RK_MASKED(1u << 9, 0u);               /* uart1_sel: route A */
     GRF_REG(GRF_IOMUX(2, 2)) = RK_MASKED(0x000Fu, 0x0005u);        /* GPIO2_16 / 17 = uart1a tx / rx */
-    REG8(NVIC_IPR_BYTE(UART_IRQ)) = PRIO_UART;
-    REG32(NVIC_ICPR(0)) = 1u << UART_IRQ;
-    REG32(NVIC_ISER(0)) = 1u << UART_IRQ;
-    U(UART_IER) = 1u;                            /* data available, character timeout */
+    listen();
     return CLK_HZ / (16u * div);
+}
+
+/* set up afresh, the pins as they are; what it said before is kept for a look */
+void rk_uart1_again(void)
+{
+    REG32(NVIC_ICER(0)) = 1u << UART_IRQ;
+    cpu_dsb();
+    st.again++;
+    st.ier = (uint8_t)U(UART_IER);
+    st.iir = (uint8_t)U(UART_IIR);
+    st.lsr = (uint8_t)U(UART_LSR);
+    st.usr = (uint8_t)U(UART_USR);
+    st.waiting = (uint8_t)(head - tail);
+    setup();
+    listen();
 }
 
 void rk_uart1_off(void)

@@ -24,7 +24,7 @@ ARCHFLAGS := -mcpu=cortex-m3 -mthumb
 # A toolchain that ships newlib would otherwise let <string.h> through here and fail on one that does not (the CI
 # runner's); memcpy and friends come from soc/rknanod/src/libc.c, reached through __builtin_*.
 CC_INCLUDE := $(shell $(CC) -print-file-name=include)
-CFLAGS    := $(ARCHFLAGS) -Os -g -std=c11 -ffreestanding -nostdlib -nostdinc -isystem $(CC_INCLUDE) -fno-common \
+CFLAGS    := $(ARCHFLAGS) -Os -g -std=c11 -ffreestanding -nostdlib -nostdinc -isystem $(CC_INCLUDE) -fno-common -fno-delete-null-pointer-checks -freorder-blocks-algorithm=stc \
              -ffunction-sections -fdata-sections -Wall -Wextra -Werror \
              -Wno-unused-parameter
 ASFLAGS   := $(ARCHFLAGS) -g
@@ -41,7 +41,7 @@ MANIFESTS := $(shell find . -name component.toml -not -path './build/*' 2>/dev/n
 VENDORED  := $(shell find third_party -type f 2>/dev/null)
 
 # Generated configuration (GNU make re-reads sources.mk once it is built)
-$(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(BUILD)/NOTICE.generated &: $(PRODUCT) tools/gen.py \
+$(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(GEN)/devices.txt $(BUILD)/NOTICE.generated &: $(PRODUCT) tools/gen.py tools/hardware.py tools/interface_debt.toml \
 		NOTICE $(MANIFESTS) $(VENDORED)
 	@mkdir -p $(GEN)
 	$(PYTHON) tools/gen.py $(PRODUCT) --out $(GEN) --notice $(BUILD)/NOTICE.generated
@@ -57,9 +57,16 @@ OBJS  := $(patsubst %,$(BUILD)/obj/%.o,$(GEN_SRCS))
 ELF   := $(BUILD)/$(NAME).elf
 IMAGE := $(BUILD)/$(GEN_IMAGE)
 
+# Two passes of the compiler make code a little faster and larger (the player: 1 KB). The parts that run all the time keep
+# them; the rest of the base, where a few per cent more instructions don't show, goes without.
+ROOM := -fno-schedule-insns2 -fno-move-loop-invariants
+$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,kernel arch soc drivers services/player services/eq)): ROOM :=
+# the library's own files (its index comes out the same, as fast: ap30emu, 4 010 songs)
+$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/library/index services/appsrv/library)): ROOM += -fno-tree-sra -fno-tree-dominator-opts -fno-if-conversion
+
 $(BUILD)/obj/%.c.o: %.c $(GEN)/config.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(INCS) -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) $(ROOM) $(INCS) -MMD -MP -c $< -o $@
 
 $(BUILD)/obj/%.S.o: %.S
 	@mkdir -p $(dir $@)
@@ -137,6 +144,8 @@ endif
 # sdk/app.ld with the relocations kept, packed by sdk/tools/mkapp.py into $(BUILD)/apps/<file>.mapp. They are not
 # part of the image: they go to the card (/APPS).
 APP_DIR := $(BUILD)/apps
+kernel_number = $(shell awk '$$2 == "$(1)" { print $$3 + 0 }' kernel/include/munix/kernel.h)
+CALL_WORDS := --words $(call kernel_number,K_CALL_WORDS)
 define APP_RULES
 APP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/obj/%.o,$$(GEN_APP_$(1)_SRCS))
 $(APP_DIR)/$(1)/obj/%.c.o: %.c
@@ -148,8 +157,9 @@ $(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) $(GEN)/sources.mk too
 	$$(PYTHON) tools/linkcheck.py --map $(APP_DIR)/$(1).map $$(APP_$(1)_OBJS)
 	$$(SIZE) $$@
 	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
-$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h tools/stackcheck.py kernel/include/munix/kernel.h
 	$$(PYTHON) sdk/tools/mkapp.py $$< $$(GEN_APP_$(1)_FLAGS) -o $$@
+	$$(PYTHON) tools/stackcheck.py --lst $(APP_DIR)/$(1).lst --app $$@ $$(CALL_WORDS)
 -include $$(APP_$(1)_OBJS:.o=.d)
 endef
 $(foreach a,$(GEN_APPS),$(eval $(call APP_RULES,$(a))))
@@ -174,7 +184,27 @@ $(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).wasm sdk/tools/mkapp.py sdk/include/munix/
 -include $$(WAPP_$(1)_OBJS:.o=.d)
 endef
 $(foreach a,$(GEN_WASM_APPS),$(eval $(call WASM_APP_RULES,$(a))))
-APP_FILES := $(patsubst %,$(APP_DIR)/%.mapp,$(GEN_APPS) $(GEN_WASM_APPS))
+
+# Confined apps ([app] confined = true): the compiler's assembly goes through sdk/tools/confine.py, which makes code that can't
+# leave its own memory; the player checks that at every start (container type 4).
+CONFINE_FLAGS := $(shell $(PYTHON) sdk/tools/confine.py --flags)
+define CONFINED_APP_RULES
+CAPP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/cobj/%.o,$$(GEN_CAPP_$(1)_SRCS))
+$(APP_DIR)/$(1)/cobj/%.c.o: %.c sdk/tools/confine.py
+	@mkdir -p $$(dir $$@)
+	$$(CC) $(CONFINE_FLAGS) -std=c11 -ffreestanding -nostdlib -fno-common -Wall -Wextra -Werror -Wno-unused-parameter -DMUNIX_APP \
+		-Isdk/include $$(addprefix -I,$$(GEN_CAPP_$(1)_INCS)) -MMD -MP -MT $$@ -MF $$(@:.o=.d) -S $$< -o $$(@:.o=.s)
+	$$(PYTHON) sdk/tools/confine.py $$(@:.o=.s) -o $$(@:.o=.c.s) $$(GEN_CAPP_$(1)_BITS) --tool $$(patsubst %gcc,%,$$(CC))
+	$$(CC) $$(ARCHFLAGS) -c $$(@:.o=.c.s) -o $$@
+$(APP_DIR)/$(1).elf: $$(CAPP_$(1)_OBJS) sdk/confined.ld
+	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs -Wl,--no-warn-rwx-segments -T sdk/confined.ld $$(CAPP_$(1)_OBJS) -o $$@
+	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h
+	$$(PYTHON) sdk/tools/mkapp.py $$< $$(GEN_CAPP_$(1)_FLAGS) -o $$@
+-include $$(CAPP_$(1)_OBJS:.o=.d)
+endef
+$(foreach a,$(GEN_CONFINED_APPS),$(eval $(call CONFINED_APP_RULES,$(a))))
+APP_FILES := $(patsubst %,$(APP_DIR)/%.mapp,$(GEN_APPS) $(GEN_WASM_APPS) $(GEN_CONFINED_APPS))
 # an image may embed a built app (the VM): assembler objects find it through -I$(APP_DIR)
 ifneq ($(strip $(GEN_APPS)),)
 ASFLAGS += -I$(APP_DIR)
@@ -184,11 +214,17 @@ endif
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).
 # (sources.mk too: a part left out takes its objects off the list and may change no other file)
+# Then what a system call may need of its app's stack (tools/stackcheck.py); --through: what a table of functions can hold.
+STACK_RULE = $(CALL_WORDS) --canary $(call kernel_number,K_CANARY_WORDS) \
+             --through tell_got=fb_got_it --through mem_ask=appmem_ask_app
+$(ELF): tools/hardware.py tools/stackcheck.py kernel/include/munix/kernel.h
 $(ELF): $(OBJS) $(GEN)/image.ld $(GEN)/sources.mk tools/linkcheck.py
 	$(CC) $(LDFLAGS) -T $(GEN)/image.ld $(OBJS) $(LDLIBS) -o $@
 	$(PYTHON) tools/linkcheck.py --map $(BUILD)/$(NAME).map $(OBJS)
 	$(SIZE) $@
 	$(OBJDUMP) -d $@ > $(BUILD)/$(NAME).lst
+	$(PYTHON) tools/stackcheck.py --lst $(BUILD)/$(NAME).lst $(STACK_RULE)
+	$(PYTHON) tools/hardware.py --elf $@ --devices $(GEN)/devices.txt --nm $(CROSS)nm
 
 # The resource store (specs architecture.md § 8.1): built apps and modules the product lists ([[resource]] in its
 # image.toml), as NAME:FILE pairs from gen.py, read by the kernel from its own slot instead of being linked in.

@@ -105,6 +105,16 @@ static __attribute__((noreturn)) void below(void)
     sys_exit(ok ? 0 : 1);
 }
 
+/* a call inside an IT block: what follows it there is still done, or skipped, as the comparison said (M-119) */
+static uint32_t cond(uint32_t v)
+{
+    uint32_t r;
+    __asm volatile("movs r5, #0\n mov r12, #0\n cmp %1, #0\n"
+                   "itete eq\n svceq #0\n addne r5, #1\n addeq r5, #2\n addne r5, #4\n mov %0, r5" :
+                   "=r"(r) : "r"(v) : "r0", "r1", "r2", "r3", "r5", "r12", "lr", "cc", "memory");
+    return r;
+}
+
 void m10a_app(void *arg)
 {
     uint32_t mode = (uint32_t)(uintptr_t)arg;
@@ -165,6 +175,22 @@ void m10a_app(void *arg)
         say("CALL OFF THE STACK");
         __asm volatile("mov sp, %0\n movs r0, #0\n mov r12, #0\n svc #0\n b ." ::
                        "r"((uintptr_t)m10a_stack_end + 40u) : "r0", "r12", "memory");
+        break;
+    case M_COND: {
+        uint32_t made = cond(0), skipped = cond(1);
+        say(made == 2u && skipped == 5u ? "CALL IN AN IT BLOCK OK" : "CALL IN AN IT BLOCK: WRONG WAY ON");
+        sys_exit(made == 2u && skipped == 5u ? 0 : 1);
+    }
+    case M_RETURN:                              /* its entry returns: a fault of its own, never the kernel's code (M-120) */
+        say("RETURN");
+        return;
+    case M_EDGE:                                /* one word past the end: the frame is moved down to fit, the way back isn't (M-121) */
+        say("CALL ONE WORD PAST THE STACK");
+        __asm volatile("mov sp, %0\n mov r12, #0\n svc #0\n b ." :: "r"((uintptr_t)m10a_stack_end + 4u) : "r0", "r12", "memory");
+        break;
+    case M_LOW:                                 /* just above the canary: no room left for the call itself (M-121) */
+        say("CALL AT THE STACK'S LOW END");
+        __asm volatile("mov sp, %0\n mov r12, #0\n svc #0\n b ." :: "r"((uintptr_t)m10a_stack_low + 96u) : "r0", "r12", "memory");
         break;
     default:
         break;

@@ -25,6 +25,7 @@ static void chosen(char name[THM_NAME])
     __builtin_memcpy(name, s->v.theme_file, THM_NAME);
     s->unlock(s->lock_ctx);
 }
+_Static_assert(CFG_BUF_AP30_THEMES_KEEP_SIZE >= 512u, "one sector");
 static struct thmapp_keep keep = { .chosen = chosen, .buf = (uint32_t *)CFG_BUF_AP30_THEMES_KEEP_BASE };
 static int kept;                                 /* there is an area for the copy */
 
@@ -46,12 +47,12 @@ static void setting(void *ctx, uint16_t key)
 }
 static struct svc_hook hook = { .setting = setting };
 
-static void early(void)
+static SVC_ONCE void early(void)
 {
     if (ap30_own_area(&keep.io, &keep.lba)) { keep.lba += PART_THEME_SECTOR; kept = 1; }
     ap30_card_theme(card_theme);
 }
-static void start(void)
+static SVC_ONCE void start(void)
 {
     thmapp_init(&app, ap30_browser(), (struct thmapp_ref *)CFG_BUF_AP30_THEMES_LIST_BASE, THM_MAX, BOARD_DISPLAY_FB_COLUMNS_RTL);
     if (kept) thmapp_keep_in(&app, &keep);

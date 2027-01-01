@@ -30,7 +30,8 @@ struct sd_card {
     uint32_t err_rint;                           /* its raw interrupt status */
 };
 
-/* Identify the card on a host (CMD0, CMD8, CMD55 probe, then SD or MMC init). 1-bit, 400 kHz, card selected. */
+/* Identify the card on a host (CMD0, CMD8, CMD55 probe, then SD or MMC init). 1-bit, 400 kHz, card selected.
+   MSHC_EBUSY (with `writes`): it still programs an earlier write, ask again. */
 int sd_identify(struct sd_card *c, unsigned host);
 /* SD only: ACMD6 4-bit if the SCR allows it. */
 int sd_set_width4(struct sd_card *c);

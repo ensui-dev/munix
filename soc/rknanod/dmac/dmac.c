@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include "armv7m.h"
 #include "rknanod/cru.h"
+#include "rknanod/memmap.h"
 #include "munix/port.h"
 #include "munix/rk_dmac.h"
 
@@ -27,6 +28,9 @@
 
 void rk_dmac1_init(void)
 {
+    cru_reset(RST_SFC, 1);                       /* no driver uses these two, and DMAC2 only once core B's driver lets it go: */
+    cru_reset(RST_EBC, 1);                       /* until then none of them can write to memory */
+    cru_reset(RST_DMA2, 1);
     cru_gate(CLK_HCLK_DMA, 0);
     cru_reset(RST_SYSDMA, 1);
     for (volatile int i = 0; i < 100; i++) {
@@ -52,11 +56,37 @@ int rk_dma_busy(unsigned ch)
     return (DMAC_REG(B, DMAC_CHEN_REG) >> ch) & 1u;
 }
 
+static __attribute__((noinline)) void prep(unsigned ch, uint32_t cfg_lo, uint32_t cfg_hi)
+{
+    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
+    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
+    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | cfg_lo;
+    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) | cfg_hi;
+}
+
+/* its first block comes from lli too */
+static __attribute__((noinline)) void chain(unsigned ch, const struct rk_dma_lli *lli, uint32_t ctl)
+{
+    cpu_dsb();                                  /* LLIs in RAM before the DMAC fetches them */
+    CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)lli | LLI_MASTER;
+    CH(ch, DMAC_CTL_LO) = ctl | DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN;
+    CH(ch, DMAC_CTL_HI) = 0;
+}
+
+static __attribute__((noinline)) int go(unsigned ch)
+{
+    cpu_dsb();
+    DMAC_REG(B, DMAC_CHEN_REG) = 0x101u << ch;
+    cpu_dsb();
+    return RK_DMA_OK;
+}
+
 /* one transfer: mem = the incrementing memory side, per = the fixed peripheral FIFO */
 static int dma_start(unsigned ch, int to_mem, uintptr_t per, unsigned request, unsigned width,
                      unsigned msize, uintptr_t mem, uint32_t items, struct rk_dma_lli *lli, unsigned lli_max)
 {
-    if (ch >= RK_DMA_CHANNELS || !items || request > 15u || width > 2u || msize > 7u)
+    if (ch >= RK_DMA_CHANNELS || !items || request > 15u || width > 2u || msize > 3u)
         return RK_DMA_EINVAL;
     if (rk_dma_busy(ch))
         return RK_DMA_EBUSY;
@@ -72,13 +102,8 @@ static int dma_start(unsigned ch, int to_mem, uintptr_t per, unsigned request, u
         ctl |= DMAC_CTL_DINC_FIXED | DMAC_CTL_TT_M2P | DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER);
     uint32_t bytes_per_item = 1u << width;
 
-    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
     /* memory side: software handshake; peripheral side: its hardware request line */
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | (to_mem ? DMAC_CFG_HS_SEL_DST : DMAC_CFG_HS_SEL_SRC);
-    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
-                          (to_mem ? DMAC_CFG_HI_SRC_PER(request) : DMAC_CFG_HI_DEST_PER(request));
+    prep(ch, to_mem ? DMAC_CFG_HS_SEL_DST : DMAC_CFG_HS_SEL_SRC, to_mem ? DMAC_CFG_HI_SRC_PER(request) : DMAC_CFG_HI_DEST_PER(request));
 
     if (nblk == 1u) {
         CH(ch, DMAC_SAR) = to_mem ? per : mem;
@@ -98,15 +123,9 @@ static int dma_start(unsigned ch, int to_mem, uintptr_t per, unsigned request, u
             mem += n * bytes_per_item;
             items -= n;
         }
-        cpu_dsb();                              /* LLIs in RAM before the DMAC fetches them */
-        CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)&lli[0] | LLI_MASTER;
-        CH(ch, DMAC_CTL_LO) = ctl | DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN;
-        CH(ch, DMAC_CTL_HI) = 0;
+        chain(ch, lli, ctl);
     }
-    cpu_dsb();
-    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
-    cpu_dsb();
-    return RK_DMA_OK;
+    return go(ch);
 }
 
 /* Memory to memory, one block, both addresses incrementing (TT_FC 0: DMAC flow control, no handshake
@@ -122,39 +141,27 @@ int rk_dma_m2m_start(unsigned ch, void *dst, const void *src, uint32_t items, un
     uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(width) | DMAC_CTL_SRC_WIDTH(width) |
                    DMAC_CTL_DST_MSIZE(1u) | DMAC_CTL_SRC_MSIZE(1u) | DMAC_CTL_TT_M2M |
                    DMAC_CTL_SMS(src_master) | DMAC_CTL_DMS(dst_master);
-    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | DMAC_CFG_HS_SEL_SRC | DMAC_CFG_HS_SEL_DST;
-    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1);
+    prep(ch, DMAC_CFG_HS_SEL_SRC | DMAC_CFG_HS_SEL_DST, 0);
     CH(ch, DMAC_SAR) = (uint32_t)(uintptr_t)src;
     CH(ch, DMAC_DAR) = (uint32_t)(uintptr_t)dst;
     CH(ch, DMAC_LLP) = 0;
     CH(ch, DMAC_CTL_LO) = ctl;
     CH(ch, DMAC_CTL_HI) = DMAC_CTL_HI_BLOCK_TS(items);
-    cpu_dsb();
-    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
-    cpu_dsb();
-    return RK_DMA_OK;
+    return go(ch);
 }
 
 int rk_dma_m2p_rows(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t row_items,
                     uint32_t stride_bytes, uint32_t rows, struct rk_dma_lli *lli, unsigned lli_max)
 {
     if (ch >= RK_DMA_CHANNELS || !row_items || row_items > RK_DMA_BLOCK_MAX || !rows || rows > lli_max || !lli ||
-        p->request > 15u || p->width > 2u || p->msize > 7u)
+        p->request > 15u || p->width > 2u || p->msize > 3u)
         return RK_DMA_EINVAL;
     if (rk_dma_busy(ch))
         return RK_DMA_EBUSY;
     uint32_t ctl = DMAC_CTL_INT_EN | DMAC_CTL_DST_WIDTH(p->width) | DMAC_CTL_SRC_WIDTH(p->width) |
                    DMAC_CTL_DST_MSIZE(p->msize) | DMAC_CTL_SRC_MSIZE(p->msize) | DMAC_CTL_DINC_FIXED |
                    DMAC_CTL_TT_M2P | DMAC_CTL_DMS(PER_MASTER) | DMAC_CTL_SMS(MEM_MASTER);
-    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | DMAC_CFG_HS_SEL_SRC;
-    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
-                          DMAC_CFG_HI_DEST_PER(p->request);
+    prep(ch, DMAC_CFG_HS_SEL_SRC, DMAC_CFG_HI_DEST_PER(p->request));
     uintptr_t mem = (uintptr_t)src;
     for (uint32_t i = 0; i < rows; i++, mem += stride_bytes) {
         int last = i + 1u == rows;
@@ -164,14 +171,8 @@ int rk_dma_m2p_rows(unsigned ch, const struct rk_dma_m2p *p, const void *src, ui
         lli[i].ctl_lo = ctl | (last ? 0u : DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN);
         lli[i].ctl_hi = DMAC_CTL_HI_BLOCK_TS(row_items);
     }
-    cpu_dsb();                                  /* LLIs in RAM before the DMAC fetches them */
-    CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)&lli[0] | LLI_MASTER;
-    CH(ch, DMAC_CTL_LO) = ctl | DMAC_CTL_LLP_SRC_EN | DMAC_CTL_LLP_DST_EN;
-    CH(ch, DMAC_CTL_HI) = 0;
-    cpu_dsb();
-    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
-    cpu_dsb();
-    return RK_DMA_OK;
+    chain(ch, lli, ctl);
+    return go(ch);
 }
 
 int rk_dma_m2p_start(unsigned ch, const struct rk_dma_m2p *p, const void *src, uint32_t items,
@@ -190,7 +191,7 @@ int rk_dma_m2p_ring(unsigned ch, const struct rk_dma_m2p *p, const void *buf, ui
                     struct rk_dma_lli *lli, unsigned nblk)
 {
     if (ch >= RK_DMA_CHANNELS || !lli || !nblk || !items || items % nblk || items / nblk > RK_DMA_BLOCK_MAX ||
-        p->request > 15u || p->width > 2u || p->msize > 7u)
+        p->request > 15u || p->width > 2u || p->msize > 3u)
         return RK_DMA_EINVAL;
     if (rk_dma_busy(ch))
         return RK_DMA_EBUSY;
@@ -208,20 +209,9 @@ int rk_dma_m2p_ring(unsigned ch, const struct rk_dma_m2p *p, const void *buf, ui
         lli[i].ctl_lo = ctl;
         lli[i].ctl_hi = DMAC_CTL_HI_BLOCK_TS(n);
     }
-    DMAC_REG(B, DMAC_CLEAR_TFR) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_BLOCK) = 1u << ch;
-    DMAC_REG(B, DMAC_CLEAR_ERR) = 1u << ch;
-    CH(ch, DMAC_CFG_LO) = DMAC_CFG_CH_PRIOR(ch) | DMAC_CFG_HS_SEL_SRC;
-    CH(ch, DMAC_CFG_HI) = DMAC_CFG_HI_FCMODE | DMAC_CFG_HI_FIFO_MODE | DMAC_CFG_HI_PROTCTL(1) |
-                          DMAC_CFG_HI_DEST_PER(p->request);
-    cpu_dsb();                                  /* LLIs in RAM before the DMAC fetches them */
-    CH(ch, DMAC_LLP) = (uint32_t)(uintptr_t)&lli[0] | LLI_MASTER;
-    CH(ch, DMAC_CTL_LO) = ctl;
-    CH(ch, DMAC_CTL_HI) = 0;
-    cpu_dsb();
-    DMAC_REG(B, DMAC_CHEN_REG) = (0x101u << ch);
-    cpu_dsb();
-    return RK_DMA_OK;
+    prep(ch, DMAC_CFG_HS_SEL_SRC, DMAC_CFG_HI_DEST_PER(p->request));
+    chain(ch, lli, ctl);
+    return go(ch);
 }
 
 int rk_dma_block_take(unsigned ch)
@@ -262,7 +252,36 @@ void rk_dma_abort(unsigned ch)
     t0 = port_now();
     while (rk_dma_busy(ch) && port_now() - t0 < 24000u) {
     }
-    CH(ch, DMAC_CFG_LO) &= ~DMAC_CFG_CH_SUSP;
+    if (!rk_dma_busy(ch))                        /* else it would go on, into memory that may be someone else's by now (M-122) */
+        CH(ch, DMAC_CFG_LO) &= ~DMAC_CFG_CH_SUSP;
+}
+
+/* what a block that starts at `at` may write, its length in items of the wider side. What no driver here uses counts as
+   everywhere: DINC down, scatter (jumps between its items), a length the peripheral decides */
+static __attribute__((noinline)) int block_hits(uint32_t at, uint32_t ctl_lo, uint32_t items, uintptr_t lo, uintptr_t hi)
+{
+    uint32_t dinc = ctl_lo >> 7 & 3u, n = (dinc & 2u ? 1u : items) << ((ctl_lo >> 1 | ctl_lo >> 4) & 3u);
+    return dinc == 1u || (ctl_lo & (DMAC_CTL_SCATTER | DMAC_CTL_TT_PER_FC)) || (at < hi && at + n > lo);
+}
+
+int rk_dma_writes(uintptr_t lo, uintptr_t hi)
+{
+    if (!cru_in_reset(RST_DMA2) || !cru_in_reset(RST_SFC) || !cru_in_reset(RST_EBC)) return 1;   /* it may run, and isn't asked */
+    for (unsigned ch = 0; ch < RK_DMA_CHANNELS; ch++) {
+        if (!rk_dma_busy(ch)) continue;
+        uint32_t ctl = CH(ch, DMAC_CTL_LO), next = CH(ch, DMAC_LLP) & ~3u, first = next;
+        if (CH(ch, DMAC_CFG_LO) & DMAC_CFG_RELOAD_DST) return 1;                       /* it goes back to where it began */
+        if (block_hits(CH(ch, DMAC_DAR), ctl, RK_DMA_BLOCK_MAX, lo, hi)) return 1;     /* (how much is left of it isn't asked) */
+        for (unsigned n = 0; next && n < 256u; n++) {
+            if (next < RK_SYSRAM0_BASE || next > RK_PMUSRAM_BASE + RK_PMUSRAM_SIZE - sizeof(struct rk_dma_lli)) return 1;
+            if ((next < hi && next + sizeof(struct rk_dma_lli) > lo) || n == 255u) return 1;   /* it could be rewritten; too long to follow */
+            const struct rk_dma_lli *l = (const struct rk_dma_lli *)(uintptr_t)next;
+            if (block_hits(l->dar, l->ctl_lo, l->ctl_hi & 0xFFFu, lo, hi)) return 1;
+            next = l->llp & ~3u;
+            if (next == first) break;            /* a ring: once round */
+        }
+    }
+    return 0;
 }
 
 int rk_dma_wait_poll(unsigned ch, uint32_t timeout)
@@ -359,4 +378,5 @@ void rk_irq6_handler(void)
         if ((done | err) && done_fn[ch])
             done_fn[ch](ch, (int)err);
     }
+    cpu_dsb();                                   /* (r2p0, erratum 838469: no store on its way at the return) */
 }

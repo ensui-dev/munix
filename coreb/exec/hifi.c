@@ -24,7 +24,7 @@
 
 uint32_t exec_time_us(void);                     /* exec.c */
 
-static int ready;
+static int ready, broken;
 
 /* once per executive start: the stock stream set-up of the block (dualcore.md: +0x10 = 3 clear, +0x00 DMA
    control, +0x04 interrupt control; the meaning of most bits is open, design_review A4) and DMAC2 on */
@@ -83,16 +83,17 @@ static int one_pass(int32_t *s, uint32_t n, unsigned order, unsigned shift, cons
         if (exec_time_us() - t0 > 30000u) break;
     }
     HF(0x04) &= ~0x8000u;
-    if (!ok)                                     /* stop both channels: the caller redoes the subframe on the CPU */
+    if (!ok)                                     /* stop both channels */
         D2(DMAC_CHEN_REG) = 0x0300u;
     return ok ? 0 : -1;
 }
 
 /* s[0 .. order) warm-up, s[order .. n) residuals in; s[0 .. n) samples out. 0 = done; -1 = not done (order < 3
-   or > 32, or the block timed out / failed): the caller computes it on the CPU, from the residuals it kept */
+   or > 32, or the block timed out / failed; then s holds neither residuals nor samples, and the block isn't used again
+   until the executive is started afresh: what a pass cut short leaves in it is not known) */
 int exec_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift)
 {
-    if (order < 3u || order > 32u || shift > 31u || n <= order || n > 65535u)
+    if (broken || order < 3u || order > 32u || shift > 31u || n <= order || n > 65535u)
         return -1;
     if (!ready)
         hifi_init();
@@ -100,12 +101,15 @@ int exec_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, un
     while (at + order < n) {
         uint32_t len = n - at;
         if (len > PASS_MAX) len = PASS_MAX;
-        if (one_pass(s + at, len, order, shift, qlp))
+        if (one_pass(s + at, len, order, shift, qlp)) {
+            broken = 1;
             return -1;
+        }
         if (at + len >= n) break;
         at += len - order;                       /* the last `order` outputs are the next pass's warm-up */
     }
     return 0;
 }
 
-void exec_hifi_reset(void) { ready = 0; }
+void exec_hifi_reset(void) { ready = broken = 0; }
+int exec_hifi_broken(void) { return broken; }

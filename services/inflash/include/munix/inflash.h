@@ -68,5 +68,7 @@ int inflash_mount(struct inflash *f, struct fs_vol *v);           /* 0 = ok; v i
 fsw_write_fn inflash_writer(struct inflash *f);
 /* the reading function for everybody (ctx = f), any task but the server's: 0 = ok */
 int inflash_read(void *ctx, uint32_t lba, uint32_t n, void *dst);
+/* the same for the image's own files (decoders, apps, fonts): tried a second time if the first gives nothing */
+int inflash_file_read(void *ctx, uint32_t lba, uint32_t n, void *dst);
 
 #endif

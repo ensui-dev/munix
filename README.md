@@ -55,7 +55,7 @@ products/ap30-player/workram/  16 KiB that the USB drive and the library use in 
 products/ap30-player/library_favs/  the favourites as a list of the library; comes with both
 services/usbdisk/   USB storage mode: the tasks around services/usb, as a part that can be left out
 services/apprun/    runs one app from the slot's store: read, checked, started, started again after a crash
-services/appfiles/  the apps on a card or the internal volume (.munix/apps): listed with the reason for those that can't run, and read
+services/appfiles/  the apps on a card or the internal volume (at the top, in any folder there): listed with the reason for those that can't run, and read
 services/cardslot/  the memory card's slot as a block device: swaps, a card that stops answering, damaged places
 services/inflash/   the storage inside the device: firmware files, the user's volume, MUNIX's own area; what may be written
 services/hooks/     calls into a firmware's main loop for services that need them; services/lend/: a buffer with two users
@@ -168,6 +168,7 @@ tests/images/t13/   T13: the display service against direct drawing (free CPU, f
 tests/images/t14/   T14: core A at 200 / 100 / 50 MHz while the music plays
 tests/images/t15/   T15: the power manager (screen off, pocket control)
 tests/images/t16/   T16: cover art
+tests/images/t36/   T36: sound over Bluetooth: the DAC's tone with a speaker connected, each output line by turns
 products/ap30-player/  namix, the "AP30 player" preset: the base, the UI app, the codec modules, the EQ, the power manager
                     (the alpha's image; docs/ap30-player.md)
 products/stopwatch/ a small complete firmware that is not a player: where to start (docs/new-firmware.md)

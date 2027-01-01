@@ -171,7 +171,7 @@ static void doze(void)
     pcm_scrub();                                /* every wait keeps the played frames silent (M-014) */
     __asm volatile("cpsid i" ::: "memory");
     if (CTRL->cmd.head == CTRL->cmd.tail)
-        __asm volatile("wfi");
+        __asm volatile("dsb\n\twfi" ::: "memory");              /* what was stored is out before the core sleeps */
     __asm volatile("cpsie i" ::: "memory");
 }
 
@@ -265,7 +265,7 @@ static uint32_t pcm_space(void)
     if ((int32_t)(wr - rd) < 0) {
         pcm_flush();
         if (est == E_RUN) {                     /* decoding fell behind; idle or draining, it is just silence */
-            CTRL->pcm_resyncs++;
+            if (!fresh) CTRL->pcm_resyncs++;    /* (before the first frames only the silence of the lead has run out) */
             /* core A maps stream frames to ring positions by the last segment: the next frame (seg_frame) now
                lands at the new pcm_wr, so it starts a new one (M-018: else the play head runs ahead by the jump) */
             post_segment();
@@ -325,12 +325,11 @@ static HOT void pcm_put(const int32_t *s, uint32_t n, unsigned ch)
 /* ---- services to modules ---------------------------------------------------------------------- */
 static uint32_t in_avail(void)
 {
-    uint32_t wr = CTRL->in_wr, rd = CTRL->in_rd;
-    uint32_t lim = (int32_t)(end_abs - wr) > 0 ? wr : end_abs;
-    if ((int32_t)(lim - rd) <= 0)
-        return 0;
-    uint32_t a = lim - rd;
-    return a > COREB_IN_SIZE ? 0u : a;          /* core A's index is never trusted */
+    /* counted from in_rd, which never passes the stream's end (in_take): a stream may be up to 4 GiB long */
+    uint32_t rd = CTRL->in_rd, a = CTRL->in_wr - rd, left = end_abs - rd;
+    if (a > COREB_IN_SIZE)
+        return 0;                               /* core A's index is never trusted */
+    return a < left ? a : left;
 }
 
 /* byte copy at memory speed: whole words through unaligned loads (Cortex-M3 allows them on normal memory) */
@@ -384,7 +383,7 @@ static uint32_t in_take(uint8_t *dst, uint32_t n)
             got += k;
             continue;
         }
-        if ((int32_t)(CTRL->in_rd - end_abs) >= 0)
+        if (CTRL->in_rd == end_abs)
             break;                              /* end of the stream */
         if (!waited) {
             CTRL->in_waits++;
@@ -409,9 +408,14 @@ static uint32_t svc_size(void) { return cur.fpos0 + cur.length; }
 /* 1.2: the HIFIACC filter (hifi.c) and the accelerator experiment counters (design_review A3) */
 uint32_t exec_time_us(void) { return time_us(); }
 int exec_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift);
+int exec_hifi_broken(void);
+static uint32_t data_slot(void);
+static int own(uint32_t at, uint32_t n);
 static int svc_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned order, unsigned shift)
 {
     if (CTRL->accel_mode == COREB_ACC_CPU)
+        return -1;
+    if (n > 65535u || !own((uint32_t)(uintptr_t)s, 4u * n))      /* the DMA writes the samples */
         return -1;
     uint32_t t0 = time_us();
     int r = exec_hifi_lpc(s, n, qlp, order, shift);
@@ -426,7 +430,7 @@ static int svc_hifi_lpc(int32_t *s, uint32_t n, const int32_t *qlp, unsigned ord
 static uint32_t svc_accel(uint32_t what, uint32_t arg)
 {
     switch (what) {
-    case COREB_ACC_MODE: return CTRL->accel_mode;
+    case COREB_ACC_MODE: return exec_hifi_broken() ? COREB_ACC_CPU : CTRL->accel_mode;
     case COREB_ACC_VERIFIED: CTRL->acc_verified += arg; return 0;
     case COREB_ACC_MISMATCH: CTRL->acc_mismatch += arg; return 0;
     case COREB_ACC_CPU_US: CTRL->acc_cpu_us += arg; return 0;
@@ -443,14 +447,28 @@ static uint32_t svc_continues(void) { return cont_now; }
 /* read_at (module ABI 1.5, protocol 3.1): the module's data slot bounds dst; only inside open() / seek() */
 static int at_ok;                               /* inside cm->open() or cm->seek() */
 static uint32_t at_lo, at_hi;                   /* that module's data slot */
+/* n bytes at `at`, whole words, lie in the running module's own memory: in its data slot, or in its code slot, where the
+   FLAC module keeps its second channel behind the code. (How long the code is, is known to core A alone) */
+static int own(uint32_t at, uint32_t n)
+{
+    for (unsigned i = 0; !(at & 3u) && i < COREB_SLOTS; i++)
+        if (cm && slots[i].m == cm)
+            return (n <= COREB_DATA_SIZE && at - COREB_DATA_SLOT(i) <= COREB_DATA_SIZE - n) ||
+                   (n <= COREB_CODE_SIZE(i) && at - COREB_CODE_SLOT(i) <= COREB_CODE_SIZE(i) - n);
+    return 0;
+}
+/* the running module's data slot, 0: none runs */
+static uint32_t data_slot(void)
+{
+    for (unsigned i = 0; i < COREB_SLOTS; i++)
+        if (cm && slots[i].m == cm)
+            return COREB_DATA_SLOT(i);
+    return 0;
+}
 static void at_begin(void)
 {
-    at_lo = at_hi = 0;
-    for (unsigned i = 0; i < COREB_SLOTS; i++)
-        if (cm && slots[i].m == cm) {
-            at_lo = COREB_DATA_SLOT(i);
-            at_hi = at_lo + COREB_DATA_SIZE;
-        }
+    at_lo = data_slot();
+    at_hi = at_lo ? at_lo + COREB_DATA_SIZE : 0;
     at_ok = at_hi != 0;
 }
 static uint32_t svc_read_at(uint32_t off, void *dst, uint32_t n)
@@ -672,6 +690,7 @@ static void do_seek(uint32_t seq, uint32_t frame)
         end_stream(r);
         return;
     }
+    if (bp > svc_size()) bp = svc_size();        /* a damaged file can lead a module past the end */
     pos_ring = CTRL->in_rd;
     pos_file = bp;
     end_abs = pos_ring + (cur.fpos0 + cur.length - bp);

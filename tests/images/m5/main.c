@@ -502,7 +502,7 @@ static void sampler_entry(void *arg)
     int pwr_last = gpio_read(BOARD_PIN_POWER_KEY);
     uint32_t pwr_t0 = now_ms();
     uint32_t usb_last = GRF_REG(GRF_SOC_USB_STATUS) & 0xFu;
-    int chg_last = gpio_read(BOARD_PIN_CHARGE_FULL), card_last = gpio_read(BOARD_PIN_CARD_DETECT);
+    int chg_last = gpio_read(BOARD_PIN_CHARGER_STAT), card_last = gpio_read(BOARD_PIN_CARD_DETECT);
     int hpa_last = gpio_read(BOARD_PIN_HP_DETECT_A), hpb_last = gpio_read(BOARD_PIN_HP_DETECT_B);
     uint32_t tick_s0 = wh.samples;
     k_time_t tick_t0 = port_now();
@@ -567,7 +567,7 @@ static void sampler_entry(void *arg)
         uint32_t usb = GRF_REG(GRF_SOC_USB_STATUS) & 0xFu;
         if (usb != usb_last) { log_change("USB", usb_last, usb); usb_last = usb; }
         v_usb = usb;
-        int x = gpio_read(BOARD_PIN_CHARGE_FULL);
+        int x = gpio_read(BOARD_PIN_CHARGER_STAT);
         if (x != chg_last) { log_change("CHG FULL", (uint32_t)chg_last, (uint32_t)x); chg_last = x; }
         v_chg = x;
         x = gpio_read(BOARD_PIN_CARD_DETECT);
@@ -801,7 +801,7 @@ static void pins(void)
     gpio_set_input(BOARD_PIN_WHEEL_A);
     gpio_set_input(BOARD_PIN_WHEEL_B);
     gpio_set_input(BOARD_PIN_POWER_KEY);
-    gpio_set_input(BOARD_PIN_CHARGE_FULL);
+    gpio_set_input(BOARD_PIN_CHARGER_STAT);
     gpio_set_input(BOARD_PIN_CARD_DETECT);
     gpio_set_input(BOARD_PIN_HP_DETECT_A);
     gpio_set_input(BOARD_PIN_HP_DETECT_B);

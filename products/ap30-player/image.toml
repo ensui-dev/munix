@@ -16,7 +16,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "coreb/modules/opus", "third_party/rfc6716-celt-tables",
               "coreb/dsp/peq", "services/player", "services/eq",
               "services/library", "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/storage",
-              "services/apps", "services/apprun", "services/appmem", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
+              "services/apps", "kernel/confine", "services/apprun", "services/appmem", "services/appfiles", "services/appsrv/apps", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
               "services/cfgstore", "services/power", "services/powerloop", "services/hooks", "services/lend", "services/light", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/library/index", "services/appsrv/library", "services/appsrv/library_task", "services/appsrv/library_play", "services/appsrv/library_favs", "services/library/playlists", "services/library/search",
@@ -24,10 +24,10 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "soc/rknanod/usb", "services/usb", "products/ap30-player/ui", "services/usbdisk", "products/ap30-player", "products/ap30-player/workram", "products/ap30-player/usb",
               "products/ap30-player/themes", "products/ap30-player/eq",
               "products/ap30-player/guard", "products/ap30-player/fonts", "products/ap30-player/favs",
-              "products/ap30-player/library", "products/ap30-player/library_favs", "products/ap30-player/playlists", "products/ap30-player/search"]
+              "products/ap30-player/library", "products/ap30-player/library_favs", "products/ap30-player/playlists", "products/ap30-player/search", "products/ap30-player/apps", "apps/wasmvm"]
 image = "AP30PLAY.IMG"
 first_stage = "products/first-stage/image.toml"   # the loader copies a small program that reads the rest itself
-# Read-only storage: SD/eMMC addresses only inside mshc_* (the read-only driver).
+# SD/eMMC addresses only inside mshc_*, the driver whose writes go through its guard.
 mkimage_flags = "--storage-in mshc_"
 ui_tokens = "products/ap30-player/ui/look/tokens.toml"   # the player's own look: blue, pale
 
@@ -42,6 +42,11 @@ app = "ui"
 arena = "ap30_player_arena"   # it is placed there: the build checks that it fits (tools/appfit.py)
 arena_reserve = 128           # main.c's two 64-byte guards
 arena_pool = 27               # KiB the UI borrows from the rest: cover decoder 12, packed cover 7, letters 8
+
+# runs apps from the card that are modules: read into the arena in the UI's place, so it costs no code of the base
+[[resource]]
+name = "wasmvm.mapp"
+app = "wasmvm"
 
 # the codec modules too: read on demand into core B's code slots, not linked into the base
 [[resource]]
@@ -71,14 +76,15 @@ name = "large.mfnt"
 generated = "res:large.mfnt"
 
 [image]
-code_base = 0x03053000                          # 12 KiB up, for the app arena: the first stage reads it (vector word 7)
-code_limit = 0x03084000                         # the player's sector buffer lies above it (ap30_player_sectors)
-data_limit = 0x03012000                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
+code_base = 0x03052A00                          # 10.5 KiB up, for the app arena: the first stage reads it (vector word 7)
+code_limit = 0x03084B00                         # the player's sector buffer lies above it (ap30_player_sectors)
+data_limit = 0x03011A00                         # the player's folder tables are in PMU-SRAM (player.own_tables off)
 
 [options]
-"player.log" = false                             # only what went wrong: its log shows on one screen, when the UI has stopped
 "player.own_tables" = false                     # its folder tables are product buffers in PMU-SRAM (main.c)
 "soc-rknanod-mshc.presence" = true               # a card pulled during a read ends it in ms, not after 200 ms
 "ap30-player.flash_settings" = true               # the settings survive switching off (M12b's store)
 "soc-rknanod-mshc.writes" = true                 # MUNIX's own area only, through the write guard
 "service-usb-msc.chunk_sectors" = 16            # two 8 KiB transfer buffers: the class state fits PMU-SRAM
+"cardslot.files" = true                          # the library keeps its index on the card, in the hidden folder (D-042)
+"player.log" = false                             # only what went wrong: its log shows on one screen, when the UI has stopped

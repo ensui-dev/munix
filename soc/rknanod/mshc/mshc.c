@@ -105,11 +105,17 @@ static int sleep_waits;                          /* mshc_sleep_while_waiting */
 #if MSHC_WRITES
 /* the card keeps D0 low while it programs: about 0.3 ms as a rule, but now and then 95 ms on the AP30's internal flash
    (M12b on the device, 2026-12-27: about one write in twenty). So after the first 0.5 ms from `from` the task sleeps
-   between looks, and tasks below it run meanwhile */
+   between looks, and tasks below it run meanwhile. A slow card is no hang: the watchdog is told, for the callers of
+   this task too (k_wd_checkin). Every such wait ends after WRITE_MS, so a hang still shows.
+   WRITE_MS: over the 500 ms that the specification allows, as some cards take longer. Giving up earlier would report a
+   write as failed that is still going on, and write it again */
+#define WRITE_MS 3000u
 static void write_wait_step(k_time_t from)
 {
-    if (sleep_waits && k_self() && port_now() - from > MS / 2u)
+    if (sleep_waits && k_self() && port_now() - from > MS / 2u) {
+        k_wd_checkin();
         k_sleep(MS / 2u);
+    }
 }
 static int mshc_wait_busy(unsigned id, uint32_t ms)
 {
@@ -123,6 +129,30 @@ static int mshc_wait_busy(unsigned id, uint32_t ms)
 }
 #else
 #define mshc_wait_busy(id, ms) mshc_wait_clear(id, R_STATUS, S_BUSY, ms)
+#endif
+
+#if MSHC_WRITES
+/* May the card be reset? While it programs, a CMD0 "may destroy the data contents on the card" (SD Physical Layer 4.3), and
+   real cards can take up to 3 s, well past the 250 or 500 ms of the specification. One call waits 500 ms at most: the
+   caller may have to check in with the watchdog, and asks again. After 3 s in all the card counts as hung:
+   MSHC_ETIMEOUT, and only taking its power away helps. Its clock keeps running meanwhile (mshc_set_clock): it needs
+   one to end the busy phase */
+int mshc_ready(unsigned id)
+{
+    static k_time_t since[2];
+    k_time_t from = port_now();
+    int e = mshc_wait_busy(id, 500);
+    if (!e) {
+        since[id & 1u] = 0;
+        return MSHC_OK;
+    }
+    if (!since[id & 1u])
+        since[id & 1u] = from;
+    if (port_now() - since[id & 1u] <= 3000u * MS)
+        return MSHC_EBUSY;
+    since[id & 1u] = 0;
+    return MSHC_ETIMEOUT;
+}
 #endif
 
 /* the only store to the CMD register */
@@ -171,7 +201,12 @@ uint32_t mshc_set_clock(unsigned id, uint32_t hz)
 {
     if (!hz)
         return 0;
+#if MSHC_WRITES
+    if (mshc_wait_busy(id, 500))                 /* never while the card programs: see mshc_ready */
+        return 0;
+#else
     (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);   /* data not busy */
+#endif
     RG(id, R_CLKENA) = 0;
     if (mshc_clock_update(id))
         return 0;
@@ -570,12 +605,21 @@ static uint32_t mshc_fill(unsigned id, const uint32_t **p, uint32_t left)
     return left;
 }
 
+#define INTERNAL_FIRST ((uint32_t)CFG_SOC_RKNANOD_MSHC_INTERNAL_FIRST)
+#define INTERNAL_END   ((uint32_t)CFG_SOC_RKNANOD_MSHC_INTERNAL_END)
+_Static_assert(INTERNAL_FIRST < INTERNAL_END && INTERNAL_FIRST >= 0x2000u, "never the start of the internal flash (the boot loader)");
 /* storage.md § Writes; TRM ch10 "Single-Block or Multiple-Block Write" */
 int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void *buf, uint32_t *r1)
 {
     if (id > MSHC_EMMC || !n || n > MSHC_WRITE_MAX || !buf || ((uintptr_t)buf & 3u) ||
         (byte_addr && lba > 0xFFFFFFFFu / 512u - n))
         return MSHC_EPARAM;
+    /* the internal flash: what RAM holds (the guard, the map, the card's addressing) can't move a write out of its area */
+    if (id == MSHC_EMMC && ((byte_addr != 0) != CFG_SOC_RKNANOD_MSHC_INTERNAL_BYTE_ADDRESSED ||
+                            lba - INTERNAL_FIRST >= INTERNAL_END - INTERNAL_FIRST || n > INTERNAL_END - lba)) {
+        refused++;
+        return MSHC_EREFUSED;
+    }
     if (!wguard[id] || !wguard[id](wguard_ctx[id], lba, n)) {
         refused++;
         return MSHC_EREFUSED;
@@ -587,7 +631,7 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;         /* FIFO reset */
     if (mshc_wait_clear(id, R_CTRL, 2u, 10))
         return MSHC_ETIMEOUT;
-    if (mshc_wait_busy(id, 600))                 /* a previous write still programming */
+    if (mshc_wait_busy(id, WRITE_MS))            /* a previous write still programming */
         return MSHC_ETIMEOUT;
     RG(id, R_BLKSIZ) = 512u;
     RG(id, R_BYTCNT) = n * 512u;
@@ -597,32 +641,25 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     mshc_write_store(id, C_START | C_HOLD | C_RESP | C_CRC | C_DATA | C_WRITE | C_WAITPRV | (multi ? 25u : 24u));
 
     if (mshc_wait_clear(id, R_CMD, C_START, 50)) {
-        mshc_abort(id, 0);
-        return MSHC_ETIMEOUT;
-    }
+        mshc_abort(id, 1);                       /* (here and below, with one block too: the card may have taken the */
+        return MSHC_ETIMEOUT;                    /* command and only its answer got lost. It waits for data then, and */
+    }                                            /* takes no other command until a CMD12) */
     k_time_t end = port_now() + 200u * MS;
     uint32_t st;
     while (!((st = RG(id, R_RINTSTS)) & (I_CD | I_RTO)))
         if (port_now() > end) {
-            mshc_abort(id, 0);
+            mshc_abort(id, 1);
             return MSHC_ETIMEOUT;
         }
     if ((st & (I_RTO | I_RCRC | I_RE))) {
-        mshc_abort(id, 0);
+        mshc_abort(id, 1);
         return (st & I_RTO) ? MSHC_ETIMEOUT : MSHC_ECRC;
     }
     if (r1)
         *r1 = RG(id, R_RESP0);
 
-    /* twice the bus time plus 500 ms: a card over 32 GB (SDXC) may be busy that long, also between two blocks (SD
-       Physical Layer Simplified Specification 4.6.2.2; up to 32 GB: 250 ms). The last busy phase is waited for below */
-    uint32_t bus_ms = (uint32_t)((uint64_t)n * 512u * 8u * 1000u /
-                                 ((uint64_t)cur_hz[id & 1u] * cur_width[id & 1u])) + 1u;
-    uint32_t lim = 500u + 2u * bus_ms;
-    if (lim > 1000u)
-        lim = 1000u;
-    k_time_t from = port_now();
-    end = from + lim * MS;
+    k_time_t from = port_now();                  /* (the card may be busy between two blocks too; the last busy phase is */
+    end = from + WRITE_MS * MS;                  /* waited for below) */
     for (;;) {
         st = RG(id, R_RINTSTS);
         if (st & I_WERR) {
@@ -642,7 +679,7 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
     }
     if (multi)
         mshc_stop(id);                           /* CMD12 (R1b), then the busy phase */
-    if (mshc_wait_busy(id, 600))
+    if (mshc_wait_busy(id, WRITE_MS))
         return MSHC_ETIMEOUT;
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
     written += n;

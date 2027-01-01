@@ -494,9 +494,9 @@ static void ui_entry(void *arg)
         rk_vop_timing(1, 1, 1);                 /* 48 MHz: 1/1/1 drew right in M4 */
     panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, BLACK);
     gpio_write(BOARD_PIN_BACKLIGHT, BOARD_BACKLIGHT_ACTIVE_HIGH);
-    bat_init(&bat, 0);
+    bat_init(&bat);
     k_sleep(200u * MS);                         /* the input service's battery average fills */
-    if (!bat_boot_ok(&bat.c, input_battery_mv(), usb_present()))
+    if (!bat_boot_ok(input_battery_mv(), usb_present()))
         battery_off("BATTERY TOO LOW TO START");
     {
         struct pm_policy p0 = policy(0);

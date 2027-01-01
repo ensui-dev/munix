@@ -652,7 +652,7 @@ static int flac_open(const struct coreb_svc *s, struct coreb_stream_info *info)
     bp += 32u;
     int have_info = 0;
     for (;;) {
-        if (!need(4)) return COREB_DEC_ESHORT;
+        if (!need(4) || (bp >> 3) + 4u > ib_len) return COREB_DEC_ESHORT;        /* (whole: no padding behind the end) */
         p = ib + (bp >> 3);
         unsigned last = p[0] >> 7, type = p[0] & 0x7Fu;
         uint32_t len = be(p + 1, 3);

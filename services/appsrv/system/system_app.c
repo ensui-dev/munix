@@ -77,7 +77,6 @@ void sysapp_app(struct sysapp *a, const char *id, unsigned idlen)
     uint32_t h = 2166136261u;
     for (unsigned i = 0; i < idlen && id[i]; i++) h = (h ^ (uint8_t)id[i]) * 16777619u;
     a->app_id = h ? h : 1u;
-    if (a->kept_id != a->app_id) a->kept_len = 0;   /* another app's state is not offered */
 }
 
 static void text16(char *d, const char *s)

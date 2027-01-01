@@ -11,17 +11,26 @@
 #include "wasm.h"
 
 static struct wasm_vm vm;
-static uint8_t mem[2 * WASM_PAGE];
-static struct wasm_ctl ctl[4096];
+static uint8_t *mem;                              /* WASM_MEM bytes, else 2 pages */
+static uint32_t mem_n = 2 * WASM_PAGE;
+static uint8_t *piece;                           /* what the host lends, in a block of its own */
+static uint32_t work_n = 131072;                 /* a block of its own: the sanitizer sees a write behind it */
 
 static int h_log(struct wasm_vm *v, const uint64_t *a, uint64_t *r) { (void)v; (void)a; *r = 0; return WASM_OK; }
 static int h_exit(struct wasm_vm *v, const uint64_t *a, uint64_t *r) { (void)r; v->exit_code = (int32_t)a[0]; return WASM_EXIT; }
-static const struct wasm_host hosts[] = { { "log", "ii:i", h_log }, { "exit", "i:", h_exit } };
+/* lend(at, bytes): one piece at an address the module names; take(): it is gone */
+static int h_lend(struct wasm_vm *v, const uint64_t *a, uint64_t *r)
+{ free(piece); piece = calloc(1, (size_t)a[1]); v->loan[3] = (struct wasm_loan){ (uint32_t)a[0], (uint32_t)a[1], piece }; *r = a[0]; return WASM_OK; }
+static int h_take(struct wasm_vm *v, const uint64_t *a, uint64_t *r) { (void)a; (void)r; v->loan[3].n = 0; free(piece); piece = 0; return WASM_OK; }
+static const struct wasm_host hosts[] = { { "lend", "ii:i", h_lend }, { "take", ":", h_take }, { "log", "ii:i", h_log }, { "exit", "i:", h_exit } };
 
-/* the counters lie right behind the value stack: a write past its end shows there, no sanitizer sees it in one struct */
+/* and one behind the value stack, when that doesn't reach the block's end */
+static uint8_t *work;
+static void mark(void) { for (uint8_t *p = (uint8_t *)(vm.stack + vm.nstack); p < work + work_n; p++) *p = 0xA5; }
 static void whole(void)
 {
-    if (vm.steps_hi > 4096u || vm.steps >= 1u << 20) { fprintf(stderr, "the value stack ran over\n"); exit(3); }
+    for (uint8_t *p = (uint8_t *)(vm.stack + vm.nstack); p < work + work_n; p++)
+        if (*p != 0xA5) { fprintf(stderr, "the value stack ran over\n"); exit(3); }
 }
 
 static uint8_t *slurp(const char *p, uint32_t *n)
@@ -40,11 +49,16 @@ static uint8_t *slurp(const char *p, uint32_t *n)
 
 int main(int argc, char **argv)
 {
+    if (getenv("WASM_WORK")) work_n = (uint32_t)atoi(getenv("WASM_WORK"));
+    work = malloc(work_n);
+    if (getenv("WASM_MEM")) mem_n = (uint32_t)atoi(getenv("WASM_MEM"));
+    mem = malloc(mem_n);
     if (argc >= 2 && !strcmp(argv[1], "--load")) {
         for (int i = 2; i < argc; i++) {
             uint32_t n;
             uint8_t *b = slurp(argv[i], &n);
-            int e = wasm_load(&vm, b, n, hosts, 2, mem, sizeof mem, ctl, 4096);
+            int e = wasm_load(&vm, b, n, hosts, 4, mem, mem_n, mem_n, work, work_n);
+            if (e == WASM_OK) mark();
             if (e == WASM_OK) {                 /* and run whatever it exports first, if it loads */
                 uint64_t r = 0, args[4] = { 3, 4, 5, 6 };
                 const char *names[] = { "fib", "mem", "loops", "indirect", "sw" };
@@ -62,8 +76,9 @@ int main(int argc, char **argv)
     if (argc < 3) return 2;
     uint32_t n;
     uint8_t *b = slurp(argv[1], &n);
-    int e = wasm_load(&vm, b, n, hosts, 2, mem, sizeof mem, ctl, 4096);
+    int e = wasm_load(&vm, b, n, hosts, 4, mem, mem_n, mem_n, work, work_n);
     if (e) { printf("load %d %s\n", e, wasm_error(e)); free(b); return 0; }
+    mark();
     uint64_t args[8], r = 0;
     int na = argc - 3;
     for (int i = 0; i < na && i < 8; i++) args[i] = (uint64_t)strtoull(argv[3 + i], 0, 0);

@@ -67,7 +67,7 @@ static void keep_now(void *ctx)
 }
 static struct svc_hook hook = { .tick = tick, .every_ms = 100, .keep = keep_now };
 
-static void start(void)
+static SVC_ONCE void start(void)
 {
     static struct area ar;
     static struct area_flash fl = { .io_read = rd, .io_write = wr, .first = AREA_FAV_SECTOR, .count = AREA_FAV_COUNT };

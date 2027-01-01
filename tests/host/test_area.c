@@ -31,7 +31,7 @@ int main(void)
 {
     static uint32_t buf[(AREA_MAX + 1u) * 128u], back[AREA_MAX * 128u];
     struct part_int0 m = { .valid = 1, .fw1 = 0x2000u, .sys_end = 0x20000u, .cfg = 0x20000u, .cfg_end = 0x84000u,
-                           .user = 0x84000u, .user_end = 0xEE000u };
+                           .user = 0x84000u, .user_end = 0xF0000u };
     base = part_munix_base(&m);
     static const uint32_t piece[3][2] = { { AREA_BASE_SECTOR, AREA_BASE_COUNT }, { AREA_FAV_SECTOR, AREA_FAV_COUNT },
                                           { AREA_INDEX_SECTOR, AREA_INDEX_COUNT } };

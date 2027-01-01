@@ -38,7 +38,7 @@ static int rd(struct fsw *w, uint32_t lba, uint32_t n, void *b)
    at in the same step, so a write never lands on a card put in meanwhile. meta: the FAT, the bitmap or a folder: a
    window of the FAT read before is out of date, and so is what others found on the volume (v->changes). */
 struct write_step { struct fsw *w; uint32_t lba, n; const void *b; int meta; };
-static int write_step(void *arg)
+int fsw_write_step(void *arg)
 {
     struct write_step *k = arg;
     struct fs_vol *v = k->w->v;
@@ -58,7 +58,7 @@ static int out(struct fsw *w, uint32_t lba, uint32_t n, const void *b, int meta)
     if (!n || lba <= v->start || n > v->sectors || lba - v->start > v->sectors - n) return FS_ERANGE;
     struct write_step k = { w, lba, n, b, meta };
     if (w->turn) w->turn(w->turn_ctx, 1);
-    int e = v->share ? v->share->run(v->share->ctx, write_step, &k) : write_step(&k);
+    int e = v->share ? v->share->run(v->share->ctx, fsw_write_step, &k) : fsw_write_step(&k);
     if (w->turn) w->turn(w->turn_ctx, 0);
     if (!v->share) return e;
     return e == 0 || e == FSW_ESTALE ? e : FS_EIO;
@@ -92,7 +92,7 @@ int fsw_open(struct fsw *w, struct fs_vol *v, fsw_write_fn write, uint32_t *win,
         uint32_t flags = g16(b + 106);
         if (b[110] != 1u || (flags & 5u)) e = FSW_EROFS;      /* two FATs (TexFAT), or a failing medium */
         dirty = (flags & 2u) != 0;
-        uint32_t c = v->root;
+        uint32_t c = v->root, seen = 0;
         while (!e && !w->nmap) {                 /* the root's bitmap record */
             for (uint32_t s = 0; !e && !w->nmap && s < v->spc; s++) {
                 if ((e = rd(w, clus_lba(v, c) + s, 1, w->buf))) break;
@@ -108,7 +108,7 @@ int fsw_open(struct fsw *w, struct fs_vol *v, fsw_write_fn write, uint32_t *win,
                 }
             }
             if (!e && !w->nmap) {
-                e = fs_next_cluster(v, c, &c);
+                e = (seen += v->spc) >= FS_DIR_SECTORS ? FS_ERANGE : fs_next_cluster(v, c, &c);      /* (a ring, as below) */
                 if (!e && c == EOC) e = FS_EFORMAT;
             }
         }
@@ -257,7 +257,7 @@ static uint32_t short_sum(const uint8_t *s)
 /* where character i of a long-name record lies */
 static unsigned long_at(unsigned i) { return i < 5u ? 1u + 2u * i : i < 11u ? 14u + 2u * (i - 5u) : 28u + 2u * (i - 11u); }
 
-struct walk { uint32_t c, s, left; int nofat; };              /* a place in a folder: cluster, sector in it */
+struct walk { uint32_t c, s, left, seen; int nofat; };        /* a place in a folder: cluster, sector in it; sectors done */
 static int walk_start(const struct fsw *w, const struct fs_entry *dir, struct walk *k)
 {
     const struct fs_vol *v = w->v;
@@ -275,6 +275,7 @@ static int walk_next(struct fsw *w, struct walk *k)
 {
     if (++k->s < w->v->spc) return 1;
     k->s = 0;
+    if ((k->seen += w->v->spc) >= FS_DIR_SECTORS) return FS_ERANGE;      /* as in reading: a chain can be a ring */
     if (k->nofat) {
         if (k->left <= 1u) return 0;
         k->left--;

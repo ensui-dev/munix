@@ -4,6 +4,19 @@
 #include "munix/appsrv_apps.h"
 #include "munix/appfiles.h"
 
+/* a list takes this long at most, and ends when the one who asked is gone: apprun waits for the service 5 s (APPRUN_SERVED_MS)
+   and starts nothing after that (M-116). There is one list at a time */
+#define LIST_MS 3000u
+#define LIST_TURN_MS 20u                         /* a card that answers at once never lets this task wait: the ones below it run too */
+static struct { uint32_t (*ms)(void); uint32_t t0, turn; const struct k_task *who; } now;
+static int enough(void)
+{
+    uint32_t t = now.ms();
+    if (t - now.turn >= LIST_TURN_MS) { k_sleep(2u * K_TICKS_PER_MS); now.turn = t; }
+    return t - now.t0 > LIST_MS || now.who->state == K_EXITED;
+}
+
+
 static int32_t list(struct appsapp *a, const struct appsrv_caller *c, k_msg_t *m)
 {
     struct brapp *b = a->b;
@@ -11,11 +24,17 @@ static int32_t list(struct appsapp *a, const struct appsrv_caller *c, k_msg_t *m
     if (!max || max > APPS_MAX) return SYS_EINVAL;
     if ((m->w[1] & 3u) || !appsrv_range(c, m->w[1], max * (uint32_t)sizeof(struct app_item))) return SYS_EFAULT;
     struct appfiles l = { .f = (struct app_item *)(uintptr_t)m->w[1], .max = (uint16_t)max, .arena = a->run->conf->arena_size,
-                          .allow = a->allow, .abi = SYS_ABI_VERSION, .dir = &b->br.dir, .ent = &b->br.ent, .sect = b->pic_sect };
+                          .vm = a->run->conf->vm ? APPRUN_VM_ROOM(a->run->conf->arena_size) : 0,
+                          .safe = a->run->conf->written != 0, .bare = a->run->conf->bare, .allow = a->allow, .abi = SYS_ABI_VERSION, .dir = &b->br.dir, .ent = &b->br.ent, .sect = b->pic_sect, .stop = enough, .place = a->listed };
+    a->nlisted = 0;
+    now.ms = a->ms;
+    now.t0 = now.turn = a->ms();
+    now.who = c->task;
     b->pic_sect_lba = 0;                         /* a picture's sector is gone: it is read again */
     for (unsigned v = 0; v < 2u; v++)
         if (b->vol[v] && appfiles_scan(&l, b->vol[v], v)) unread |= 1u << v;
     if (gen != b->vol_gen) return SYS_ESTATE;
+    a->nlisted = l.n;
     m->w[1] = l.n;
     m->w[2] = l.more;
     m->w[3] = unread;
@@ -30,6 +49,9 @@ static int32_t open_one(struct appsapp *a, const struct appsrv_caller *c, k_msg_
     if (it.why != APP_WHY_OK || it.vol > 1u || (it.perms & ~a->allow)) return SYS_EINVAL;
     const struct fs_vol *v = a->b->vol[it.vol];
     if (!v || v->gen != it.gen || v->changes != it.changes) return SYS_ESTATE;
+    uint32_t k = 0;
+    while (k < a->nlisted && a->listed[k] != APPFILES_PLACE(&it)) k++;
+    if (k == a->nlisted) return SYS_EINVAL;      /* a file that no list showed */
     it.name[MAPP_NAME_LEN] = 0;
     a->item = it;
     a->t_open = a->ms();
@@ -69,7 +91,9 @@ int appsapp_ended(struct appsapp *a, uint32_t t)
     uint8_t d = a->run->task.death;
     a->file = 0;
     a->code = d == K_DEATH_EXIT ? a->run->task.exit_code : 0;
-    a->end = d == K_DEATH_EXIT ? APPS_END_LEFT : d == K_DEATH_KILLED ? APPS_END_CLOSED : APPS_END_CRASHED;
+    int failed = (uint32_t)a->code >> 16 == MAPP_VM_FAILED >> 16;      /* the VM says that it ended the module */
+    if (failed) a->code &= 0xFFFF;
+    a->end = failed ? APPS_END_CRASHED : d == K_DEATH_EXIT ? APPS_END_LEFT : d == K_DEATH_KILLED ? APPS_END_CLOSED : APPS_END_CRASHED;
     return APPS_NEXT_HOME;
 }
 
@@ -82,12 +106,13 @@ static int32_t load(void *ctx, void *dst, uint32_t max)
 
 int appsapp_start(struct appsapp *a)
 {
-    const struct apprun_src s = { load, a, a->allow };
+    const struct apprun_src s = { load, a, a->allow, a->item.size, a->item.how & APP_ITEM_CONFINED ? APPRUN_CONFINED : a->item.how & APP_ITEM_VM ? APPRUN_VM : APPRUN_BARE };
     a->want = 0;
     a->file = 1;                                 /* (before it runs: conf.started may look) */
-    if (apprun_start_from(a->run, &s) == 0) return 0;
+    int e = apprun_start_from(a->run, &s);
+    if (!e) return 0;
     a->file = 0;
-    a->code = 0;
+    a->code = e == APPRUN_UNSAFE ? APP_WHY_UNSAFE : 0;
     a->end = APPS_END_NOT_STARTED;
     return -1;
 }

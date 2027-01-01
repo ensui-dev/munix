@@ -6,6 +6,8 @@
 
 int ui_shell_rows(struct ui_shell *sh)
 {
+    const char *t[2];
+    if (sh->scr == UI_SCR_LIB && ui_shell_help(sh, t)) return LK_HELP_ROWS;
     return sh->scr == UI_SCR_TRACK ? LK_ROWS : sh->scr == UI_SCR_SETTINGS && sh->grp && !sh->sub ? LK_HELP_ROWS : LK_LIST_ROWS;
 }
 
@@ -65,9 +67,10 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         if (!now->problem && !now->playing) add(&f, sh, UI_KEY_PLAY, "PLAY");
         if (!now->problem && now->playing >= 0) add(&f, sh, UI_KEY_A, "MORE");
     } else if (w.msg) {
-        lk_sc_home(sc, u, w.m.msg_head, w.m.problem, w.done, w.wait, w.it, w.n, w.on_song ? LK_SEL_SONG : w.sel - w.first, now);
+        lk_sc_home(sc, u, w.m.msg_head, w.m.problem, w.m.fix, w.done, w.wait, w.it, w.n, w.on_song ? LK_SEL_SONG : w.sel - w.first, now);
         if (w.n) add(&f, sh, UI_KEY_A, !w.on_song && w.it[w.sel - w.first].enabled & UI_ITEM_DOES ? "START" : "OPEN");
-        if (w.fn) add(&f, sh, UI_KEY_FN, w.fn);
+        if (!w.home) add(&f, sh, UI_KEY_B, "BACK");
+        if (!w.home || w.fn) add(&f, sh, UI_KEY_FN, w.home ? w.fn : "HOME");
     } else if (w.eq) {
         lk_sc_eq(sc, u, w.val[0], w.val[1], ui_eq_labels, w.eq_g, w.eq - 1);
         add(&f, sh, UI_KEY_FN, "HOME");
@@ -98,8 +101,9 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
             unsigned ic = w.it[w.sel - w.first].icon;
             int song = (sh->scr == UI_SCR_LIB || sh->scr == UI_SCR_FOLDERS) && (ic == UI_ICON_NOTE || ic == UI_ICON_PLAY) &&
                        !(w.it[w.sel - w.first].enabled & UI_ITEM_OPENS);
+            int off = sh->scr == UI_SCR_LIB && !(w.it[w.sel - w.first].enabled & 1u) && ui_shell_help(sh, help);
             int set = sh->scr == UI_SCR_SETTINGS && !sh->sub ? ui_shell_setting_at(sh, w.sel) : -1;
-            const char *act = no ? "WHY" : song ? "PLAY" : "OPEN";
+            const char *act = off ? 0 : no ? "WHY" : song ? "PLAY" : "OPEN";
             if (sh->scr == UI_SCR_SETTINGS && sh->sub) act = sh->sub == UI_SUB_THEME ? "USE" : "CHANGE";
             else if (set == UI_SET_READ) act = w.it[w.sel - w.first].enabled & UI_ITEM_DOES ? "START" : 0;       /* (it reads already) */
             else if (set == UI_SET_POWER) act = "OFF";

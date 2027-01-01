@@ -427,7 +427,7 @@ static const struct rate rates[] = {
 };
 #define NRATES (sizeof rates / sizeof rates[0])
 
-static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0, 0 };
 static struct cs43198_trace tr;
 static struct cs43198_id id;
 static volatile unsigned cur = 1, place = 1;     /* 48 kHz, HIGHRAM1 */

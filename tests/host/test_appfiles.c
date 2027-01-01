@@ -45,12 +45,14 @@ int main(int argc, char **argv)
     if (argc != 5 || !(img = fopen(argv[1], "rb"))) return 2;
     uint32_t arena = (uint32_t)atoi(argv[2]);
     uint8_t *mem = aligned_alloc(8, arena), *want = malloc(1u << 20);
-    struct appfiles a = { .f = f, .max = (uint16_t)atoi(argv[3]), .arena = arena, .allow = MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_FONT,
-                          .abi = SYS_ABI_VERSION, .dir = &dir, .ent = &ent, .sect = sect };
+    static uint32_t places[APPS_MAX];
+    struct appfiles a = { .f = f, .max = (uint16_t)atoi(argv[3]), .arena = arena, .bare = 1, .allow = MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_FONT,
+                          .abi = SYS_ABI_VERSION, .dir = &dir, .ent = &ent, .sect = sect, .place = places };
     CHECK(fs_mount(&v, rd, 0, 0, 0xFFFFFFFFu) == FS_OK);
     reads = 0;                                   /* (without the mount's) */
     CHECK(appfiles_scan(&a, &v, 1) == FS_OK);
     int scan_reads = reads;
+    for (unsigned k = 0; k < a.n; k++) CHECK(places[k] == APPFILES_PLACE(&f[k]));
     FILE *x = fopen(argv[4], "r");
     char line[600];
     unsigned i = 0, more = 0;
@@ -93,7 +95,7 @@ int main(int argc, char **argv)
             v.changes++; CHECK(appfiles_load(&v, &f[i], mem, arena) == FS_ESTALE); v.changes--;
             struct app_item w1 = f[i]; w1.cluster = 0; CHECK(appfiles_load(&v, &w1, mem, arena) == FS_ERANGE);
             w1.cluster = v.clusters + 2u; CHECK(appfiles_load(&v, &w1, mem, arena) == FS_ERANGE);
-            w1.cluster = v.clusters + 1u; w1.contiguous = 1; w1.size = 40000; CHECK(appfiles_load(&v, &w1, mem, arena) == FS_ERANGE);
+            w1.cluster = v.clusters + 1u; w1.how = APP_ITEM_RUN; w1.size = 40000; CHECK(appfiles_load(&v, &w1, mem, arena) == FS_ERANGE);
         } else if (f[i].why == APP_WHY_BIG && path[0] != '-') {      /* what the list calls too big, the loader does too */
             FILE *w = fopen(path, "rb");
             size_t len = fread(want, 1, 1u << 20, w);

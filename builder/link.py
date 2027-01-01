@@ -173,19 +173,26 @@ class Script:
                 self.want("LENGTH", "=")
                 self.regions[n] = (int(org[0], 0), int(self.t.pop(), 0))
         elif x == "ASSERT":
-            self.want("(")
-            e, _ = self.until(",")
-            self.steps.append(("assert", e, self.t.pop().strip('"')))
-            self.want(")")
+            self._assert()
         elif x == "SECTIONS":
             self.want("{")
             while (n := self.t.pop()) != "}":
-                self._output(n)
+                if n == "ASSERT":
+                    self._assert()
+                else:
+                    self._output(n)
         elif self.t and self.t[-1] == "=":
             self.want("=")
             self.steps.append(("set", x, self.until(";")[0]))
         else:
             raise LinkError(f"linker script: statement {x} not known to this builder")
+
+    def _assert(self):
+        """(looked at when everything has its place, wherever it stands)"""
+        self.want("(")
+        e, _ = self.until(",")
+        self.steps.append(("assert", e, self.t.pop().strip('"')))
+        self.want(")")
 
     def _output(self, name):
         head, _ = self.until(":")
@@ -226,18 +233,37 @@ class Script:
 
 
 class Expr:
-    """numbers, symbols, the location counter, ADDR, SIZEOF, ALIGN; + and comparisons"""
+    """numbers, symbols, the location counter, ADDR, SIZEOF, ALIGN, DEFINED; +, comparisons, a ? b : c and brackets"""
     def __init__(self, toks, dot, syms, placed):
         self.t, self.dot, self.syms, self.placed = list(reversed(toks)), dot, syms, placed
 
     def value(self):
-        a = self._sum()
+        a = self._any()
         if self.t:
+            raise LinkError(f"linker script: operator {self.t[-1]} not known to this builder")
+        return a
+
+    def _any(self):
+        a = self._sum()
+        if self.t and self.t[-1] in ("==", "<=", ">=", "<", ">", "!="):
             op, b = self.t.pop(), self._sum()
-            if op not in ("==", "<=", ">=", "<", ">", "!=") or self.t:
-                raise LinkError(f"linker script: operator {op} not known to this builder")
-            a = {"==": a == b, "!=": a != b, "<=": a <= b, ">=": a >= b, "<": a < b, ">": a > b}[op]
-        return int(a)
+            a = int({"==": a == b, "!=": a != b, "<=": a <= b, ">=": a >= b, "<": a < b, ">": a > b}[op])
+        if self.t and self.t[-1] == "?":         # the side not taken may name what isn't there
+            self.t.pop()
+            b = self._side(":", a)
+            c = self._side(None, not a)
+            a = b if a else c
+        return a
+
+    def _side(self, end, taken):
+        """one side of ? :, its value only worked out when it's taken"""
+        out, depth = [], 0
+        while self.t and (depth or self.t[-1] not in (end, ")")):
+            depth += {"(": 1, ")": -1, "?": 0}.get(self.t[-1], 0)
+            out.append(self.t.pop())
+        if "?" in out or end and (not self.t or self.t.pop() != end):
+            raise LinkError("linker script: ? without its : or one in another, not known to this builder")
+        return Expr(out, self.dot, self.syms, self.placed).value() if taken else None
 
     def _sum(self):
         a = self._atom()
@@ -250,6 +276,14 @@ class Expr:
         x = self.t.pop()
         if x == ".":
             return self.dot
+        if x == "(":
+            a = self._any()
+            if not self.t or self.t.pop() != ")":
+                raise LinkError("linker script: ) expected")
+            return a
+        if x == "DEFINED":
+            _, name, _ = self.t.pop(), self.t.pop(), self.t.pop()
+            return int(name in self.syms)
         if x in ("ADDR", "SIZEOF", "ALIGN"):
             self.t.pop()
             arg = self.t.pop()
@@ -259,7 +293,7 @@ class Expr:
             return self.placed[arg][x == "SIZEOF"]
         if x[0].isdigit():
             return int(x, 0)
-        if x in self.syms:
+        if self.syms.get(x) is not None:
             return self.syms[x]
         raise LinkError(f"linker script: {x} is not defined")
 
@@ -273,6 +307,7 @@ class Linked:
     pieces: list                                 # Section, by address
     symbols: list                                # (name, value, size, info, index into parts + 1)
     defined: dict
+    calls: dict = field(default_factory=dict)    # Section -> {symbol: the address its calls and jumps to it go to, None: nowhere}
 
     def map(self):
         """every piece with its address and size, laid out like a linker's map"""
@@ -453,8 +488,10 @@ def link(script, objects, read):
     out = Linked(0, parts, pieces, [], syms)
     if over:
         raise Overflow(over, out)
+    # a script may ask for the objects' own symbols there (None: left out, but DEFINED all the same, as GNU ld has it)
+    every_sym = {n: _where(y, 0) if y.sec is None or y.sec.live else None for n, y in glob.items()} | syms
     for step in sc.steps:
-        if step[0] == "assert" and not Expr(step[1], 0, syms, placed).value():
+        if step[0] == "assert" and not Expr(step[1], 0, every_sym, placed).value():
             raise LinkError(step[2])
     # contents
     missing = set()
@@ -479,6 +516,7 @@ def link(script, objects, read):
             continue
         data = bytearray(s.data)
         for off, typ, y in s.rels:
+            via = y.name or y.sec.name           # (a section's own symbol has no name)
             y, known = target(y)
             if typ == ABS32:
                 add, = struct.unpack_from("<i", data, off)
@@ -489,6 +527,7 @@ def link(script, objects, read):
                 hi, lo = struct.unpack_from("<HH", data, off)
                 if not known:
                     struct.pack_into("<I", data, off, NOP_W)
+                    out.calls.setdefault(s, {})[via] = None
                     continue
                 sg, j1, j2 = hi >> 10 & 1, lo >> 13 & 1, lo >> 11 & 1
                 add = (hi & 0x3FF) << 12 | (lo & 0x7FF) << 1 | (~(j1 ^ sg) & 1) << 23 | (~(j2 ^ sg) & 1) << 22 | sg << 24
@@ -498,6 +537,7 @@ def link(script, objects, read):
                     raise LinkError(f"{s.obj}: a call to {y.name}, which isn't a Thumb function")
                 if not -(1 << 24) <= d < 1 << 24:
                     raise LinkError(f"{s.obj}: {y.name} is too far away for a call")
+                out.calls.setdefault(s, {})[via] = s.addr + off + 4 + d
                 sg = d >> 24 & 1
                 hi = hi & 0xF800 | sg << 10 | d >> 12 & 0x3FF
                 lo = lo & 0xD000 | (~(d >> 23 & 1) ^ sg) << 13 & 0x2000 | (~(d >> 22 & 1) ^ sg) << 11 & 0x800 | d >> 1 & 0x7FF

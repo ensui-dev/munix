@@ -18,8 +18,32 @@ that apps of any licence can use it; files here never include GPL-2.0-only kerne
 | `tools/mkapp.py` | app ELF (linked with `--emit-relocs`) → `.mapp` |
 
 An app is a component with `layer = "app"` and an `[app]` table (see `apps/hello/component.toml`); listed in a
-product, it is built to `build/<product>/apps/<file>.mapp`. Copy that to `.munix/apps/` on the microSD (a hidden folder). Apps link no C
+product, it is built to `build/<product>/apps/<file>.mapp`. Copy that to the microSD, to the top or into any folder there. Apps link no C
 library and no libgcc: no 64-bit division (use `sys_time_ms()`), no floating point helpers.
+
+**Apps from a card: checked, or in the VM.** This chip has no memory protection unit. A firmware therefore starts an app from
+a card only if it can't leave its own memory, in one of two ways:
+
+| `[app]` | What it is | Speed |
+|---|---|---|
+| `confined = true` | native code that keeps to its own memory by construction. The kernel reads all of it before every start and refuses what doesn't | close to native code |
+| `vm = "wasm"` | a WebAssembly module in the VM app | several times slower |
+
+Plain native apps are for those built into an image, and for test images. Whoever builds the image trusts them.
+
+A confined app is ordinary C against the same `munix/app.h`; `apps/snake_safe` is Snake's own source. What differs:
+
+* It has two windows, one for code and one for data and its stack: 32 KiB each, or 4, 8, 16, 32 or 64 with `code_kib` and
+  `data_kib`. Smaller ones find a place more easily.
+* The code comes out larger, often twice the size or more.
+* No assembly of its own, no `pool`, no `vm`, no `service`, no linker script. As everywhere in the SDK no libgcc, so no
+  64-bit division.
+* A wrong pointer doesn't crash it: the address is folded back into the app's own data. It then reads or spoils its own memory.
+* The tool (`sdk/tools/confine.py`) isn't trusted. A mistake there gives an app that is refused or works wrongly, not one that
+  gets out.
+
+What the check doesn't do: it says nothing about what an app shows. An app can draw a screen that looks like the system's. What
+tells them apart is the Function key: the firmware takes it before any app from a card sees it, and ends the app, also one that hangs.
 
 **Memory that goes back (ABI 1.4).** With `pool = true` in its `[app]` table an app starts with what it declares and no more. It
 gets the rest in pieces with `sys_mem_get()`, gives them back with `sys_mem_put()`, and hears by `APP_EV_MEMORY` when somebody

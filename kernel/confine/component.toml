@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Starts native apps nobody vouches for, after reading their code (munix/confine.h). Beside the kernel: a firmware whose only
+# apps are its own can do without, and then can't start others.
+[component]
+name = "kernel-confine"
+layer = "kernel"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kernel-confine"]
+requires = ["kernel", "kernel-user"]
+sources = ["src/confine.c", "src/appcheck.c"]
+include = ["include"]
+
+[about]
+title = "Checked apps"
+text = "Reads the code of an app from the card before it starts, and refuses one that could leave its own memory."

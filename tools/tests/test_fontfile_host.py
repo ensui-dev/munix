@@ -92,6 +92,49 @@ class FontFileHost(unittest.TestCase):
         self.assertIn("open -2", r.stdout)
 
 
+    def glyph_at(self, d, strike, cp):
+        """where the record of cp lies in the file d"""
+        off = struct.unpack_from("<I", d, 8 + 4 * strike)[0]
+        table = struct.unpack_from("<I", d, off + 8)[0]
+        blk = struct.unpack_from("<I", d, table + 4 * (cp >> 8))[0]
+        return blk + struct.unpack_from("<H", d, blk + 2 * (cp & 0xFF))[0]
+
+    def test_lines_beyond_the_record(self):
+        """a record that names more lines than it has isn't handed on: masks, and smooth lines of any length"""
+        _, path = self.build("columns-rtl")
+        good = open(path, "rb").read()
+        at = self.glyph_at(good, 0, 0x3042)
+
+        def run(d, strike, cp):
+            bad = os.path.join(self.tmp.name, "lines.mfnt")
+            with open(bad, "wb") as fh:
+                fh.write(d)
+            return subprocess.run([self.exe, bad, str(strike), f"{cp:x}"], capture_output=True, text=True).stdout
+
+        self.assertNotIn("error", run(good, 0, 0x3042))
+        for off, val in ((3, 255), (6, 2), (4, 17)):     # w; the length's low byte; h, a line of 16 bits
+            d = bytearray(good)
+            d[at + off] = val
+            self.assertIn("glyph 3042 error -2", run(d, 0, 0x3042))
+        d = bytearray(good)
+        d[struct.unpack_from("<I", d, 8)[0] + 7] = 0     # one bit a pixel without a mask
+        self.assertIn("open -2", run(d, 0, 0x3042))
+
+        board = os.path.join(self.tmp.name, "board_columns-rtl.toml")
+        out = os.path.join(self.tmp.name, "smooth.mfnt")
+        subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "fontfile.py"), "build", "--board", board,
+                        "--out", out, "--stroke", os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"),
+                        "--tokens", os.path.join(ROOT, "ui", "theme", "tokens.toml")], check=True, capture_output=True)
+        good = open(out, "rb").read()
+        smooth = [k for k in range(good[7]) if good[struct.unpack_from("<I", good, 8 + 4 * k)[0] + 1] == 4]
+        self.assertTrue(smooth)
+        at = self.glyph_at(good, smooth[0], 0x41)
+        self.assertNotIn("error", run(good, smooth[0], 0x41))
+        for off, val in ((3, good[at + 3] + 1), (9, 255)):               # a line more; the first line's pixels
+            d = bytearray(good)
+            d[at + off] = val
+            self.assertIn("glyph 41 error -2", run(d, smooth[0], 0x41))
+
     def test_complete_strikes(self):
         # D-039: the image's own font at the Large sizes it has no table for, as complete strikes
         board = os.path.join(self.tmp.name, "board_c.toml")

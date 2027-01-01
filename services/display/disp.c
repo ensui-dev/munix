@@ -119,7 +119,7 @@ void disp_pixel(int x, int y, uint16_t c)
     mark_rect(x, y, x, y);
 }
 
-__attribute__((optimize("O2"))) int disp_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int sc)
+__attribute__((optimize("O2,no-tree-loop-distribute-patterns"))) int disp_text(int x, int y, const char *s, uint16_t fg, uint16_t bg, int sc)
 {
     int w = 6 * sc, h = 8 * sc, n = 0;
     while (s[n])

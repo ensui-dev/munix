@@ -63,7 +63,7 @@ static void page(struct libapp *la, const struct lib_vol *n)     /* the card's p
 {
     struct lib_vol *v = &la->st.vol[0];
     uint32_t k = port_crit_enter();
-    int moved = v->c_lists != n->c_lists || v->state != n->state || v->problem != n->problem || v->busy != n->busy;
+    int moved = v->c_lists != n->c_lists || v->state != n->state || v->problem != n->problem || v->busy != n->busy || v->on_card != n->on_card;
     la->st.seq++;
     BARRIER();
     *v = *n;
@@ -78,12 +78,20 @@ static void say(struct libapp *la, unsigned state, unsigned problem, unsigned bu
     struct lib_vol n = la->st.vol[0];
     n.state = (uint8_t)state;
     n.problem = (uint8_t)problem;
+    n.on_card = problem && problem != LIB_P_HOME && la->at_card && !la->stuck;       /* (stuck: the home's, with the card's old lists) */
     n.busy = (uint8_t)busy;
     n.need_mb = problem == LIB_P_ROOM || problem == LIB_P_PIECES ? (uint16_t)(la->need / 2048u) : 0;
     if (!busy) n.read = n.to_read = 0;
     page(la, &n);
 }
-static void busy(struct libapp *la, unsigned b) { if (la->st.vol[0].busy != b) say(la, la->st.vol[0].state, la->st.vol[0].problem, b); }
+static void busy(struct libapp *la, unsigned b)  /* (a problem from before stays that storage's) */
+{
+    struct lib_vol n = la->st.vol[0];
+    if (n.busy == b) return;
+    n.busy = (uint8_t)b;
+    if (!b) n.read = n.to_read = 0;
+    page(la, &n);
+}
 
 /* a step to the favourites' list as it is now. Under the lock. 0, or a LIBAPP_BUSY or LQ_EIO of theirs */
 static int favs(struct libapp *la)
@@ -143,7 +151,7 @@ static void publish(struct libapp *la, const struct ix *x, unsigned busy_now)
         n.playlists = la->q.lists ? (uint16_t)m->lists : 0u;
         n.left_out = m->left_out;
         n.bad_folders = (uint16_t)(m->bad_folders > 0xFFFFu ? 0xFFFFu : m->bad_folders);
-        if (m->left_out) n.problem = LIB_P_LEFT_OUT;
+        if (m->left_out) n.problem = LIB_P_LEFT_OUT, n.on_card = la->at_card;
     } else la->view->x.cur = -1;
     for (unsigned i = 0; i < LQ_BUFS; i++) la->q.have[i] = 0;
     page(la, &n);                                /* (inside the lock: a request sees the counter and the lists together) */
@@ -234,7 +242,8 @@ static unsigned problem_of(int e)
     case FSW_EPIECES: return LIB_P_PIECES;
     case FSW_EDIRFULL: return LIB_P_FOLDER;
     case FSW_EROFS: return LIB_P_READONLY;
-    case FSW_EDIRTY: case FS_EFORMAT: return LIB_P_EJECT;        /* (a computer can repair it) */
+    case FSW_EDIRTY: return LIB_P_EJECT;         /* (a computer can repair it, and what follows) */
+    case FS_EFORMAT: case FS_ERANGE: return LIB_P_DAMAGED;
     default: return LIB_P_WRITE;
     }
 }
@@ -362,7 +371,7 @@ static void run(struct libapp *la, struct work *k)
             if (over(la)) return;
             if (e == LB_SAME) {
                 la->done = 1;
-                say(la, la->st.vol[0].state, la->st.vol[0].problem, LIB_B_NO);
+                busy(la, LIB_B_NO);
                 if (la->at_card) tidy(la, k);
                 return;
             }

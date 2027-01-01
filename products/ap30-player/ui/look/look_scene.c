@@ -182,7 +182,7 @@ static int d_wait(struct ui *u, const void *oa, const void *na, struct ui_box ou
     }
     return 2;
 }
-void lk_sc_home(struct ui_scene *s, struct ui *u, const char *head, const char *line, int done, int wait, const struct ui_item *it,
+void lk_sc_home(struct ui_scene *s, struct ui *u, const char *head, const char *line, const char *line2, int done, int wait, const struct ui_item *it,
                 int n, int sel, const struct ui_now *now)
 {
     int w = u->c->w, x = wait ? WAIT_X + WAIT_W + 14 : LK_EDGE, room = w - LK_EDGE - x;
@@ -191,6 +191,7 @@ void lk_sc_home(struct ui_scene *s, struct ui *u, const char *head, const char *
     ui_node_fill(s, K_GROUND, bx(0, LK_BAND, w - 1, LK_SONG_Y(u) - n * LK_ROW - 1), bg);
     if (head && head[0]) (void)n_text(s, K_MSG, x, 60, head, u->ty->label, 0, room, lk_ink(u->t), bg);
     if (line && line[0]) (void)n_text(s, K_MSG + 1, x, 84, line, u->ty->caption, 0, room, lk_mid(u->t), bg);
+    if (line2 && line2[0]) (void)n_text(s, K_MSG + 2, x, 102, line2, u->ty->caption, 0, room, lk_mid(u->t), bg);
     if (wait) {
         struct a_wait *p = ui_scene_add(s, K_WAIT, bx(WAIT_X, WAIT_Y, WAIT_X + WAIT_W - 1, WAIT_Y + WAIT_H - 1), UI_NODE_OPAQUE,
                                         p_wait, d_wait, sizeof *p, 0, 0);

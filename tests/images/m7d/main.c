@@ -161,7 +161,7 @@ static void fill_ring(unsigned period)
 }
 
 /* ---- state shown on the pages ------------------------------------------------------------- */
-static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0, 0 };
 static struct cs43198_trace tr;
 static struct cs43198_id id;
 static int id_rc = 99, setup_rc = 99, on_rc = 99, off_rc = 99;

@@ -16,7 +16,7 @@
  *
  * Tasks: beat (20), player (16), srv (14), disp (13), blk (12), brs (11), base (10), app (5, user), idle; a part's own.
  * Written: the internal flash inside MUNIX's own area (with the option inflash.files: files on its volume too), checked
- * by services/inflash; the microSD never. Never touched: GPIO0_14,
+ * by services/inflash; on the microSD, with the option cardslot.files, MUNIX's own files in its hidden folder. Never touched: GPIO0_14,
  * GPIO1_0 as GPIO.
  */
 #include <stdint.h>
@@ -27,6 +27,7 @@
 #include "rknanod/gpio.h"
 #include "rknanod/cru.h"
 #include "rknanod/grf.h"
+#include "munix/confine.h"
 #include "munix/kernel.h"
 #include "munix/rk_pwm.h"
 #include "munix/ksys.h"
@@ -103,11 +104,12 @@ static void log_line(const struct line *l)
     port_crit_exit(c);
 }
 static void log_msg(const char *s) { struct line l; l_init(&l); l_str(&l, s); log_line(&l); }
-static void app_log(struct k_task *t, const char *text, uint32_t len)
+void k_sys_log_line(struct k_task *t, const char *text, uint32_t len)
 {
     (void)t;
     struct line l;
     l_init(&l);
+    l_str(&l, "APP: ");                         /* nothing an app writes looks like a line of the system's */
     for (uint32_t i = 0; i < len && l.n < LINE_CH; i++) l.s[l.n++] = text[i] >= ' ' && text[i] <= '~' ? text[i] : '?';
     l.s[l.n] = 0;
     log_line(&l);
@@ -297,8 +299,10 @@ static int play_known;                           /* 0: no folder was chosen, the
 static const char default_folder[] = "MUSIC";
 static void resume_lookup(int card)
 {
+    k_wd_checkin();                              /* (walk_late: from here) */
     const struct set_values *v = &set.v;
-    pcfg.vol_level = v->vol_level;               /* within the limit: the settings see to it */
+    /* within the limit (the settings see to it), but no start is loud by itself: more than -20 dB is chosen anew */
+    pcfg.vol_level = v->vol_level < SET_VOL_LIMIT_DEF ? v->vol_level : (int)SET_VOL_LIMIT_DEF;
     pcfg.vol_limit = v->vol_limit;
     pcfg.repeat = v->repeat;
     pcfg.start_vol = card ? 0u : 1u;             /* without a resume point: the card if there is one */
@@ -306,7 +310,7 @@ static void resume_lookup(int card)
     struct fs_vol *rv = v->res_volume == 1u ? (card ? &bvol : 0) : (ivol_ok ? &ivol : 0);
     if (!v->res_name || !rv) return;
     pcfg.start_vol = v->res_volume == 1u ? 0u : 1u;
-    struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* once, at boot: PMU-SRAM */
+    struct fs_dir *dp = (struct fs_dir *)CFG_BUF_AP30_PLAYER_RESUMEDIR_BASE;   /* before anyone else runs (ap30_dir) */
     _Static_assert(CFG_BUF_AP30_PLAYER_RESUMEDIR_SIZE >= sizeof(struct fs_dir), "resume directory");
     static struct fs_entry e;
     struct fs_entry at = { .cluster = 0 };       /* the root */
@@ -337,7 +341,8 @@ static void resume_lookup(int card)
     }
     pcfg.resume_hash = v->res_name;
     pcfg.resume_frame = v->res_frame;
-    pcfg.resume_paused = !(v->res_flags & SET_RESUME_PLAYING);
+    /* after a fault, the watchdog or a power loss (boots 1: nothing was kept) the music waits for Play too */
+    pcfg.resume_paused = system_last()->boots < 2u || system_last()->code != SYS_END_NONE || !(v->res_flags & SET_RESUME_PLAYING);
 }
 /* a save on the internal flash takes up to 95 ms (M12b) and the base task passes the keys on, so a save waits for a
    pause in their use: 0.4 s without a key or a wheel step, or 3 s of use without one */
@@ -498,8 +503,11 @@ static void folder_again(void)
 }
 /* the player's card_attach (its task, once the card has settled): identify, remount the browser's view, find the
    folder again, tell USB; then the player rescans on the shared volume */
+static volatile uint8_t parts_up;                /* every part is started */
 static int card_attach(void)
 {
+    if (!parts_up) return -1;                    /* the parts still look for their files on the old view, in the base task,
+                                                    with the same directory buffer: the player asks again in a moment */
     int e = cardslot_identify(&blk) || browser_remount();
     if (!e) folder_again();
     if (slot.ok && !e) { brapp_volume(&bra, 0, &bvol); hooks_card(1); }   /* (after folder_again: the
@@ -605,6 +613,8 @@ static void set_changed(void *ctx, uint16_t key)
 #define GUARD 64u
 #define ARENA ((uint8_t *)CFG_BUF_AP30_PLAYER_ARENA_BASE + GUARD)
 #define ARENA_SIZE (CFG_BUF_AP30_PLAYER_ARENA_SIZE - 2u * GUARD)
+_Static_assert(CFG_RES_UI_MAPP_RESERVE == 2u * GUARD, "the build counts with the same guards (arena_reserve)");
+_Static_assert(CFG_BUF_AP30_PLAYER_FB_SIZE >= DISP_FB_BYTES, "frame buffer");
 /* the internal flash: the UI app is read from the resource store of the slot the loader booted (services/res) */
 #define IFLASH_DMA_CH 2u
 static uint32_t s_iblk[256] __attribute__((aligned(8)));
@@ -645,7 +655,7 @@ static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t 
 {
     (void)ctx;
     if (i >= NMODS || !mod_lba[i] || (offset | n) & 511u) return -1;
-    return inflash_read(&infl, mod_lba[i] + offset / 512u, n / 512u, dst);
+    return inflash_file_read(&infl, mod_lba[i] + offset / 512u, n / 512u, dst);
 }
 
 static struct apprun_conf app_conf;
@@ -682,13 +692,20 @@ static uint32_t app_started(const struct app_image *img, struct k_task *t)
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, (img->h.flags & MAPP_F_FULLSCREEN) ? t : 0);
     brapp_reset(&bra);
     sysapp_app(&sysa, img->h.id, MAPP_ID_LEN);
-    appmem_start(&amem, img, t, arena_own, sizeof arena_own);
+    appmem_start(&amem, img, t, arena_own, sizeof arena_own, 0);
     return g;
 }
-static int served(void) { return srv.busy || srv_brs.busy; }
-static struct apprun_conf app_conf = { .name = "ui.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect,
+/* asked once the app has ended: nothing works for it any more, and all it could borrow is back. Its own pieces are freed
+   here, not before: a service may still have been writing to one. What then is missing the base holds */
+static int served(void)
+{
+    if (srv.busy || srv_brs.busy) return 1;
+    appmem_end(&amem);
+    return !appmem_clear(&amem);
+}
+static struct apprun_conf app_conf = { .name = "ui.mapp", .vm = "wasmvm.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect,
     .w = DISP_W, .h = DISP_H, .prio = 5, .owner = &t_base, .owner_bits = BIT_APP_END, .log = log_msg,
-    .clear = app_clear, .started = app_started, .served = served };        /* .files: once the slot is read (iflash_up) */
+    .clear = app_clear, .started = app_started, .served = served, .written = CFG_AP30_PLAYER_CHECKED_APPS ? rk_dma_writes : 0 };      /* (0: no checked apps) .files: once the slot is read (iflash_up) */
 
 /* ---- the frame buffer while the screen is off (munix/mem.h) ------------------------------------------------------
    Released by the UI, all of it but its last 768 bytes goes to a pool, whose home owner is the screen. It is claimed back when
@@ -696,6 +713,7 @@ static struct apprun_conf app_conf = { .name = "ui.mapp", .arena = ARENA, .arena
 #define BIT_FB 0x10000u
 #define FB_LENT (DISP_FB_BYTES / MEM_STEP * MEM_STEP)
 enum { FB_SCREEN = 1 };                         /* the pool's holders */
+#define FB_BACK_MS 80u                          /* the light comes on 100 ms after a key at the latest, a full picture takes 15 */
 static struct mem_pool fb_pool;
 static uint8_t fb_own[FB_LENT / MEM_STEP];
 static volatile uint8_t fb_asked, fb_got;
@@ -718,18 +736,26 @@ static int fb_home(void)
     disp_back((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE);
     return 1;
 }
-/* the base draws by itself, now. A borrower that never gives back ends in the base's watchdog (2 s) */
-static void fb_need(void)
+/* the base draws by itself, now. 0: a borrower doesn't give back; then without a picture, but the device goes on */
+static int fb_need(void)
 {
-    if (fb_home()) return;
+    uint32_t got;
+    if (fb_home()) return 1;
     log_msg("WAITING FOR THE SCREEN'S MEMORY");
-    while (!fb_home()) k_sleep(1u * MS);
+    for (unsigned n = 0; n < 2u; n++) {          /* (the first may only find a bit left from before) */
+        (void)k_wait(BIT_FB, 10u * FB_BACK_MS * MS, &got);
+        k_wd_checkin();                          /* (two of these waits come close to the watchdog's 2 s) */
+        if (fb_home()) return 1;
+    }
+    struct line l; l_init(&l);
+    l_str(&l, "IT IS KEPT BY "); l_dec(&l, mem_waiting(&fb_pool)); log_line(&l);       /* (a bit per holder) */
+    return 0;
 }
 static void fb_init(void)
 {
-    static const struct mem_holder h = { 0, fb_got_it, 0 };
-    mem_pool_init(&fb_pool, CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT, fb_own);
-    (void)mem_holder(&fb_pool, FB_SCREEN, &h);
+    static const struct mem_holder who[] = { [FB_SCREEN] = { .got = fb_got_it } };
+    mem_pool_init(&fb_pool, CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT, fb_own, who, sizeof who / sizeof who[0]);
+    fb_pool.lend_ms = FB_BACK_MS;
     (void)mem_claim(&fb_pool, FB_SCREEN, (void *)CFG_BUF_AP30_PLAYER_FB_BASE, FB_LENT);
     dispa.spare = fb_spare;
 }
@@ -737,7 +763,7 @@ static void fb_init(void)
 /* the system's own screens (the lease is gone): the console font over the frame buffer */
 static void base_screen(const char *title, const char *why)
 {
-    fb_need();
+    if (!fb_need()) return;
     disp_wait();
     disp_fill(0, 0, DISP_W - 1, DISP_H - 1, 0);
     disp_text(60, 90, title, 0xFFFFu, 0, 2);
@@ -759,7 +785,7 @@ static void card_screen(enum ui_card kind)
     int b = file ? ui_thm_base(file, ui_themes, UI_THEMES) : -1;
     if (b >= 0) at = b; else file = 0;
     struct ui_canvas c;
-    fb_need();
+    if (!fb_need()) return;
 #if BOARD_DISPLAY_FB_COLUMNS_RTL
     ui_canvas_columns_rtl(&c, disp_fb(), DISP_W, DISP_H);
 #else
@@ -781,18 +807,28 @@ static void recovery_screen(void)
     disp_flush();
 }
 
+static const struct ap30_apps *files_apps;       /* apps from files, a part's; NULL: the UI only */
+void ap30_apps(const struct ap30_apps *a) { files_apps = a; }
+struct apprun *ap30_app(void) { return &app; }
+
+/* the UI. It can be refused, also while a service still works for the app before it: never an empty screen then */
+static void ui_start(void) { if (apprun_start(&app)) recovery_screen(); }
+
 static void app_ended(void)
 {
-    int go = apprun_ended(&app, now_ms());
-    appmem_end(&amem);
+    for (unsigned ch = 3; ch < 5u; ch++) rk_dma_abort(ch);     /* nobody's (0-2 above, 5 the player's): what an app of the image left there ends with it */
+    int go = files_apps ? files_apps->ended(now_ms()) : apprun_ended(&app, now_ms()) == APPRUN_STOP ? AP30_NEXT_STOP : AP30_NEXT_AGAIN;     /* (its memory: served(), once no request uses it) */
     appsrv_set_front(&srv, 0);
     appsrv_set_front(&srv_brs, 0);
     dispapp_window(&dispa, 0, 0, DISP_W, DISP_H, 0);
     brapp_reset(&bra);
-    if (go == APPRUN_STOP) { recovery_screen(); return; }
-    base_screen("UI RESTARTED", apprun_why(&app));
-    k_sleep(600u * MS);
-    (void)apprun_start(&app);
+    if (go == AP30_NEXT_STOP) { recovery_screen(); return; }
+    if (go == AP30_NEXT_FILE && files_apps->start() == 0) return;
+    if (go == AP30_NEXT_AGAIN) {
+        base_screen("UI RESTARTED", apprun_why(&app));
+        k_sleep(600u * MS);
+    }
+    ui_start();
 }
 
 /* an app asked (svc_system.h): the base task does it (power_off), the app waits for a reply that never comes */
@@ -878,7 +914,13 @@ static void drop_power(void)
 }
 
 /* before the power goes: the volume, the settings and the place kept, as paused: a player switched on never starts the
-   music by itself (after a crash or a reset it does go on, from the last saved place) */
+   music by itself (nor after a crash; after a plain reset it does go on, from the last saved place) */
+/* Before the power goes: the write under way ends. Most take milliseconds; one may take as long as the card driver allows (3 s) */
+static void writes_end(void)
+{
+    for (int i = 0; hooks_busy() && i < 3200; i++) { k_sleep(1u * MS); k_wd_checkin(); }
+}
+
 static void keep_all(void)
 {
     uint32_t t = now_ms();
@@ -894,7 +936,7 @@ static void keep_all(void)
     }
     if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
     hooks_keep();                                /* the optional parts' */
-    for (int i = 0; hooks_busy() && i < 600; i++) k_sleep(1u * MS);   /* the one under way ends: a large card may take 0.5 s */
+    writes_end();
 }
 
 /* the music down, then the DAC and the amplifier, so that nothing clicks when their supply goes. The player's task may be in
@@ -916,7 +958,12 @@ static void battery_off(const char *why)
     log_msg(why);
     if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     sound_off();
-    keep_all();
+    if (power.bat.mv >= BAT_WRITE_MV || !power.bat.mv) keep_all();             /* (0: unknown, the converter is silent) */
+    else {
+        log_msg("NOT SAVED: THE CELL IS TOO LOW");               /* (saved at the warning) */
+        hooks_stopping();                        /* but a write that runs is not cut off */
+        writes_end();
+    }
     k_sleep(300u * MS);
     base_screen("BATTERY EMPTY", "");
     k_sleep(1000u * MS);
@@ -933,6 +980,7 @@ static void power_off(void)
     keep_all();
     card_screen(UI_CARD_OFF);
     disp_wait();
+    if (light_due) light_on(&light, 1);          /* from a dark screen: the main loop, which would do it, is over */
     k_sleep(700u * MS);
     drop_power();
 }
@@ -1087,10 +1135,15 @@ static void panel_entry(void *arg)
 }
 static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_ARENA_BASE, 256, 11 };
 
+/* the base task looks for the resume point's folder and the font file: on a damaged card that may take for ever, and the
+   watchdog would restart the player, each time anew. It gives up 1 s after it last checked in */
+static int walk_late(void) { return k_self() == &t_base && k_now() - t_base.wd_last > 1000u * MS; }
+
 static void base_entry(void *arg)
 {
     (void)arg;
     k_wd_register(k_self(), 2000u * MS);
+    fs_late = walk_late;
     k_task_create(&app.task, &panel_def);
     rk_dmac1_init();
     mshc_use_dma_for(MSHC_SDMMC, (int)SD_DMA_CH);
@@ -1122,6 +1175,7 @@ static void base_entry(void *arg)
         battery_off("BATTERY TOO LOW TO START");
     }
     app.conf = &app_conf;
+    k_confine_arena((uintptr_t)ARENA, ARENA_SIZE);
     parts_start(PART_EARLY);
     card_screen(UI_CARD_BOOT);                   /* until the UI's first frame */
     uint32_t card_t = now_ms();
@@ -1130,15 +1184,18 @@ static void base_entry(void *arg)
     card_seen = slot_has_card();
     brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, ivol_ok ? &ivol : 0);
     brapp_pictures(&bra, playing_pic, 0);
+    k_wd_checkin();
     parts_start(PART_READY);                     /* the optional ones: favourites, font and theme files, USB */
+    k_wd_checkin();
     parts_start(PART_LATE);
+    parts_up = 1;
     br_second_chunk(&bra.br, (struct br_chunk *)CFG_BUF_AP30_PLAYER_BRCHUNK_BASE);   /* F-004: two chunks kept */
     system_phase(0x11);
     while (now_ms() - card_t < SCREEN_SHOWN_MS) k_sleep(1u * MS);
     light_on(&light, 1);                         /* the stored Backlight setting, on a finished picture */
     system_page(now_ms(), 0);                    /* before the UI starts: it draws nothing until it reads "screen on" */
     plapp_update(&pla);                          /* and its first picture has the volume and the track */
-    (void)apprun_start(&app);
+    ui_start();
     uint32_t chord_t0 = 0, last_page = 0, last_sys = 0, wheel_mode = 0;
     struct plug plug = { 0 };
     unsigned resume_in = 0;
@@ -1176,6 +1233,7 @@ static void base_entry(void *arg)
             if (was_off) { key_while_off(e.key, e.type); continue; }
             off_down = 0;
             uint8_t k = app_key(e.key);
+            if (k == APP_KEY_FN && e.type == INPUT_PRESS && files_apps && files_apps->leave()) continue;     /* back to the UI */
             if (app.running && k && !input_power_down())     /* the chord (Power + B) stays with the system */
                 inapp_push(&ina, k, app_type(e.type), 0, e.t_ms);
         }
@@ -1219,7 +1277,11 @@ static void base_entry(void *arg)
             pm_screen(&power.pm, 1, t);          /* the power-off screen shows, whatever the screen was doing */
             power_off();
         }
-        if (pe & POWER_LOW) log_msg("BATTERY LOW");
+        if (pe & POWER_LOW) {
+            log_msg("BATTERY LOW");
+            (void)resume_track(t);               /* the place, while there is enough left to write it */
+            (void)settings_flush(&set, t);
+        }
         if (pe & POWER_EMPTY) battery_off("BATTERY EMPTY: POWER OFF");
         if (t - last_sys >= 500u || plug_resume_in_s(&plug, t) != resume_in) {
             resume_in = plug_resume_in_s(&plug, t);
@@ -1248,7 +1310,6 @@ void firmware_start(uint32_t core_hz)
     gpio_set_input(BOARD_PIN_CARD_DETECT);
     GRF_REG(GRF_IOMUX(0, 1)) = RK_MASKED(0x00C0u, 0u);
     port_user_init();
-    k_sys_log = app_log;
 
 #if !CFG_AP30_PLAYER_FLASH_SETTINGS
     settings_setup(cfg_open(&store, &io, 0, 8, 2) == CFG_FRESH, 0);   /* PMU-SRAM keeps it through a reset */

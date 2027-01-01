@@ -190,8 +190,8 @@ CELT_HOT static void pvq_vector(int n, uint32_t K, uint32_t i, int32_t *iy)
         case 4: SEARCH(k ? 8u * k * (k * k + 2u) * INV3 : 1u); break;
         case 5: SEARCH(k ? (4u * k * k * k * k + 20u * k * k + 6u) * INV3 : 1u); break;
         default: {
-            const uint32_t *row = celt_pvq_v + celt_pvq_v_off[m - 6];
-            SEARCH(k >= 3 ? row[k] : k == 2 ? 2u * m * m : k ? 2u * m : 1u);
+            const int row = celt_pvq_v_off[m - 6];           /* (its entry for k = 0: none is there below k = 3) */
+            SEARCH(k >= 3 ? celt_pvq_v[row + (int)k] : k == 2 ? 2u * m * m : k ? 2u * m : 1u);
         }
         }
 #undef SEARCH

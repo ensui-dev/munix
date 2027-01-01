@@ -123,7 +123,7 @@ static void snap_pin(int i, struct pinstate *p)
 }
 
 /* ---- results -------------------------------------------------------------------------- */
-static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0 };
+static struct cs43198 dac = { DAC_BUS, DAC_ADDR7, RK_I2C_READ_TRX, 0, 0 };
 static uint32_t scl_real, pclk_hz;
 static int id0_rc = 99, id1_rc = 99;             /* cs43198_identify before / after the power lines */
 static struct cs43198_id id0, id1;

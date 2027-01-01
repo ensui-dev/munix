@@ -112,9 +112,9 @@ static int mount_core(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t sta
         v->spc = spc;
         v->fat_lba = start + rsvd;
         v->fat_sectors = fatsz;
-        v->data_lba = start + rsvd + nfats * fatsz;
-        if (tot > sectors || tot <= rsvd + nfats * fatsz)
+        if (tot > sectors || fatsz > tot / nfats || tot <= rsvd + nfats * fatsz)      /* (no wrap: the product is at most tot) */
             return FS_EFORMAT;
+        v->data_lba = start + rsvd + nfats * fatsz;
         v->clusters = (tot - rsvd - nfats * fatsz) / spc;
         if (v->clusters < 65525u)                /* FAT12 / FAT16 by the spec's rule: not supported */
             return FS_EFORMAT;
@@ -122,8 +122,9 @@ static int mount_core(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t sta
         v->serial = le32(b + 67);
         set_label(v, b + 71, 1);
     }
-    if (v->data_lba >= start + sectors || !clus_ok(v, v->root) ||
-        (uint64_t)v->clusters * v->spc > (uint64_t)(start + sectors - v->data_lba))
+    uint32_t fat = v->fat_lba - start, data = v->data_lba - start;       /* all of it within the volume, no sum wraps */
+    if (data >= sectors || fat >= sectors || v->fat_sectors > sectors - fat || !clus_ok(v, v->root) ||
+        (uint64_t)v->clusters * v->spc > sectors - data)
         return FS_EFORMAT;
     return FS_OK;
 }
@@ -137,9 +138,9 @@ int fs_mount(struct fs_vol *v, fs_read_fn read, void *ctx, uint32_t start, uint3
     return mount_core(v, read, ctx, start, sectors);
 }
 
-/* ---- a shared volume: steps in the device's task ---- */
+/* ---- a shared volume: steps in the device's task (named in blk.c, which runs no others) ---- */
 struct mount_step { struct fs_vol *v; const struct fs_share *s; fs_read_fn read; void *ctx; uint32_t start, sectors; };
-static int mount_step(void *arg)
+int fs_mount_step(void *arg)
 {
     struct mount_step *m = arg;
     struct fs_vol *v = m->v;
@@ -158,18 +159,18 @@ int fs_mount_shared(struct fs_vol *v, const struct fs_share *s, fs_read_fn read,
                     uint32_t sectors)
 {
     struct mount_step m = { v, s, read, ctx, start, sectors };
-    return s->run(s->ctx, mount_step, &m);
+    return s->run(s->ctx, fs_mount_step, &m);
 }
 void fs_unmount_shared(struct fs_vol *v)
 {
     struct mount_step m = { v, v->share, 0, 0, 0, 0 };
-    if (v->share) (void)v->share->run(v->share->ctx, mount_step, &m);
+    if (v->share) (void)v->share->run(v->share->ctx, fs_mount_step, &m);
 }
 
 /* the chain from cluster c: *len clusters that follow each other (at most limit, at most to the end of the window), then
    *next, which may be c + *len again where the window or the limit ended */
 struct chain_step { struct fs_vol *v; uint32_t gen, c, limit, len, next; };
-static int chain_step(void *arg)
+int fs_chain_step(void *arg)
 {
     struct chain_step *k = arg;
     struct fs_vol *v = k->v;
@@ -205,11 +206,13 @@ static int chain_step(void *arg)
         return FS_ERANGE;                        /* free (0), bad (0x...7) or out of range inside a chain */
     return FS_OK;
 }
+int (*fs_late)(void);
 static int chain(struct fs_vol *v, struct chain_step *k)
 {
+    if (fs_late && fs_late()) return FS_EIO;
     if (!v->share)
-        return chain_step(k);
-    return v->share->run(v->share->ctx, chain_step, k);
+        return fs_chain_step(k);
+    return v->share->run(v->share->ctx, fs_chain_step, k);
 }
 
 int fs_next_cluster(struct fs_vol *v, uint32_t c, uint32_t *next)
@@ -283,7 +286,7 @@ static int next_rec(struct fs_dir *d, const uint8_t **out)
         if (n > FS_DIR_WINDOW)
             n = FS_DIR_WINDOW;
         d->buf_lba = 0xFFFFFFFFu;
-        int e = d->turn && d->turn() ? -1 : d->v->read(d->v->ctx, lba, n, d->buf);
+        int e = (fs_late && fs_late()) || (d->turn && d->turn()) ? -1 : d->v->read(d->v->ctx, lba, n, d->buf);
         if (d->gen != d->v->gen)                 /* (lba may be of another volume by now) */
             return FS_ESTALE;
         if (e)
@@ -493,6 +496,8 @@ int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, 
     if (gen & 1u)
         return FS_ESTALE;
     uint64_t cb = (uint64_t)v->spc * 512u;
+    if (e->size > v->clusters * cb)              /* larger than its volume (first: near 2^64 the next sum wraps) */
+        return FS_ERANGE;
     uint64_t need = (e->size + cb - 1u) / cb;    /* clusters holding the data */
     if (!clus_ok(v, e->cluster))
         return FS_ERANGE;
@@ -512,7 +517,8 @@ int fs_extents(struct fs_vol *v, const struct fs_entry *e, struct fs_extent *x, 
     uint64_t left = need - 1u;                   /* clusters after the run's last one */
     int full = 0;
     struct chain_step k = { .v = v, .gen = gen, .c = e->cluster };
-    for (;;) {
+    for (unsigned steps = 0;;) {
+        if (steps++ >= FS_STEPS) return FS_ERANGE;               /* a chain can be a ring, as long as the size lets it */
         k.next = END_OF_CHAIN;
         if (left) {
             k.limit = left < 0xFFFFFFFFu ? (uint32_t)left : 0xFFFFFFFFu;

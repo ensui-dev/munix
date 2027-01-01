@@ -39,7 +39,8 @@ struct app_start {
 #define APP_OK            0
 /* sys_wait() bits: each says only "look" (read the status page), not what changed */
 #define APP_EV_INPUT      0x1u          /* input events are queued */
-#define APP_EV_LEASE      0x2u          /* ABI 1.3: the system took the screen back; lease again and redraw */
+#define APP_EV_LEASE      0x2u          /* ABI 1.3: the system had the screen, or takes it: lease again, then redraw
+                                           EVERYTHING. Nothing drawn before can be taken as still there */
 #define APP_EV_PLAYER     0x4u          /* the player's track, state, tags or volume changed */
 #define APP_EV_SYSTEM     0x8u          /* battery, USB or screen state changed */
                                         /* (0x10: APP_EV_LIBRARY, munix/svc_library.h) */
@@ -135,6 +136,8 @@ static inline int32_t app_gfx_text_n(int x, int y, const char *s, uint32_t n, ui
 
 /* ---- input (APP_CAP_INPUT) ----------------------------------------------------------------------------- */
 /* stable key codes (not the board's): the system keeps Power, the wheel and the kill chord (Power + B) */
+/* APP_KEY_FN is the system's key: it opens what the system shows over an app, and only the system's own UI gets it. The
+   number stays reserved; an app gives it no function */
 enum { APP_KEY_UP = 1, APP_KEY_DOWN, APP_KEY_LEFT, APP_KEY_RIGHT, APP_KEY_A, APP_KEY_B, APP_KEY_FN, APP_KEY_PLAY,
        APP_KEY_WHEEL };                /* ABI 1.3: the wheel, when its setting is scroll (services.md § 4) */
 enum { APP_IN_PRESS = 1, APP_IN_LONG, APP_IN_REPEAT, APP_IN_RELEASE,

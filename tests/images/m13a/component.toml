@@ -14,9 +14,6 @@ include = ["."]
 uses = ["powerhold", "backlight", "bt_power", "card_detect"]
 
 # USB OTG (device mode)
-[[irq]]
-line = 5
-
 # the mass-storage class state with its two 64 KiB transfer buffers (DMA target of the storage reads;
 # service-usb-msc.chunk_sectors = 128 in image.toml, design_review U8)
 [[buffer]]

@@ -18,3 +18,4 @@ data_limit = 0x0302D500
 "soc-rknanod-mshc.writes" = true
 "soc-rknanod-mshc.write_max" = 128
 "inflash.files" = true
+"soc-rknanod-mshc.internal_end" = 0xF0000      # the user volume too: to the end of the flash (physical sectors)
