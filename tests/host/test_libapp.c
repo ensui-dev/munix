@@ -417,6 +417,13 @@ static void __attribute__((unused)) card_index(uint32_t songs)
 static struct libapp_src src;
 static struct pg_slot slots[4];
 static int turns;
+static uint32_t stepped, stops_at, frees_at;
+static int steps(void)
+{
+    stepped++;
+    if (frees_at && stepped == frees_at) la.taken = 0;
+    return stops_at && stepped >= stops_at;
+}
 static int turn(void) { return turns && !--turns; }
 static int32_t source(unsigned kind, uint32_t a, uint32_t row, uint32_t song)
 {
@@ -456,7 +463,7 @@ static uint32_t plays(unsigned kind, uint32_t a)
             CHECK(rows[0].why && source(kind, a, i, id[0]) == SYS_EINVAL);
             if (kind != LIB_L_SONGS) continue;
             at = i;
-            CHECK(libapp_src_open(&la, &any, &at, &total) == APP_OK && at == i && libapp_src_rows(&la, i, 1, slots, turn) == 1 && !slots[0].cluster && !slots[0].size && !slots[0].kind);
+            CHECK(libapp_src_open(&la, &any, &at, &total, turn) == APP_OK && at == i && libapp_src_rows(&la, i, 1, slots, turn) == 1 && !slots[0].cluster && !slots[0].size && !slots[0].kind);
             cant++;
             continue;
         }
@@ -465,7 +472,7 @@ static uint32_t plays(unsigned kind, uint32_t a)
         CHECK(source(kind, a, i, id[0] ^ 1u) == SYS_ESTATE && source(kind, a, i, id[0]) == APP_OK);
         src.row = (i + 3u) % len;                /* the row is only a hint */
         at = LIB_NOROW;
-        CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == i && total == len);
+        CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && at == i && total == len);
         CHECK(libapp_src_rows(&la, i, 4, slots, turn) == (int)(len - i < 4u ? len - i : 4u) && slots[0].cluster && slots[0].name[0]);
         there(i);
         la.now[0] = id[0]; la.now[1] = id[1];    /* the song that plays is marked, and no other */
@@ -501,7 +508,7 @@ static void sources(uint32_t songs)
     uint32_t at = LIB_NOROW, total, c;
     l = (struct lib_list){ LIB_L_SONGS, 0, la.st.vol[0].c_lists, 0, 0 };
     CHECK(ask(LIB_LIST, P(&l), songs / 2u, P(rows), sizeof rows[0]) == APP_OK);
-    CHECK(source(LIB_L_SONGS, 0, songs / 2u, rows[0].id[0]) == APP_OK && libapp_src_open(&la, &src, &at, &total) == APP_OK);
+    CHECK(source(LIB_L_SONGS, 0, songs / 2u, rows[0].id[0]) == APP_OK && libapp_src_open(&la, &src, &at, &total, turn) == APP_OK);
     CHECK(libapp_src_rows(&la, at, 1, slots, turn) == 1);
     c = slots[0].cluster;
     turns = 2;
@@ -513,20 +520,42 @@ static void sources(uint32_t songs)
     gone.song[0] ^= 0x5555u;
     gone.row = songs + 9u;
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &gone, &at, &total) == APP_OK && at == songs - 1u);
+    CHECK(libapp_src_open(&la, &gone, &at, &total, turn) == APP_OK && at == songs - 1u);
     gone.list = LIB_L_ARTIST_SONGS;              /* and an artist that is gone */
     gone.a[0] = gone.a[1] = 0x12345678u;
-    CHECK(libapp_src_open(&la, &gone, &at, &total) == SYS_ESTATE && libapp_src_rows(&la, 0, 1, slots, turn) == SYS_ESTATE);
+    CHECK(libapp_src_open(&la, &gone, &at, &total, turn) == SYS_ESTATE && libapp_src_rows(&la, 0, 1, slots, turn) == SYS_ESTATE);
     gone.list = 77;                              /* (as from damaged settings) */
-    CHECK(libapp_src_open(&la, &gone, &at, &total) == SYS_EINVAL);
+    CHECK(libapp_src_open(&la, &gone, &at, &total, turn) == SYS_EINVAL);
 
     /* the player starts again: nothing before the lists are there, then the same song */
     power_on();
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &src, &at, &total) == SYS_ESTATE && libapp_src_at(&la, 0, &gone) == SYS_ESTATE);
+    CHECK(libapp_src_open(&la, &src, &at, &total, turn) == SYS_ESTATE && libapp_src_at(&la, 0, &gone) == SYS_ESTATE);
     CHECK(run(50) == 1);
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == songs / 2u && total == songs);
+    CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && at == songs / 2u && total == songs);
+    /* the player's song goes on meanwhile: its turn comes while somebody else has the lock, and between the reads */
+    stepped = stops_at = 0;
+    la.taken = 1;
+    frees_at = 7;
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &src, &at, &total, steps) == APP_OK && at == songs / 2u && stepped > 7u + songs / 1024u && !la.taken && !la.q.turn);
+    frees_at = 0;
+    const uint32_t whole = stepped;
+    for (stops_at = 1; stops_at < whole; stops_at += 1u + whole / 40u) {     /* a key: it ends at once, and nothing is lost */
+        stepped = 0;
+        at = LIB_NOROW;
+        CHECK(libapp_src_open(&la, &src, &at, &total, steps) == (stops_at < whole - 7u ? SYS_ESTATE : APP_OK) && !la.taken && !la.q.turn);
+    }
+    stepped = 0;
+    stops_at = 3;
+    la.taken = 1;                                /* waiting for the lock: it stays the other's */
+    CHECK(libapp_src_open(&la, &src, &at, &total, steps) == SYS_ESTATE && stepped == 3 && la.taken);
+    CHECK(libapp_src_rows(&la, 0, 1, slots, steps) == SYS_ESTATE && la.taken);
+    la.taken = 0;
+    stops_at = 0;
+    at = LIB_NOROW;
+    CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && at == songs / 2u);
     CHECK(libapp_src_rows(&la, at, 1, slots, turn) == 1 && slots[0].cluster == c);
 }
 
@@ -692,7 +721,7 @@ static void with_favs(uint32_t songs)
     m = (k_msg_t){ { LIB_PLAY, P(&l), 2, (uint32_t)third, 0, 0 } };
     CHECK(libapp_src(&la, &who, &m, &src) == APP_OK && src.list == LIB_L_FAVS);
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == 2 && total == len);
+    CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && at == 2 && total == len);
     CHECK(libapp_src_rows(&la, 0, 1, slots, turn) == 1 && !slots[0].cluster && !slots[0].size && !slots[0].kind);  /* gone past */
     l = (struct lib_list){ LIB_L_FAVS, 0, la.st.c_favs, 0, 0 };
     CHECK(ask(LIB_LIST, P(&l), 0, P(rows), sizeof rows[0]) == APP_OK && rows[0].flags & LIB_F_CANT && rows[0].why);
@@ -720,10 +749,10 @@ static void with_favs(uint32_t songs)
     power_on();                                  /* after a restart: the list as it is now, at the same song */
     favs_on();
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &kept, &at, &total) == SYS_ESTATE);
+    CHECK(libapp_src_open(&la, &kept, &at, &total, turn) == SYS_ESTATE);
     CHECK(run(50) == 1);
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &kept, &at, &total) == APP_OK && at == 5 && total == len + 3u);
+    CHECK(libapp_src_open(&la, &kept, &at, &total, turn) == APP_OK && at == 5 && total == len + 3u);
     CHECK(libapp_src_rows(&la, 5, 1, slots, turn) == 1 && slots[0].cluster == was[1].cluster);
 
     what = "favourites: other cards, files that are gone";
@@ -750,7 +779,7 @@ static void with_favs(uint32_t songs)
     m = (k_msg_t){ { LIB_PLAY, P(&l), 0, 0x12345678u, 0, 0 } };
     CHECK(libapp_src(&la, &who, &m, &kept) == SYS_EINVAL);       /* a missing one doesn't play; in the list it is skipped */
     at = 1;
-    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && libapp_src_rows(&la, 0, 2, slots, turn) == 2 && !slots[0].cluster && !slots[0].size && slots[1].cluster);
+    CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && libapp_src_rows(&la, 0, 2, slots, turn) == 2 && !slots[0].cluster && !slots[0].size && slots[1].cluster);
     CHECK(ask(LIB_LETTERS, P(&l), P(letters), sizeof letters, 0) == APP_OK && !m.w[1]);
     id[0] = id[1] = 0x12345678u;
     CHECK(ask(LIB_FIND, P(&l), P(id), 3, 0) == APP_OK && m.w[1] == 0);
@@ -870,13 +899,13 @@ static void with_lists(const char *other)
         CHECK(ask(LIB_LIST, P(&l), i, P(rows), sizeof rows[0]) == APP_OK && m.w[1] == 1);
         CHECK(source(LIB_L_PLAYLIST_SONGS, twice, i, rows[0].id[0]) == APP_OK);
         at = LIB_NOROW;
-        CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == i && total == 4);
+        CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && at == i && total == 4);
     }
     l = (struct lib_list){ LIB_L_PLAYLIST_SONGS, 0, la.st.vol[0].c_lists, mix, 0 };
     CHECK(ask(LIB_LIST, P(&l), 2, P(rows), sizeof rows[0]) == APP_OK);
     CHECK(source(LIB_L_PLAYLIST_SONGS, mix, 2, rows[0].id[0]) == APP_OK);
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &src, &at, &total) == APP_OK && at == 2 && total == 5 && libapp_src_at(&la, 2, &keep) == APP_OK);
+    CHECK(libapp_src_open(&la, &src, &at, &total, turn) == APP_OK && at == 2 && total == 5 && libapp_src_at(&la, 2, &keep) == APP_OK);
     CHECK(libapp_src_rows(&la, 2, 1, slots, turn) == 1);
     uint32_t c = slots[0].cluster;
     CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) == 1 && libapp_src_rows(&la, 2, 1, slots, turn) == 1 && slots[0].cluster == c);
@@ -884,7 +913,7 @@ static void with_lists(const char *other)
     power_on();
     CHECK(run(50) == 1 && !writes);
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &keep, &at, &total) == APP_OK && at == 2 && total == 5);
+    CHECK(libapp_src_open(&la, &keep, &at, &total, turn) == APP_OK && at == 2 && total == 5);
     CHECK(libapp_src_rows(&la, at, 1, slots, turn) == 1 && slots[0].cluster == c);
 
     what = "playlists: one was changed on a computer";
@@ -899,12 +928,12 @@ static void with_lists(const char *other)
     lists_now = after;
     lists_good();
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &keep, &at, &total) == APP_OK && at == 2 && total == 4);
+    CHECK(libapp_src_open(&la, &keep, &at, &total, turn) == APP_OK && at == 2 && total == 4);
     keep.song[0] ^= 0x5555u;                     /* and the song isn't in it any more: what is at its place */
     at = LIB_NOROW;
-    CHECK(libapp_src_open(&la, &keep, &at, &total) == APP_OK && at == 2);
+    CHECK(libapp_src_open(&la, &keep, &at, &total, turn) == APP_OK && at == 2);
     keep.a[0] ^= 0x5555u;                        /* the list isn't there any more */
-    CHECK(libapp_src_open(&la, &keep, &at, &total) == SYS_ESTATE);
+    CHECK(libapp_src_open(&la, &keep, &at, &total, turn) == SYS_ESTATE);
     free(img);
     img = old;
     lists_now = before;

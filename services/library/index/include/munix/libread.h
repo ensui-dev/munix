@@ -41,6 +41,7 @@ struct lib_reader {
                                            lr_sound_of), 0: it can. NULL: all */
     const struct lq_lists *lists;       /* NULL: none */
     lq_search_fn search;                /* likewise */
+    int (*turn)(void);                  /* after each sector read; not 0: the request ends with LQ_EIO. NULL: none */
 };
 static inline const struct li_meta *lq_meta(const struct lib_reader *q) { return (const struct li_meta *)(const void *)q->x->meta; }
 

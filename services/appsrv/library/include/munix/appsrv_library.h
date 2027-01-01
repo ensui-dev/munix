@@ -101,7 +101,7 @@ struct pg_slot;
 struct fs_entry;
 int32_t libapp_src(struct libapp *la, const struct appsrv_caller *c, const k_msg_t *m, struct libapp_src *s);     /* LIB_PLAY */
 /* the list of s for the next calls; *row 0xFFFFFFFF: the song's, else kept inside the list */
-int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total);
+int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total, int (*turn)(void));
 /* songs first .. first + n - 1; turn: between two of them, not 0 = stop. How many, or a SYS_* */
 int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slot *out, int (*turn)(void));
 /* s for the song in `row` now, to keep over a restart: 0; a SYS_* when this list can't be kept */

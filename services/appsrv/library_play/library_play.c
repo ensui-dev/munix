@@ -30,7 +30,7 @@ int library_play_open(const struct player_src *s, uint32_t *row, uint32_t *total
 {
     struct libapp_src l;
     __builtin_memcpy(&l, s, sizeof l);
-    int e = libapp_src_open(APP, &l, row, total);
+    int e = libapp_src_open(APP, &l, row, total, player_turn);
     opened++;                                    /* after: void is all that was asked before, also while the lists changed */
     return e;
 }

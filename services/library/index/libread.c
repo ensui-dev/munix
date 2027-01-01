@@ -15,7 +15,9 @@ static int get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32
     static const uint8_t buf_of[LI_PARTS] = { [LI_FOLDERS] = 1, [LI_SONGS] = 1, [LI_TEXTS] = 3, [LI_ARTISTS] = 2,
                                               [LI_ALBUMS] = 2, [LI_GENRES] = 2 };        /* the others: 0 */
     unsigned b = buf_of[part];
-    return ix_read(q->x, part, i * size, to, size, q->buf + 128u * b, &q->have[b]) ? LQ_EIO : LQ_OK;
+    const uint32_t had = q->have[b];
+    if (ix_read(q->x, part, i * size, to, size, q->buf + 128u * b, &q->have[b])) return LQ_EIO;
+    return q->have[b] != had && q->turn && q->turn() ? LQ_EIO : LQ_OK;
 }
 
 int lq_get(struct lib_reader *q, unsigned part, uint32_t i, void *to, uint32_t size) { return get(q, part, i, to, size); }

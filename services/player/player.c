@@ -2218,7 +2218,7 @@ static void volume_cmd(void)
    read_at requests, the play position, the volume). 1: a command that moves playback is waiting, so the load stops */
 static int early_service(void)
 {
-    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off) return 1;
+    if (cmd_open || cmd_next || cmd_prev || cmd_seek || cmd_pause || cmd_off || card_lost) return 1;
     play_poll();
     ring_data();
     for (int k = 0; k < 4; k++) {
@@ -2330,13 +2330,17 @@ static int take_list(void)                       /* 1: later again */
     if (t < 0 || t >= ntrk) return 0;
     uint32_t used = (LIST_CHUNK * (unsigned)sizeof(struct pg_slot) + 511u) / 512u;
     struct player_src s = adopt_src;
-    if (used + EARLY_IO > cfg->stage_sect || cfg->list_open(&s, &row, &n) || !n) return 0;
+    if (used + EARLY_IO > cfg->stage_sect) return 0;
     struct pg_slot *sl = (struct pg_slot *)(void *)cfg->stage;
-    uint32_t first = n > LIST_CHUNK && row > LIST_BACK ? row - LIST_BACK : 0u;
+    uint32_t first = 0;
     io = cfg->stage + used * 512u;
     io_sect = cfg->stage_sect - used;
-    early_on = !player_st.paused;
-    int c = cfg->list_rows(first, LIST_CHUNK, sl);
+    early_on = !player_st.paused;                /* (finding the song in a long list takes a while too) */
+    int c = cfg->list_open(&s, &row, &n) ? -1 : 0;
+    if (!c && n) {
+        first = n > LIST_CHUNK && row > LIST_BACK ? row - LIST_BACK : 0u;
+        c = cfg->list_rows(first, LIST_CHUNK, sl);
+    }
     early_on = 0;
     io = cfg->stage;
     io_sect = cfg->stage_sect;

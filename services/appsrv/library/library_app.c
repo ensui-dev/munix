@@ -45,6 +45,18 @@ static int take(struct libapp *la)
 }
 static void lock(struct libapp *la) { while (!take(la)) la->ops->nap(1); }
 static void unlock(struct libapp *la) { la->taken = 0; }
+/* for the player, whose song goes on meanwhile: turn while it waits for the lock, which a long request may hold, and between
+   its reads. 0: it has the lock, and gives it back with unlock_turn(); else turn said stop */
+static int lock_turn(struct libapp *la, int (*turn)(void))
+{
+    while (!take(la)) {
+        if (turn()) return 1;
+        la->ops->nap(1);
+    }
+    la->q.turn = turn;
+    return 0;
+}
+static void unlock_turn(struct libapp *la) { la->q.turn = 0; unlock(la); }
 
 /* ---- the status page */
 static void page(struct libapp *la, const struct lib_vol *n)     /* the card's part */
@@ -755,11 +767,11 @@ static int32_t find_list(struct libapp *la, const struct libapp_src *s, struct l
     return APP_OK;
 }
 
-int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total)
+int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total, int (*turn)(void))
 {
     struct lib_list l;
     uint32_t at = *row;
-    lock(la);
+    if (lock_turn(la, turn)) return SYS_ESTATE;
     la->playing.list = 0;
     struct libapp_src now = *s;
     int32_t e = 0;
@@ -779,7 +791,7 @@ int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t 
         *row = *total && at >= *total ? *total - 1u : at;
         la->playing = l;
     }
-    unlock(la);
+    unlock_turn(la);
     return e;
 }
 
@@ -787,10 +799,11 @@ int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slo
 {
     unsigned i = 0;
     int e = 0;
-    lock(la);
+    if (lock_turn(la, turn)) return SYS_ESTATE;
     if (!la->playing.list) e = SYS_ESTATE;
     else if (is_favs(la, &la->playing) && favs_ready(la, turn)) e = SYS_ESTATE;
-    else if (!usable(la, &la->playing) && (e = find_list(la, &la->src, &la->playing)) != 0) la->playing.list = 0;
+    else if (!usable(la, &la->playing) && (e = find_list(la, &la->src, &la->playing)) != 0)
+        la->playing.list = turn() ? la->src.list : 0u;       /* (only stopped: looked for again the next time) */
     for (; !e && i < n; i++) {
         struct lib_row r;
         struct lib_rec rec;
@@ -799,9 +812,9 @@ int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slo
         struct pg_slot *o = &out[i];
         if (turn()) { e = SYS_ESTATE; break; }
         /* can't be played: known without its texts, which are most of the reads (a card may have thousands in a row) */
-        if (!lq_song(&la->q, &la->playing, first + i, &num, &rec)) {      /* (not the favourites: below) */
-            if (lq_cant(&la->q, &rec)) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }
-        }
+        const int got = lq_song(&la->q, &la->playing, first + i, &num, &rec);      /* (not the favourites: below) */
+        if (got == LQ_EIO) { e = SYS_ESTATE; break; }                /* (or turn said stop) */
+        if (!got && lq_cant(&la->q, &rec)) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }
         if (rows(la, &la->playing, first + i, &one, &r, &len, turn)) { e = SYS_ESTATE; break; }
         if (!one) break;                         /* (the list's end) */
         if (r.flags & (LIB_F_MISSING | LIB_F_CANT)) { *o = (struct pg_slot){ .key.hash = 1u }; continue; }      /* (nothing to open: skipped) */
@@ -816,7 +829,7 @@ int libapp_src_rows(struct libapp *la, uint32_t first, unsigned n, struct pg_slo
         for (unsigned j = 0; j < k; j++) o->name[j] = r.text[j];
         o->name[k] = 0;
     }
-    unlock(la);
+    unlock_turn(la);
     return e ? e : (int)i;
 }
 

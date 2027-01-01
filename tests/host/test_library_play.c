@@ -41,8 +41,9 @@ void player_song_folder(int place, uint32_t id) { song_at = place; player_st.fol
 /* ---- the library: list n's song in row r lies in folder n * 100 + r ---- */
 static int list_now, lost;
 static void (*during)(void);                     /* what other tasks do while a list is being opened */
-int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total)
+int32_t libapp_src_open(struct libapp *la, const struct libapp_src *s, uint32_t *row, uint32_t *total, int (*turn)(void))
 {
+    (void)turn;
     (void)la;
     if (during) during();
     list_now = (int)s->a[0]; *row = s->row; *total = 50;
