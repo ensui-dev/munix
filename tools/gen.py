@@ -1302,6 +1302,28 @@ def _mk_path(p):
     return p.replace(" ", "\\ ")
 
 
+# what the kernel's system calls reach through a table of functions (tools/stackcheck.py --through)
+STACK_THROUGH = ("tell_got=fb_got_it", "mem_ask=appmem_ask_app")
+
+
+def emit_stack_rule(root: str) -> str:
+    """how much stack a system call may use, from the kernel's header: tools/stackcheck.py's options"""
+    path = os.path.join(root, "kernel", "include", "munix", "kernel.h")
+    if not os.path.exists(path):                 # (no rule: stackcheck.py refuses to run without one)
+        return ""
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    n = {}
+    for name in ("K_CALL_WORDS", "K_CANARY_WORDS"):
+        m = re.search(rf"^#define {name}\s+(\d+)u?\b", text, re.M)
+        if not m:
+            raise GenError([f"kernel.h: no number for {name}"])
+        n[name] = m.group(1)
+    return f"GEN_CALL_WORDS := --words {n['K_CALL_WORDS']}\n" \
+           f"GEN_STACK_RULE := --words {n['K_CALL_WORDS']} --canary {n['K_CANARY_WORDS']} " \
+           + " ".join("--through " + x for x in STACK_THROUGH) + "\n"
+
+
 def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | None = None,
                     gen_out: str | None = None, product_path: str | None = None) -> str:
     """Sources and include dirs for make. Third-party sources and include dirs
@@ -1416,6 +1438,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             generated += outs
             srcs += [os.path.join(gdir, f) for f in g.get("compile", [])]
             incs += [os.path.join(gdir, i) for i in g.get("include", [])]
+    out.append(emit_stack_rule(root))
     out.append("GEN_SRCS := " + " ".join(srcs) + "\n")
     out.append("GEN_INCS := " + " ".join(incs) + "\n")
     out.append(f"GEN_IMAGE := {cfg.product['product'].get('image', 'IMAGE.IMG')}\n")

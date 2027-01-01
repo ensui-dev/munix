@@ -131,29 +131,57 @@ def walk(name, code):
     return deepest, calls, blind
 
 
-def need(funcs, start, done, path, through):
-    """(bytes, the path that needs them) of the function at an address"""
-    if start not in funcs:
+def facts(funcs):
+    """{address: (name, deepest own use, [(depth, address called)], [depth of a call through a register], why it can't be
+    told)}: all that need() asks. The builder keeps them instead of the machine code (builder/ready.py)."""
+    out = {}
+    for start, (name, code) in funcs.items():
+        try:
+            out[start] = (name, *walk(name, code), "")
+        except Unclear as e:                     # (only an error when a call gets there)
+            out[start] = (name, 0, [], [], str(e))
+    return out
+
+
+def need(known, start, done, path, through):
+    """(bytes, the path that needs them) of the function at an address; known: facts()"""
+    if start not in known:
         raise Unclear(f"no function begins at {start:x}: " + " > ".join(path))
-    name, code = funcs[start]
+    name, deepest, calls, blind, why = known[start]
     if name in path:
         raise Unclear("a function that calls itself: " + " > ".join(path + [name]))
     if start not in done:
-        deepest, calls, blind = walk(name, code)
+        if why:
+            raise Unclear(why)
         if blind and name in through:            # (one that isn't in this image can't be meant)
-            calls += [(d, f) for d in blind for f, (n, _) in funcs.items() if n in through[name]]
+            calls = calls + [(d, f) for d in blind for f, k in known.items() if k[0] in through[name]]
         elif blind:
             raise Unclear("a call through a register: " + " > ".join(path + [name]))
         best = (deepest, [name])
         for d, callee in calls:
-            b, p = need(funcs, callee, done, path + [name], through)
+            b, p = need(known, callee, done, path + [name], through)
             if d + b > best[0]:
                 best = (d + b, [name] + p)
         done[start] = best
     return done[start]
 
 
-def main():
+def system_call(known, a):
+    """(whether every system call fits, what to say about it); known: facts(), a: the options (parser())"""
+    root = [f for f, k in known.items() if k[0] == a.root]
+    if not root:
+        return True, ""
+    try:
+        own, path = need(known, root[0], {}, [], {x.split('=')[0]: x.split('=')[1].split(',') for x in a.through})
+    except Unclear as e:
+        return False, f"stackcheck: {e}"
+    total = TRAMP + (own + 3) // 4 + IRQ + SWITCH - SVC_FRAME
+    room = a.words - a.canary
+    text = f"stackcheck: a system call needs {total} of {room} words: " + " > ".join(path) + f" ({own} bytes)"
+    return total <= room, text if total <= room else text + ": too deep"
+
+
+def parser():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--lst", required=True)
     ap.add_argument("--words", type=int, required=True)
@@ -163,6 +191,11 @@ def main():
     ap.add_argument("--through", action="append", default=[], metavar="FUNCTION=TARGET[,TARGET]",
                     help="what a function calls through its pointer")
     ap.add_argument("-v", action="store_true")
+    return ap
+
+
+def main():
+    ap = parser()
     a = ap.parse_args()
     with open(a.lst, encoding="utf-8", errors="replace") as f:
         funcs = parse(f.read())
@@ -183,23 +216,10 @@ def main():
         return int(most > room)
     if a.canary is None:
         ap.error("--canary, or --app")
-    root = [f for f, (n, _) in funcs.items() if n == a.root]
-    if not root:
-        return 0
-    try:
-        own, path = need(funcs, root[0], {}, [], {x.split('=')[0]: x.split('=')[1].split(',') for x in a.through})
-    except Unclear as e:
-        print(f"stackcheck: {e}", file=sys.stderr)
-        return 1
-    total = TRAMP + (own + 3) // 4 + IRQ + SWITCH - SVC_FRAME
-    room = a.words - a.canary
-    text = f"stackcheck: a system call needs {total} of {room} words: " + " > ".join(path) + f" ({own} bytes)"
-    if total > room:
-        print(text + ": too deep", file=sys.stderr)
-        return 1
-    if a.v:
-        print(text)
-    return 0
+    ok, text = system_call(facts(funcs), a)
+    if text and (a.v or not ok):
+        print(text, file=sys.stdout if ok else sys.stderr)
+    return int(not ok)
 
 
 if __name__ == "__main__":

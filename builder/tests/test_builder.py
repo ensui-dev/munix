@@ -49,7 +49,7 @@ class Small(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
-        for n in ("gen", "mkimage", "appfit", "mkmod"):
+        for n in ("gen", "mkimage", "appfit", "mkmod", "hardware", "stackcheck"):
             os.makedirs(os.path.join(self.d, "tools"), exist_ok=True)
             shutil.copy(os.path.join(ROOT, "tools", n + ".py"), os.path.join(self.d, "tools"))
         shutil.copy(os.path.join(ROOT, "NOTICE"), self.d)
@@ -63,6 +63,52 @@ class Small(unittest.TestCase):
         with self.assertRaises(core.Refused) as e:
             self.b.resolve(core.Choice("p", without=list(without), **kw))
         return e.exception.reasons
+
+    def with_hardware(self, helper=False):
+        """the made-up board gets a clock: zeta needs its driver"""
+        for f, t in (("soc/x/soc.toml", '[[block]]\nid = "clock"\nbase = 1\nalways = true\ndriver = "tick"\n'),
+                     ("tick/component.toml", '[component]\nname = "tick"\nlayer = "soc-driver"\nprovides = ["tick"]\ndrives = ["clock"]\n'
+                      + OWN + ("helper = true\n" if helper else "") + '[about]\ntitle = "Clock driver"\ntext = "Ticks."\n')):
+            os.makedirs(os.path.dirname(os.path.join(self.d, f)), exist_ok=True)
+            with open(os.path.join(self.d, f), "a") as o:
+                o.write(t)
+        for f, a, b in (("z/component.toml", '["a"]', '["a", "tick"]'), ("products/p/image.toml", '"a", "z"', '"a", "z", "tick"')):
+            with open(os.path.join(self.d, f)) as o:
+                t = o.read()
+            with open(os.path.join(self.d, f), "w") as o:
+                o.write(t.replace(a, b))
+        self.b = core.Builder(self.d)
+
+    def test_a_driver_goes_along_and_is_named(self):
+        """the build's check then knows that it was left out on purpose"""
+        self.with_hardware(helper=True)
+        r = self.b.resolve(core.Choice("p", without=["zeta"]))
+        self.assertEqual(sorted(p.name for p in r.removed), ["tick", "zeta"])
+        self.assertEqual(r.product["product"]["left_out"], ["tick"])
+
+    def test_a_driver_that_holds_something_still_stays(self):
+        self.with_hardware()
+        with open(os.path.join(self.d, "soc/x/soc.toml"), "a") as o:
+            o.write('[[block]]\nid = "bell"\nbase = 2\nmaster = true\nnone = "nobody rings it"\nkind = "unused"\nsafe = "held"\nheld_by = "tick"\n')
+        self.b = core.Builder(self.d)
+        self.assertEqual(self.refused("tick", "zeta"),
+                         ["Clock driver can't be left out: it keeps a part of this device still that nothing else takes care of (bell)."])
+
+    def test_the_compiler_itself_counts(self):
+        """two compilers that say the same of themselves, but aren't the same"""
+        old = os.environ.get("CROSS")
+        self.addCleanup(lambda: os.environ.pop("CROSS") if old is None else os.environ.__setitem__("CROSS", old))
+        seen = []
+        with tempfile.TemporaryDirectory() as d:
+            for n in "ab":
+                with open(os.path.join(d, n + "-gcc"), "w") as f:
+                    f.write(f'#!/bin/sh\ncase "$1" in --version) echo 1;; *) echo {d}/prog;; esac\n')
+                os.chmod(os.path.join(d, n + "-gcc"), 0o755)
+                with open(os.path.join(d, "prog"), "w") as f:
+                    f.write(n)
+                os.environ["CROSS"] = os.path.join(d, n + "-")
+                seen.append(core.Builder(self.d).source_id())
+        self.assertNotEqual(*seen)
 
     def test_firmwares_without_first_stages(self):
         self.assertEqual(list(self.b.bases()), ["products/p/image.toml"])

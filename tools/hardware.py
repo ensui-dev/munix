@@ -107,7 +107,8 @@ def includes(directory):
 
 
 def needed(soc, board):
-    """{driver: [what it is for]}: the drivers every firmware for this board contains. The builder leaves none of them out."""
+    """{driver: [what it is for]}: the drivers every firmware for this board contains, but for those its
+    image names in left_out."""
     blocks = {b["id"]: b for b in soc.get("block", [])}
     need = {}
     for b in blocks.values():
@@ -122,8 +123,9 @@ def needed(soc, board):
     return need
 
 
-def check(soc, board, components, dirs, product, debt):
-    """-> (errors, the text of devices.txt)"""
+def check(soc, board, components, dirs, product, debt, headers=None):
+    """-> (errors, the text of devices.txt). headers: {component: what includes() found}, where the sources aren't at hand
+    (the builder's ready-made parts)"""
     if not soc.get("block"):
         return [], ""
     errors = check_description(soc, board)
@@ -210,7 +212,10 @@ def check(soc, board, components, dirs, product, debt):
         n = c["component"]["name"]
         if c["component"].get("layer") not in ABOVE:
             continue
-        got, known = includes(d), set(reach_debt.get(n, {}).get("headers", []))
+        if headers is not None and n not in headers:
+            errors.append(f"{n}: nothing tells which hardware headers it includes")
+            continue
+        got, known = includes(d) if headers is None else set(headers[n]), set(reach_debt.get(n, {}).get("headers", []))
         for h in sorted(got - known):
             errors.append(f"{n}: includes {h}: a {c['component']['layer']} uses a driver's interface, not the hardware")
         for h in sorted(known - got):
@@ -238,6 +243,8 @@ def handlers(nm_text):
 
 
 def check_elf(nm_text, devices):
+    if " (firmware)" not in devices.split("\n", 1)[0]:
+        return []
     claimed = {int(i) for i in re.findall(r"^  irq (\d+) ", devices, re.M)}
     real = handlers(nm_text)
     return [f"interrupt {i} has a handler in the image, but no component claims it ([[irq]] line = {i})"
@@ -253,8 +260,6 @@ def main():
     a = ap.parse_args()
     with open(a.devices, encoding="utf-8") as f:
         devices = f.read()
-    if " (firmware)" not in devices.split("\n", 1)[0]:
-        return 0
     errors = check_elf(subprocess.run([a.nm, a.elf], check=True, capture_output=True, text=True).stdout, devices)
     for e in errors:
         print(f"hardware: error: {e}", file=sys.stderr)

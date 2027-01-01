@@ -71,6 +71,27 @@ class StackCheck(unittest.TestCase):
             self.assertEqual(code, 1, body)
             self.assertIn(why, out)
 
+    def test_only_what_a_call_reaches_counts(self):
+        self.exact(lst(("k_syscall", ["push {r4, lr}", "pop {r4, pc}"]), ("start", ["mov sp, r3", "bx lr"])), 2)
+        code, out = self.room(lst(("k_syscall", ["bl @start", "bx lr"]), ("start", ["mov sp, r3", "bx lr"])), 1000)
+        self.assertEqual(code, 1)
+        self.assertIn("sp set", out)
+
+    def test_the_rule_comes_from_the_kernels_header(self):
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import gen
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(gen.emit_stack_rule(tmp), "")
+            os.makedirs(os.path.join(tmp, "kernel/include/munix"))
+            for text, want in (("#define K_CALL_WORDS 80u  /* x */\n#define K_CANARY_WORDS 16u\n", "--words 80 --canary 16 "), ("#define K_CALL_WORDS 80u\n", None)):
+                with open(os.path.join(tmp, "kernel/include/munix/kernel.h"), "w") as f:
+                    f.write(text)
+                if want:
+                    self.assertIn("GEN_STACK_RULE := " + want, gen.emit_stack_rule(tmp))
+                else:
+                    self.assertRaises(gen.GenError, gen.emit_stack_rule, tmp)
+        self.assertIn("GEN_STACK_RULE := --words ", gen.emit_stack_rule(ROOT))
+
     def test_through(self):
         t = lst(("k_syscall", ["push {r4, lr}", "blx r3", "pop {r4, pc}"]), ("one", ["push {r4-r7}", "pop {r4-r7}", "bx lr"]))
         self.exact(t, 6, "--through", "k_syscall=one,not_here")

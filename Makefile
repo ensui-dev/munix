@@ -45,7 +45,7 @@ VENDORED  := $(shell find third_party -type f 2>/dev/null)
 
 # Generated configuration (GNU make re-reads sources.mk once it is built)
 $(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(GEN)/devices.txt $(BUILD)/NOTICE.generated &: $(PRODUCT) tools/gen.py tools/hardware.py tools/interface_debt.toml \
-		NOTICE $(MANIFESTS) $(VENDORED)
+		NOTICE kernel/include/munix/kernel.h $(MANIFESTS) $(VENDORED)
 	@mkdir -p $(GEN)
 	$(PYTHON) tools/gen.py $(PRODUCT) --out $(GEN) --notice $(BUILD)/NOTICE.generated
 
@@ -154,8 +154,6 @@ endif
 # sdk/app.ld with the relocations kept, packed by sdk/tools/mkapp.py into $(BUILD)/apps/<file>.mapp. They are not
 # part of the image: they go to the card (/APPS).
 APP_DIR := $(BUILD)/apps
-kernel_number = $(shell awk '$$2 == "$(1)" { print $$3 + 0 }' kernel/include/munix/kernel.h)
-CALL_WORDS := --words $(call kernel_number,K_CALL_WORDS)
 define APP_RULES
 APP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/obj/%.o,$$(GEN_APP_$(1)_SRCS))
 $(APP_DIR)/$(1)/obj/%.c.o: %.c
@@ -169,7 +167,7 @@ $(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) $(GEN)/sources.mk too
 	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
 $(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h tools/stackcheck.py kernel/include/munix/kernel.h
 	$$(PYTHON) sdk/tools/mkapp.py $$< $$(GEN_APP_$(1)_FLAGS) -o $$@
-	$$(PYTHON) tools/stackcheck.py --lst $(APP_DIR)/$(1).lst --app $$@ $$(CALL_WORDS)
+	$$(PYTHON) tools/stackcheck.py --lst $(APP_DIR)/$(1).lst --app $$@ $$(GEN_CALL_WORDS)
 -include $$(APP_$(1)_OBJS:.o=.d)
 endef
 $(foreach a,$(GEN_APPS),$(eval $(call APP_RULES,$(a))))
@@ -224,16 +222,14 @@ endif
 # Link, then the post-link provenance check: every input in the map must be an
 # object built from a declared component source (no libgcc/libc/crt pulls).
 # (sources.mk too: a part left out takes its objects off the list and may change no other file)
-# Then what a system call may need of its app's stack (tools/stackcheck.py); --through: what a table of functions can hold.
-STACK_RULE = $(CALL_WORDS) --canary $(call kernel_number,K_CANARY_WORDS) \
-             --through tell_got=fb_got_it --through mem_ask=appmem_ask_app
+# Then what a system call may need of its app's stack (tools/stackcheck.py; the rule: gen.py's emit_stack_rule).
 $(ELF): tools/hardware.py tools/stackcheck.py kernel/include/munix/kernel.h
 $(ELF): $(OBJS) $(GEN)/image.ld $(GEN)/sources.mk tools/linkcheck.py
 	$(CC) $(LDFLAGS) -T $(GEN)/image.ld $(OBJS) $(LDLIBS) -o $@
 	$(PYTHON) tools/linkcheck.py --map $(BUILD)/$(NAME).map --spare $(SPARE) $(OBJS)
 	$(SIZE) $@
 	$(OBJDUMP) -d $@ > $(BUILD)/$(NAME).lst
-	$(PYTHON) tools/stackcheck.py --lst $(BUILD)/$(NAME).lst $(STACK_RULE)
+	$(PYTHON) tools/stackcheck.py --lst $(BUILD)/$(NAME).lst $(GEN_STACK_RULE)
 	$(PYTHON) tools/hardware.py --elf $@ --devices $(GEN)/devices.txt --nm $(CROSS)nm
 
 # The resource store (specs architecture.md § 8.1): built apps and modules the product lists ([[resource]] in its

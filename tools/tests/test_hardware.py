@@ -5,6 +5,7 @@ import copy
 import os
 import sys
 import tempfile
+import tomllib
 import unittest
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -37,7 +38,7 @@ COMPS = [comp("clock", "soc-driver", ["timer"], [1]), comp("bus", "soc-driver", 
 
 
 class Rules(unittest.TestCase):
-    def run_check(self, change=None, debt=None, kind="firmware", source=None, **product):
+    def run_check(self, change=None, debt=None, kind="firmware", source=None, headers=None, **product):
         s = {"soc": copy.deepcopy(SOC), "board": copy.deepcopy(BOARD), "comps": copy.deepcopy(COMPS)}
         if change:
             change(s)
@@ -50,7 +51,8 @@ class Rules(unittest.TestCase):
             if source:
                 with open(os.path.join(top, "play", "play.c"), "w", encoding="utf-8") as f:
                     f.write(source)
-            return hardware.check(s["soc"], s["board"], s["comps"], dirs, {"product": {"name": "p", "kind": kind, **product}}, debt or {})
+            return hardware.check(s["soc"], s["board"], s["comps"], dirs, {"product": {"name": "p", "kind": kind, **product}}, debt or {},
+                                  headers)
 
     def bad(self, needle, change=None, **kw):
         errors, _ = self.run_check(change, **kw)
@@ -139,12 +141,20 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.run_check(debt=debt, source=src)[0], [])
         self.bad("rknanod/gpio.h is no longer true", debt=debt)
 
+    def test_headers_from_a_list(self):
+        debt = {"reach": [{"component": "play", "headers": ["rknanod/gpio.h"], "reason": "x"}]}
+        self.assertEqual(self.run_check(debt=debt, headers={"play": ["rknanod/gpio.h"]})[0], [])
+        self.bad("play: includes rknanod/gpio.h", headers={"play": ["rknanod/gpio.h"]})
+        self.bad("rknanod/gpio.h is no longer true", debt=debt, headers={"play": []})
+        self.bad("play: nothing tells which hardware headers", headers={})
+
     def test_elf(self):
         nm = "08000000 W rk_irq0_handler\n08000010 T rk_irq1_handler\n08000020 T rk_irq2_handler\n"
         text = self.run_check()[1]
         self.assertEqual(hardware.check_elf(nm, text), [])
         self.assertIn("no component claims it", hardware.check_elf(nm + "08000030 T rk_irq5_handler\n", text)[0])
         self.assertIn("has no handler", hardware.check_elf(nm.replace("20 T", "20 W"), text)[0])
+        self.assertEqual(hardware.check_elf("", self.run_check(kind="stage")[1]), [])
 
 
 class Repository(unittest.TestCase):
@@ -160,6 +170,14 @@ class Repository(unittest.TestCase):
                 if os.path.exists(os.path.join(ROOT, p)):
                     with self.subTest(p):
                         self.assertEqual(self.check(p)[0], [])
+
+    def test_no_product_leaves_drivers_out(self):
+        """a product in the repository is complete: only a choice made with the builder may leave drivers out"""
+        for d in sorted(os.listdir(os.path.join(ROOT, "products"))):
+            p = os.path.join(ROOT, "products", d, "image.toml")
+            if os.path.exists(p):
+                with self.subTest(d), open(p, "rb") as f:
+                    self.assertNotIn("left_out", tomllib.load(f)["product"])
 
     def test_the_player_without_its_dac(self):
         errors, _ = self.check("products/ap30-player/image.toml", drop="cs43198")

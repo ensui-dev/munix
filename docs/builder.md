@@ -36,7 +36,9 @@ the memory an app gets while it runs, and the largest module while it is open.
 
 ## What "can be left out" means
 The build's own checks (`tools/gen.py`) allow it. That does not yet show that the firmware *works* without the part:
-such a firmware has to be run too. A part that others need, or that the firmware starts itself, is refused with the reason.
+such a firmware has to be run too. A part that others need, that the firmware starts itself, or that holds a part of the
+hardware still (`held_by`, `tools/hardware.py`), is refused with the reason. A driver left out is named in the image's
+`left_out`, so that the check can tell it from a forgotten one.
 
 ## When it doesn't fit
 A build that is too large is refused with the limit, how much is too much, and what else could be left out:
@@ -62,6 +64,10 @@ second, no compiler, the same file. That is how the builder can run in a browser
   relocation it doesn't know is an error, never a guess.
 * Each piece is stored with the settings it was compiled for. If a choice needs a piece in a form that isn't there, the
   builder refuses it. Few pieces have more than one form: those that change with a part's `[without]` `ui`.
+* A joined program gets the same checks as a compiled one: that every part of the hardware has its driver and every
+  interrupt its handler (`tools/hardware.py`), and how much stack a system call needs (`tools/stackcheck.py`). There is no
+  disassembler to ask then, so each piece is stored with what the stack check found in its functions, and each component
+  with the hardware headers it includes. A function or component nobody knows this about stops the join.
 * Figures are measured for every choice then, since joining gives the finished program's sizes.
 * `--figures FILE` works out every combination for a page (`builder/web.py`), so that it can answer at once.
 

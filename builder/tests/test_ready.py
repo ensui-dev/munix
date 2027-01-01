@@ -88,6 +88,37 @@ class Small(unittest.TestCase):
                 self.assertEqual(f(got.elf()), f(self.read("ref")), (order, f.__name__))
             self.assertNotIn("not_reached", [s[0] for s in got.symbols])
 
+    def test_stack_as_from_the_linked_program(self):
+        """what the parts say, put together, is what tools/stackcheck.py reads from GNU ld's program"""
+        sc = core.Builder(ROOT).stackcheck
+        self.put("k.c", """int g(const char *); extern void maybe(int) __attribute__((weak)); extern int over(int *);
+            static __attribute__((noinline)) int deep(int n) { volatile int a[40]; a[n] = n; return a[n & 3] + g("x"); }
+            __attribute__((weak, noinline)) int weak_one(int *p) { volatile int a[90]; a[*p] = 1; return a[1]; }
+            int k_syscall(int n) { int a[4] = { n }; if (maybe) maybe(n); return deep(n) + weak_one(a) + over(a) + a[1]; }
+            int start(void) { return k_syscall(3); }""")
+        self.put("o.c", "int tail(int *); int over(int *p) { p[1]++; return tail(p); }\n__attribute__((noinline)) int tail(int *p) { return *p; } int counter;")
+        self.put("w.c", "int weak_one(int *p) { return *p; }")
+        self.put("p.c", "typedef int (*F)(int *); F way; int weak_one(int *p) { return way(p) + 1; }")
+        self.put("x.ld", (LD % "0x4000").replace("INCLUDE parts.ld", PARTS))
+        seen = set()
+        for names in ("kob", "kobw", "kobp"):
+            objs = self.objects(*names)
+            r = self.gcc("-nostartfiles", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-T", "x.ld", *objs, "-o", "ref")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            dump = subprocess.run([GCC[:-3] + "objdump", "-d", "ref"], cwd=self.d, capture_output=True, text=True).stdout
+            facts = {o: ready.stack(sc, os.path.join(self.d, o)) for o in objs}
+            out = link.link("x.ld", objs, self.read)
+            known, missing = ready.joined(out, facts)
+            self.assertEqual(missing, [])
+            a = sc.parser().parse_args(["--lst", "", "--words", "400", "--canary", "16"])
+            got = sc.system_call(known, a)
+            self.assertEqual(got, sc.system_call(sc.facts(sc.parse(dump)), a), names)
+            self.assertEqual(got[0], names != "kobp", got)
+            seen.add(got[1])
+            del facts["o.o"]
+            self.assertEqual(ready.joined(out, facts)[1], ["over", "tail"])
+        self.assertEqual(len(seen), 3)
+
     def test_too_large(self):
         self.put("x.ld", LD % "0x40")
         objs = self.objects("a", "b")
@@ -95,6 +126,25 @@ class Small(unittest.TestCase):
         with self.assertRaises(link.Overflow) as e:
             link.link("x.ld", objs, self.read)
         self.assertIn(f"region `CODE' overflowed by {e.exception.over['CODE']} bytes", r.stderr)
+
+    def test_asserts_as_gnu_ld(self):
+        """inside SECTIONS, with the objects' own symbols, and one that may not be there"""
+        self.put("e.c", '__asm__(".global edge\\n.set edge, 0x1004");')
+        for text, edge, want in (("a_ >= (DEFINED(edge) ? edge : a_)", True, True), ("a_ < (DEFINED(edge) ? edge : a_)", True, False),
+                                 ("a_ == (DEFINED(edge) ? edge : a_)", False, True), ("DEFINED(edge) ? edge == 0x1004 : 0", True, True),
+                                 ("DEFINED(edge) ? edge == 0x1004 : 0", False, False), ("(a_ + 4) > a_", False, True), ("DEFINED(not_reached)", False, None)):
+            self.put("parts.ld", PARTS.replace("  /DISCARD/", f'  ASSERT({text}, "as it should be")\n  /DISCARD/'))
+            objs = self.objects("a", "b", *(["e"] if edge else []))
+            r = self.gcc("-nostartfiles", "-Wl,--gc-sections", "-Wl,--no-warn-rwx-segments", "-T", "x.ld", *objs, "-o", "ref")
+            if want is None:
+                want = r.returncode == 0         # (whatever ld says of one that was left out)
+            self.assertEqual(r.returncode == 0, want, (text, r.stderr))
+            if want:
+                self.assertEqual(core.Builder(ROOT).mkimage.read_elf_sections(link.link("x.ld", objs, self.read).elf()),
+                                 core.Builder(ROOT).mkimage.read_elf_sections(self.read("ref")))
+            else:
+                with self.assertRaisesRegex(link.LinkError, "as it should be", msg=text):
+                    link.link("x.ld", objs, self.read)
 
     def test_refused_not_guessed(self):
         objs = self.objects("a", "b")
@@ -187,6 +237,8 @@ class Real(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             ready.pack(b, list(b.bases()), d)
             w = core.Builder(d)
+            said, check = [], w._joined
+            w._joined = lambda *a: said.append(check(*a))
             for base in b.bases():
                 may = b.optional(base)
                 # (codecs are files of their own: test_builder.py)
@@ -204,6 +256,12 @@ class Real(unittest.TestCase):
                             finally:
                                 os.environ["PATH"] = path
                         self.assertEqual(*got)
+                        if isinstance(got[0], str):      # the stack check says the same of both, to the word
+                            with open(b.path("build/ready-test/ready-test.lst")) as f:
+                                known = b.stackcheck.facts(b.stackcheck.parse(f.read()))
+                            r = b.resolve(core.Choice(base, "ready-test", without))
+                            rule = b._vars(r, "ready-test")["GEN_STACK_RULE"].split()
+                            self.assertEqual(said[-1], b.stackcheck.system_call(known, b.stackcheck.parser().parse_args(["--lst", "", *rule]))[1])
             sizes = web.figures(w, "stopwatch")
             self.assertEqual(sizes["rows"][""][0], {x.name: x.used for x in b.limits(b.resolve(core.Choice("stopwatch")))}["program code"])
 

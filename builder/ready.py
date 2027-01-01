@@ -24,6 +24,8 @@ import subprocess
 import sys
 import tempfile
 
+import link
+
 INDEX = "ready/index.json"
 WORD = re.compile(r"[A-Za-z_]\w*")
 
@@ -167,13 +169,52 @@ def _strip(path):
         return t.read()
 
 
+RELOC = re.compile(r"^\s+([0-9a-f]+): (R_ARM_\w+)\s+(\S+)$")
+FAR = 1 << 32                                    # above every address: a call to a symbol, by its number
+
+
+def stack(sc, path):
+    """what tools/stackcheck.py (sc) finds out about an object's functions: {section: {offset: its facts}}. A call to a
+    symbol names the symbol, for the link to say where that is; one within the section has the offset."""
+    text = subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "objdump", "-dr", path], capture_output=True, text=True, check=True).stdout
+    out = {}
+    for part in text.split("\nDisassembly of section ")[1:]:
+        head, _, body = part.partition(":\n")
+        lines, names = [], []
+        for ln in body.splitlines():
+            m = RELOC.match(ln)
+            if not m:
+                lines.append(ln)
+            elif m.group(2) in ("R_ARM_THM_CALL", "R_ARM_THM_JUMP24"):
+                lines[-1], n = re.subn(r"\t[0-9a-f]+ <[^>]+>\s*$", f"\t{FAR + len(names):x} <{m.group(3).replace('+', '_')}>", lines[-1])
+                if n != 1 or not lines[-1].lstrip().startswith(m.group(1) + ":"):
+                    raise ValueError(f"{path}: {head}: {ln.strip()}: no call before it")
+                names.append(m.group(3))
+        if head in out:
+            raise ValueError(f"{path}: two sections {head}")
+        out[head] = {at: (n, most, [(d, names[t - FAR] if t >= FAR else t) for d, t in calls], blind, why)
+                     for at, (n, most, calls, blind, why) in sc.facts(sc.parse("\n".join(lines))).items()}
+    return out
+
+
+def joined(out, stacks):
+    """-> (the facts of every function in a joined program (link.Linked) by address, as tools/stackcheck.py's facts()
+    gives them for a compiled one; the functions without any). stacks: {object: stack()}"""
+    known = {}
+    for s in out.pieces:
+        for off, (name, most, calls, blind, why) in stacks.get(s.obj, {}).get(s.name, {}).items():
+            to = [(d, s.addr + t if isinstance(t, int) else out.calls[s][t]) for d, t in calls]
+            known[s.addr + int(off)] = (name, most, [(d, t) for d, t in to if t is not None], blind, why)
+    return known, sorted(n for n, a, _, info, _ in out.symbols if info & 15 == link.T_FUNC and a & ~1 not in known)
+
+
 def pack(b, bases, out, log=lambda *_: None):
     """b: core.Builder on the repository. out: a new folder."""
     import core
     if os.path.exists(out) and os.listdir(out):
         raise core.Refused([f"{out} isn't empty"])
     os.makedirs(os.path.join(out, "ready"), exist_ok=True)
-    index = {"version": 1, "source": b.source_id(), "epoch": os.environ.get("SOURCE_DATE_EPOCH"), "firmwares": {}}
+    index = {"version": 2, "headers": {}, "stack": {}, "source": b.source_id(), "epoch": os.environ.get("SOURCE_DATE_EPOCH"), "firmwares": {}}
     stored = {}
 
     def put(data):
@@ -195,6 +236,7 @@ def pack(b, bases, out, log=lambda *_: None):
             b.build_base(base)
         builds = [_Build(b, name, b.gen.load_toml(b.path(base)))]
         res = b.resolve(core.Choice(base, "pack"), full=True)
+        index["headers"] |= b.headers([p.manifest for p in res.parts], res.dirs)
         change = [p.name for p in res.parts if p.manifest.get("without", {}).get("ui")]
         for i, w in enumerate(w for n in range(1, len(change) + 1) for w in itertools.combinations(change, n)):
             tag = f"pack-{i}-{name}"[:24]
@@ -233,7 +275,10 @@ def pack(b, bases, out, log=lambda *_: None):
                 n = x.needs([(o, s, inc("GEN_INCS"))])
                 if s.endswith(".S") and ".incbin" in x.text(s):
                     n = _both([n] + embedded)
-                add("objects", s.replace(x.gen + "/", "GEN/"), n, _strip(b.path(o)))
+                data = _strip(b.path(o))
+                add("objects", s.replace(x.gen + "/", "GEN/"), n, data)
+                if sha(data) not in index["stack"]:
+                    index["stack"][sha(data)] = stack(b.stackcheck, b.path(o))
             for g in v["GEN_RES_GENS"].split():
                 p = g.partition(":")[2].replace(x.gen + "/", "GEN/")
                 add("data", p, {"set": {}, "rest": "", "made": {p: x.made[p]}}, read(p.replace("GEN/", x.gen + "/")))
@@ -248,21 +293,21 @@ def pack(b, bases, out, log=lambda *_: None):
     with open(os.path.join(out, INDEX), "w", encoding="utf-8") as f:
         json.dump(index, f, separators=(",", ":"), sort_keys=True)
     # what the checks read: found by letting them run once
-    for p in sorted(_files(b, bases)):
+    for p in sorted(_files(b, bases, index["headers"])):
         os.makedirs(os.path.dirname(os.path.join(out, p)), exist_ok=True)
         shutil.copyfile(b.path(p), os.path.join(out, p))
     return index
 
 
-def _files(b, bases):
+def _files(b, bases, headers):
     code = ("import sys, os, re\nseen = set()\nroot = os.path.realpath(sys.argv[1]) + '/'\n"
             "def hook(e, a):\n"
             "    if e == 'open' and isinstance(a[0], str) and os.path.realpath(a[0]).startswith(root) and os.path.isfile(a[0]):\n"
             "        seen.add(os.path.realpath(a[0])[len(root):])\n"
-            "sys.addaudithook(hook)\nsys.dont_write_bytecode = True\nsys.path.insert(0, root + 'builder')\nimport core, ready, link, web\n"
-            "b = core.Builder(root)\nfor base in sys.argv[2:]:\n"
+            "sys.addaudithook(hook)\nsys.dont_write_bytecode = True\nsys.path.insert(0, root + 'builder')\nimport core, ready, link, web, json\n"
+            "b = core.Builder(root)\nb._headers = json.load(sys.stdin)   # (known: else it reads every source)\nfor base in sys.argv[2:]:\n"
             "    b.optional(base)\n    r = b.resolve(core.Choice(base, 'pack'))\n    b.script(r.product, r.cfg, seen.add); b.gen.emit_config_h(r.cfg)\n    b.gen.emit_sources_mk(r.cfg, r.dirs, root, root + 'v', root + 'g', base)\n"
             "seen = {re.sub(r'__pycache__/(\\w+)\\.[^/]*$', r'\\1.py', p) for p in seen}   # (a module read from Python's cache)\n"
             "print('\\n'.join(sorted(p for p in seen if not p.startswith('build/'))))\n")
-    r = subprocess.run([sys.executable, "-I", "-c", code, b.root, *bases], cwd=b.root, capture_output=True, text=True, check=True)
+    r = subprocess.run([sys.executable, "-I", "-c", code, b.root, *bases], cwd=b.root, capture_output=True, text=True, check=True, input=json.dumps(headers))
     return set(r.stdout.split("\n")) - {""}

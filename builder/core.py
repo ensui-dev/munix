@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import struct
 import subprocess
 import sys
@@ -193,7 +194,9 @@ class Builder:
         self.mkimage = _tool(self.root, "mkimage")
         self.appfit = _tool(self.root, "appfit")
         self.mkmod = _tool(self.root, "mkmod")
-        self._source = None
+        self.hardware = _tool(self.root, "hardware")
+        self.stackcheck = _tool(self.root, "stackcheck")
+        self._source, self._headers = None, {}
         self.ready = ready.Ready.at(self.root)     # compiled parts beside the manifests: join them, compile nothing
 
     def path(self, *p):
@@ -277,12 +280,13 @@ class Builder:
         cfg = None
         try:
             cfg = self.gen.resolve(soc, board, comps, prod)
+            errs = self._hardware(soc, board, comps, prod, dirs)[0]
             if full:
-                errs = self.gen.check_provenance(comps, dirs, self.root, self.gen.load_registry(self.root))
+                errs += self.gen.check_provenance(comps, dirs, self.root, self.gen.load_registry(self.root))
                 with open(self.path("NOTICE"), encoding="utf-8") as o:
                     errs += self.gen.notice_missing(o.read(), comps)
-                if errs:
-                    raise self.gen.GenError(errs)
+            if errs:
+                raise self.gen.GenError(errs)
         except self.gen.GenError as e:
             reasons += self._plain(e.errors, kept, removed)
         if reasons:
@@ -299,6 +303,20 @@ class Builder:
             if os.path.isdir(self.path(top)):
                 out += [f"{top}/{d}/image.toml" for d in os.listdir(self.path(top))]
         return out
+
+    def headers(self, comps, dirs):
+        """{component: the hardware headers its own files include}, for the layers the build's check looks at"""
+        if self.ready:
+            return self.ready.index.get("headers", {})
+        for c, d in zip(comps, dirs):
+            n = c["component"]["name"]
+            if c["component"].get("layer") in self.hardware.ABOVE and n not in self._headers:
+                self._headers[n] = sorted(self.hardware.includes(d))
+        return self._headers
+
+    def _hardware(self, soc, board, comps, prod, dirs):
+        """-> (errors, devices.txt): every part of the hardware has its driver, as tools/gen.py's own run asks it"""
+        return self.hardware.check(soc, board, comps, dirs, prod, self.gen.load_debt(self.root), self.headers(comps, dirs))
 
     @staticmethod
     def _orphans(gone, parts):
@@ -351,7 +369,10 @@ class Builder:
         for e in errors:
             m = re.fullmatch(r"(\S+): requires '([^']+)', which no component provides", e)
             p = gives.get(m.group(2)) if m else None
-            if p:
+            d = re.fullmatch(r".*: no (\S+), which holds '(.+)' still", e)
+            if d and d.group(1) in gives:
+                line = f"{gives[d.group(1)].title} can't be left out: it keeps a part of this device still that nothing else takes care of ({d.group(2)})."
+            elif p:
                 line = f"{p.title} can't be left out: {title.get(m.group(1), m.group(1))} needs it."
             else:
                 line = f"The build's check says: {e}"
@@ -390,8 +411,12 @@ class Builder:
                         data = o.read()
                     h.update(f"{os.path.relpath(f, self.root)}\0{len(data)}\0".encode() + data)
             try:
-                h.update(subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "gcc", "--version"],
-                                        capture_output=True).stdout)
+                gcc = os.environ.get("CROSS", "arm-none-eabi-") + "gcc"
+                h.update(subprocess.run([gcc, "--version"], capture_output=True).stdout)
+                for n in ("cc1", "as", "ld"):    # (one built anew can have the same version)
+                    p = subprocess.run([gcc, "-print-prog-name=" + n], capture_output=True, text=True).stdout.strip()
+                    with open(shutil.which(p) or p, "rb") as o:
+                        h.update(hashlib.file_digest(o, "sha256").digest())
             except OSError:
                 h.update(b"no compiler")
             self._source = h.hexdigest()
@@ -448,6 +473,9 @@ class Builder:
         """What `make` does, from ready-made parts: build/<name>/ gets the program, its map and the files it stores."""
         soc, board, comps, prod, dirs = self.gen.load_product(self.path(product), self.root)
         cfg = self.gen.resolve(soc, board, comps, prod)
+        errs, devices = self._hardware(soc, board, comps, prod, dirs)
+        if errs:
+            raise Refused(self._plain(errs, [], []))
         gen = f"build/{name}/gen"
         mk = self.gen.emit_sources_mk(cfg, dirs, self.root, self.path("build", name, "vendor"), self.path(gen), product)
         base = next((b for b in self.ready.index["firmwares"] if self.gen.load_toml(self.path(b))["product"]["name"] == prod["product"]["name"]), None)
@@ -470,6 +498,9 @@ class Builder:
         first = self.ready.index["firmwares"][base]["first"]
         if first:
             files[first[0]] = first[1]
+        stamp = self.path("build", name, STAMP)
+        if os.path.exists(stamp):                # (what is there from now on belongs to this choice, finished or not)
+            os.remove(stamp)
         script, read = self.script(prod, cfg)
         path = {f"build/{name}/obj/{s}.o": f for s, f in objs.items()}
         try:
@@ -483,11 +514,9 @@ class Builder:
             os.makedirs(os.path.dirname(self.path(p)), exist_ok=True)
             with open(self.path(p), "wb") as o:
                 o.write(data)
-        stamp = self.path("build", name, STAMP)
         if over:
-            if os.path.exists(stamp):
-                os.remove(stamp)
             raise TooLarge(over)
+        self._joined(out, path, v, devices)
         for r in v["GEN_RES_FITS"].split():      # an app that names its arena has to fit there (the Makefile's RES_FIT_CMDS)
             app, args = fit_args(r)
             said = io.StringIO()
@@ -497,6 +526,22 @@ class Builder:
                 raise Refused(said.getvalue().splitlines())
         with open(stamp, "w") as f:
             json.dump({"source": self.ready.source}, f)
+
+    def _joined(self, out, path, v, devices):
+        """the checks the Makefile makes on a linked program: the stack a system call needs, and the interrupts"""
+        facts = self.ready.index.get("stack", {})
+        known, missing = ready.joined(out, {o: facts.get(f, {}) for o, f in path.items()})
+        if missing:
+            raise Refused(["These parts don't say how much stack they use: " + ", ".join(missing[:8]) + "."])
+        rule = shlex.split(v.get("GEN_STACK_RULE", ""))
+        if not rule:
+            raise Refused(["Nothing says how much stack a system call may use."])
+        ok, text = self.stackcheck.system_call(known, self.stackcheck.parser().parse_args(["--lst", "", *rule]))
+        errs = self.hardware.check_elf("".join(f"{a & ~1:08x} {'W' if i >> 4 == link.WEAK else 'T'} {n}\n" for n, a, _, i, _ in out.symbols
+                                               if i & 15 == link.T_FUNC and i >> 4 != link.LOCAL), devices)
+        if not ok or errs:
+            raise Refused(["The joined program fails the build's checks:"] + ([] if ok else [text]) + errs)
+        return text
 
     REGIONS = (("CODE", "program code"), ("DATA", "permanent memory"))
 
