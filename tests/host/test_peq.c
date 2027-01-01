@@ -7,6 +7,15 @@
  *   test_peq gain FS FREQ PRE10 [TYPE F0 GAIN10 Q100]...   steady-state gain in dB of a sine at FREQ through the EQ
  *   test_peq bypass                                 random samples through an inactive EQ: "same" if untouched
  *   test_peq stress                                 full-scale square waves through +12 dB bands: max |output|
+ *   test_peq noise TYPE F0 GAIN10 Q100 FS          a quiet sine with noise through one band against the same coefficients
+ *                                                   in long double: the error in dBFS, then the largest |sample| from
+ *                                                   one second after the music has stopped
+ *   test_peq range                                  every kind of band over the whole accepted range: how many, the
+ *                                                   largest sum of a band's |coefficients| and the largest one (in
+ *                                                   1/1000), how many are unstable
+ *   test_peq worst                                  every sequence of 12 samples at +-full scale through the shelves with
+ *                                                   the largest coefficients against the same steps in 128 bits: how
+ *                                                   many samples, how many differ, the largest sum in 1/1000 of 2^63
  *   test_peq stage                                  the stage through its struct coreb_dsp against peq_run, presets
  *                                                   built by eq_params: "same", then the configure() results
  *   test_peq budget FS HZ HEAVY PRE10 [TYPE F0 GAIN10 Q100]...   eq_params: bands sent, left out, length, preamp
@@ -103,6 +112,102 @@ int main(int argc, char **argv)
         for (int i = 0; i < 4096; i++) a[i] = b[i] = (int32_t)((uint32_t)rand() << 8);
         peq_run(&q, a, 2048, 2);
         printf("%s\n", memcmp(a, b, sizeof a) ? "changed" : "same");
+        return 0;
+    }
+    if (argc == 7 && !strcmp(argv[1], "noise")) {
+        struct eq_band b = { (uint8_t)atoi(argv[2]), (uint32_t)atoi(argv[3]), (int16_t)atoi(argv[4]), (uint16_t)atoi(argv[5]) };
+        const uint32_t fs = (uint32_t)atoi(argv[6]), n = fs * 6u;
+        peq_init(&q);
+        if (eq_coef(&b, fs, &q.c[0])) { printf("err\n"); return 0; }
+        q.nbands = 1;
+        const long double u = 1.0L / (1 << 28);
+        const long double b0 = q.c[0].b0 * u, b1 = q.c[0].b1 * u, b2 = q.c[0].b2 * u, a1 = q.c[0].a1 * u, a2 = q.c[0].a2 * u;
+        long double x1 = 0, x2 = 0, y1 = 0, y2 = 0, e2 = 0;
+        static int32_t s[4096], st[8192];
+        static struct peq q2;                   /* the same in stereo, in pieces of uneven length: the same samples */
+        q2 = q;
+        uint32_t counted = 0;
+        for (uint32_t at = 0; at < n; at += 4096u) {
+            long double want[4096];
+            for (uint32_t i = 0; i < 4096u; i++) {      /* 24-bit samples: -30 dBFS, and noise at -48 dBFS */
+                int32_t v = (int32_t)(6.8e7 * sin(2 * M_PI * 997.0 * (at + i) / fs)) + (rnd() >> 8);
+                s[i] = (int32_t)((uint32_t)v & ~0xFFu);
+                long double x = s[i], y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+                x2 = x1; x1 = x; y2 = y1; y1 = y;
+                want[i] = y;
+            }
+            for (uint32_t i = 0; i < 4096u; i++) { st[2 * i] = s[i]; st[2 * i + 1] = i & 1u ? s[i] : 0; }
+            peq_run(&q, s, 4096, 1);
+            for (uint32_t i = 0, k; i < 4096u; i += k) {
+                k = 1u + (at / 4096u + i) % 97u;
+                if (k > 4096u - i) k = 4096u - i;
+                peq_run(&q2, st + 2u * i, k, 2);
+            }
+            for (uint32_t i = 0; i < 4096u; i++) if (st[2 * i] != s[i]) { printf("stereo differs\n"); return 0; }
+            for (uint32_t i = 0; i < 4096u && at > n / 2u; i++, counted++) e2 += (s[i] - want[i]) * (s[i] - want[i]);
+        }
+        int64_t left = 0;
+        for (uint32_t at = 0; at < fs * 3u; at += 4096u) {
+            memset(s, 0, sizeof s);
+            peq_run(&q, s, 4096, 1);
+            for (uint32_t i = 0; i < 4096u && at > fs; i++) { int64_t a = s[i] < 0 ? -(int64_t)s[i] : s[i]; if (a > left) left = a; }
+        }
+        printf("%.1f %lld\n", 10 * log10((double)(e2 / counted) + 1e-9) - 20 * log10(2147483648.0) + 3.01, (long long)left);
+        return 0;
+    }
+    if (argc == 2 && (!strcmp(argv[1], "range") || !strcmp(argv[1], "worst"))) {
+        static const uint32_t rates[] = { 8000, 32000, 44100, 48000, 88200, 96000, 176400, 192000, 384000 };
+        static const uint16_t qs[] = { 10, 70, 100, 500, 2000 };
+        const int worst = argv[1][0] == 'w';
+        uint32_t n = 0, unstable = 0, samples = 0, differ = 0;
+        int64_t sum_max = 0, c_max = 0, acc_max = 0;
+        for (unsigned f = 0; f < sizeof rates / sizeof *rates; f++)
+            for (unsigned t = 0; t < 3; t++)
+                for (unsigned qi = 0; qi < (t == EQ_PEAK ? 5u : 1u); qi++)
+                    for (int g = -120; g <= 120; g += worst ? 240 : 30)
+                        for (double fr = 10; ; fr *= worst ? 1.5 : 1.02) {
+                            uint32_t f0 = (uint32_t)fr, last = rates[f] / 2u - 1u;
+                            if (f0 > last) f0 = last;
+                            struct eq_band b = { (uint8_t)t, f0, (int16_t)g, qs[qi] };
+                            struct peq_coef c;
+                            if (eq_coef(&b, rates[f], &c)) {     /* refused: only next to half the rate */
+                                if (f0 != last) { printf("err\n"); return 0; }
+                                break;
+                            }
+                            const int64_t k[5] = { c.b0, c.b1, c.b2, c.a1, c.a2 };
+                            int64_t sum = 0;
+                            for (unsigned i = 0; i < 5; i++) { int64_t a = k[i] < 0 ? -k[i] : k[i]; sum += a; if (a > c_max) c_max = a; }
+                            if (sum > sum_max) sum_max = sum;
+                            n++;
+                            const int64_t one = PEQ_ONE;
+                            unstable += !(k[4] < one && k[4] > -one && one + k[3] + k[4] > 0 && one - k[3] + k[4] > 0);
+                            for (uint32_t m = 0; worst && sum > 14 * one && m < 4096u; m++) {
+                                int32_t s[12], st[24];
+                                __int128 x1 = 0, x2 = 0, y1 = 0, y2 = 0, e = 0;
+                                peq_init(&q);
+                                q.c[0] = c; q.nbands = 1;
+                                for (unsigned i = 0; i < 12; i++) s[i] = (m >> i) & 1u ? INT32_MAX : INT32_MIN;
+                                for (unsigned i = 0; i < 12; i++) { st[2 * i] = s[11 - i]; st[2 * i + 1] = s[i]; }
+                                peq_run(&q, s, 12, 1);
+                                peq_reset(&q);
+                                peq_run(&q, st, 12, 2);
+                                for (unsigned i = 0; i < 12; i++, samples++) {
+                                    differ += st[2 * i + 1] != s[i];
+                                    __int128 x = (m >> i) & 1u ? (1 << 30) - 1 : -(1 << 30);
+                                    __int128 a = k[0] * x + k[1] * x1 + k[2] * x2 - k[3] * y1 - k[4] * y2 + e, y = a >> 28;
+                                    int64_t size = (int64_t)((a < 0 ? -a : a) >> 32);
+                                    if (size > acc_max) acc_max = size;
+                                    e = a - y * (1 << 28);
+                                    if (y > (1 << 30) - 1) y = (1 << 30) - 1;
+                                    if (y < -(1 << 30)) y = -(1 << 30);
+                                    x2 = x1; x1 = x; y2 = y1; y1 = y;
+                                    differ += s[i] != (int32_t)(y * 2);
+                                }
+                            }
+                            if (f0 == last) break;
+                        }
+        if (worst) printf("%u %u %lld\n", samples, differ, (long long)(acc_max * 1000 >> 31));
+        else printf("%u %lld %lld %u\n", n, (long long)(sum_max * 1000 >> 28), (long long)(c_max * 1000 >> 28), unstable);
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "stress")) {

@@ -700,16 +700,20 @@ static void run(int theme)
     srv.c_state++;                               /* it failed again */
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[0], "No room for your lists.") && lops.count(0) == 3);
-    for (unsigned q = 0; q <= 2 * LIB_P_DAMAGED + 1; q++) {      /* (each about the player's storage, then about the card) */
+    for (unsigned q = 0; q <= 2 * LIB_P_READ + 1; q++) {      /* (each about the player's storage, then about the card) */
         srv.vol[0].problem = (uint8_t)(q / 2); srv.vol[0].on_card = q & 1; srv.vol[0].need_mb = 9999; srv.c_state++;
         news();
         CHECK(lops.msg(0, t) && t[0][0] && ui_text_width(sh.u.ty->label, t[0]) <= W - 2 * 16);
+        CHECK((q & 1) || !strcmp(t[0], q == 2 * LIB_P_ROOM ? "No room for your lists." : q == 2 * LIB_P_PIECES ? "No room in one piece." : "Your lists can't be saved."));
         CHECK(ui_text_width(sh.u.ty->caption, t[1]) <= W - 2 * 16);
-        CHECK(lops.count(0) == (q / 2 >= LIB_P_HOME || q == 2 * LIB_P_EJECT ? 2 : 3)); /* (trying again wouldn't help: no "Try again") */
+        CHECK(lops.count(0) == (q / 2 == LIB_P_HOME || q / 2 == LIB_P_DAMAGED || q == 2 * LIB_P_EJECT ? 2 : 3)); /* (trying again wouldn't help: no "Try again") */
         CHECK(!(q & 1) || q / 2 == LIB_P_HOME || !strstr(t[1], "player"));
         CHECK((q & 1) || (!strstr(t[0], "omputer") && !strstr(t[1], "omputer")));    /* (it can't repair the player's) */
     }
-    CHECK(!strcmp(t[0], "Damaged folders found.") && !strcmp(t[1], "Repair the card on a computer."));
+    CHECK(!strcmp(t[0], "Can't read this card.") && !strcmp(t[1], "Take it out and back in.") && is(1, "Try again"));
+    srv.vol[0].problem = LIB_P_DAMAGED; srv.c_state++;
+    news();
+    CHECK(lops.msg(0, t) && !strcmp(t[0], "Damaged folders found.") && !strcmp(t[1], "Repair the card on a computer."));
     srv.vol[0].problem = 200; srv.c_state++;     /* a reason this page doesn't know */
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[0], "Your lists can't be saved.") && !t[1][0]);
@@ -719,7 +723,7 @@ static void run(int theme)
     key(UI_KEY_A);
     CHECK(sh.scr == UI_SCR_LIB && lops.count(0) == 306 && !lops.msg(0, t));
     key(UI_KEY_B);
-    for (unsigned q = 0; q <= LIB_P_DAMAGED; q++) {  /* a later reading failed: the old lists stay, Settings says so */
+    for (unsigned q = 0; q <= LIB_P_READ; q++) {  /* a later reading failed: the old lists stay, Settings says so */
         srv.vol[0].problem = (uint8_t)q; srv.c_state++;
         news();
         ui_shell_setting_value(&sh, UI_SET_READ, v, sizeof v);

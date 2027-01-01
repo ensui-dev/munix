@@ -289,6 +289,9 @@ static void __attribute__((unused)) card_index(uint32_t songs)
     uint8_t *bare = malloc(img_n);
     CHECK(bare);
     memcpy(bare, img, img_n);
+    uint8_t *nothome = malloc(hd_n);             /* the internal volume before */
+    CHECK(nothome);
+    memcpy(nothome, hd, hd_n);
     card = 1;
     what = "card: first build";
     start();
@@ -360,6 +363,29 @@ static void __attribute__((unused)) card_index(uint32_t songs)
     start();
     CHECK(run(50) < 50 && !writes && !card_writes && v->state == LIB_ST_FAILED && v->problem == LIB_P_WRITE && v->on_card && !v->busy);
     card_bad = 0;
+    what = "card: its top folder can't be read";
+    for (int i = 0; i < 3; i++) {                /* the player's storage takes nothing; could hold the lists; has old ones */
+        struct fs_dir td;
+        struct fs_entry te;
+        homeshut = !i;
+        memcpy(img, bare, img_n);
+        memcpy(hd, i == 2 ? athome : nothome, hd_n);
+        start();
+        nseen = 0;
+        CHECK(fs_opendir(&vol, &td, 0) == 0 && fs_readdir(&td, &te) >= 0 && nseen);
+        lost = seen[nseen - 1];
+        nseen = -1;
+        start();
+        CHECK(run(50) < 50 && !card_writes && v->state == (i == 2 ? LIB_ST_READY : LIB_ST_FAILED));
+        CHECK(i == 2 || !writes);                /* (the old ones: their last update is no longer to be gone on with) */
+        CHECK(v->problem == LIB_P_READ && v->on_card && !v->busy);
+        lost = 0;                                /* only for a moment: asked again */
+        CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && card_writes && la.at_card && !v->problem);
+        good(songs);
+    }
+    free(nothome);
+    homeshut = 1;
+    memcpy(img, bare, img_n);
     memcpy(hd, athome, hd_n);                    /* an old one there is left alone: it couldn't be kept up to date */
     start();
     CHECK(run(50) == 1 && card_writes && !writes && la.at_card);

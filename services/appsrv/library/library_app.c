@@ -78,7 +78,8 @@ static void say(struct libapp *la, unsigned state, unsigned problem, unsigned bu
     struct lib_vol n = la->st.vol[0];
     n.state = (uint8_t)state;
     n.problem = (uint8_t)problem;
-    n.on_card = problem && problem != LIB_P_HOME && la->at_card && !la->stuck;       /* (stuck: the home's, with the card's old lists) */
+    n.on_card = problem == LIB_P_READ ||
+                (problem && problem != LIB_P_HOME && la->at_card && !la->stuck);     /* (stuck: the home's, with the card's old lists) */
     n.busy = (uint8_t)busy;
     n.need_mb = problem == LIB_P_ROOM || problem == LIB_P_PIECES ? (uint16_t)(la->need / 2048u) : 0;
     if (!busy) n.read = n.to_read = 0;
@@ -258,14 +259,21 @@ static int elsewhere(struct libapp *la, unsigned problem)
     settle(la, !la->at_card);
     return 1;
 }
+/* the card's top folder can't be read: then no place for the index helps, and nothing else said of it would be true */
+static int card_gone(struct libapp *la, struct work *k)
+{
+    return fs_opendir(la->card, &k->lw.dir, 0) || fs_readdir(&k->lw.dir, &k->lw.ent) < 0;
+}
 /* nothing more can be done for this volume: the old lists stay if there are any */
-static void fail(struct libapp *la, unsigned problem)
+static void fail(struct libapp *la, struct work *k, unsigned problem)
 {
     for (unsigned i = 0; i < 6u; i++) {          /* (a card just pulled out: the volume is taken away up to 0.1 s later) */
         if (over(la)) return;
         la->ops->nap(50);
     }
-    if (over(la) || (problem != LIB_P_LEFT_OUT && elsewhere(la, problem))) return;
+    int gone = (problem == LIB_P_WRITE || problem == LIB_P_READ) && card_gone(la, k);
+    if (over(la) || (problem != LIB_P_LEFT_OUT && !gone && elsewhere(la, problem))) return;
+    if (gone) problem = LIB_P_READ;
     la->done = 1;
     la->again = 0;
     unsigned s = la->st.vol[0].state;
@@ -343,7 +351,7 @@ static void run(struct libapp *la, struct work *k)
         say(la, LIB_ST_FIRST, LIB_P_NONE, LIB_B_WORKING);    /* (failed: asked for anew) */
     else busy(la, LIB_B_WORKING);
 
-    if (la->stuck) { fail(la, la->stuck); return; }
+    if (la->stuck) { fail(la, k, la->stuck); return; }
     k->io = (struct ix_io){ g_rd, g_wr, la };
     struct lb *b = &k->b;
     all = la->again;
@@ -364,7 +372,7 @@ static void run(struct libapp *la, struct work *k)
         b->serial = la->f.serial;
         b->sectors = la->f.vsectors;
         if (have && !all && !tries) {
-            if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
+            if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, k, LIB_P_WRITE); return; }
             running = b;
             e = lb_same(b);
             running = 0;
@@ -382,14 +390,15 @@ static void run(struct libapp *la, struct work *k)
         e = checked(la, k, &la->f);
         k->w.turn_ctx = &k->w;
         k->w.turn = la->ops->each;
+        int unread = e == FS_EIO && la->at_card;     /* (the check only reads) */
         if (!e) e = lf_make(&la->f, &k->lw.dir, &k->lw.ent, k->buf, 8, want, &fresh);
         k->w.turn = 0;                           /* (from here on each write has passed the gate) */
         if (!e && la->f.bare) while ((e = lf_clear(&la->f, &k->io, k->buf, 8)) > 0) { }
         if (want && la->f.sectors < want) tight = 1;
         want = 0;
         if (over(la)) return;
-        if (e) { fail(la, problem_of(e)); return; }
-        if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, LIB_P_WRITE); return; }
+        if (e) { fail(la, k, unread ? LIB_P_READ : problem_of(e)); return; }
+        if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, k, LIB_P_WRITE); return; }
         b->scratch = 2u * la->f.copy;
         b->scratch_n = la->f.sectors - 1u - b->scratch;
         b->most = tight ? 0 : LIBAPP_SONGS(la->f.sectors);
@@ -417,10 +426,10 @@ static void run(struct libapp *la, struct work *k)
             continue;
         }
         if (e == LB_EMOVED) continue;            /* files came or went meanwhile */
-        fail(la, e == LB_EROOM ? LIB_P_LEFT_OUT : LIB_P_WRITE);
+        fail(la, k, e == LB_EROOM ? LIB_P_LEFT_OUT : LIB_P_WRITE);
         return;
     }
-    fail(la, LIB_P_WRITE);
+    fail(la, k, LIB_P_WRITE);
 }
 
 static uint32_t work(struct libapp *la)

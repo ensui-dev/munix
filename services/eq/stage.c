@@ -5,4 +5,4 @@
 
 extern const uint8_t eq_peq_mmod[], eq_peq_mmod_end[];
 const struct player_dsp eq_stage = { PEQ_ID, eq_peq_mmod, eq_peq_mmod_end, eq_params, eq_set_block, EQ_BLOCK_MAX,
-                                     eq_cut };
+                                     eq_cut, 0 };

@@ -1705,11 +1705,14 @@ static void handle_event(const struct coreb_rec *r)
         last_seg_id = r->w[0];
         last_seg_at = r->w[1];
         playing_fmt = tk_fmt(t);
-        {   /* DSD takes most of core B (ap30emu at 100 MHz: DSD64 about 80 %): the stages are told, the EQ stays off.
+        {   /* DSD takes most of core B (ap30emu at 100 MHz: DSD64 about 80 %), and so does FLAC with 24 bits above 96 kHz
+               (65-84 % at 192 kHz; one band more and it ran dry): the stages are told, the EQ stays off.
                Opus leaves less than the PCM formats (ap30emu at 100 MHz: 34 % at 88 kbit/s, 44 % at 257, 48 % at 513,
                62 % for the costliest file seen, a VBR of steady tones; M-019): the stages may take DSP_PERMILLE_OPUS,
                which keeps that file near 85 % with the EQ's four bands */
-            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
+            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF ||
+                        (playing_fmt == FMT_FLAC && COREB_SEG_RATE(r->w[5]) > 96000u && COREB_SEG_BITS(r->w[5]) > 16u &&
+                         COREB_SEG_CH(r->w[5]) > 1u);
             uint32_t pm = playing_fmt == FMT_OPUS ? DSP_PERMILLE_OPUS : 0u;
             if (heavy != dsp_heavy || pm != dsp_permille) { dsp_heavy = heavy; dsp_permille = pm; dsp_dirty = 1; }
         }
@@ -1863,7 +1866,9 @@ int player_dsp_set(uint32_t id, const void *p, uint32_t len)
     return -1;
 }
 
-/* place every stage, packed into the DSP areas in order, and register it with the executive */
+/* place every stage, packed into the DSP areas in order, and register it with the executive. Only right after core B's
+ * start: no codec lies in the slots yet, so one that isn't embedded is read into the first. One that can't be had is
+ * left out: the music plays without it */
 static void dsp_place(void)
 {
     uint32_t co = 0, dof = 0;
@@ -1872,9 +1877,17 @@ static void dsp_place(void)
         const struct player_dsp *d = cfg->dsp[i];
         struct rk_coreb_mod m;
         struct coreb_rec r;
-        int e = rk_coreb_dsp_place(co, dof, d->start, (uint32_t)(d->end - d->start), &m);
-        uint32_t w[6] = { COREB_DSP_SET, i, m.entry, 0, 0, 0 };
-        if (!e && (call(COREB_R_DSP, w, &r) || r.w[0])) e = -10 - (int)r.w[0];
+        const uint8_t *blob = d->start;
+        int n = blob ? (int)(d->end - blob) : -1;
+        if (!blob && cfg->res_read && slot_owner[0] < 0) {
+            blob = (const uint8_t *)(uintptr_t)COREB_CODE_SLOT(0);
+            n = cfg->res_read(cfg->mod_ctx, d->res, (void *)(uintptr_t)COREB_CODE_SLOT(0), COREB_CODE_SIZE(0));
+        }
+        int e = n < 0 ? MOD_UNREAD : rk_coreb_dsp_place(co, dof, blob, (uint32_t)n, &m);
+        if (!e) {
+            uint32_t w[6] = { COREB_DSP_SET, i, m.entry, 0, 0, 0 };
+            if (call(COREB_R_DSP, w, &r) || r.w[0]) e = -10 - (int)r.w[0];
+        }
         struct line l; l_init(&l); l_str(&l, "DSP "); l_dec(&l, i);
         if (e) { l_str(&l, " FAILED "); l_dec(&l, (uint32_t)-e); player_st.dsp_errors++; log_line(&l); fail("DSP FAILED", (uint32_t)-e); continue; }
         l_str(&l, " "); l_up(&l, m.name, 12); l_str(&l, " CODE "); l_dec(&l, m.code_size); l_str(&l, " DATA ");
@@ -1905,9 +1918,10 @@ static void dsp_send(uint32_t fs)
         else dsp_run &= (uint8_t)~(1u << i);
         player_st.dsp_sends++;
     }
-    /* why less runs than was chosen, for the apps (pl_status.dsp_off): no time at all for this format, or some left
-       out for time */
-    player_st.dsp_off = (uint8_t)(!cut ? PLAYER_DSPOFF_NONE : dsp_heavy ? PLAYER_DSPOFF_FORMAT : PLAYER_DSPOFF_BUDGET);
+    /* why less runs than was chosen, for the apps (pl_status.dsp_off): a stage isn't there, no time at all for this
+       format, or some left out for time */
+    player_st.dsp_off = (uint8_t)(cfg->dsp && dsp_ok != (1u << cfg->ndsp) - 1u ? PLAYER_DSPOFF_MISSING :
+                                  !cut ? PLAYER_DSPOFF_NONE : dsp_heavy ? PLAYER_DSPOFF_FORMAT : PLAYER_DSPOFF_BUDGET);
 }
 
 /* ---- commands ----------------------------------------------------------------------------------- */
@@ -2792,8 +2806,8 @@ void player_task(void *arg)
 
     phase(0x10);
     int e = coreb_start();
+    if (!e) dsp_place();                         /* before the first codecs: it needs an empty slot */
     if (!e) e = load_modules();
-    if (!e) dsp_place();
     {
         struct line l; l_init(&l); l_str(&l, e ? "CORE B / MODULE FAILED " : "MODULES ");
         if (e) l_dec(&l, (uint32_t)-e);

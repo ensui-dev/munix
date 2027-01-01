@@ -48,7 +48,8 @@ int eq_set_block(const void *block, uint32_t len)
 /* Core B's time for the EQ: at most EQ_BUDGET_PERMILLE of its clock. A biquad costs about EQ_CYCLES per sample and
  * channel (five 64-bit multiply-accumulates), and the stage EQ_FIXED_PERMILLE whatever its bands: ap30emu measured
  * five bands at 48 kHz stereo at 28.6 % of core B at 100 MHz, about 54 cycles a band, sample and channel plus 2.4 %
- * (the earlier 48 cycles in a 25 % budget had five bands overrun it); to be calibrated by the device runs (T10).
+ * (the earlier 48 cycles in a 25 % budget had five bands overrun it); to be calibrated by the device runs (T10). Since
+ * M-180 peaking bands take less and shelves about as much.
  * 30 % keeps five bands at 44.1 and 48 kHz; the player may give less for a costlier decoder (env->dsp_permille:
  * Opus 24 %, four bands). With more bands than fit at the current rate, the bands with the smallest gain are left out
  * (eq_st.skipped). DSD leaves no time (env->heavy): no bands. */

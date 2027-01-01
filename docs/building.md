@@ -5,7 +5,7 @@
 How to write a firmware of your own: [new-firmware.md](new-firmware.md).
 
 ## Requirements
-* `arm-none-eabi-gcc` (any recent release; tested with 16.2), GNU make.
+* `arm-none-eabi-gcc` (tested with 16.2, and with the 13.2 of Ubuntu 24.04), GNU make.
 * Python >= 3.11 (standard library only: `tomllib`, `unittest`).
 
 ## Commands

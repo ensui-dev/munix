@@ -145,6 +145,7 @@ enum {
     LIB_P_FOLDER,       /* the index's folder has no free entry */
     LIB_P_HOME,         /* the player's internal storage, where the lists are kept, can't be used */
     LIB_P_DAMAGED,      /* the folders where the lists are kept are damaged: a computer can repair them */
+    LIB_P_READ,         /* the card can't be read (`on_card` is always 1) */
 };
 enum { LIB_FP_NONE = 0, LIB_FP_FULL, LIB_FP_NOT_KEPT };    /* LIB_FP_NOT_KEPT stays until the change is kept */
 /* lib_vol.busy, with LIB_ST_FIRST, LIB_ST_READY or LIB_ST_EMPTY */

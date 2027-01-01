@@ -639,12 +639,17 @@ static void now_from_page(void)
     /* the info line's right side: the processing state (EQ on, or empty: the path bit-perfect); the volume is in
        the status bar on every screen (UI backlog L-9), one form in one place */
     scpy(n_levels, sizeof n_levels, pl.dsp_on ? "EQ" : "");
-    /* the EQ row's note (L-13), in the player's words: its format leaves no time for the bands, or for some; the
-       count is the player's to know (its limits change as decoders get faster) */
+    /* the EQ row's note (L-13), in the player's words: its format leaves no time for the bands, or for some, or the EQ's
+       module could not be loaded; the count is the player's to know (its limits change as decoders get faster). Short: it
+       fits beside "EQ" after every preset */
+    static const char off[][8] = { [PL_DSPOFF_NONE] = "", [PL_DSPOFF_FORMAT] = "off", [PL_DSPOFF_BUDGET] = "reduced", [PL_DSPOFF_MISSING] = "failed" };
     struct buf e = { { 0 }, 0 };
-    if (pl.dsp_off == PL_DSPOFF_FORMAT || pl.dsp_off == PL_DSPOFF_BUDGET) {
-        b_str(&e, pl.dsp_off == PL_DSPOFF_FORMAT ? "off" : "reduced");   /* (short: it fits beside "EQ" after every */
-        if (pl.dsp_off == PL_DSPOFF_FORMAT && fn[0]) { b_str(&e, " ("); b_str(&e, fn); b_str(&e, ")"); }   /* preset) */
+    if (pl.dsp_off < sizeof off / sizeof off[0]) b_str(&e, off[pl.dsp_off]);
+    if (pl.dsp_off == PL_DSPOFF_FORMAT && fn[0]) {
+        b_str(&e, " (");
+        if (pl.rate > 96000u && fn[0] != 'D') b_dec(&e, pl.rate / 1000u);    /* (FLAC has it, only not this fast: its rate */
+        else b_str(&e, fn);                      /* is the reason, as the song's page writes it. " kHz" has no room) */
+        b_str(&e, ")");
     }
     scpy(eq_note, sizeof eq_note, e.s);
     now.title = n_title;

@@ -22,9 +22,9 @@ struct eq_band {
     uint16_t q100;                      /* Q x 100 (peaking), 10 .. 2000; shelves use slope 1 */
 };
 
-#define EQ_GAIN_MAX 120                 /* +-12 dB: keeps |b| <= 4 (munix/peq.h) */
+#define EQ_GAIN_MAX 120                 /* +-12 dB: keeps |c| < 8 and their sum < 19 (munix/peq.h) */
 
-/* 0 = ok, -1 = a parameter out of range */
+/* 0 = ok, -1 = a parameter out of range (or so close to half a high rate that the filter would not be stable) */
 int eq_coef(const struct eq_band *b, uint32_t fs, struct peq_coef *out);
 /* the preamp for a gain in 0.1 dB (<= 0), Q3.28 */
 int32_t eq_preamp(int16_t gain_db10);

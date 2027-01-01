@@ -23,6 +23,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   by PIO (DMAC1's reach into HIGHRAM0 is not established), reads into SYSRAM by DMA.
 * **The EQ:** the stage `PEQB` on core B with its core-A half (`services/eq`). The stored EQ setting (key 0x0110) is
   applied at boot and whenever the key changes, so a UI only stores it (or sets it live with `PL_DSP_SET`).
+  The stage is a part of the store too (`peq.mmod`), read into core B's memory each time core B starts. Without it the music plays
+  without the EQ, and the setting says "failed". For stereo FLAC
+  with more than 16 bits above 96 kHz the EQ is off: core B has no time for both (M-187).
 * **The power manager** (`services/power`, as T15):
   * Power's short press switches the screen off and on; held alone for 2 s it switches the player off (below; the
     hardware's own cut comes at about 8 s and saves nothing);
@@ -158,10 +161,10 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     has changed, only the sectors that differ; the file's CRCs tell a copy cut short by a power loss. With the card out
     the UI reads its chosen theme from the copy too.
 * **Known limit (M-061):** uncompressed 192 kHz music on the internal volume can have a 40 ms gap during a long save.
-* **FLAC with 24 bits at 192 kHz can drop out:** demanding files take longer to decode than they play. In ap30emu two of four
-  made-up test files in the usual form had short gaps (19 and 22 in about 6 s), and files with larger blocks or an unusually
-  strong compression setting had many. At 96 kHz only a file made to be as heavy as possible had a few gaps. Not measured on a
-  player. A faster decoder is built and comes with the next version.
+* **FLAC with 24 bits at 192 kHz can still drop out, but only extreme files** (M-186): in ap30emu four made-up files in the
+  usual form, two of which had gaps before, play without any, and so does one with blocks of 8,192 samples. Very loud files
+  with such blocks and files with predictors of order 32 throughout take longer to decode than they play. At 96 kHz the
+  heaviest file that could be made plays without gaps. Not measured on a player.
 
 * **Memory watch (`products/ap30-player/guard`, since 2026-12-30):** `kernel/guard` looks at the player's code, read-only data
   and vector table, 4 KiB every 100 ms, and at every task's record each time. Damage ends in a restart that goes on with
@@ -404,7 +407,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 49260108ea32f733c5e003c189110e85a6ee981eca07093758aa4826df8d8aaa.
+Image sha256 0388fafac220d412841a8161cd8bdcef3dad91def5d225f0e7c23efc66b2ddb5. The version of 8e4d7b4
+(2027-01-01) is aba1dbc4f2751dda54b3b8ba1dce7320c883d526d52f0e637e701c711264f8cf; its own page named an older sum by mistake.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

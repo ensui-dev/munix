@@ -48,8 +48,10 @@ enum { PL_OPEN_OK = 0, PL_OPEN_VOLUME,  /* its volume can't be read */
        PL_OPEN_FOLDER };                /* the folder can't be read */
 /* struct pl_status dsp_off: why the EQ runs fewer bands than chosen for the file playing, or none */
 enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
-       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD) */
-       PL_DSPOFF_BUDGET };              /* some left out for time (a costlier decoder, today Opus; a high rate) */
+       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD, and stereo FLAC with more
+                                           than 16 bits above 96 kHz) */
+       PL_DSPOFF_BUDGET,                /* some left out for time (a costlier decoder, today Opus; a high rate) */
+       PL_DSPOFF_MISSING };             /* core B's half couldn't be loaded: none runs, whatever is chosen */
 /* The volume is a level, 0 to 100: 0 is silent, 1 to 100 are -80 to -1 dB in steps the DAC has exactly: 1 dB up to
    level 41 (-40 dB), 0.5 dB up to 81 (-20 dB), 1 dB above. The user sets the highest level the wheel reaches (the
    limit, munix/svc_settings.h SETK_VOL_LIMIT). pl_vol_hdb: a level's attenuation in half dB, the DAC's own unit */

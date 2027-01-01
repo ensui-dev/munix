@@ -4,9 +4,11 @@
  * Parametric EQ on core B (M12a; specs architecture.md § 7.4, services.md § 10): a preamp and up to PEQ_BANDS
  * cascaded biquads per channel, run on each decoded block before it is packed into the PCM ring. Built as the DSP
  * stage `PEQB` (coreb/dsp/peq); its core-A half (services/eq) makes the coefficients. Direct form I, coefficients in Q3.28
- * (|c| < 8), samples as the modules produce them (32-bit, left-justified), 64-bit accumulation: with gains up to
- * +12 dB (|b| <= 4, |a1| <= 2, |a2| <= 1) the five products of a step cannot overflow. Each result is rounded and
- * saturated to 32 bits. Off (no bands, unity preamp) the samples pass untouched: bit-perfect.
+ * (|c| < 8), samples as the modules produce them (32-bit, left-justified), 64-bit accumulation. Between the bands the
+ * samples are at half scale (+-2^30): with gains up to +12 dB the five |coefficients| of a band add up to less than 19
+ * (a shelf's |b1| comes close to 8), so a step stays below 19 * 2^58 < 2^63 whatever the music is. Each result is cut
+ * to 31 bits, what is cut off goes into the next one, and it saturates at full scale. Off (no bands, unity preamp) the
+ * samples pass untouched: bit-perfect.
  * Portable C: the stage and the host tests (tools/tests/test_peq_host.py) build the same file.
  */
 #ifndef MUNIX_PEQ_H
@@ -24,7 +26,7 @@ struct peq {
     uint32_t nbands;                    /* active bands, 0 = none */
     int32_t pre;                        /* preamp, Q3.28 (PEQ_ONE = unity) */
     struct peq_coef c[PEQ_BANDS];
-    int32_t st[2][PEQ_BANDS][4];        /* per channel and band: x1, x2, y1, y2 */
+    int32_t st[2][PEQ_BANDS][5];        /* per channel and band: x1, x2, y1, y2, the last step's remainder */
 };
 
 /* the stage's parameter block (COREB_R_DSP CONFIG): PEQ_PARAMS_LEN(nbands) bytes */

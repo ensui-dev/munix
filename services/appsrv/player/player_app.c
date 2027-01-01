@@ -12,7 +12,8 @@ _Static_assert((int)PL_REPEAT_LIST == (int)PLAYER_REPEAT_LIST && (int)PL_REPEAT_
                (int)PL_REPEAT_OFF == (int)PLAYER_REPEAT_OFF, "the app's choices are the player's");
 _Static_assert(PL_DSP_ON == 1u, "player_dsp_info's flag");
 _Static_assert(PLAYER_DSPOFF_NONE == PL_DSPOFF_NONE && PLAYER_DSPOFF_FORMAT == PL_DSPOFF_FORMAT &&
-               PLAYER_DSPOFF_BUDGET == PL_DSPOFF_BUDGET, "the app's dsp_off reasons are the player's");
+               PLAYER_DSPOFF_BUDGET == PL_DSPOFF_BUDGET && PLAYER_DSPOFF_MISSING == PL_DSPOFF_MISSING,
+               "the app's dsp_off reasons are the player's");
 
 static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
 {

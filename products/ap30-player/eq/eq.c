@@ -8,6 +8,10 @@
 #include "munix/svc_system.h"
 #include "ap30_player.h"
 
+/* core B's half lies in the slot's resource store (image.toml), not in the base */
+static const struct player_dsp stage = { .id = PEQ_ID, .params = eq_params, .set = eq_set_block, .set_max = EQ_BLOCK_MAX,
+                                         .cut = eq_cut, .res = "peq.mmod" };
+
 static void apply(void)
 {
     uint8_t blk[SET_VALUE_BYTES];
@@ -19,7 +23,7 @@ static struct svc_hook hook = { .setting = setting };
 
 static SVC_ONCE void early(void)
 {
-    if (ap30_dsp_add(&eq_stage)) { ap30_log("EQ: NO ROOM FOR ITS STAGE"); return; }
+    if (ap30_dsp_add(&stage)) { ap30_log("EQ: NO ROOM FOR ITS STAGE"); return; }
     apply();
     hooks_add(&hook);
     ap30_can(SYSI_CAN_EQ);

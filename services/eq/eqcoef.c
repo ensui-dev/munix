@@ -106,6 +106,9 @@ int eq_coef(const struct eq_band *b, uint32_t fs, struct peq_coef *out)
     for (int i = 0; i < 5; i++)
         if (c[i] >= INT32_MAX || c[i] <= INT32_MIN)
             return -1;
+    /* poles inside the unit circle: a frequency within some Hz of half a very high rate rounds to one that never rests */
+    if (c[4] >= ONE28 || ONE28 + c[3] + c[4] <= 0 || ONE28 - c[3] + c[4] <= 0)
+        return -1;
     *out = (struct peq_coef){ (int32_t)c[0], (int32_t)c[1], (int32_t)c[2], (int32_t)c[3], (int32_t)c[4] };
     return 0;
 }

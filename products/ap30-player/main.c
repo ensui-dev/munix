@@ -154,6 +154,7 @@ static const char *const mod_res[NMODS] = { "wav.mmod", "flac.mmod", "mp3.mmod",
 static struct player_mod mods[NMODS];
 static uint32_t mod_lba[NMODS];
 static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
+static int blob_read(void *ctx, const char *name, void *dst, uint32_t max);
 static const struct player_dsp *dsp[COREB_DSP_STAGES];       /* the parts' (ap30_dsp_add), before the player starts */
 #define STAGE_SECT 32u                           /* a feed step, the tag cache, or a folder page's slots */
 #define PAGE_KEYS 48u                            /* the player's pager samples (4096 tracks: chunks of about 85) */
@@ -167,7 +168,7 @@ _Static_assert(CFG_BUF_AP30_PLAYER_SECTORS_SIZE >= STAGE_SECT * 512u, "sector bu
 static struct player_cfg pcfg = {
     .read = player_read, .vol = { &bvol, 0 }, .dead = &slot.dead,
     .stage = (uint8_t *)CFG_BUF_AP30_PLAYER_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
-    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .dsp = dsp, .ndsp = 0, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
+    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .res_read = blob_read, .dsp = dsp, .ndsp = 0, .coreb_hz = 100000000u, .vol_level = 41, .log = plog,
     .phase = pphase, .start_idle = 1,
     .page_keys = (struct pg_key *)CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE,
     .page_counts = (uint16_t *)(CFG_BUF_AP30_PLAYER_PAGEKEYS_BASE + PAGE_KEYS * sizeof(struct pg_key)),
@@ -656,6 +657,13 @@ static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t 
     (void)ctx;
     if (i >= NMODS || !mod_lba[i] || (offset | n) & 511u) return -1;
     return inflash_file_read(&infl, mod_lba[i] + offset / 512u, n / 512u, dst);
+}
+/* a sound stage for core B, once at each start of it; dst is the sector buffer too */
+static int blob_read(void *ctx, const char *name, void *dst, uint32_t max)
+{
+    (void)ctx;
+    struct res_blob b;
+    return infl.files_err || res_find(&infl.files, name, &b, dst) ? -1 : (int)res_load(&infl.files, &b, dst, max);
 }
 
 static struct apprun_conf app_conf;

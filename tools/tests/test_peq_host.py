@@ -157,6 +157,33 @@ class PeqHost(unittest.TestCase):
         self.assertEqual(out[0], "max")
         self.assertLessEqual(int(out[1]), 2 ** 31)            # saturated, never wrapped
 
+    def test_noise(self):
+        """what the filter adds of its own stays far below the converter's noise, at low corners and high rates too, and
+        it comes to rest after the music"""
+        worst = -999.0
+        for band in ((PEAK, 1000, 120, 100, 44100), (LOW, 20, 120, 70, 44100), (LOW, 100, 60, 70, 96000),
+                     (LOW, 20, 120, 70, 192000), (PEAK, 60, 120, 500, 192000), (PEAK, 100, -120, 100, 192000),
+                     (HIGH, 200, 120, 70, 44100), (HIGH, 8000, 120, 70, 44100)):
+            db, left = self.run_("noise", *band)
+            self.assertLess(float(db), -140.0, msg=f"{band}")
+            self.assertEqual(left, "0", msg=f"{band}")
+            worst = max(worst, float(db))
+        print("the EQ's own noise: at most %.1f dBFS" % worst)
+
+    def test_no_overflow(self):
+        """munix/peq.h: a step's sum is below (the sum of the |coefficients|) * 2^58, so 32 would be the limit; every band
+        is stable; and the filter's steps are the ones 128-bit arithmetic gives"""
+        n, total, largest, unstable = (int(x) for x in self.run_("range"))
+        self.assertGreater(n, 100000)
+        self.assertLess(total, 19000)
+        self.assertLess(largest, 8000)
+        self.assertEqual(unstable, 0)
+        samples, differ, acc = (int(x) for x in self.run_("worst"))
+        self.assertGreater(samples, 1000000)
+        self.assertEqual(differ, 0)
+        self.assertLess(acc, 600)
+        print("%d bands: |coefficients| add up to %.2f at most; the largest sum is %.3f of 2^63" % (n, total / 1000, acc / 1000))
+
     def test_stage_same_as_filter(self):
         # presets 441 Hz, bass + treble, ten bands, flat (identity: skipped), preamp only, mono; then three refusals
         self.assertEqual(self.run_("stage"), ["same", "0", "0", "0", "1", "0", "0", "-1", "-1", "-1", "changed", "6"])

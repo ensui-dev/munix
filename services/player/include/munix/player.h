@@ -52,7 +52,7 @@ struct player_dsp_env {
 };
 struct player_dsp {
     uint32_t id;                                /* its FourCC (= the module's), as apps name it (PL_DSP_*) */
-    const uint8_t *start, *end;                 /* the stage's .mmod */
+    const uint8_t *start, *end;                 /* the stage's .mmod, or start NULL: read from the store (res) */
     /* the parameter block for env into out (max bytes): its length, or < 0 = leave the stage as it is */
     int (*params)(const struct player_dsp_env *env, void *out, uint32_t max);
     /* the stage's settings from an app (PL_DSP_SET, munix/svc_player.h: in the caller's form, len bytes, len 0 = off):
@@ -62,12 +62,14 @@ struct player_dsp {
     /* how many of its settings the last params() left out for want of core B's time (0: none); may be NULL. The
        player tells apps why (player_stats.dsp_off) */
     uint32_t (*cut)(void);
+    const char *res;                            /* start NULL: the .mmod's name for player_cfg.res_read */
 };
 /* player_stats.dsp_off: why the stages run less than chosen. The app ABI's PL_DSPOFF_* (munix/svc_player.h) are the
    same numbers, checked where both are seen (the player's app service) */
 #define PLAYER_DSPOFF_NONE   0u                 /* all that is chosen runs */
 #define PLAYER_DSPOFF_FORMAT 1u                 /* this file's format leaves no time for them (DSD) */
 #define PLAYER_DSPOFF_BUDGET 2u                 /* some left out for time (a costlier decoder: Opus; a high rate) */
+#define PLAYER_DSPOFF_MISSING 3u                /* a stage couldn't be loaded, whatever is chosen */
 /* for the app servers: stage i's id, its settings' size and whether it runs (PL_DSP_ON); -1 past the last */
 int player_dsp_info(unsigned i, uint32_t *id, uint32_t *size, uint32_t *flags);
 /* settings for the stage with this id: 0 taken, -1 no such stage (or it takes none), -2 refused */
@@ -103,6 +105,9 @@ struct player_cfg {
     /* modules not embedded (start NULL): n bytes (a multiple of 512) at offset of module i's container into dst (the
        stage buffer for its header at start-up, else the core-B code slot it goes to: HIGHRAM0); 0 = read */
     int (*mod_read)(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
+    /* a stage not embedded (player_dsp.res): the whole blob of this name into dst, max bytes (a multiple of 512): its
+       length, or < 0. Called when core B has started, with an empty code slot (HIGHRAM0) as dst */
+    int (*res_read)(void *ctx, const char *name, void *dst, uint32_t max);
     void *mod_ctx;
     const struct player_dsp *const *dsp;        /* DSP stages (up to COREB_DSP_STAGES), run in this order; may be
                                                    NULL: none, the decoded samples go to the output untouched */

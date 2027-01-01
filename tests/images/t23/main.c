@@ -137,16 +137,18 @@ static const struct fs_share card_share = { vol_step, &blk, card_read, &card };
 static int player_read(uint32_t lba, uint32_t n, void *dst) { return blk_read(&blk, lba, n, dst); }
 static void plog(const char *s) { log_msg(s); }
 static void pphase(uint32_t p) { phase(0x40u + p); }
-extern const uint8_t rk_mod_wav_start[], rk_mod_wav_end[], rk_mod_flac_start[], rk_mod_flac_end[],
-    rk_mod_mp3_start[], rk_mod_mp3_end[];
-static const struct player_mod mods[3] = {
-    { rk_mod_wav_start, rk_mod_wav_end, 0 }, { rk_mod_flac_start, rk_mod_flac_end, 0 }, { rk_mod_mp3_start, rk_mod_mp3_end, 0 },
-};
+/* the codec modules are not linked in: they live in the slot's resource store, as the AP30 player's, and are read on
+   demand into core B's code slots (sizes and places filled in by iflash_up, before the player starts) */
+#define NMODS 3u
+static const char *const mod_res[NMODS] = { "wav.mmod", "flac.mmod", "mp3.mmod" };
+static struct player_mod mods[NMODS];
+static uint32_t mod_lba[NMODS];
+static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n);
 #define STAGE_SECT 32u                           /* a feed step (as the AP30 player) */
 _Static_assert(CFG_BUF_T23_SECTORS_SIZE >= STAGE_SECT * 512u, "sector buffer");
 static struct player_cfg pcfg = {
     .read = player_read, .stage = (uint8_t *)CFG_BUF_T23_SECTORS_BASE, .stage_sect = STAGE_SECT, .folder = "MUSIC",
-    .mods = mods, .nmods = 3, .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = pphase, .start_idle = 1,
+    .mods = mods, .nmods = NMODS, .mod_read = mod_read, .coreb_hz = 100000000u, .vol_level = 41, .log = plog, .phase = pphase, .start_idle = 1,
     .tracks = (void *)CFG_BUF_T23_TK_BASE, .ntracks = CFG_BUF_T23_TK_SIZE / PLAYER_TRACK_BYTES,
     .names = (char *)CFG_BUF_T23_POOL_BASE, .names_size = CFG_BUF_T23_POOL_SIZE,
     .runs = (struct fs_extent *)CFG_BUF_T23_RUNS_BASE, .nruns_max = CFG_BUF_T23_RUNS_SIZE / sizeof(struct fs_extent),
@@ -230,18 +232,26 @@ static int folder_of(void *ctx, const struct k_task *t, struct fs_entry *dir) { 
 #define ARENA_SIZE (CFG_BUF_T23_ARENA_SIZE - 2u * GUARD)
 static uint8_t arena_own[(ARENA_SIZE + MEM_STEP - 1u) / MEM_STEP];     /* what the UI leaves of it is lent to it (munix/appmem.h) */
 static struct appmem amem;
-/* the internal flash: the UI app is read from the resource store of the slot the loader booted (services/res) */
+/* the internal flash: the UI app and the codec modules are read from the resource store of the slot the loader booted (services/res) */
 #define IFLASH_DMA_CH 2u
 static struct sd_card iflash;
+static struct blk_srv iblk;                     /* two tasks read it: the base (the UI app) and the player (a codec) */
+static uint32_t s_iblk[256] __attribute__((aligned(8)));
 static struct res_store store_r;
 static int res_ok = RES_ENONE;
 static uint32_t slot_lba;
 static volatile uint32_t ifl_errs;
+static int ifl_dev(void *ctx, uint32_t lba, uint32_t n, void *dst) { return sd_read(ctx, lba, n, dst); }
 static int ifl_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     (void)ctx;
-    if (sd_read(&iflash, lba, n, dst)) { ifl_errs++; return -1; }
+    if (blk_read(&iblk, lba, n, dst)) { ifl_errs++; return -1; }
     return 0;
+}
+static int mod_read(void *ctx, unsigned i, uint32_t offset, void *dst, uint32_t n)
+{
+    if (i >= NMODS || !mod_lba[i] || (offset | n) & 511u) return -1;
+    return ifl_read(ctx, mod_lba[i] + offset / 512u, n / 512u, dst);
 }
 
 static void iflash_up(void)
@@ -263,7 +273,14 @@ static void iflash_up(void)
     /* the slot the loader booted: PMU_SYS_REG3's low half (platform.md § Boot handoff) */
     uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
     slot_lba = mark == PMU_MARK_FW2 ? pm.fw2 : pm.fw1;
+    if (blk_srv_start(&iblk, s_iblk, 256, 12, ifl_dev, &iflash)) { log_msg("INTERNAL FLASH: NO SERVER"); return; }
     res_ok = res_open(&store_r, ifl_read, 0, slot_lba, sect);
+    for (unsigned i = 0; !res_ok && i < NMODS; i++) {
+        struct res_blob b;
+        if (res_find(&store_r, mod_res[i], &b, sect)) { log_msg("CODEC MODULE NOT IN THE SLOT"); continue; }
+        mods[i].size = b.size;
+        mod_lba[i] = b.lba;
+    }
     l_init(&l); l_str(&l, mark == PMU_MARK_FW2 ? "BOOTED FW2" : mark == PMU_MARK_FW1 ? "BOOTED FW1" : "BOOT MARK ?");
     l_str(&l, ", STORE "); if (res_ok) { l_str(&l, "ERROR "); l_dec(&l, (uint32_t)-res_ok); }
     else { l_dec(&l, store_r.count); l_str(&l, " BLOBS"); }

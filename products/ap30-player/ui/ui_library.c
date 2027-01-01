@@ -514,20 +514,20 @@ static const char *l_empty(void *c)
 static int l_msg(void *c, const char *t[3])
 {
     static const char unsaved[] = "Your lists can't be saved.";
-    static const char *const why[][2][2] = {     /* LIB_P_*: about the player's own storage, about the card.
-                                                    A computer can only read the player's: no advice to repair or eject it */
-        [LIB_P_NONE] = { { unsaved, "" }, { unsaved, "" } },
-        [LIB_P_ROOM] = { { "No room for your lists.", m1 }, { "No room for your lists.", m1 } },
-        [LIB_P_PIECES] = { { "No room in one piece.", m1 }, { "No room in one piece.", m1 } },
-        [LIB_P_READONLY] = { { unsaved, "The player's storage is locked." }, { unsaved, "The card is locked." } },
-        [LIB_P_EJECT] = { { unsaved, "The player wasn't ejected." },
-                          { "The card wasn't ejected.", "Eject it on the computer." } },
-        [LIB_P_WRITE] = { { unsaved, "Writing to the player failed." }, { unsaved, "Writing to the card failed." } },
-        [LIB_P_LEFT_OUT] = { { unsaved, "" }, { unsaved, "" } },
-        [LIB_P_FOLDER] = { { unsaved, "The library's folder is full." }, { unsaved, "The library's folder is full." } },
-        [LIB_P_HOME] = { { unsaved, "The player's storage failed." }, { unsaved, "The player's storage failed." } },
-        [LIB_P_DAMAGED] = { { unsaved, "The player's storage is damaged." },
-                            { "Damaged folders found.", "Repair the card on a computer." } },
+    static const char *const why[][3] = {        /* LIB_P_*: about the player's own storage, after unsaved; about the card,
+                                                    two lines. A computer can only read the player's: no advice to repair or
+                                                    eject it */
+        [LIB_P_NONE] = { "", unsaved, "" },
+        [LIB_P_ROOM] = { m1, "No room for your lists.", m1 },     /* (m1: both say the same, but for the place) */
+        [LIB_P_PIECES] = { m1, "No room in one piece.", m1 },
+        [LIB_P_READONLY] = { "The player's storage is locked.", unsaved, "The card is locked." },
+        [LIB_P_EJECT] = { "The player wasn't ejected.", "The card wasn't ejected.", "Eject it on the computer." },
+        [LIB_P_WRITE] = { "Writing to the player failed.", unsaved, "Writing to the card failed." },
+        [LIB_P_LEFT_OUT] = { "", unsaved, "" },
+        [LIB_P_FOLDER] = { "The library's folder is full.", unsaved, "The library's folder is full." },
+        [LIB_P_HOME] = { "The player's storage failed.", unsaved, "The player's storage failed." },
+        [LIB_P_DAMAGED] = { "The player's storage is damaged.", "Damaged folders found.", "Repair the card on a computer." },
+        [LIB_P_READ] = { "", "Can't read this card.", "Take it out and back in." },
     };
     (void)c;
     const struct lib_vol *v = &st.vol[vol];
@@ -557,7 +557,11 @@ static int l_msg(void *c, const char *t[3])
         if (asked) { t[0] = "Looking for your music"; t[1] = "You can play from Folders."; return 1; }
         t[0] = unsaved;                          /* (a reason this page doesn't know: without one) */
         t[1] = "";
-        if (v->problem < sizeof why / sizeof why[0]) { t[0] = why[v->problem][v->on_card != 0][0]; t[1] = why[v->problem][v->on_card != 0][1]; }
+        if (v->problem < sizeof why / sizeof why[0]) {
+            const char *const *w = why[v->problem];
+            t[1] = w[v->on_card ? 2 : 0];
+            if (v->on_card || t[1] == m1) t[0] = w[1];
+        }
         cat(m1, sizeof m1, "They need ");        /* (the lists' whole file, not what is missing) */
         cat_n(m1, sizeof m1, v->need_mb);
         cat(m1, sizeof m1, v->on_card ? " MB on the card." : " MB inside the player.");

@@ -27,6 +27,19 @@ arena = "t23_arena"            # it is placed there: the build checks that it fi
 arena_reserve = 128           # main.c's two 64-byte guards
 arena_pool = 16               # KiB the UI borrows from the rest: nothing here (no library, covers, font files or card apps)
 
+# the codec modules too: read on demand into core B's code slots, not linked into the base
+[[resource]]
+name = "wav.mmod"
+module = "wav"
+
+[[resource]]
+name = "flac.mmod"
+module = "flac"
+
+[[resource]]
+name = "mp3.mmod"
+module = "mp3"
+
 # data + bss end below the sector buffer
 [image]
 code_base = 0x03051C00                          # 7 KiB up: the app arena goes on behind SYSRAM0's end

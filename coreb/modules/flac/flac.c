@@ -57,24 +57,34 @@ static uint16_t crc16;                          /* frame CRC-16 over ib[crc_from
 static uint32_t crc_from;
 static int crc_on;
 
-/* CRC-16, polynomial 0x8005, initial 0, MSB-first (RFC 9639 frame footer); the table is built at open */
-static uint16_t crc16_t[256];
+/* CRC-16, polynomial 0x8005, initial 0, MSB-first (RFC 9639 frame footer), four bytes at a time: crc16_t[k] holds what a
+   byte becomes with k more bytes behind it. The tables are built at open */
+static uint16_t crc16_t[4][256];
 
 static void crc16_init(void)
 {
     for (uint32_t i = 0; i < 256u; i++) {
         uint32_t c = i << 8;
-        for (int k = 0; k < 8; k++)
-            c = c & 0x8000u ? (c << 1) ^ 0x8005u : c << 1;
-        crc16_t[i] = (uint16_t)c;
+        for (unsigned t = 0; t < 4u; t++) {
+            for (int k = 0; k < 8; k++)
+                c = c & 0x8000u ? (c << 1) ^ 0x8005u : c << 1;
+            c &= 0xFFFFu;
+            crc16_t[t][i] = (uint16_t)c;
+        }
     }
 }
-
-static void crc16_add(const uint8_t *p, uint32_t n)
+static HOT void crc16_add(const uint8_t *p, uint32_t n)
 {
     uint32_t c = crc16;
-    for (uint32_t i = 0; i < n; i++)
-        c = (c << 8 ^ crc16_t[(c >> 8 ^ p[i]) & 0xFFu]) & 0xFFFFu;
+    const uint8_t *end = p + n;
+    for (; end - p >= 4; p += 4) {
+        uint32_t w;
+        __builtin_memcpy(&w, p, 4);             /* the first byte lowest */
+        w ^= __builtin_bswap16((uint16_t)c);
+        c = (uint32_t)crc16_t[3][w & 0xFFu] ^ crc16_t[2][w >> 8 & 0xFFu] ^ crc16_t[1][w >> 16 & 0xFFu] ^ crc16_t[0][w >> 24];
+    }
+    for (; p != end; p++)
+        c = (c << 8 ^ crc16_t[0][(c >> 8 ^ *p) & 0xFFu]) & 0xFFFFu;
     crc16 = (uint16_t)c;
 }
 
@@ -192,7 +202,7 @@ static void align_byte(void) { bp = (bp + 7u) & ~7u; }
 /* decoded samples of the current block, a buffer for each channel. Both do not fit the 48 KiB data slot: the second
    lies in this module's own code slot, behind its code (module.ld checks that it fits) */
 static int32_t smp0[MAX_BLOCK];
-#ifdef __arm__
+#if defined(__arm__) && !defined(MODULE_ALONE)      /* (MODULE_ALONE: tools/tests/test_flac_arm.py) */
 extern int32_t __code_end[];
 __asm__(".globl __code_extra\n.set __code_extra, 32768\n");
 _Static_assert(MAX_BLOCK * 4u == 32768u, "__code_extra is the second channel's buffer");
@@ -326,38 +336,54 @@ static HOT void fixed_predict(int32_t *s, uint32_t n, unsigned order)
     }
 }
 
-/* s[i] += (sum c[j] * s[i - 1 - j]) >> shift; 32-bit sums when they cannot overflow */
-static HOT void lpc_predict32(int32_t *s, uint32_t n, const int32_t *c, unsigned order, unsigned shift)
+/* s[i] += (sum c[j] * s[i - 1 - j]) >> shift, with 64-bit sums, or 32-bit ones where they cannot overflow (the low 32
+   bits are all that counts). The plain form: what the kernels below are tested against, and what the host runs */
+static void lpc_plain(int32_t *s, uint32_t from, uint32_t n, const int32_t *c, unsigned order, unsigned shift, int wide)
 {
-    for (uint32_t i = order; i < n; i++) {
-        const int32_t *h = s + i - 1;
-        uint32_t acc = 0;
-        unsigned j = 0;
-        for (; j + 4u <= order; j += 4u)
-            acc += U(c[j]) * U(h[-(int)j]) + U(c[j + 1u]) * U(h[-(int)j - 1]) + U(c[j + 2u]) * U(h[-(int)j - 2]) +
-                   U(c[j + 3u]) * U(h[-(int)j - 3]);
-        for (; j < order; j++)
-            acc += U(c[j]) * U(h[-(int)j]);
-        s[i] = W(U(s[i]) + U(W(acc) >> shift));
+    for (uint32_t i = from; i < n; i++) {
+        int64_t acc = 0;
+        for (unsigned j = 0; j < order; j++) acc += (int64_t)c[j] * s[i - 1u - j];
+        s[i] = W(U(s[i]) + U(wide ? (int32_t)(acc >> shift) : W(acc) >> shift));
     }
 }
 
-static HOT void lpc_predict64(int32_t *s, uint32_t n, const int32_t *c, unsigned order, unsigned shift)
+#ifdef __arm__
+/* The kernels: a sum is made four products at a time, history and coefficients fetched by load-multiple (five cycles for
+   four words, where single loads take eight). r0 runs from the oldest sample of the history up to s[i] itself, r1 along the
+   coefficients, oldest first. Eight such steps stand in a row, enough for order 32; a lower order enters further down, so
+   nothing is counted. Orders that are no multiple of four get zeros in front.
+     p = s + i, end = s + n, c = the coefficients, len = their bytes, shift, skip = the steps left out */
+#define LPC_KERNEL(name, steps, finish) \
+void name(int32_t *p, int32_t *end, const int32_t *c, uint32_t len, uint32_t shift, uint32_t skip); \
+__asm__(".text\n .balign 4\n .thumb_func\n .type " #name ", %function\n" #name ":\n" \
+        "push {r4-r11, lr}\n ldr r12, [sp, #36]\n ldr r4, [sp, #40]\n" \
+        "adr r5, 2f\n movs r6, #22\n mla r5, r4, r6, r5\n orr r5, r5, #1\n"      /* a step is 22 bytes */ \
+        "push {r1, r5}\n mov lr, r3\n mov r1, r2\n sub r0, r0, lr\n" \
+        "1: ldr r5, [sp, #4]\n movs r2, #0\n movs r3, #0\n bx r5\n" \
+        ".balign 4\n 2:\n" \
+        ".rept 8\n ldmia r0!, {r4-r7}\n ldmia.w r1!, {r8-r11}\n" steps ".endr\n" \
+        finish \
+        "ldr r5, [r0]\n ldr r6, [sp]\n add r5, r5, r2\n str r5, [r0], #4\n" \
+        "cmp r0, r6\n sub r1, r1, lr\n sub r0, r0, lr\n bne 1b\n" \
+        "add sp, sp, #8\n pop {r4-r11, pc}\n .size " #name ", . - " #name "\n")
+LPC_KERNEL(flac_lpc64, "smlal r2, r3, r4, r8\n smlal r2, r3, r5, r9\n smlal r2, r3, r6, r10\n smlal r2, r3, r7, r11\n",
+           "rsb r6, r12, #32\n lsr r2, r2, r12\n lsl r3, r3, r6\n orr r2, r2, r3\n");
+LPC_KERNEL(flac_lpc32, "mla r2, r4, r8, r2\n mla r2, r5, r9, r2\n mla r2, r6, r10, r2\n mla r2, r7, r11, r2\n",
+           "asr r2, r2, r12\n");
+#endif
+
+static void lpc_predict(int32_t *s, uint32_t n, const int32_t *c, unsigned order, unsigned shift, int wide)
 {
-    for (uint32_t i = order; i < n; i++) {
-        const int32_t *h = s + i - 1;
-        int64_t acc = 0;                        /* SMLAL */
-        unsigned j = 0;
-        for (; j + 4u <= order; j += 4u) {
-            acc += (int64_t)c[j] * h[-(int)j];
-            acc += (int64_t)c[j + 1u] * h[-(int)j - 1];
-            acc += (int64_t)c[j + 2u] * h[-(int)j - 2];
-            acc += (int64_t)c[j + 3u] * h[-(int)j - 3];
-        }
-        for (; j < order; j++)
-            acc += (int64_t)c[j] * h[-(int)j];
-        s[i] = W(U(s[i]) + U((int32_t)(acc >> shift)));
-    }
+#ifdef __arm__
+    const unsigned len = (order + 3u) & ~3u;
+    int32_t back[MAX_ORDER];
+    for (unsigned j = 0; j < len; j++) back[len - 1u - j] = j < order ? c[j] : 0;
+    lpc_plain(s, order, n < len ? n : len, c, order, shift, wide);      /* until the padded history is there */
+    if (n > len)
+        (wide ? flac_lpc64 : flac_lpc32)(s + len, s + n, back, 4u * len, shift, (MAX_ORDER - len) / 4u);
+#else
+    lpc_plain(s, order, n, c, order, shift, wide);
+#endif
 }
 
 static unsigned ceil_log2(uint32_t v)
@@ -432,7 +458,7 @@ static int subframe(int32_t *s, uint32_t n, unsigned bps)
             for (uint32_t i = 0; i < n; i++) vbuf[i] = s[i];
             int hw = svc->hifi_lpc(vbuf, n, c, order, (unsigned)shift);
             uint32_t t0 = svc->time_us();
-            lpc_predict64(s, n, c, order, (unsigned)shift);
+            lpc_predict(s, n, c, order, (unsigned)shift, 1);
             svc->accel(COREB_ACC_CPU_US, svc->time_us() - t0);
             if (!hw) {
                 uint32_t bad = 0;
@@ -441,9 +467,9 @@ static int subframe(int32_t *s, uint32_t n, unsigned bps)
                 if (bad) svc->accel(COREB_ACC_MISMATCH, 1);
             }
         } else if (bps + prec + ceil_log2(order) <= 32u) {
-            lpc_predict32(s, n, c, order, (unsigned)shift);
+            lpc_predict(s, n, c, order, (unsigned)shift, 0);
         } else {
-            lpc_predict64(s, n, c, order, (unsigned)shift);
+            lpc_predict(s, n, c, order, (unsigned)shift, 1);
         }
     } else {
         return -1;                              /* reserved */

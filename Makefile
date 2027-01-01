@@ -57,12 +57,17 @@ OBJS  := $(patsubst %,$(BUILD)/obj/%.o,$(GEN_SRCS))
 ELF   := $(BUILD)/$(NAME).elf
 IMAGE := $(BUILD)/$(GEN_IMAGE)
 
-# Two passes of the compiler make code a little faster and larger (the player: 1 KB). The parts that run all the time keep
-# them; the rest of the base, where a few per cent more instructions don't show, goes without.
-ROOM := -fno-schedule-insns2 -fno-move-loop-invariants
-$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,kernel arch soc drivers services/player services/eq)): ROOM :=
-# the library's own files (its index comes out the same, as fast: ap30emu, 4 010 songs)
-$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/library/index services/appsrv/library)): ROOM += -fno-tree-sra -fno-tree-dominator-opts -fno-if-conversion
+# Some passes of the compiler make code a little faster and larger (the player: 2 KB in all). What runs all the time keeps
+# them; the rest of the base, where a few per cent more instructions don't show, goes without. Chosen by measuring each with
+# gcc 16.2 and with gcc 13.2, Ubuntu 24.04's: its code is about 1 KB larger, and the player has to fit there too.
+ROOM_2 := -fno-schedule-insns2 -fno-move-loop-invariants
+ROOM_4 := $(ROOM_2) -fno-tree-dominator-opts -fno-if-conversion
+ROOM := $(ROOM_4) -fno-inline-small-functions
+$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,kernel arch soc)): ROOM :=
+$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/player services/eq drivers)): ROOM := $(ROOM_4)
+# the library's own files (its index comes out the same, as fast: ap30emu, 4 010 songs), and the pictures
+$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/library/index services/appsrv/library)): ROOM := $(ROOM_4) -fno-tree-sra
+$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/image)): ROOM := $(ROOM_2)
 
 $(BUILD)/obj/%.c.o: %.c $(GEN)/config.h
 	@mkdir -p $(dir $@)
