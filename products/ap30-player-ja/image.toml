@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player with Japanese (D-054): the same firmware, and with it the readings of kanji for the search.
+[product]
+variant_of = "products/ap30-player/image.toml"
+name = "ap30-player-ja"
+image = "AP30PLJA.IMG"
+variation = "Japanese"
+components = ["services/library/kanjiread", "third_party/kanjidic2-readings", "products/ap30-player/kanji"]
+
+# the search by reading (kanji written in kana): its code and the readings of every kanji, read when a search needs them
+[[resource]]
+name = "kanjiread"
+piece = "kanjiread"
+
+[[resource]]
+name = "kanji.mkrd"
+generated = "kanjidic2-readings:kanji.mkrd"

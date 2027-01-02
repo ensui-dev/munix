@@ -131,6 +131,10 @@ changes go into `third_party/<name>/patches/`, never into the vendored files. Af
 code copied from other kernels. Compiler helpers (`memset`, `memcpy`, `__aeabi_uldivmod`, ...)
 are our own. Codec modules and apps may use third-party code under their own licences.
 
+Third-party data (a dictionary's readings, say) is a component of the layer `data`: a file of its own in the image, never
+compiled or linked. Only there CC BY-SA 4.0 is allowed too. It needs the same entry in `third_party/APPROVED.toml`, a
+`NOTICE` with the credit its makers ask for, and an `UPSTREAM.md` that says what was changed and how to bring it up to date.
+
 ## Optimize for the hardware
 Everything in MUNIX carries hardware-level cost, not only the hot loops: code, data layouts, generated tables (fonts,
 themes), tool output and protocols (decision D-030). On the RKNanoD:

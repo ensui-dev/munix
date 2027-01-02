@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# Kanji found by their readings (munix/kanjiread.h), for the library's search. A piece: in the image's store, not in its code.
+[component]
+name = "library-kanjiread"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["kanjiread"]
+requires = ["libsearch", "library-index", "sdk-headers"]
+sources = ["kanjiread.c"]
+include = ["include"]
+
+[piece]
+name = "kanjiread"
+entries = ["kr_open", "kr_text", "kr_has"]
+
+[about]
+title = "Kanji by their readings"
+text = "Lets the search find names in kanji by typed kana."

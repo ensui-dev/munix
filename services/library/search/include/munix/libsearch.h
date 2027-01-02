@@ -16,12 +16,25 @@
 #ifndef MUNIX_LIBSEARCH_H
 #define MUNIX_LIBSEARCH_H
 
+#include "munix/collate.h"
 #include "munix/libread.h"
 
 #define LS_MOST 24u                              /* characters that count; what is typed after them doesn't */
-struct ls_text { uint32_t n, c[LS_MOST]; int signs; };      /* signs: they count, there is nothing else */
+struct ls_text {
+    uint32_t n, c[LS_MOST];
+    int signs;                                   /* they count, there is nothing else */
+    const struct ls_more *more;                  /* ls_text: NULL */
+};
+/* another way a name may have the letters, asked where the name itself doesn't (kanji by their readings: munix/kanjiread.h) */
+struct ls_more {
+    int (*text)(void *ctx, const struct ls_text *k);     /* first, for the letters; 0: no use asking for these */
+    int (*has)(void *ctx, const char *name);             /* 2: a word of it begins with them, 1: further on, 0: no */
+    void *ctx;
+};
 /* what to look for, UTF-8; returns k->n: 0 for nothing but spaces */
 uint32_t ls_text(struct ls_text *k, const char *s);
+/* a text's next character that counts, 0: the end; *start = 1 if a word begins with it (else left as it is) */
+uint32_t ls_char(struct col_walk *w, int signs, int *start);
 
 enum { LS_SONGS = 1, LS_ARTISTS = 2, LS_ALBUMS = 4, LS_BEGINS = 8, LS_WITHIN = 16 };      /* LIB_S_* */
 struct ls_hit { uint32_t kind, num; };           /* LIB_R_SONG, _ARTIST or _ALBUM, and its number (lib_row.num) */
@@ -33,5 +46,6 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
    nobody waits long for the index meanwhile, and the next letter typed isn't held up */
 #define LS_SLICE 32u
 int ls_rows(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n);
+int ls_rows_by(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n, const struct ls_more *more);      /* more: may be NULL */
 
 #endif

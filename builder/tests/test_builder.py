@@ -356,7 +356,7 @@ class ThisRepository(unittest.TestCase):
         self.assertTrue(b.bases())
         for base in b.bases():
             r = b.resolve(core.Choice(base))
-            self.assertEqual(r.product, b.gen.load_toml(os.path.join(ROOT, base)))
+            self.assertEqual(r.product, b.image(base))
 
     def test_app_fits_are_asked_as_the_build_asks(self):
         """every app that names its arena: the entry gen.py writes for it is understood, with the memory it borrows"""
@@ -375,7 +375,7 @@ class ThisRepository(unittest.TestCase):
             with open(os.path.join(ROOT, "builder", n)) as f:
                 text += f.read()
         for base in b.bases():
-            product = b.gen.load_toml(os.path.join(ROOT, base))
+            product = b.image(base)
             for n in [product["product"]["name"]] + [p.name for p in b.parts(product) if "-" in p.name and p.name not in b.gen.LAYERS]:
                 self.assertNotIn(n, text)
 

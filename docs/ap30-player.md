@@ -282,6 +282,19 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   home (UI backlog B-20). Before the groups came, in ap30emu with 4,010 songs, 12 hits took 31 to 222 ms and a search
   without any 0.2 s; each group is a search of its own. Without the part the code was 1,056 bytes smaller; the groups took
   168 more.
+* **Kanji by how they are read (`products/ap30-player/kanji`, `services/library/kanjiread`), only in the image with
+  Japanese (`products/ap30-player-ja`, D-054):** typed kana also find names written in kanji: なかむ finds 中村. Every
+  reading of each kanji counts, so nothing is guessed, and most files need no tag for it. The more kana, the fewer names
+  that only could be read that way. The order of the lists doesn't change, and the library's index on the card is the same
+  in both images: a card goes from one to the other without being read anew.
+  * The readings are a file of 133 KiB in the image, made from the dictionary KANJIDIC2 (EDRDG, CC BY-SA 4.0:
+    `third_party/kanjidic2-readings`); the code that reads it is a piece of 1.1 KiB. Both are read into the borrowed memory
+    when a search needs them, so nothing of it stays there. While the index is being made or a computer has that memory,
+    the search works as it did without them.
+  * Of 600 titles and 600 artists in kanji with known readings, three kana found 91 and 98 in 100, two kana 95 and 99.
+    Names read in a way no dictionary has, and some that change a sound in the middle, aren't found.
+  * In ap30emu a whole search took 0.24 to 0.36 s with 360 songs and 0.65 to 1.64 s with 4,000, its longest single step
+    about 160 ms; the music's samples stayed the same. Not run on a player yet.
 * **Bluetooth (`products/ap30-player/bluetooth`):** music on wireless headphones or a speaker. The module is a chip of its own
   that takes its sound from the DAC's analog output ([T36](t36.md)); MUNIX powers it, talks to it over UART1 and decides what plays where.
   * Settings > Bluetooth: on and off, looking for devices, connecting, forgetting. Up to 12 devices are listed.
@@ -462,8 +475,11 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 6d2339030ea94ecd9a74e9934bd7dcaa9c3c47c46c25a197a42a20aaa5db3238. The version before
-this one is 8489f35a220e1c66d859fa3f6a687253e6b63c04af281798a7330fd38cbb416e.
+Image sha256 38548beed50b8a82a589007dbccf244fac6216d213a80aac79f8b32b0d6a1f57. The version before
+this one is 6d2339030ea94ecd9a74e9934bd7dcaa9c3c47c46c25a197a42a20aaa5db3238.
+
+Image with Japanese sha256 70a1b422b3732bcd40d3dcd291b560febc186201926550025373558ef19ffa76 (2027-01-02: the first one: the search
+finds names in kanji by how they are read).
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

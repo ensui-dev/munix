@@ -130,6 +130,57 @@ class ManifestChecks(unittest.TestCase):
             with self.subTest(lic=lic):
                 self.assertEqual(gen.check_manifest_provenance(tp(layer="kernel", licence=lic)["component"]), [])
 
+    DATA = [{"files": ["t.bin"], "command": "tools/t.py third_party/foo/t.txt --out {out}/t.bin", "deps": ["third_party/foo/t.txt"]}]
+
+    def data(self, product=None, **kw):
+        """-> what resolve says to a data component whose file is stored"""
+        c = tp(layer="data", licence="CC-BY-SA-4.0")
+        c["component"] = {k: v for k, v in c["component"].items() if k not in ("sources", "include")} | kw.pop("meta", {})
+        c["generated"] = copy.deepcopy(self.DATA)
+        c.update(kw)
+        p = copy.deepcopy(PRODUCT) | (product if product is not None else {"resource": [{"name": "t.bin", "generated": "foo:t.bin"}]})
+        try:
+            gen.resolve(copy.deepcopy(SOC), copy.deepcopy(BOARD), [own("a"), c], p)
+        except gen.GenError as e:
+            return e.errors
+        return []
+
+    def test_share_alike_only_for_data(self):
+        self.assertEqual(self.data(), [])
+        for layer in gen.LAYERS:
+            for origin in gen.ORIGINS:
+                with self.subTest(layer=layer, origin=origin):
+                    errs, elected = gen.licence_check("CC-BY-SA-4.0", layer, origin)
+                    self.assertEqual((bool(errs), elected), (False, ["CC-BY-SA-4.0"]) if (layer, origin) == ("data", "third-party") else (True, None))
+        for lic in ("Apache-2.0", "GPL-2.0-only", "LGPL-2.1-only"):
+            self.assertTrue(any("not allowed" in e for e in self.data(meta={"licence": lic})), lic)
+
+    def test_data_is_no_code(self):
+        for k, v in {"sources": ["a.c"], "include": ["."], "fast": ["a.c"], "helpers": ["a.c"], "uses": ["x"], "parks": ["x"], "requires": ["a"],
+                     "ldscript": "x.ld", "unit": "u", "core": "a"}.items():
+            self.assertTrue(any(f"data has no {k!r}" in e for e in self.data(meta={k: v})), k)
+        for k in ("irq", "exception", "pin", "dma", "buffer"):
+            self.assertTrue(any(f"data has no [{k}]" in e for e in gen.check_data({"component": {"name": "foo"}, k: [{}]}, "foo", [])), k)
+        for k in ("piece", "module", "app", "options"):
+            self.assertTrue(any(f"data has no [{k}]" in e for e in gen.check_data({"component": {"name": "foo"}, k: {}}, "foo", [])), k)
+        for k in ("compile", "include"):
+            self.assertTrue(any(f"has no {k!r}" in e for e in self.data(generated=[dict(self.DATA[0], **{k: ["t.bin"]})])), k)
+
+    def test_data_nobody_stores(self):
+        self.assertTrue(any("no [[resource]]" in e for e in self.data(product={})))
+
+    def test_data_is_in_no_unit(self):
+        # with an incompatible licence on purpose: only its being in no unit keeps it from being named
+        d = tp(layer="data", licence="CC-BY-SA-4.0")
+        self.assertEqual(gen.unit_of(d["component"]), "")
+        self.assertEqual(gen.unit_of(dict(d["component"], unit="kernel image")), "")
+        bad = gen.GPL2_ONLY_INCOMPATIBLE
+        try:
+            gen.GPL2_ONLY_INCOMPATIBLE = bad | {"CC-BY-SA-4.0"}
+            self.assertEqual(gen.check_unit_compat([own("a"), d, own("b", layer="data")]), [])
+        finally:
+            gen.GPL2_ONLY_INCOMPATIBLE = bad
+
     def test_sdk_must_be_mit(self):
         self.assertGenError([own("s", layer="sdk", licence="Apache-2.0")], "not allowed")
         self.assertGenError([tp(layer="sdk", licence="BSD-3-Clause")], "not allowed")
@@ -217,6 +268,18 @@ class RegistryChecks(unittest.TestCase):
 
     def test_module_without_registration(self):
         self.assertErr(self.t.check([tp()], {}), "not registered")
+
+    def test_data_is_registered_and_read_by_its_own_rules_only(self):
+        d = tp(layer="data", licence="CC-BY-SA-4.0", sources=[], include=[])
+        reg = {"foo": dict(self.t.entry()["foo"], layers=["data"])}
+        self.assertErr(self.t.check([d], {}), "not registered")
+        self.assertEqual(self.t.check([dict(d, generated=ManifestChecks.DATA)], reg), [])
+        other = lambda **g: self.t.check([d, dict(own("k"), generated=[{"files": ["x"], "command": "tools/t.py", **g}])], reg)  # noqa: E731
+        self.assertEqual(other(deps=["third_party/foo2/t.txt"]), [])
+        self.assertErr(other(deps=["third_party/foo/t.txt"]), "only its own rules")
+        self.assertErr(other(command="tools/t.py third_party/foo/t.txt"), "only its own rules")
+        for way in ("./third_party/foo/t.txt", "tools/../third_party/foo/t.txt", "third_party/foo", os.path.join(self.t.root, "third_party/foo/t.txt")):
+            self.assertErr(other(deps=[way]), "only its own rules")
 
     def test_version_and_decision_mismatch(self):
         self.assertErr(self.t.check([tp(version="v1.1")], self.t.entry()), "version 'v1.1' does not match")

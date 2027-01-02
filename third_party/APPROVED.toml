@@ -27,3 +27,10 @@ decision = "D-038"               # user, 2026-12-25: RFC 6716 code-component tab
 version = "rfc6716"
 sha256 = "2bf5ac066261a33a35de0aea27a5547854a480760b9031a6d51dde25340b294b"
 layers = ["codec-module"]
+
+[[approved]]
+name = "kanjidic2-readings"      # the readings of kanji for the search (data only, a file of its own in the image)
+decision = "D-053"               # user, 2027-01-02: in the source and the public images, with credit, under its own licence
+version = "2027-002"
+sha256 = "980441f1bdf14ad1ebb60eb6634b9c99990c0267e717ca691b44ca6bd91dd403"
+layers = ["data"]

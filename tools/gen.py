@@ -44,7 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import datafile  # noqa: E402
 
 LAYERS = ("hal", "kernel", "soc-driver", "device-driver", "board", "service",
-          "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "product", "sdk")
+          "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "product", "sdk", "data")
 
 
 class GenError(Exception):
@@ -133,7 +133,7 @@ class Config:
 # plus the core-B executive. Test images link the SoC layer into a device
 # image, so they count as kernel side too. Codec modules and DSP stages are
 # built and loaded separately (own licence, D-003); apps are separate binaries
-# on the MIT SDK.
+# on the MIT SDK. Data is no code: a tool makes a file of the image's store from it, which is never linked.
 LAYER_CLASS = {
     "hal": "kernel-side", "kernel": "kernel-side", "soc-driver": "kernel-side",
     "device-driver": "kernel-side", "board": "kernel-side", "service": "kernel-side",
@@ -141,6 +141,7 @@ LAYER_CLASS = {
     "codec-module": "module", "dsp-module": "module",
     "app": "app",
     "sdk": "sdk",
+    "data": "data",
 }
 KERNEL_SIDE_LAYERS = frozenset(k for k, v in LAYER_CLASS.items() if v == "kernel-side")
 assert set(LAYER_CLASS) == set(LAYERS)
@@ -159,6 +160,8 @@ _COPYLEFT = ("GPL-2.0-only", "GPL-2.0-or-later", "GPL-3.0-only", "GPL-3.0-or-lat
 #   kernel image would take the exception away from every app and module.
 #   Modules and apps are separate programs (the exception): any licence there,
 #   subject to the per-unit compatibility check below. The SDK stays pure MIT.
+#   Data (D-053): a file of its own in the image's store, so a licence made for texts and tables is fine there,
+#   CC BY-SA; for code, in every other class, it is not.
 LICENCE_MATRIX = {
     "kernel-side": {"own": ("GPL-2.0-only",), "third-party": _PERMISSIVE},
     "module":      {"own": ("GPL-2.0-only", "Apache-2.0", "MIT"),
@@ -166,6 +169,7 @@ LICENCE_MATRIX = {
     "app":         {"own": ("GPL-2.0-only", "MIT", "Apache-2.0"),
                     "third-party": _PERMISSIVE + ("Apache-2.0",) + _COPYLEFT},
     "sdk":         {"own": ("MIT",), "third-party": ("MIT",)},
+    "data":        {"own": ("GPL-2.0-only", "MIT"), "third-party": _PERMISSIVE + ("CC-BY-SA-4.0",)},
 }
 # Rejected in every layer, whatever the origin.
 LICENCE_REJECTED = {
@@ -188,6 +192,7 @@ LICENCE_NAMES = {
     "LGPL-2.1-or-later": "GNU Lesser General Public License v2.1 or later",
     "LGPL-3.0-only": "GNU Lesser General Public License v3.0 only",
     "LGPL-3.0-or-later": "GNU Lesser General Public License v3.0 or later",
+    "CC-BY-SA-4.0": "Creative Commons Attribution-ShareAlike 4.0 International",
 }
 KNOWN_SPDX = frozenset(LICENCE_NAMES) | frozenset(LICENCE_REJECTED)
 assert all(i in LICENCE_NAMES for v in LICENCE_MATRIX.values() for ids in v.values() for i in ids)
@@ -255,7 +260,9 @@ def unit_of(meta: dict) -> str:
     """The linked unit a component belongs to: every kernel-side component is
     linked into the kernel image; a module or app is its own unit unless its
     manifest names one (`unit = "<name>"`), so several components can form one
-    module binary."""
+    module binary. Data is in none: check_data sees to it that nothing of it is linked."""
+    if LAYER_CLASS.get(meta.get("layer")) == "data":
+        return ""
     if LAYER_CLASS.get(meta.get("layer")) == "kernel-side":
         return "kernel image"
     return meta.get("unit") or meta.get("name", "?")
@@ -270,7 +277,7 @@ def check_unit_compat(components) -> list:
         if not meta.get("licence"):
             continue
         _, elected = licence_check(meta["licence"], meta.get("layer"), meta.get("origin"))
-        if elected:
+        if elected and unit_of(meta):
             units.setdefault(unit_of(meta), []).append((meta.get("name", "?"), elected))
     errors = []
     for unit, members in sorted(units.items()):
@@ -279,6 +286,23 @@ def check_unit_compat(components) -> list:
         if gpl2 and bad:
             errors.append(f"unit {unit!r}: GPL-2.0-only ({', '.join(gpl2)}) cannot be linked with "
                           + ", ".join(f"{n} ({i})" for n, i in bad) + " (D-003)")
+    return errors
+
+
+DATA_KEYS = ("name", "layer", "origin", "licence", "helper", "provides", *(k for k in THIRD_PARTY_KEYS if k != "licence"))
+
+
+def check_data(c: dict, cname: str, resources: list) -> list:
+    """A data component (layer "data", D-053): files that its [[generated]] rules make for the image's store, and nothing that is
+    compiled, linked or included, so its licence stays its own. A source that pulls the made file in by itself (.incbin with a
+    path into the build folder) isn't looked for; check_provenance finds the rules of other components that read its folder."""
+    meta = c["component"]
+    errors = [f"{cname}: data has no {k!r}: it is never part of a program" for k in sorted(set(meta) - set(DATA_KEYS))]
+    errors += [f"{cname}: data has no [{k}]: it is never part of a program" for k in sorted(set(c) - {"component", "generated", "about"})]
+    rules = c.get("generated", [])
+    errors += [f"{cname}: data is only stored: its [[generated]] has no {k!r}" for g in rules for k in ("compile", "include") if g.get(k)]
+    if not any(r.get("generated") == f"{cname}:{f}" for r in resources for g in rules for f in g.get("files", [])):
+        errors.append(f"{cname}: data that no [[resource]] of the product stores: leave it out")
     return errors
 
 
@@ -616,6 +640,15 @@ def check_provenance(components, comp_dirs, root, registry, hasher=None):
             errors.append(f"{cname}: vendored tree {vd!r} hash {hashes[vdir]} does not match "
                           f"{REGISTRY_PATH} ({entry.get('sha256')}); local changes belong "
                           f"in {vd}/patches/")
+
+    # ---- data is made into files of the store by its own rules only (D-053)
+    kept = [(m["vendor_dir"], m.get("name")) for m, _, _ in info if m.get("layer") == "data" and isinstance(m.get("vendor_dir"), str)]
+    for c in components:
+        cname = c.get("component", {}).get("name", "?")
+        for vd, owner in kept:
+            if cname != owner and any(_under(os.path.join(root, x), os.path.join(root, vd)) for g in c.get("generated", [])
+                                      for x in [*g.get("deps", []), *str(g.get("command", "")).split()]):
+                errors.append(f"{cname}: [[generated]] reads {vd!r}, which is data of {owner}: only its own rules may (D-053)")
 
     # ---- SDK purity (D-003a)
     foreign = []   # (abs dir, owner, licence) the SDK must not reach
@@ -983,6 +1016,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                     errors.append(f"{cname}: [module] id must be four characters A-Z a-z 0-9 _")
         if meta.get("layer") == "app":
             errors.extend(check_app_manifest(c, cname))
+        if meta.get("layer") == "data":
+            errors.extend(check_data(c, cname, product.get("resource", [])))
         errors.extend(check_fast(meta, cname))
         if not isinstance(meta.get("helper", False), bool):     # for the builder: of no use by itself, it goes when
             errors.append(f"{cname}: helper must be true or false")     # no part that is left requires it
@@ -1779,7 +1814,9 @@ def emit_notice(cfg: Config, root: str, project=None, theirs=()) -> str:
         vdir = os.path.join(root, m["vendor_dir"])
         out.append("-" * 72 + "\n")
         out.append(f"{m['name']} {m.get('version')}\n  upstream: {m.get('upstream')}\n"
-                   f"  licence:  {m['licence']}\n  decision: {m.get('decision')}\n")
+                   f"  licence:  {m['licence']}"
+                   + "".join(f" ({LICENCE_NAMES[i]})" for i in [m["licence"]] if m.get("layer") == "data" and i in LICENCE_NAMES)
+                   + f"\n  decision: {m.get('decision')}\n")
         lic_file = next((f for f in _LICENCE_FILES if os.path.isfile(os.path.join(vdir, f))), None)
         if lic_file:
             out.append(f"  licence text: {m['vendor_dir']}/{lic_file}\n")

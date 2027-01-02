@@ -1,0 +1,14 @@
+Kanji readings: how each kanji can be read, so that the search finds names in kanji by typed kana.
+
+They come from the dictionary KANJIDIC2. It is the property of the Electronic Dictionary Research and Development Group
+(EDRDG) and is used in conformance with the Group's licence. Copyright James William Breen and the Electronic Dictionary
+Research and Development Group.
+
+Licence: Creative Commons Attribution-ShareAlike 4.0 International (CC BY-SA 4.0). It comes without any warranty.
+
+Changed by the MUNIX contributors: only the Japanese readings were kept, and the marks for voiced sounds were left out
+of the table in the firmware. The table is under the same licence. The programs that make and read it are not.
+
+The dictionary: https://www.edrdg.org/wiki/index.php/KANJIDIC_Project
+The Group's licence: https://www.edrdg.org/edrdg/licence.html
+The licence's text: https://creativecommons.org/licenses/by-sa/4.0/

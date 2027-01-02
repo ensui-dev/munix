@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The player's search finds kanji by typed kana: the code and the table are read from the image when a search needs them.
+[component]
+name = "ap30-player-kanji"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player-search", "ap30-player-library", "ap30-player-workram", "kanjiread", "kanjidic2-readings", "libsearch", "res", "lend", "hooks"]
+sources = ["kanji.c"]
+include = []
+
+[about]
+title = "Search by reading"
+text = "Finds Japanese names written in kanji when you type how they are read."

@@ -220,6 +220,50 @@ static void named(void)                          /* what counts as the same */
     search("a", 7, 100);
     CHECK(!hits);
 }
+/* another way a name may have the letters (ls_more): asked only where the name hasn't them as they are wanted, never for
+   a reading, and its answer counts as the name's own */
+static int m_ready, m_texts, m_asked, m_wrong;
+static int m_text(void *ctx, const struct ls_text *k) { CHECK(ctx == &m_ready && k->n); m_texts++; return m_ready; }
+static int m_has(void *ctx, const char *name)
+{
+    CHECK(ctx == &m_ready);
+    m_asked++;
+    if (*name == LI_READING) m_wrong++;
+    return !strcmp(name, "村") ? 2 : !strcmp(name, "中村") ? 1 : 0;
+}
+static void more(void)
+{
+    static const struct { const char *title, *reading, *find; int ready; unsigned group; } t[] = {
+        { "村", "", "む", 1, LS_BEGINS }, { "中村", "", "む", 1, LS_WITHIN }, { "村", "", "む", 0, 0 }, { "川", "", "む", 1, 0 },
+        { "村", "そん", "む", 1, LS_BEGINS }, { "中村", "むら", "む", 1, LS_BEGINS }, { "中村", "なかむら", "む", 1, LS_WITHIN },
+        { "村", "", "!", 1, 0 }, { "むら", "", "む", 1, LS_BEGINS } };
+    const struct ls_more way = { m_text, m_has, &m_ready };
+    for (unsigned i = 0; i < sizeof t / sizeof *t; i++) {
+        clear();
+        struct file *f = add_file(0, "f.mp3");
+        strcpy(f->t.text.title, t[i].title);
+        strcpy(f->t.text.sort[0], t[i].reading);
+        volume();
+        card(2000, 2000);
+        CHECK(build(0) == LB_OK);
+        load();
+        m_ready = t[i].ready;
+        for (unsigned w = 0; w <= LS_WITHIN; w += LS_BEGINS) {
+            struct ls_text k;
+            struct ls_hit h;
+            uint32_t at = 0, left = 1000, n = 0;
+            begin();
+            ls_text(&k, t[i].find);
+            CHECK(!k.more);
+            k.more = &way;
+            m_asked = m_wrong = m_texts = 0;
+            while (at != LIB_NOROW) n += ls_next(&q, &k, LS_SONGS | w, &at, &left, &h) > 0;
+            CHECK(n == (uint32_t)(t[i].group && (!w || w == t[i].group)) && !m_wrong);
+            CHECK((m_ready && m_texts) || !m_asked);
+            CHECK(strcmp(t[i].find, "!") || !m_texts);           /* (signs: nothing to ask) */
+        }
+    }
+}
 static void failing(void)
 {
     struct ls_text k;
@@ -282,6 +326,7 @@ static void cost(int albums)
 int main(void)
 {
     named();
+    more();
     volumes(30);
     failing();
     cost(100);

@@ -9,7 +9,7 @@
 
 /* the next character that counts, 0: the end. More are alike here than where names are sorted: signs, spaces and
    accents that stand alone don't count. Kana come without their marks from col_next */
-static uint32_t next(struct col_walk *w, int signs, int *start)
+uint32_t ls_char(struct col_walk *w, int signs, int *start)
 {
     uint32_t c;
     while ((c = col_next(w)) != 0) {
@@ -26,10 +26,11 @@ static uint32_t next(struct col_walk *w, int signs, int *start)
 /* text that is all signs is looked for as it is */
 uint32_t ls_text(struct ls_text *k, const char *s)
 {
+    k->more = 0;
     for (k->signs = 0; ; k->signs = 1) {
         struct col_walk w = { (const uint8_t *)s, 0, 0, 0 };
         while (*w.p == ' ') w.p++;
-        for (k->n = 0; k->n < LS_MOST && (k->c[k->n] = next(&w, k->signs, &(int){ 0 })) != 0; k->n++) { }
+        for (k->n = 0; k->n < LS_MOST && (k->c[k->n] = ls_char(&w, k->signs, &(int){ 0 })) != 0; k->n++) { }
         if (k->n || k->signs) return k->n;
     }
 }
@@ -39,11 +40,11 @@ static int has(const struct ls_text *k, const char *s, int any)
 {
     struct col_walk w = { (const uint8_t *)s, 0, 0, 0 };
     int start = 1, got = 0, no;
-    for (uint32_t c; (c = next(&w, k->signs, &start)) != 0; start = 0) {
+    for (uint32_t c; (c = ls_char(&w, k->signs, &start)) != 0; start = 0) {
         if (c != k->c[0]) continue;
         struct col_walk v = w;
         uint32_t i = 1;
-        while (i < k->n && next(&v, k->signs, &no) == k->c[i]) i++;
+        while (i < k->n && ls_char(&v, k->signs, &no) == k->c[i]) i++;
         if (i < k->n) continue;
         got = 1 + start;
         if (start || any) break;
@@ -89,6 +90,7 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
     uint32_t end = lq_meta(q)->songs && k->n ? q->x->part[LI_TEXTS].bytes / 4u : 0, i = *at;
     uint32_t name = LIB_NOROW;                   /* where the name in front lies; its reading may follow */
     unsigned which = kinds & (LS_BEGINS | LS_WITHIN);
+    int read = k->more && !k->signs && k->more->text(k->more->ctx, k);
     int had = 0;                                 /* 1: it has the letters, but no word of it begins with them; its reading may */
     while (i < end || had) {
         union { uint32_t w[TAGS_LIB_TEXT / 4u]; char s[TAGS_LIB_TEXT]; } t;
@@ -113,6 +115,10 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
         } else {
             if (reading && name == LIB_NOROW) continue;          /* (its name was found: once is enough) */
             got = has(k, t.s, !which);
+            if (read && !reading && got < (which ? 2 : 1)) {
+                int g = k->more->has(k->more->ctx, t.s);
+                if (g > got) got = g;
+            }
             if (reading) { from = name; got |= had; }
             else if (which && got == 1) { name = from; had = 1; continue; }
             else if (!got) { name = from; continue; }
@@ -128,7 +134,8 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
     return 0;
 }
 
-int ls_rows(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n)
+int ls_rows(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n) { return ls_rows_by(q, s, r, n, 0); }
+int ls_rows_by(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n, const struct ls_more *more)
 {
     struct ls_text k;
     struct ls_hit h = { 0 };
@@ -137,6 +144,7 @@ int ls_rows(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint3
     *n = 0;
     s->text[sizeof s->text - 1u] = 0;
     (void)ls_text(&k, s->text);
+    k.more = more;
     while (*n < most) {
         if ((e = ls_next(q, &k, s->kinds, &s->at, &left, &h)) <= 0) return e;
         TRY(h.kind == LIB_R_SONG ? lq_row(q, h.num, r) : lq_name_row(q, h.kind, h.num, r));

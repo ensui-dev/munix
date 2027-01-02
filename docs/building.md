@@ -140,7 +140,7 @@ name of its own a firmware has its own. After a change the old folder stays on t
 ## Provenance and licences (D-003, D-003a, D-012, D-013)
 Layers are `hal`, `kernel`, `soc-driver`, `device-driver`, `board`, `service`, `coreb-exec`,
 `app-runtime`, `test`, `product` (**kernel side**: linked into a device image or the core-B executive),
-`codec-module`, `dsp-module` (built and loaded separately), `app`, `sdk`. The classes and the licence matrix
+`codec-module`, `dsp-module` (built and loaded separately), `app`, `sdk`, `data` (a file in the image's store, never code). The classes and the licence matrix
 are one table each in `tools/gen.py` (`LAYER_CLASS`, `LICENCE_MATRIX`).
 
 | Layer class | own code | third-party code |
@@ -148,6 +148,7 @@ are one table each in `tools/gen.py` (`LAYER_CLASS`, `LICENCE_MATRIX`).
 | kernel side | GPL-2.0-only | MIT, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, 0BSD, MIT-0 |
 | codec-module, app | GPL-2.0-only, Apache-2.0 or MIT | the above + Apache-2.0, GPL-2.0-only, GPL-2.0-or-later, GPL-3.0-*, LGPL-2.1-*, LGPL-3.0-* |
 | sdk | MIT | MIT |
+| data | GPL-2.0-only or MIT | the permissive ones + CC-BY-SA-4.0 |
 
 Own code is GPL-2.0-only with the MUNIX module exception (D-003, `COPYING`). Kernel-side
 third-party code must be permissive and GPL-2.0-compatible: third-party GPL code would not
@@ -156,6 +157,12 @@ carry our exception. **Per-unit compatibility:** all kernel-side components form
 in its manifest. A unit must not mix GPL-2.0-only with Apache-2.0, GPL-3.0-* or LGPL-3.0-*.
 The deprecated id `GPL-2.0` is rejected everywhere; unknown SPDX ids are rejected; `A OR B` picks the first allowed alternative (shown in `licences.txt`), `A AND B`
 needs both; parentheses and `WITH` are not supported.
+
+**Data (D-053):** a component of the layer `data` only has `[[generated]]` rules, whose files the product names as
+`[[resource]]`: each is a file of its own in the image's store, read when it's needed. It has no sources, includes or
+claims on the hardware, is in no linked unit, and no other component's rule may read its folder. That is why a licence
+for texts and tables, CC BY-SA, is allowed there and nowhere else. What isn't checked: a source that pulls the made file
+in by itself (`.incbin`). Data that the product doesn't store is refused, so `NOTICE.generated` never names it for nothing.
 
 A third-party component also declares `upstream` (URL), `version` (tag or commit),
 `licence`, `decision` (e.g. `"D-013"`), `tests` (repo path of the test-evidence notes) and

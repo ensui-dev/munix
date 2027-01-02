@@ -11,3 +11,6 @@ Third-party parts (each with its own licence text; listed per image in its NOTIC
 third_party/rfc6716-celt-tables/: four numeric tables of the Opus CELT layer from RFC 6716's code components
 (decision D-038), Copyright (c) 2007-2012 IETF Trust, CSIRO, Xiph.Org Foundation, Gregory Maxwell. BSD 3-Clause
 License (LICENSES/BSD-3-Clause.txt; the RFC's own wording in the files there).
+third_party/kanjidic2-readings/: the Japanese readings of kanji from the dictionary KANJIDIC2 (decision D-053), the
+property of the Electronic Dictionary Research and Development Group, used in conformance with the Group's licence.
+Creative Commons Attribution-ShareAlike 4.0 International (LICENSES/CC-BY-SA-4.0.txt); only the readings were kept.

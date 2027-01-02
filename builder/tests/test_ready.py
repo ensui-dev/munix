@@ -245,7 +245,7 @@ class Joined(unittest.TestCase):
     def test_a_joined_part_stays(self):
         b = core.Builder(ROOT)
         for base in b.bases():
-            for n in b.gen.load_toml(b.path(base))["product"].get("joined", []):
+            for n in b.image(base)["product"].get("joined", []):
                 with self.assertRaisesRegex(core.Refused, "can't be left out"):
                     b.resolve(core.Choice(base, "check", [n]), full=False)
 

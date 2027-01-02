@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# How each kanji can be read, from the dictionary KANJIDIC2 (decision D-053; NOTICE, UPSTREAM.md). Data under its own
+# licence: a file of its own in the image's store, made by tools/kanjiread.py and never linked with any code.
+[component]
+name = "kanjidic2-readings"
+layer = "data"
+origin = "third-party"
+licence = "CC-BY-SA-4.0"
+upstream = "https://www.edrdg.org/wiki/index.php/KANJIDIC_Project"
+version = "2027-002"
+decision = "D-053"
+tests = "third_party/kanjidic2-readings/UPSTREAM.md"
+vendor_dir = "third_party/kanjidic2-readings"
+helper = true
+
+[[generated]]
+files = ["kanji.mkrd"]
+command = "tools/kanjiread.py build third_party/kanjidic2-readings/readings.txt --out {out}/kanji.mkrd"
+deps = ["tools/kanjiread.py", "third_party/kanjidic2-readings/readings.txt"]
+
+[about]
+title = "Kanji readings"
+text = "How each kanji can be read, from the dictionary KANJIDIC2. The search by reading needs it."
