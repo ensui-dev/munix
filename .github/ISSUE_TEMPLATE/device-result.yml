@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+name: The result of a test on a device
+description: You ran one of the test images (docs/device_queue.md).
+labels: ["device result"]
+body:
+  - type: input
+    id: test
+    attributes:
+      label: Which test
+      placeholder: T45
+    validations:
+      required: true
+  - type: input
+    id: image
+    attributes:
+      label: The image's sha256
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What it showed
+      description: The log, or what was on the screen. Did it do what its page expects?
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: The device and what was connected
+      description: The model, its firmware before, the card's make and size. No serial numbers.
+    validations:
+      required: true

@@ -2,6 +2,46 @@
 <!-- Copyright (c) the MUNIX contributors -->
 # Contributing to MUNIX
 
+Contributions are welcome: code, tests, documentation, measurements, translations of a page into plainer words, bug reports. You don't need
+to know embedded development to start, and for much of it you don't need a player.
+
+* Conduct: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Security problems: [SECURITY.md](SECURITY.md), not a public issue if you're unsure.
+* Questions: open an issue. A question that the documentation should have answered is a bug in the documentation.
+
+## Where to start
+| You have | You could |
+|---|---|
+| a computer | fix a bug from [docs/bugs.md](docs/bugs.md) that is open; improve a page you stumbled over; add a case to a test in `tests/host/`; write an app |
+| a computer and [ap30emu](https://github.com/ensui-dev/ap30emu) | try the player with damaged or unusual cards, report what goes wrong, with the input file |
+| an AP30 | run a test image and send its log: [docs/device_queue.md](docs/device_queue.md) says which ones are waiting |
+| another board with an RKNanoD | tell us about it in an issue first: [docs/new-firmware.md](docs/new-firmware.md) shows what a firmware needs |
+
+Issues labelled `good first issue` are small and described in full. For anything bigger than a bug fix, **open an issue before you write
+the code**: memory is scarce here, and it's a pity to turn down finished work for its size.
+
+## Your first change
+1. Fork the repository and make a branch.
+2. Install what [docs/building.md](docs/building.md) lists. Linux is what we use; the automatic check runs on Ubuntu 24.04.
+3. `make test` runs the tests on your computer, `make` builds an image. Both must work before you change anything.
+4. Make the change, with a test that fails without it. A bug fix for a file format or a parser needs the input that showed it.
+5. Try it in ap30emu if it changes what an image does.
+6. `git commit -s` and open a pull request. Say what was wrong or missing, what you did, and how you tested it.
+
+Installing an image on a player is at your own risk. Read [docs/t0.md](docs/t0.md) first and have a way back.
+
+## What a pull request needs
+* One subject. Unrelated clean-ups go into their own.
+* `make test` passes, and every image still builds: the automatic check does both, with warnings as errors.
+* What it costs, in bytes of the image and of memory, if it's part of the kernel, a driver or a service.
+* A source for every hardware fact: a chapter of a manual, or a measurement with the log.
+* The pages it makes wrong are corrected in the same pull request.
+* No firmware images, flash dumps, music, serial numbers or other personal data, in the code, the logs or the text.
+
+**A change that wasn't tried on a player is fine.** Say so. We run what needs a device before it goes into a release.
+
+What happens next: somebody reads it, asks or suggests changes, and merges it or says why not. This is done in spare time. If you've heard
+nothing for two weeks, a reminder in the pull request is welcome. Your name stays on your commits.
+
 ## Sign your work: Developer Certificate of Origin 1.1
 Every commit must carry a `Signed-off-by:` line with your real name or a stable
 pseudonym and an e-mail address. It states that you agree to the DCO below. Add it with
@@ -48,13 +88,13 @@ By making a contribution to this project, I certify that:
 ```
 
 ## Licence headers
-Start every new file with:
+Start every new file with one of these, in the comment syntax of the file:
 ```
-SPDX-License-Identifier: GPL-2.0-only   (kernel, SoC, drivers, boards, services, tools, docs)
-SPDX-License-Identifier: MIT            (sdk/ only)
+SPDX-License-Identifier: GPL-2.0-only   (kernel, SoC, drivers, boards, services, products, tools, tests, docs)
+SPDX-License-Identifier: MIT            (sdk/, apps/, and the parts of ui/ an app builds on)
 Copyright (c) the MUNIX contributors
 ```
-in the comment syntax of the file. GPL-2.0-only files are covered by the MUNIX module and
+A new file takes the licence of the files beside it. GPL-2.0-only files are covered by the MUNIX module and
 application exception (COPYING); by contributing to them you agree that your contribution is
 covered by it too. SDK files must not include GPL kernel headers.
 
@@ -103,10 +143,5 @@ frame-buffer order). Say what a change costs in bytes and cycles.
   IDB area (physical sectors 0x0000-0x1FFF).
 * Never load code or data into the loader-owned RAM (0x0304A000-0x0304FFFF,
   0x03088000-0x0308FFFF); `tools/gen.py` and `tools/mkimage.py` enforce this.
-* Never drive GPIO0_14 (USB switch) or GPIO1_0 (charge control); never make D-pad Right
+* Never drive GPIO0_14 (USB switch) or GPIO1_0 (its role isn't settled; the charger may depend on it); never make D-pad Right
   a boot-time action key (it is the loader key).
-
-## Before sending a change
-```
-make test && make
-```

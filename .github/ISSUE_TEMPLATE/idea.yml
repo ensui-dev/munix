@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+name: An idea or a change you'd like to make
+description: Before you write the code, so that we can talk about its cost.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What is missing, and for whom
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How it could work
+      description: Roughly, and what it may cost in memory if you know.
+  - type: checkboxes
+    id: self
+    attributes:
+      label: Who does it
+      options:
+        - label: I'd like to do this myself.

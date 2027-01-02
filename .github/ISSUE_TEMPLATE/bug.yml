@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+name: Something doesn't work
+description: A fault in MUNIX, in an app, in the builder or in the tools.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen instead
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How to see it
+      description: The steps, and the file or card that causes it. Describe a music file by its format if you can't share it.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did you see it
+      options: ["on a player", "in ap30emu", "while building or testing", "in the builder", "by reading the code"]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The commit, or the sha256 of the image.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or photo of the screen
+      description: No serial numbers, no names of people, no Bluetooth addresses.

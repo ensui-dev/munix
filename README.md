@@ -202,7 +202,10 @@ See [docs/building.md](docs/building.md) and, before putting anything on a devic
 * `research/libxaac/`: Apache-2.0 (built with the Apache-2.0 libxaac sources; never part of an image).
 
 Every source file states its licence in an `SPDX-License-Identifier` line.
-Contributions: Developer Certificate of Origin, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Taking part
+Everybody is welcome: [CONTRIBUTING.md](CONTRIBUTING.md) says where to start, with or without a player. Security problems:
+[SECURITY.md](SECURITY.md). How we treat each other: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md).
 
 ## Clean-room note
 MUNIX is written from behavioural specifications, the public Rockchip TRM and datasheets,

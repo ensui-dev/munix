@@ -3,7 +3,7 @@
 # Who owns what
 
 MUNIX is worked on in four areas. Each area changes only its own paths; a change in another area's path is asked
-of that area. Since 2026-12-24.
+of that area. Since 2026-12-24. This is how the regular work is divided; **a pull request from outside may touch any path.**
 
 | Area | Paths |
 |---|---|
