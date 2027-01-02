@@ -18,6 +18,7 @@ _Static_assert(MSHC_WRITE_MAX >= XS_WIDE, "the library writes this many sectors 
 #endif
 
 _Static_assert((int)PLAYER_CANT_FORMAT == LIB_N_FORMAT && (int)PLAYER_CANT_SOUND == LIB_N_SOUND, "the same reasons");
+_Static_assert(AP30_CARD_SILENT == 1 && AP30_CARD_UNKNOWN == 2 && AP30_CARD_NEW == 3, "libapp_ops.trouble");
 static struct library lib;
 struct library *ap30_library(void) { return &lib; }
 
@@ -28,7 +29,7 @@ _Static_assert(LIBRARY_PLAY_DEPTH <= SET_RES_DEPTH && LIBRARY_PLAY_WORDS == SET_
 static void start(void)
 {
     static struct library_conf conf = { .prio = 5, .playing = playing, .pace = ap30_pace, .computer = ap30_computer,
-                                         .may_change = ap30_may_change, .cant = player_cant };
+                                         .may_change = ap30_may_change, .cant = player_cant, .trouble = ap30_card_trouble };
     static const struct library_play_conf play = { &lib, ap30_playing_where, ap30_playing_folder, before };
     static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept,
                                              library_play_waiting };

@@ -240,7 +240,15 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     power cut after 3 to 16,450 written sectors (15 runs), full cards, damaged indexes, songs added and removed, music
     started during the first reading. Not tried on a device yet: FAT32, full or write-protected cards.
   * A folder that can't be read is left out and counted (`bad_folders`), and tried again at the next start.
+  * A folder on a damaged card that holds one it lies in itself isn't gone into again (M-217).
   * Files the player can't play are listed, dimmed, with the reason.
+  * **Japanese names** stand where their reading belongs, if the file has one: the tags for sorting of ID3 (`TSOT`, `TSOP`,
+    `TSOA`, `TSO2`), Vorbis comments (`TITLESORT`, `ARTISTSORT`, `ALBUMSORT`, `ALBUMARTISTSORT`) and M4A (`sonm`, `soar`,
+    `soal`, `soaa`), when they begin with kana. The first 15 kana count. Search finds such a name by its reading too. The name
+    is shown as it is. Without such a tag, kanji come in the order of their character codes. An index made by an older
+    version is made again once.
+  * Why there are no lists: an app is told whether no card is in, a card doesn't answer, or what is on it can't be read
+    (`LIB_P_SILENT`, `LIB_P_UNKNOWN`, `munix/svc_library.h`), once it has stayed so for 2 s.
 * **Playlists (`products/ap30-player/playlists`):** the `.m3u` and `.m3u8` files on the card are lists of the library, by
   name. They are read when the library is, and only read. An entry is the song at its path; if
   there is none, the one song with that file name in a folder of that name. Others are left out. At most 256 lists.
@@ -430,8 +438,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 cb4badc724603cf90269680cc16154d293591e4a96d0f2e4b9b9ce117c90444a. The version before
-this one is 16a1a0c0e67d6d3734d912d90d36856834e9a879258e5c0eb562be5d65693c8f.
+Image sha256 8923eb112acbbb009ccd0b3b5a41fba8c462822c7ff0861ee3d75fa25dac74da. The version before
+this one is cb4badc724603cf90269680cc16154d293591e4a96d0f2e4b9b9ce117c90444a.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

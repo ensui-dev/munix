@@ -68,6 +68,7 @@ static int w_next(void *c, struct lb_ent *e)
             uint64_t n = (f->size + 511u) / 512u;
             if (f->contiguous && n > 0x7FFFFFu) continue;        /* (exFAT: 256 MB at most) */
             e->dir = 1;
+            if (f->cluster == w->v->root) e->cluster = 0;        /* (damage: the top folder again) */
             e->run = f->contiguous ? (uint32_t)n : 0;
             return 1;                                            /* (its time says nothing about what is in it) */
         }

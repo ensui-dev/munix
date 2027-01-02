@@ -40,6 +40,9 @@ struct libapp_ops {
     void (*changed)(void);                       /* APP_EV_LIBRARY */
     void (*also)(void);                          /* from libapp_work between two files, but not while the lists are
                                                     sorted; about 700 bytes of stack are free for it. May be 0 */
+    int (*trouble)(void);                        /* there is no volume: 0 no card either, 1 a card is in but doesn't answer, 2 it
+                                                    answers, without a file system we know, 3 it is in and hasn't been tried yet. Asked again and again: what is known,
+                                                    at once; told when it has stayed so for 2 s. May be 0 */
 };
 
 /* the favourites as one of the lists (services/appsrv/library_favs), or whoever keeps some. Any task, under the library's
@@ -79,6 +82,7 @@ struct libapp {
     uint32_t now[2];                             /* the identity of the card's song that plays, 0 0: none (the product's) */
     /* The card is the first choice. One without an index stays with the one the home has for it (until LIB_UPDATE), and what
        can't be written on the card is written there. An index at home goes once the card's was found good at a mount */
+    uint8_t why, why_n;                          /* what trouble() said last, and how often in a row */
     uint8_t at_card, card_no, card_had, stuck;   /* f is the card's; it can't be written to; it has lists all the same;
                                                     nor can the home (LIB_P_*): the card's old lists stay */
     struct fsw_sound sound;                      /* f.v was marked as not cleanly removed, and is all right */

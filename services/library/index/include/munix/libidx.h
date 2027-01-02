@@ -62,6 +62,8 @@ struct li_name {                        /* 32 bytes */
                                            name's. Album: its artist, or LR_NONE */
     uint32_t zero[3];
 };
+#define LI_READING 1                    /* in LI_TEXTS, the first byte of a text that is the reading of the one in front of it: where
+                                           names are put in order and looked for, never shown */
 #define LI_YEAR   22u                   /* and the letter: from this bit on */
 #define LI_TAGGED 0x40000000u           /* the album's artist comes from an album artist tag */
 

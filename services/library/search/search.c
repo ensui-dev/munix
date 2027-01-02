@@ -8,21 +8,14 @@
 #define TRY(x) do { int e_ = (x); if (e_) return e_; } while (0)
 
 /* the next character that counts, 0: the end. More are alike here than where names are sorted: signs, spaces and
-   accents that stand alone don't count, and kana are the same with and without their marks, and small */
+   accents that stand alone don't count. Kana come without their marks from col_next */
 static uint32_t next(struct col_walk *w, int signs)
 {
-    /* U+3041-3093: s = small, v and p = with a mark; the plain one is the next, the one before, two before */
-    static const char kana[] = "s.s.s.s.s..v.v.v.v.v.v.v.v.v.v.v.vs.v.v.v."
-                               ".....vp.vp.vp.vp.vp.....s.s.s......s.....";
     uint32_t c;
     while ((c = col_next(w)) != 0) {
         uint32_t v = c & 0xFFFFFFu;
         if (c >> 24 == 0 && !signs && !(v > '0' && v <= '9' + 1)) continue;      /* (col_next's signs are one up) */
-        if ((v >= 0x300 && v < 0x370) || v == 0x3099 || v == 0x309A) continue;
-        if (v >= 0x3041 && v < 0x3041 + sizeof kana - 1u) {
-            char k = kana[v - 0x3041];
-            c = k == 's' ? c + 1u : k == 'v' ? c - 1u : k == 'p' ? c - 2u : c;
-        } else if (v == 0x3094) c -= 0x3094 - 0x3046;            /* vu; the small ka and ke are too rare */
+        if (v >= 0x300 && v < 0x370) continue;
         break;
     }
     return c;
@@ -31,7 +24,7 @@ static uint32_t next(struct col_walk *w, int signs)
 uint32_t ls_text(struct ls_text *k, const char *s)
 {
     for (k->signs = 0; ; k->signs = 1) {
-        struct col_walk w = { (const uint8_t *)s, 0 };
+        struct col_walk w = { (const uint8_t *)s, 0, 0, 0 };
         while (*w.p == ' ') w.p++;
         for (k->n = 0; k->n < LS_MOST && (k->c[k->n] = next(&w, k->signs)) != 0; k->n++) { }
         if (k->n || k->signs) return k->n;
@@ -40,7 +33,7 @@ uint32_t ls_text(struct ls_text *k, const char *s)
 
 static int has(const struct ls_text *k, const char *s)
 {
-    struct col_walk w = { (const uint8_t *)s, 0 };
+    struct col_walk w = { (const uint8_t *)s, 0, 0, 0 };
     for (uint32_t c; (c = next(&w, k->signs)) != 0;) {
         if (c != k->c[0]) continue;
         struct col_walk v = w;
@@ -87,19 +80,23 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
 {
     static const uint8_t bit[] = { [LIB_R_SONG] = LS_SONGS, [LIB_R_ARTIST] = LS_ARTISTS, [LIB_R_ALBUM] = LS_ALBUMS };
     uint32_t end = lq_meta(q)->songs && k->n ? q->x->part[LI_TEXTS].bytes / 4u : 0, i = *at;
+    uint32_t name = LIB_NOROW;                   /* where the name in front lies; its reading may follow */
     while (i < end) {
         union { uint32_t w[TAGS_LIB_TEXT / 4u]; char s[TAGS_LIB_TEXT]; } t;
         uint32_t n = 0, w, from = i;
         do {
             if (i % 128u == 0) {
-                if (!*sectors) { *at = from; return 0; }
+                if (!*sectors) { *at = name != LIB_NOROW ? name : from; return 0; }
                 --*sectors;
             }
             if (lq_get(q, LI_TEXTS, i++, &w, 4)) return LQ_EIO;
             if (n < TAGS_LIB_TEXT / 4u) t.w[n++] = w;
         } while (!((w - 0x01010101u) & ~w & 0x80808080u) && i < end);    /* (until a byte of it is zero) */
         t.s[n * 4u - 1u] = 0;
-        if (!has(k, t.s)) continue;
+        int reading = t.s[0] == LI_READING;
+        if (reading) { from = name; name = LIB_NOROW; }
+        else name = from;
+        if (from == LIB_NOROW || !has(k, t.s)) continue;     /* (a reading whose name was found: once is enough) */
         int e = whose(q, from, h);
         if (e < 0) return e;
         if (e && (kinds & bit[h->kind])) { *at = i; return 1; }

@@ -105,7 +105,8 @@ static void put_text(char *field, uint32_t cap, int dots, const uint8_t *p, uint
     field[o.n] = 0;
 }
 
-enum { F_TITLE, F_ARTIST, F_ALBUM, F_ALBUM_ARTIST, F_GENRE, F_TRACK, F_YEAR, F_DISC, F_NONE };
+enum { F_TITLE, F_ARTIST, F_ALBUM, F_ALBUM_ARTIST, F_GENRE, F_TRACK, F_YEAR, F_DISC,
+       F_SORT, F_SORT_LAST = F_SORT + 3, F_NONE };       /* F_SORT + F_TITLE .. F_ALBUM_ARTIST */
 static char *lib_field(struct tags_lib *l, unsigned f)
 {
     return f == F_TITLE ? l->title : f == F_ARTIST ? l->artist : f == F_ALBUM ? l->album :
@@ -127,6 +128,10 @@ static void field(struct src *s, struct tags *t, unsigned f, const uint8_t *p, u
 {
     struct tags_lib *l = s->lib;
     if (f == F_NONE) return;
+    if (f >= F_SORT) {
+        if (l) put_text(l->sort[f - F_SORT], TAGS_SORT_TEXT, 0, p, n, enc);
+        return;
+    }
     if (f >= F_TRACK) {
         char tmp[16];
         put_text(tmp, sizeof tmp, 0, p, n, enc);
@@ -141,7 +146,8 @@ static void field(struct src *s, struct tags *t, unsigned f, const uint8_t *p, u
 }
 
 /* the names a kind of tag gives the fields, in the order of F_*: "" = none */
-static unsigned which(const void *id, const char *names, unsigned n)
+#define which(id, names, n) which_(id, names "" , n + 0u * sizeof(char[sizeof(names) == F_NONE * (n) + 1u ? 1 : -1]))
+static unsigned which_(const void *id, const char *names, unsigned n)
 {
     for (unsigned f = 0; f < F_NONE; f++, names += n)
         if (same(id, names, n)) return f;
@@ -154,7 +160,8 @@ static void id3_frame(struct src *s, struct tags *t, const char *id, uint8_t *d,
     unsigned enc = d[0] <= 3 ? d[0] : 0;
     const uint8_t *p = d + 1;
     uint32_t m = n - 1;
-    unsigned f = id[3] ? which(id, "TIT2TPE1TALBTPE2TCONTRCKTDRCTPOS", 4) : which(id, "TT2TP1TALTP2TCOTRKTYETPA", 3);
+    unsigned f = id[3] ? which(id, "TIT2TPE1TALBTPE2TCONTRCKTDRCTPOSTSOTTSOPTSOATSO2", 4) :
+                       which(id, "TT2TP1TALTP2TCOTRKTYETPATSTTSPTSATS2", 3);
     if (id[3] && same(id, "TYER", 4)) f = F_YEAR;
     field(s, t, f, p, m, enc);
     if (f == F_GENRE && s->lib) s->genre(s->lib->genre, -1);
@@ -375,12 +382,12 @@ static void vorbis(struct src *s, uint32_t p, uint32_t len, struct tags *t)
         if (get(s, p, c, n)) return;
         p += cl;
         static const char *const keys[] = { "TITLE", "ARTIST", "ALBUM", "ALBUMARTIST", "GENRE", "TRACKNUMBER", "DATE",
-                                            "DISCNUMBER", "ALBUM ARTIST" };
-        for (unsigned k = 0; k < 9; k++) {
+                                            "DISCNUMBER", "TITLESORT", "ARTISTSORT", "ALBUMSORT", "ALBUMARTISTSORT", "ALBUM ARTIST" };
+        for (unsigned k = 0; k <= F_NONE; k++) {
             if (!key_is(c, n, keys[k])) continue;
             uint32_t kl = 0;
             while (keys[k][kl]) kl++;
-            unsigned f = k == 8 ? F_ALBUM_ARTIST : k;
+            unsigned f = k == F_NONE ? F_ALBUM_ARTIST : k;
             /* a field given several times (two artists): the first one, as with ID3v2 */
             if (seen & 1u << f) break;
             seen |= 1u << f;
@@ -447,7 +454,7 @@ static void riff(struct src *s, struct tags *t)
                 uint8_t *v = s->text;
                 uint32_t n = sl < FRAME_MAX ? sl : FRAME_MAX;
                 if (get(s, q, v, n)) return;
-                field(s, t, same(sh, "IPRT", 4) ? F_TRACK : which(sh, "INAMIARTIPRD----IGNRITRKICRD----", 4), v, n, 0);
+                field(s, t, same(sh, "IPRT", 4) ? F_TRACK : which(sh, "INAMIARTIPRD----IGNRITRKICRD--------------------", 4), v, n, 0);
                 q += sl + (sl & 1u);
             }
         } else if ((same(h, "id3 ", 4) || same(h, "ID3 ", 4)) && len >= 10) {
@@ -571,7 +578,7 @@ static void mp4(struct src *s, struct tags *t)
     uint32_t p = b.at, end = b.end;
     unsigned seen = 0;
     for (unsigned k = 0; k < 128u && box(s, p, end, &b); k++, p = b.end) {
-        unsigned f = which(b.id, "\251nam\251ART\251albaART\251gentrkn\251daydisk", 4);
+        unsigned f = which(b.id, "\251nam\251ART\251albaART\251gentrkn\251daydisksonmsoarsoalsoaa", 4);
         int genre = same(b.id, "gnre", 4), cover = same(b.id, "covr", 4);
         if ((f == F_NONE && !genre && !cover) || !box_in(s, b.at, b.end, "data", &d) || d.end - d.at < 8u ||
             get(s, d.at, h, 4)) continue;
@@ -611,6 +618,7 @@ int tags_read_more(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t, st
     struct src s = { .rd = rd, .ctx = ctx, .size = size, .budget = TAGS_BUDGET, .lib = l, .genre = genre, .text = work };
     if (l) {
         for (unsigned f = 0; f <= F_GENRE; f++) lib_field(l, f)[0] = 0;
+        for (unsigned f = 0; f < 4u; f++) l->sort[f][0] = 0;
         l->disc = 0;
     }
     t->title[0] = t->artist[0] = t->album[0] = 0;

@@ -78,7 +78,7 @@ static void say(struct libapp *la, unsigned state, unsigned problem, unsigned bu
     struct lib_vol n = la->st.vol[0];
     n.state = (uint8_t)state;
     n.problem = (uint8_t)problem;
-    n.on_card = problem == LIB_P_READ ||
+    n.on_card = problem >= LIB_P_READ || (state == LIB_ST_NONE && la->why) ||
                 (problem && problem != LIB_P_HOME && la->at_card && !la->stuck);     /* (stuck: the home's, with the card's old lists) */
     n.busy = (uint8_t)busy;
     n.need_mb = problem == LIB_P_ROOM || problem == LIB_P_PIECES ? (uint16_t)(la->need / 2048u) : 0;
@@ -432,6 +432,7 @@ static void run(struct libapp *la, struct work *k)
     fail(la, k, LIB_P_WRITE);
 }
 
+#define WHY_MS 2000u
 static uint32_t work(struct libapp *la)
 {
     struct fs_vol *v = la->card;
@@ -441,8 +442,11 @@ static uint32_t work(struct libapp *la)
         publish(la, 0, LIB_B_NO);
         la->gen = v->gen;
         settle(la, la->card_write != 0);
-        unsigned s = there ? LIB_ST_OPENING : LIB_ST_NONE;
-        if (la->st.vol[0].state != s) say(la, s, LIB_P_NONE, LIB_B_NO);
+        unsigned s = there ? LIB_ST_OPENING : LIB_ST_NONE, p = there || !la->ops->trouble ? 0 : (unsigned)la->ops->trouble();
+        if (p != la->why) la->why = (uint8_t)p, la->why_n = 0;
+        if (p && la->why_n < WHY_MS / IDLE_MS) la->why_n++, p = 0;       /* (a card that is only slow is tried again by then) */
+        p = p == 1u ? LIB_P_SILENT : p == 2u ? LIB_P_UNKNOWN : LIB_P_NONE;
+        if (la->st.vol[0].state != s || (!there && (la->st.vol[0].problem != p || la->st.vol[0].on_card != (la->why != 0)))) say(la, s, p, LIB_B_NO);
         if (!there) return IDLE_MS;
     }
     if (la->ops->computer()) {                   /* (it only reads, as we do: an index there is stays in use) */

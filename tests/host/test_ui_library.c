@@ -830,6 +830,29 @@ static void run(int theme)
     srv.vol[1].state = LIB_ST_EMPTY; srv.c_state++;          /* (it's the card that is missed) */
     news();
     CHECK(lops.msg(0, t) && !strcmp(t[0], "No card."));
+    /* a card is in all the same: nothing said against it while that isn't sure, then what is the matter */
+    {
+        static const struct { uint8_t p; const char *t[3], *val; } w[] = {
+            { LIB_P_NONE, { "One moment", "", 0 }, "One moment" },
+            { LIB_P_SILENT, { "The card doesn't answer.", "Take it out and back in.", 0 }, "No answer" },
+            { LIB_P_UNKNOWN, { "Can't read this card.", "Damaged or from another device.", "Nothing on it was changed." }, "Can't read" },
+        };
+        srv.vol[0].on_card = 1;
+        for (unsigned q = 0; q < sizeof w / sizeof w[0]; q++) {
+            char val[24] = "";
+            srv.vol[0].problem = w[q].p; srv.c_state++;
+            news();
+            CHECK(lops.msg(0, t) && lops.count(0) == 2 && is(0, "Folders") && is(1, "Settings"));
+            for (int i = 0; i < 3; i++) {
+                CHECK(!t[i] == !w[q].t[i] && (!t[i] || !strcmp(t[i], w[q].t[i])));
+                CHECK(!t[i] || ui_text_width(sh.u.ty->caption, t[i]) <= W - 2 * 16);
+            }
+            CHECK(!lops.again(0, 0, val, sizeof val) && !strcmp(val, w[q].val));
+        }
+        srv.vol[0].on_card = 0; srv.vol[0].problem = 0; srv.c_state++;
+        news();
+        CHECK(lops.msg(0, t) && !strcmp(t[0], "No card."));
+    }
     srv.vol[1].state = LIB_ST_NONE; srv.c_state++;
     srv.vol[0].state = LIB_ST_EMPTY;
     news();

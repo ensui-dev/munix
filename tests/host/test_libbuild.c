@@ -26,7 +26,7 @@ static uint32_t rnd(uint32_t n) { rnd_s = rnd_s * 1103515245u + 12345u; return (
 /* ---- the volume */
 struct file { int dir; char name[100]; struct lb_tags t; uint32_t size, time, cluster; int gone; };
 static struct file files[MAXN];
-static struct { int parent; char name[40]; int bad; } dirs[MAXD];
+static struct { int parent; char name[40]; int bad, again; } dirs[MAXD];   /* again: 1 + a folder above it (or itself) that it seems to hold */
 static int nfiles, ndirs;
 static int cur_dir, at_dir, at_file, dir_files[MAXD + 1], *list;  /* files by folder */
 static uint32_t calls, stop_at, tag_reads, opens, appears_at;     /* the last file is there from that opening on */
@@ -46,6 +46,7 @@ static void volume(void)                         /* after a change */
 }
 static struct lb b;
 static int building;                             /* (not lb_same) */
+static int fresh;                                /* every tag was read for this index (an update keeps the readings it has) */
 static uint32_t given;                           /* songs handed out while they are counted: to_read isn't known */
 static int w_open(void *c, const struct li_folder *f)
 {
@@ -81,6 +82,10 @@ static int w_next(void *c, struct lb_ent *e)
             at_dir++;
             return 1;
         }
+    if (dirs[cur_dir].again && at_dir++ == ndirs) {
+        *e = (struct lb_ent){ .name = "again", .cluster = (uint32_t)dirs[cur_dir].again - 1u, .run = (uint32_t)(dirs[cur_dir].again - 1) % 5u, .dir = 1 };
+        return 1;
+    }
     return LB_WALK_END;
 }
 static int w_tags(void *c, const struct lb_ent *e, struct lb_tags *t)
@@ -95,7 +100,7 @@ static int w_tags(void *c, const struct lb_ent *e, struct lb_tags *t)
 }
 static const struct lb_walk walk = { w_open, w_next, w_tags, 0 };
 
-static int add_dir(int parent, const char *name) { dirs[ndirs].parent = parent; dirs[ndirs].bad = 0; strcpy(dirs[ndirs].name, name); return ndirs++; }
+static int add_dir(int parent, const char *name) { dirs[ndirs].parent = parent; dirs[ndirs].bad = dirs[ndirs].again = 0; strcpy(dirs[ndirs].name, name); return ndirs++; }
 static struct file *add_file(int dir, const char *name)
 {
     struct file *f = &files[nfiles++];
@@ -168,7 +173,7 @@ static void setup(void)
     keep = x.cur < 0 ? 9u : (uint32_t)x.cur;
 }
 static int same(void) { setup(); writes_ok = building = 0; return lb_same(&b); }
-static int build(int all) { setup(); writes_ok = building = 1; int r = lb_build(&b, all); CHECK(buf[(late > nbuf ? late : nbuf) * 128u] == 0xC0FFEE00u); return r; }
+static int build(int all) { setup(); fresh = all; writes_ok = building = 1; int r = lb_build(&b, all); CHECK(buf[(late > nbuf ? late : nbuf) * 128u] == 0xC0FFEE00u); return r; }
 
 /* ---- the index read back, whole */
 static uint8_t part[LI_PARTS][DISK * 256];
@@ -201,6 +206,19 @@ static const char *txt(uint32_t place)
     return (const char *)part[LI_TEXTS] + o;
 }
 
+static const char *reading(uint32_t place)       /* of the text at place, or NULL: lies behind it, after a byte of its own */
+{
+    uint32_t o = (place & LR_TITLE_MAX) * 4u + ((uint32_t)strlen(txt(place)) / 4u + 1u) * 4u;
+    const char *s = (const char *)part[LI_TEXTS] + o;
+    return o < x.part[LI_TEXTS].bytes && *s == LI_READING ? s + 1 : 0;
+}
+static const char *goes_by(uint32_t place) { const char *s = reading(place); return s ? s : txt(place); }
+static int in_order(uint32_t a, uint32_t c)      /* as the names go by; read alike: as they are */
+{
+    int d = col_cmp(goes_by(a), goes_by(c));
+    return d ? d : col_cmp(txt(a), txt(c));
+}
+
 static struct file *song_file[MAXN];             /* the walk's order, as the design says */
 static int nsong;
 static void number(void)
@@ -229,7 +247,7 @@ static int rule(uint32_t i, uint32_t k, unsigned order)
     int c = 0;
     lr_unpack(p, &s);
     lr_unpack(q, &t);
-    if (order == LI_BY_TITLE) c = col_cmp(txt(lr_title(p)), txt(lr_title(q)));
+    if (order == LI_BY_TITLE) c = in_order(lr_title(p), lr_title(q));
     if (order == LI_BY_GENRE) c = by(p->genre, q->genre);
     if (!c && (order == LI_BY_GENRE || order == LI_BY_ARTIST)) {
         c = by(whose(i), whose(k));
@@ -250,6 +268,7 @@ static int rule(uint32_t i, uint32_t k, unsigned order)
     return c ? c : by(i, k);
 }
 
+static uint32_t readings_seen, names_read;
 static void verify(void)
 {
     static const uint8_t kinds[3] = { LI_ARTISTS, LI_ALBUMS, LI_GENRES };
@@ -272,7 +291,10 @@ static void verify(void)
     const uint32_t cnt[3] = { m.artists, m.albums, m.genres };
     for (unsigned k = 0; k < 3; k++) {
         CHECK(x.part[kinds[k]].bytes == (cnt[k] + 2u) * 32u);
-        for (uint32_t i = 1; i < cnt[k]; i++) CHECK(col_cmp(txt(nam(kinds[k], i - 1u)->text), txt(nam(kinds[k], i)->text)) <= 0);
+        for (uint32_t i = 1; i < cnt[k]; i++) {
+            CHECK(in_order(nam(kinds[k], i - 1u)->text, nam(kinds[k], i)->text) <= 0);
+            if (k != 1u) CHECK(!same_name(txt(nam(kinds[k], i - 1u)->text), txt(nam(kinds[k], i)->text)));
+        }
         for (uint32_t i = 0; i <= cnt[k]; i++) CHECK(nam(kinds[k], i)->first <= nam(kinds[k], i + 1u)->first);
         CHECK(nam(kinds[k], cnt[k] + 1u)->first == n);
         for (uint32_t i = 0; i < cnt[k] && k != 1u; i++)
@@ -307,6 +329,32 @@ static void verify(void)
             if (*t[3]) CHECK(same_name(txt(nam(LI_ARTISTS, a->link)->text), t[3]));
         }
     }
+    /* readings: a title's is its file's; a name's the first of those its songs' files give */
+    static const char *first[3][MAXN];
+    memset(first, 0, sizeof first);
+    for (uint32_t i = 0; i < n; i++) {
+        struct tags_lib t = song_file[i]->t.text;
+        const struct lib_rec *r = rec(i);
+        nm_trim(t.title); nm_trim(t.artist); nm_trim(t.album); nm_trim(t.album_artist);
+        const char *is = reading(lr_title(r));
+        int has = *t.title && col_reading(t.title, t.sort[0]);
+        CHECK(has ? is && !strcmp(is, t.sort[0]) : !is);
+        readings_seen += (uint32_t)has;
+        const struct { const char *name, *sort; uint32_t num; int k; } w[3] = {
+            { t.artist, song_file[i]->t.text.sort[1], r->artist, 0 }, { t.album, song_file[i]->t.text.sort[2], r->album, 1 },
+            { t.album_artist, song_file[i]->t.text.sort[3], *t.album && *t.album_artist ? nam(LI_ALBUMS, r->album)->link : LR_NONE, 0 } };
+        for (unsigned k = 0; k < 3; k++) {
+            if (!*w[k].name || w[k].num == LR_NONE || !col_reading(w[k].name, w[k].sort)) continue;
+            const char **f = &first[w[k].k][w[k].num];
+            if (!*f || col_cmp(w[k].sort, *f) < 0) *f = w[k].sort;
+        }
+    }
+    for (unsigned k = 0; k < 3 && fresh; k++)
+        for (uint32_t i = 0; i < cnt[k]; i++) {
+            const char *is = reading(nam(kinds[k], i)->text);
+            CHECK(first[k][i] ? is && !strcmp(is, first[k][i]) : !is);
+            names_read += is != 0;
+        }
     /* an album: its songs, year, artist */
     for (uint32_t a = 0; a < m.albums; a++) {
         const struct li_name *p = nam(LI_ALBUMS, a);
@@ -360,8 +408,8 @@ static void verify(void)
         uint32_t row = 0;
         for (unsigned c = 0; c < COL_LETTERS; c++) {
             for (; row < rows[l]; row++) {
-                const char *s = l == 0 ? txt(lr_title(rec(u32s(LI_BY_TITLE)[row]))) : l == 1 ? txt(nam(LI_ARTISTS, u16s(LI_SHOWN)[row])->text) :
-                                txt(nam(l == 2 ? LI_ALBUMS : LI_GENRES, row)->text);
+                const char *s = l == 0 ? goes_by(lr_title(rec(u32s(LI_BY_TITLE)[row]))) : l == 1 ? goes_by(nam(LI_ARTISTS, u16s(LI_SHOWN)[row])->text) :
+                                goes_by(nam(l == 2 ? LI_ALBUMS : LI_GENRES, row)->text);
                 if (col_letter(s) >= c) break;
             }
             CHECK(t[c] == row);
@@ -374,6 +422,17 @@ static const char *const words[] = { "love", "Night", "the", "Blue", "\xC3\x89to
     "\xE3\x82\xB5\xE3\x83\xA8", "42", "(live)", "zero", "Quiet", "motion", "Ærø", "river", "one" };
 static void phrase(char *to, unsigned n) { *to = 0; while (n--) { strcat(to, words[rnd(16)]); if (n) strcat(to, " "); } }
 static int one_spelling;                         /* (an update keeps the spelling the index has) */
+static int japanese;                             /* so many of mixed()'s files in 10 */
+static void spelled(char *name, char *sort)      /* readings that fit, that differ, that don't count, none */
+{
+    static const char *const n[6] = { "夜空", "「恋」", "24時間", "あの夏", "Love 恋", "星々 live" };
+    static const char *const r[6][3] = { { "よぞら", "ヤクウ", "Yozora" }, { "こい", "れん", "「こい" }, { "にじゅうよじかん", "ニジュウ", "" },
+                                         { "あのなつ", "アノナツ", "ano" }, { "らぶこい", "ラブ", "L" }, { "ほしぼし", "ホシボシ", " ほし " } };
+    unsigned i = rnd(6);
+    strcpy(name, n[i]);
+    *sort = 0;
+    if (rnd(3)) strcpy(sort, r[i][rnd(3)]);
+}
 static void mixed(int nd, int nf)                /* anything goes */
 {
     char s[100], a[8][40], al[8][40];
@@ -394,6 +453,13 @@ static void mixed(int nd, int nf)                /* anything goes */
         if (rnd(3)) f->t.track = (uint16_t)rnd(30);
         if (rnd(3)) f->t.year = (uint16_t)(1950 + rnd(80));
         if (!rnd(3)) t->disc = (uint8_t)rnd(4);
+        if ((int)rnd(10) < japanese) {
+            spelled(t->title, t->sort[0]);
+            spelled(t->artist, t->sort[1]);
+            if (rnd(2)) spelled(t->album, t->sort[2]);
+            if (rnd(2)) spelled(t->album_artist, t->sort[3]);
+            for (unsigned k = 0; k < 4; k++) nm_trim(t->sort[k]);
+        }
     }
     volume();
 }
@@ -537,7 +603,8 @@ static void going_on(int first)
             if (!cut && f % 5u) CHECK(tag_reads <= before + tags && (before < 2u * LB_SAVE_EVERY || tag_reads <= tags + LB_SAVE_EVERY ||
                                       tag_reads == before + tags));       /* (all again: stopped in the finals) */
         }
-    CHECK(saved > all);                          /* most of the 2 * all went on */
+    CHECK(saved > (japanese ? all / 3u : all));  /* most of the 2 * all went on; not once files that disagree about a reading
+                                                    were put right */
     what = first ? "changed in between, first" : "changed in between, update";
     for (uint32_t f = 30; f < all; f += 7) {
         memcpy(disk, start, sizeof start);
@@ -750,6 +817,31 @@ int main(int argc, char **argv)
     one_spelling = 0;
     nbuf = 10;
     late = 24;                                   /* (as the player has it) */
+    what = "readings";
+    for (int n = 0; n < 60; n++) {
+        static const uint32_t bufs[3] = { 9, 10, 24 };
+        nbuf = bufs[n % 3];
+        late = n % 2 ? 24 : 0;
+        japanese = 1 + n % 10;
+        card(1500, 1200);
+        mixed(1 + (int)rnd(10), 1 + (int)rnd(400));
+        CHECK(build(1) == LB_OK);
+        verify();
+        for (int k = 0; k < 2; k++) {            /* an update: a name's reading may be one that no file has any more */
+            change();
+            CHECK(build(0) == LB_OK);
+            verify();
+        }
+        CHECK(build(1) == LB_OK);
+        verify();
+        b.serial = 0;
+    }
+    CHECK(readings_seen > 5000u && names_read > 500u);
+    nbuf = 10;
+    late = 24;
+    japanese = 3;
+    going_on(0);
+    japanese = 0;
     what = "a change of each kind is seen";
     card(1200, 900);
     mixed(10, 100);
@@ -787,6 +879,27 @@ int main(int argc, char **argv)
     CHECK(build(0) == LB_OK);
     verify();
     CHECK(m.folders == LI_DEPTH && m.left_folders == 1);
+    what = "folders that hold one above them";   /* (w_open would stop at the name "again") */
+    for (int n = 0; n < 60; n++) {
+        card(1500, 1200);
+        clear();
+        for (int i = 1; i < 120; i++) { char s[16]; snprintf(s, sizeof s, "d%d", i); add_dir(rnd(3) ? i - 1 - (int)rnd(i < 20 ? (uint32_t)i : 20u) : (int)rnd((uint32_t)i), s); }
+        for (int i = 0; i < 120; i++) strcpy(add_file((int)rnd(120), "a.mp3")->t.text.title, "t");
+        volume();
+        CHECK(build(1) == LB_OK);
+        verify();
+        uint32_t songs = m.songs, folders = m.folders, loops = 0;
+        for (int i = 0; i < 120; i++) {
+            if (rnd(4)) continue;
+            int up = i;
+            for (int k = (int)rnd(6); k && up; k--) up = dirs[up].parent;
+            dirs[i].again = 1 + up;
+            loops++;
+        }
+        CHECK(same() == LB_OK && build(0) == LB_OK);
+        verify();
+        CHECK(m.songs == songs && m.folders == folders && m.bad_folders == loops && same() == LB_SAME);
+    }
     what = "too little room";
     for (uint32_t c = 2; c < 200; c += 3)
         for (uint32_t s = 1; s < 200; s = s * 2u + 5u) {

@@ -126,7 +126,8 @@ struct lib_row {                        /* 124 bytes */
 };
 
 enum {
-    LIB_ST_NONE = 0,    /* the volume isn't there */
+    LIB_ST_NONE = 0,    /* the volume isn't there. `on_card` 1: a card is in all the same, and `problem` says what is the
+                           matter with it, LIB_P_NONE while that isn't sure yet (2 s) */
     LIB_ST_USB,         /* a computer has it */
     LIB_ST_OPENING,     /* its index is being looked for: under 0.2 s as a rule [est], show nothing yet */
     LIB_ST_FIRST,       /* no lists yet: songs are being read for the first time (`read` of `to_read`) */
@@ -146,6 +147,9 @@ enum {
     LIB_P_HOME,         /* the player's internal storage, where the lists are kept, can't be used */
     LIB_P_DAMAGED,      /* the folders where the lists are kept are damaged: a computer can repair them */
     LIB_P_READ,         /* the card can't be read (`on_card` is always 1) */
+    LIB_P_SILENT,       /* only with LIB_ST_NONE, like the next: a card is in, but it doesn't answer */
+    LIB_P_UNKNOWN,      /* it answers, but there is no file system on it that the player knows: damaged, or made for another
+                           device. Nothing on it was changed */
 };
 enum { LIB_FP_NONE = 0, LIB_FP_FULL, LIB_FP_NOT_KEPT };    /* LIB_FP_NOT_KEPT stays until the change is kept */
 /* lib_vol.busy, with LIB_ST_FIRST, LIB_ST_READY or LIB_ST_EMPTY */

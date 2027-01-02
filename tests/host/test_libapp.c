@@ -146,7 +146,9 @@ static void o_changed(void)
 }
 static uint32_t alsos;
 static void o_also(void) { alsos++; CHECK(!la.taken); }     /* it may lock the index itself */
-static const struct libapp_ops lops = { o_take, o_give, o_nap, o_computer, o_may_create, o_each, o_may_write, o_wrote, o_change, o_cant, o_changed, o_also };
+static int no_volume;                            /* why there is none */
+static int o_trouble(void) { CHECK(!vol.clusters && !la.taken); return no_volume; }
+static const struct libapp_ops lops = { o_take, o_give, o_nap, o_computer, o_may_create, o_each, o_may_write, o_wrote, o_change, o_cant, o_changed, o_also, o_trouble };
 
 static struct k_task me;
 static k_msg_t m;
@@ -1215,6 +1217,22 @@ static int test(int argc, char **argv)
         if (la.done && ops < nth) break;         /* (over before that access) */
         CHECK(!lent && !la.done);
         CHECK(libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_NONE && !la.st.vol[0].busy && view.x.cur < 0);
+        static const uint8_t why[6][2] = { { 1, LIB_P_SILENT }, { 2, LIB_P_UNKNOWN }, { 0, LIB_P_NONE }, { 3, LIB_P_NONE }, { 2, LIB_P_UNKNOWN }, { 1, LIB_P_SILENT } };
+        for (unsigned i = 0; i < 6u; i++) {      /* told once each time it changes, and gone when the card can be used */
+            no_volume = why[i][0];
+            unsigned was = la.st.vol[0].problem, in = la.st.vol[0].on_card, ev = (unsigned)events;
+            for (unsigned k = 0; k < 20u; k++) { /* 0 at once, a reason after 2 s: until then it is "no card" */
+                unsigned p = k < 8u ? LIB_P_NONE : why[i][1];
+                CHECK(libapp_work(&la) == 250u && la.st.vol[0].state == LIB_ST_NONE && la.st.vol[0].problem == p && la.st.vol[0].on_card == (why[i][0] != 0));
+            }
+            CHECK((unsigned)events - ev == (was || in != (why[i][0] ? 1u : 0u) ? 1u : 0u) + (why[i][1] != 0 ? 1u : 0u));
+            for (unsigned k = 0; k < 30u; k++) { /* one that comes and goes isn't told */
+                if (i != 2) break;
+                no_volume = k % 7u ? 1 : 0;
+                CHECK(libapp_work(&la) == 250u && !la.st.vol[0].problem);
+            }
+        }
+        no_volume = 0;
         out_at = 0;
         mount(0);
         CHECK(run(50) == 1);

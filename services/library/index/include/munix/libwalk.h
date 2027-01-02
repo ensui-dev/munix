@@ -26,14 +26,14 @@ struct lw {
                                            on: stop */
     uint8_t lists;                      /* give out playlists too */
     /* the walk's */
+    uint8_t top, lost;                  /* lost: reading a file failed */
     uint32_t gen;                       /* the volume's when the walk began */
     uint32_t at, n;                     /* the file's sectors in buf */
     uint32_t nx;
-    uint8_t top, lost;                  /* lost: reading a file failed */
     struct fs_extent x[LW_EXTENTS];
     struct fs_dir dir;
-    struct fs_entry ent, arg;
     struct tags tag;
+    struct fs_entry ent, arg;           /* (8-byte aligned: in this order nothing is lost between them) */
     uint8_t text[TAGS_WORK];            /* (here, not on the task's stack) */
 };
 

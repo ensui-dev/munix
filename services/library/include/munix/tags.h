@@ -55,14 +55,16 @@ typedef int (*tags_read_fn)(void *ctx, uint32_t off, void *dst, uint32_t n);
    the TAGS_* bits found (0 = no tags; the fields are then empty). */
 int tags_read(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t);
 
-/* the same, and what only the music library asks for: longer texts, the album artist, the genre (ID3's numbers as their
+/* the same, and what only the music library asks for: longer texts, the album artist, the names to sort by, the genre (ID3's numbers as their
    names; a file with several: the first) and the disc's number (0: none). A text too long for its field ends with
    U+2026, inside the size. work: the caller's, for one text (tags_read has it on its stack: 0.5 KB). */
 #define TAGS_LIB_TEXT 64u
+#define TAGS_SORT_TEXT 46u              /* 15 kana and the 0 */
 #define TAGS_WORK 512u
 struct tags_lib {
     char title[TAGS_LIB_TEXT], artist[TAGS_LIB_TEXT], album[TAGS_LIB_TEXT], album_artist[TAGS_LIB_TEXT];
     char genre[TAGS_LIB_TEXT];
+    char sort[4][TAGS_SORT_TEXT];       /* what the first four are to be sorted by (a Japanese name's reading, as a rule) */
     uint8_t disc;
 };
 int tags_read_lib(tags_read_fn rd, void *ctx, uint32_t size, struct tags *t, struct tags_lib *l,

@@ -26,7 +26,7 @@ static struct lib_status st;
 static int vol, stale;                           /* stale: a request found the lists changed */
 static uint32_t seen_id[2];                      /* the selected row's identity */
 static int seen_row;
-static char m1[48];
+static char m1[48];                              /* a line put together: for the home's message or a chosen app's help, never both on show */
 
 static void cat(char *d, unsigned n, const char *s)      /* whole characters only */
 {
@@ -142,7 +142,6 @@ static struct app_item *app;                     /* APPS_MAX of them, borrowed w
 static struct app_item app_end;                  /* the one that ended last, while app_ended says how */
 static uint8_t can_apps, app_ended, app_unsafe, app_go;
 static uint32_t app_n, app_cut, app_unread;     /* the apps in the list; more than fit; bit v: volume v not read to its end */
-static char h1[48];
 void ul_apps(int can) { can_apps = can != 0; }
 int ul_leaving(void) { return app_go; }
 static void apps_drop(void)
@@ -205,13 +204,13 @@ static void app_item(int i, struct ui_item *it, char *l, unsigned ls, char *val,
     cat(l, ls, app[i].name);
     if (!app[i].why) return;
     it->enabled = 0;
-    cat(val, vs, app[i].why < sizeof why / sizeof why[0] ? why[app[i].why] : "Can't run");
+    cat(val, vs, why[app[i].why < sizeof why / sizeof why[0] ? app[i].why : APP_WHY_KIND]);
 }
 static int l_help(void *c, int i, const char *t[2])
 {
     static const char again[] = "Copy it to the card again.";
     static const char *const why[][2] = {
-        [APP_WHY_OK] = { h1, "Function brings you back here." },
+        [APP_WHY_OK] = { m1, "Function brings you back here." },
         [APP_WHY_READ] = { "The card can't read this file.", again },
         [APP_WHY_NOT_APP] = { "There is no app in this file.", "" },
         [APP_WHY_CUT] = { "A part of this file is missing.", again },
@@ -230,24 +229,40 @@ static int l_help(void *c, int i, const char *t[2])
         return 1;
     }
     const struct app_item *a = &app[i];
-    h1[0] = 0;
-    cat(h1, sizeof h1, a->name);
-    if (app_ended >= APPS_END_CRASHED && app_same(a, &app_end)) {
-        if (app_unsafe) { t[0] = why[APP_WHY_UNSAFE][0]; t[1] = why[APP_WHY_UNSAFE][1]; return 1; }
+    int ended = app_ended >= APPS_END_CRASHED && app_same(a, &app_end);
+    unsigned y = ended && app_unsafe ? APP_WHY_UNSAFE : a->why;
+    m1[0] = 0;
+    cat(m1, sizeof m1, a->name);
+    if (ended && !app_unsafe) {
         int crash = app_ended == APPS_END_CRASHED;
-        cat(h1, sizeof h1, crash ? " had to be stopped." : " couldn't be started.");
-        t[0] = h1;
+        cat(m1, sizeof m1, crash ? " had to be stopped." : " couldn't be started.");
+        t[0] = m1;
         t[1] = crash ? "It failed or didn't answer." : again;
         return 1;
     }
-    cat(h1, sizeof h1, " ");
-    cat_year(h1, sizeof h1, a->version >> 16);
-    cat(h1, sizeof h1, ".");
-    cat_year(h1, sizeof h1, a->version >> 8 & 255u);
-    cat(h1, sizeof h1, a->vol ? ", in the player" : ", on the card");
-    t[0] = "It can't run on this player.";
-    t[1] = "";
-    if (a->why < sizeof why / sizeof why[0]) { t[0] = why[a->why][0]; t[1] = why[a->why][1]; }
+    cat(m1, sizeof m1, " ");
+    cat_year(m1, sizeof m1, a->version >> 16);
+    cat(m1, sizeof m1, ".");
+    cat_year(m1, sizeof m1, a->version >> 8 & 255u);
+    cat(m1, sizeof m1, a->vol ? ", in the player" : ", on the card");
+    if (y >= sizeof why / sizeof why[0]) y = APP_WHY_KIND;       /* (a reason this page doesn't know) */
+    t[0] = why[y][0];
+    t[1] = why[y][1];
+    return 1;
+}
+/* no volume of the card (LIB_ST_NONE): there is none, or what is the matter with the one that is in; put: what to do with none */
+static __attribute__((noinline)) int no_card(const struct lib_vol *v, const char *t[3], const char *put)
+{
+    const char *a = "No card.", *c = 0;
+    if (v->on_card) {
+        a = "One moment";                        /* (not sure yet) */
+        put = "";
+        if (v->problem == LIB_P_SILENT) { a = "The card doesn't answer."; put = "Take it out and back in."; }
+        if (v->problem == LIB_P_UNKNOWN) { a = "Can't read this card."; put = "Damaged or from another device."; c = "Nothing on it was changed."; }
+    }
+    t[0] = a;
+    t[1] = put;
+    t[2] = c;
     return 1;
 }
 static int apps_msg(const char *t[3])
@@ -258,7 +273,7 @@ static int apps_msg(const char *t[3])
     t[2] = "and copy the files onto your card.";
     if (!app) { t[0] = "Not enough memory just now."; t[1] = "Go back and try again."; t[2] = 0; }
     else if (st.vol[0].state == LIB_ST_USB) { t[0] = "Connected to a computer."; t[1] = "Unplug the cable to see your apps."; t[2] = 0; }
-    else if (st.vol[0].state == LIB_ST_NONE) { t[0] = "No card."; t[1] = "Put one in to use its apps."; t[2] = 0; }
+    else if (st.vol[0].state == LIB_ST_NONE) return no_card(&st.vol[0], t, "Put one in to use its apps.");
     else if (app_unread) { t[0] = "No apps found."; t[1] = "Not all files could be read."; t[2] = "Go back and try again."; }
     return 1;
 }
@@ -457,7 +472,7 @@ static int l_again(void *c, int go, char *val, unsigned vs)
         return can;
     }
     if (!vs) return can;
-    if (v->state == LIB_ST_NONE) cat(val, vs, "No card");
+    if (v->state == LIB_ST_NONE) cat(val, vs, !v->on_card ? "No card" : v->problem == LIB_P_SILENT ? "No answer" : v->problem == LIB_P_UNKNOWN ? "Can't read" : "One moment");
     else if (can && v->problem && v->problem != LIB_P_LEFT_OUT)
         cat(val, vs, v->problem == LIB_P_ROOM || v->problem == LIB_P_PIECES ? "Storage full" : "Failed");
     else if (asked) cat(val, vs, "Starting");
@@ -680,7 +695,7 @@ static int l_msg(void *c, const char *t[3])
         return 1;
     /* (the computer only reads: nothing to eject there, and ejecting would change nothing) */
     case LIB_ST_USB: t[0] = "Connected to a computer."; t[1] = "Unplug the cable to read your music."; return 1;
-    case LIB_ST_NONE: t[0] = "No card."; t[1] = "Put one in, or play from Folders."; return 1;
+    case LIB_ST_NONE: return no_card(v, t, "Put one in, or play from Folders.");
     case LIB_ST_EMPTY: t[0] = "No music on this card."; t[1] = "Copy some to it with a computer."; return 1;
     case LIB_ST_FAILED:
         if (asked) { t[0] = "Looking for your music"; t[1] = "You can play from Folders."; return 1; }

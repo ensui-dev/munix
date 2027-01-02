@@ -87,7 +87,7 @@ struct lb {
     int err;
     struct nm_table names[3];
     uint32_t sample[32];                /* of the names' hashes: how many different ones there are */
-    uint8_t nsample, thin, careful;
+    uint8_t nsample, thin, careful, readings;           /* readings: some name's entry has one */
     struct lb_tags tag;
 };
 

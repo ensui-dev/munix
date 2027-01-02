@@ -233,6 +233,7 @@ class TagsHost(unittest.TestCase):
         r = subprocess.run([self.exe, *paths], capture_output=True, timeout=120)
         self.assertEqual(r.returncode, 0, r.stderr.decode(errors="replace")[-2000:])
         rows = [x.split("|") for x in r.stdout.decode("utf-8").split("\n")[:-1]]
+        self.sorts = [tuple(x[-10:-6]) for x in rows]
         return [(*x[-6:-1], int(x[-1])) for x in rows]
 
     def test_library_fields(self):
@@ -248,6 +249,17 @@ class TagsHost(unittest.TestCase):
         self.assertEqual(got, [("T", "A", "B", "合唱団", "Rock", 2), ("T", "", "", "AA", "Shoegaze", 1),
                                ("T", "First", "", "AA", "Dub", 4), ("T", "", "", "Spaced", "", 1),
                                ("T", "", "", "", "Folk", 0), ("T", "A", "B", "", "Hard Rock", 0)])
+
+    def test_names_to_sort_by(self):
+        want = ("よぞら", "ほしのまい", "ナミ", "うみ")
+        ids = {2: ("TST", "TSP", "TSA", "TS2"), 3: ("TSOT", "TSOP", "TSOA", "TSO2"), 4: ("TSOT", "TSOP", "TSOA", "TSO2")}
+        files = [id3(v, [frame(v, k, text(3 if v == 4 else 1, s)) for k, s in zip(ids[v], want)]) + MP3_BODY for v in ids]
+        files.append(flac([k + "=" + s for k, s in zip(("TITLESORT", "artistsort", "AlbumSort", "ALBUMARTISTSORT"), want)]))
+        files.append(m4a([item(k, s.encode()) for k, s in zip(("sonm", "soar", "soal", "soaa"), want)]))
+        self.assertEqual(self.lib(*files), [("", "", "", "", "", 0)] * 5)
+        self.assertEqual(self.sorts, [want] * 5)
+        self.lib(flac(["TITLESORT=" + "あ" * 40, "TITLESORT=b"]), MP3_BODY)     # cut between characters; the first one counts
+        self.assertEqual(self.sorts, [("あ" * 15, "", "", ""), ("", "", "", "")])
 
     def test_genre_forms(self):
         want = {"17": "Rock", "(0)": "Blues", "(17)Rock": "Rock", "(4)Eurodisco": "Eurodisco", "(51)(39)": "Techno-Industrial",

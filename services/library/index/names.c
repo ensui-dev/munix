@@ -15,7 +15,7 @@ uint64_t nm_hash(uint64_t seed, const char *name)
 void nm_trim(char *name)
 {
     uint32_t a = 0, n = lr_strlen(name);
-    while (name[a] == ' ') a++;
+    while (name[a] && (uint8_t)name[a] <= ' ') a++;      /* (also what LI_READING would be taken for) */
     while (n > a && name[n - 1u] == ' ') n--;
     __builtin_memmove(name, name + a, n - a);
     name[n - a] = 0;

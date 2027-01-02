@@ -43,7 +43,7 @@ void nm_key(const char *name, uint64_t hash, uint8_t key[XS_KEY]);
 struct nm_io {
     /* col_key_from entry ent's text, from byte `from` on. 0 = ok */
     int (*more)(void *ctx, uint32_t ent, uint32_t from, uint8_t key[NM_MORE]);
-    /* < 0, 0, > 0 as entry a's text comes before b's (col_cmp). *err: set when one can't be read */
+    /* < 0, 0, > 0 as entry a's text comes before b's (col_cmp; of the texts they go by, then of the names). *err: set when one can't be read */
     int (*cmp)(void *ctx, uint32_t a, uint32_t b, int *err);
     /* the names in order: final number n (0, 1, ..) is entry ent's; key: its first NM_LETTERS bytes. 0 = go on */
     int (*out)(void *ctx, uint32_t n, uint32_t ent, const uint8_t *key);

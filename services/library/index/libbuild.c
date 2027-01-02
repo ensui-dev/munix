@@ -66,6 +66,21 @@ static int text_at(struct lb *b, unsigned r, uint32_t bufn, uint32_t place, char
     return LB_OK;
 }
 
+/* the text a name goes by where names are put in order: its reading, if it has one (1), or itself (0). < 0: b->err */
+static int sort_text(struct lb *b, unsigned r, uint32_t bufn, uint32_t place, char to[TAGS_LIB_TEXT])
+{
+    char s[TAGS_LIB_TEXT];
+    if (text_at(b, r, bufn, place, to)) return b->err;
+    place = (place & LR_TITLE_MAX) + lr_strlen(to) / 4u + 1u;
+    if (place >= b->w.part[LI_TEXTS].bytes / 4u) return 0;
+    const char *p = get(b, r, bufn, ix_part_sector(&b->w, LI_TEXTS), place, 4);
+    if (!p) return b->err;
+    if (*p != LI_READING) return 0;
+    if (text_at(b, r, bufn, place, s)) return b->err;
+    __builtin_memcpy(to, s + 1, TAGS_LIB_TEXT - 1u);
+    return 1;
+}
+
 /* ---- scratch runs written front to back (the parts have ix_s) */
 struct run { uint32_t at, n, *buf; };
 static int run_put(struct lb *b, struct run *r, const void *d, uint32_t size)
@@ -116,6 +131,23 @@ static int same(struct lb *b)
     return LB_SAME;
 }
 
+/* folder i of those found so far: its sector is written once it is full */
+static const struct li_folder *found(struct lb *b, const struct run *q, uint32_t i)
+{
+    return i / 16u == q->n / 16u ? (const struct li_folder *)(const void *)q->buf + i % 16u : get(b, 0, 2, q->at, i, sizeof(struct li_folder));
+}
+/* 1: the folder at `cluster` is f or one that f lies in, on a damaged volume: gone into, it would bring all its songs
+   again, LI_DEPTH times. < 0: b->err */
+static int inside(struct lb *b, const struct run *q, const struct li_folder *f, uint32_t cluster)
+{
+    if (!cluster) return 1;                      /* (the top folder) */
+    while (f->cluster != cluster) {
+        if (li_depth(f) < 2u) return 0;
+        if (!(f = found(b, q, f->parent))) return b->err;
+    }
+    return 1;
+}
+
 static __attribute__((noinline)) int count(struct lb *b, uint32_t *queued)
 {
     struct ix_s out;
@@ -126,10 +158,9 @@ static __attribute__((noinline)) int count(struct lb *b, uint32_t *queued)
     if (!e && !cap) e = LB_EROOM;
     if (!e) e = run_put(b, &q, &f, sizeof f);
     for (uint32_t i = 0; !e && i < q.n; i++) {
-        const void *p;
-        if (i / 16u == q.n / 16u) p = (const uint8_t *)q.buf + i % 16u * sizeof f;       /* not written yet */
-        else if (!(p = get(b, 0, 2, q.at, i, sizeof f))) return b->err;
-        __builtin_memcpy(&f, p, sizeof f);
+        const struct li_folder *p = found(b, &q, i);
+        if (!p) return b->err;
+        f = *p;
         uint32_t first = songs < LI_FIRST_MAX ? songs : LI_FIRST_MAX;
         f.first = (uint16_t)first;
         f.run |= first >> 16 << 26;
@@ -143,6 +174,8 @@ static __attribute__((noinline)) int count(struct lb *b, uint32_t *queued)
             if (t.list) { f.run |= LI_HAS_LISTS; continue; }
             if (!t.dir) { b->read = ++songs; continue; }
             if (li_depth(&f) + 1u >= LI_DEPTH || q.n >= cap) { b->m.left_folders++; continue; }
+            if ((e = inside(b, &q, &f, t.cluster)) < 0) return e;
+            if (e) { b->m.bad_folders++; e = 0; continue; }
             uint64_t c = lib_folder_id(id, name);
             g = (struct li_folder){ .id = { (uint32_t)c, (uint32_t)(c >> 32) }, .name = name, .cluster = t.cluster,
                                     .run = (t.run <= 0xFFFFFu ? t.run : 0) | (li_depth(&f) + 1u) << 20, .parent = (uint16_t)i };
@@ -178,9 +211,25 @@ static int old_text(struct lb *b, struct old *o, uint32_t place, char to[TAGS_LI
     to[n - 1u] = 0;
     return 1;
 }
-static int old_name(struct lb *b, struct old *o, unsigned part, uint32_t n, struct li_name *to, char *text)
+/* and its reading, or none */
+static int old_both(struct lb *b, struct old *o, uint32_t place, char *to, char *reading)
 {
-    return !ix_read(b->x, part, n * sizeof *to, to, sizeof *to, sector(b, 7), &o->have[0]) && old_text(b, o, to->text, text);
+    *reading = 0;
+    if (!old_text(b, o, place, to)) return 0;
+    place = (place & LR_TITLE_MAX) + lr_strlen(to) / 4u + 1u;
+    if (place >= b->x->part[LI_TEXTS].bytes / 4u) return 1;
+    if (ix_read(b->x, LI_TEXTS, place * 4u, reading, 4, sector(b, 6), &o->have[1])) return 0;
+    if (*reading != LI_READING) { *reading = 0; return 1; }
+    char s[TAGS_LIB_TEXT];
+    if (!old_text(b, o, place, s)) { *reading = 0; return 0; }
+    __builtin_memcpy(reading, s + 1, TAGS_SORT_TEXT);
+    reading[TAGS_SORT_TEXT - 1u] = 0;
+    return 1;
+}
+static int old_name(struct lb *b, struct old *o, unsigned part, uint32_t n, struct li_name *to, char *text, char *reading)
+{
+    return !ix_read(b->x, part, n * sizeof *to, to, sizeof *to, sector(b, 7), &o->have[0]) &&
+           (reading ? old_both(b, o, to->text, text, reading) : old_text(b, o, to->text, text));
 }
 static int old_folder(struct lb *b, uint32_t i, struct li_folder f[2])
 {
@@ -236,15 +285,16 @@ static __attribute__((noinline)) int old_song(struct lb *b, struct old *o, const
     int as = o->valid && r.artist == o->artist, al = o->valid && r.album == o->album, ge = o->valid && r.genre == o->genre;
     o->valid = 0;
     lr_unpack(&r, &s);
-    if (!old_text(b, o, s.title, t->text.title)) return 0;
-    if (!as) *t->text.artist = 0;
-    if (!as && r.artist != LR_NONE && (r.artist >= m->artists || !old_name(b, o, LI_ARTISTS, r.artist, &n, t->text.artist))) return 0;
+    char (*by)[TAGS_SORT_TEXT] = t->text.sort;
+    if (!old_both(b, o, s.title, t->text.title, by[0])) return 0;
+    if (!as) *t->text.artist = *by[1] = 0;
+    if (!as && r.artist != LR_NONE && (r.artist >= m->artists || !old_name(b, o, LI_ARTISTS, r.artist, &n, t->text.artist, by[1]))) return 0;
     if (!ge) *t->text.genre = 0;
-    if (!ge && r.genre != LR_NONE && (r.genre >= m->genres || !old_name(b, o, LI_GENRES, r.genre, &n, t->text.genre))) return 0;
-    if (!al) *t->text.album = *t->text.album_artist = 0;
+    if (!ge && r.genre != LR_NONE && (r.genre >= m->genres || !old_name(b, o, LI_GENRES, r.genre, &n, t->text.genre, 0))) return 0;
+    if (!al) *t->text.album = *t->text.album_artist = *by[2] = *by[3] = 0;
     if (!al && r.album != LR_NONE) {
-        if (r.album >= m->albums || !old_name(b, o, LI_ALBUMS, r.album, &n, t->text.album)) return 0;
-        if ((n.text & LI_TAGGED) && (n.link >= m->artists || !old_name(b, o, LI_ARTISTS, n.link, &n, t->text.album_artist))) return 0;
+        if (r.album >= m->albums || !old_name(b, o, LI_ALBUMS, r.album, &n, t->text.album, by[2])) return 0;
+        if ((n.text & LI_TAGGED) && (n.link >= m->artists || !old_name(b, o, LI_ARTISTS, n.link, &n, t->text.album_artist, by[3]))) return 0;
     }
     t->text.disc = s.disc;
     t->track = s.track;
@@ -449,14 +499,18 @@ static __attribute__((noinline)) uint32_t load(struct lb *b, struct songs *o, ui
     return 0;
 }
 
-static int put_text(struct songs *o, const char *s, uint32_t *place)
+static int put_text(struct songs *o, const char *s, const char *sort, uint32_t *place)
 {
     static const char zero[4];
     uint32_t n = lr_strlen(s) + 1u;
     *place = o->text.bytes / 4u;
     int e = ix_put(&o->text, s, n);
     if (!e && n % 4u) e = ix_put(&o->text, zero, 4u - n % 4u);
-    return ix_err(e);
+    if (e || !*sort) return ix_err(e);
+    char r[TAGS_SORT_TEXT + 4u] = { LI_READING };             /* (the zeros behind it too) */
+    n = lr_strlen(sort);
+    __builtin_memcpy(r + 1, sort, n);
+    return ix_err(ix_put(&o->text, r, (n + 5u) & ~3u));
 }
 
 /* How many different names there are decides how much room the parts to come need, but a name met again after a while is
@@ -480,30 +534,34 @@ static uint32_t different(const struct lb *b, uint32_t ents)
     return b->careful || n > ents ? ents : n;
 }
 
-static int name_entry(struct lb *b, struct songs *o, unsigned kind, uint64_t h, const char *name, uint32_t link, uint32_t *to)
+static int name_entry(struct lb *b, struct songs *o, unsigned kind, uint64_t h, const char *name, const char *sort,
+                      uint32_t link, uint32_t *to)
 {
-    *to = nm_find(&b->names[kind], h);
+    uint64_t both = *sort ? nm_hash(h, sort) : h;            /* (files may differ in the reading: one_reading) */
+    *to = nm_find(&b->names[kind], both);
     if (*to != NM_NONE) return LB_OK;
     struct ent n = { { (uint32_t)h, (uint32_t)(h >> 32) }, 0, link };
-    int e = put_text(o, name, &n.text);
+    int e = put_text(o, name, sort, &n.text);
     if (e) return e;
+    if (*sort) b->readings = 1;
     n.text |= kind << 24;
     *to = o->ents.n;
     b->kinds[kind]++;
     sampled(b, (uint32_t)(h >> 32));
-    nm_add(&b->names[kind], h, *to);
+    nm_add(&b->names[kind], both, *to);
     return run_put(b, &o->ents, &n, sizeof n);
 }
 
+#define TEXTS_MAX (9u * TAGS_LIB_TEXT)  /* a song's five texts and four readings */
 /* is there room for one more song with four new names, and for all the parts to come? */
 static uint32_t sort_room(const struct lb *b, uint32_t n, uint32_t ents);
 static int fits(const struct lb *b, const struct songs *o, uint32_t n)
 {
     if (!sort_room(b, b->kinds[ARTIST] + 2u, o->ents.n + 4u)) return 0;
     uint32_t all = (o->text.end - b->w.part[LI_TEXTS].at) * 512u, ents = o->ents.n + 4u;
-    uint32_t need = 5u * 64u + (different(b, o->ents.n) + 4u) * NAME_BYTES + (n + 1u) * SONG_BYTES + REST_BYTES;
+    uint32_t need = TEXTS_MAX + (different(b, o->ents.n) + 4u) * NAME_BYTES + (n + 1u) * SONG_BYTES + REST_BYTES;
     return n < b->cap && ents <= b->ents_cap && all > need && o->text.bytes < all - need &&
-           (o->text.bytes + 5u * 64u) / 4u <= LR_TITLE_MAX;
+           (o->text.bytes + TEXTS_MAX) / 4u <= LR_TITLE_MAX;
 }
 
 static void file_title(char to[TAGS_LIB_TEXT], const char *name, int ext)
@@ -528,19 +586,24 @@ static __attribute__((noinline)) int song(struct lb *b, struct songs *o, const s
     uint8_t key[COL_KEY];
     char *const each[5] = { t->title, t->artist, t->album, t->album_artist, t->genre };
     for (unsigned i = 0; i < 5; i++) nm_trim(each[i]);
-    if (!*t->title) file_title(t->title, e->name, b->tag.ext);
-    int err = put_text(o, t->title, &s.title);
-    if (!err && *t->artist) err = name_entry(b, o, ARTIST, nm_hash(NM_SEED, t->artist), t->artist, NM_NONE, &has.ent[ARTIST]);
+    for (unsigned i = 0; i < 4; i++) nm_trim(t->sort[i]);
+    if (!*t->title) {
+        file_title(t->title, e->name, b->tag.ext);
+        if (*t->title == LI_READING) *t->title = '?';
+    }
+    for (unsigned i = 0; i < 4; i++) if (!col_reading(each[i], t->sort[i])) *t->sort[i] = 0;
+    int err = put_text(o, t->title, t->sort[0], &s.title);
+    if (!err && *t->artist) err = name_entry(b, o, ARTIST, nm_hash(NM_SEED, t->artist), t->artist, t->sort[1], NM_NONE, &has.ent[ARTIST]);
     if (!err && *t->album) {
         uint64_t of = folder_id;
         uint32_t by = NM_NONE;
         if (*t->album_artist) {
             of = nm_hash(NM_SEED, t->album_artist);
-            err = name_entry(b, o, ARTIST, of, t->album_artist, NM_NONE, &by);
+            err = name_entry(b, o, ARTIST, of, t->album_artist, t->sort[3], NM_NONE, &by);
         }
-        if (!err) err = name_entry(b, o, ALBUM, nm_hash(lib_id_byte(of, 0), t->album), t->album, by, &has.ent[ALBUM]);
+        if (!err) err = name_entry(b, o, ALBUM, nm_hash(lib_id_byte(of, 0), t->album), t->album, t->sort[2], by, &has.ent[ALBUM]);
     }
-    if (!err && *t->genre) err = name_entry(b, o, GENRE, nm_hash(NM_SEED, t->genre), t->genre, NM_NONE, &has.ent[GENRE]);
+    if (!err && *t->genre) err = name_entry(b, o, GENRE, nm_hash(NM_SEED, t->genre), t->genre, "", NM_NONE, &has.ent[GENRE]);
     if (err) return err;
     if (lr_pack(&r, &s)) return LB_EROOM;
     col_key(e->name, key);
@@ -556,10 +619,10 @@ static __attribute__((noinline)) int songs_begin(struct lb *b, struct songs *o)
     if (e) return e;
     for (unsigned k = 0; k < 3; k++) nm_begin(&b->names[k]);
     __builtin_memset(b->kinds, 0, sizeof b->kinds);
-    b->nsample = b->thin = 0;
+    b->nsample = b->thin = b->readings = 0;
     forget(b);
     /* entry 0: for the albums without an album artist whose songs' artists differ */
-    return name_entry(b, o, ARTIST, nm_hash(NM_SEED, VARIOUS), VARIOUS, NM_NONE, &va);
+    return name_entry(b, o, ARTIST, nm_hash(NM_SEED, VARIOUS), VARIOUS, "", NM_NONE, &va);
 }
 
 /* from song o->n on */
@@ -626,7 +689,8 @@ static void letter(struct lb *b, unsigned list, unsigned l, uint32_t row)
 
 struct naming { struct lb *b; struct ix_s out; unsigned kind; };
 
-static int name_text(const struct naming *n, uint32_t num, char s[TAGS_LIB_TEXT])
+/* < 0: b->err; 1: s is a reading */
+static int name_text(const struct naming *n, uint32_t num, char s[TAGS_LIB_TEXT], int shown)
 {
     struct lb *b = n->b;
     uint32_t x = extra(b), place;
@@ -639,22 +703,28 @@ static int name_text(const struct naming *n, uint32_t num, char s[TAGS_LIB_TEXT]
         if (!r) return b->err;
         place = r->text;
     }
-    return text_at(b, 1, x + 1u, place, s);
+    return (shown ? text_at : sort_text)(b, 1, x + 1u, place, s);
 }
 
 static int name_more(void *ctx, uint32_t num, uint32_t from, uint8_t key[NM_MORE])
 {
     char s[TAGS_LIB_TEXT];
-    int e = name_text(ctx, num, s);
-    if (!e) col_key_from(s, from, key, NM_MORE);
-    return e;
+    int e = name_text(ctx, num, s, 0);
+    if (e < 0) return e;
+    col_key_from(s, from, key, NM_MORE);
+    return 0;
 }
 
 static int name_cmp(void *ctx, uint32_t a, uint32_t c, int *err)
 {
     char s[2][TAGS_LIB_TEXT];
-    if (name_text(ctx, a, s[0]) || name_text(ctx, c, s[1])) { *err = 1; return 0; }
-    return col_cmp(s[0], s[1]);
+    for (int shown = 0, more = 1; shown <= more; shown++) {  /* read alike: by the names themselves */
+        int p = name_text(ctx, a, s[0], shown), q = name_text(ctx, c, s[1], shown), d;
+        if (p < 0 || q < 0) { *err = 1; return 0; }
+        if ((d = col_cmp(s[0], s[1])) != 0) return d;
+        if (!shown) more = p | q;
+    }
+    return 0;
 }
 
 static int name_out(void *ctx, uint32_t row, uint32_t num, const uint8_t *key)
@@ -705,6 +775,61 @@ static int sort_begin(struct lb *b, const struct xs_io *io, uint32_t n)
     return LB_OK;
 }
 
+/* Files may disagree about a name's reading, or only some have it: then its entries would lie apart. All get the text with the
+   reading that comes first */
+static __attribute__((noinline)) int one_reading(struct lb *b, const struct xs_io *io, unsigned kind)
+{
+    uint32_t x = extra(b), best = 0, undone = 0;
+    uint8_t key[XS_KEY] = { 0 };
+    char s[TAGS_LIB_TEXT], t[TAGS_LIB_TEXT];
+    int err = sort_begin(b, io, b->kinds[kind]);
+    if (err) return err;
+    for (uint32_t i = 0; i < b->ents; i++) {
+        const struct ent *r = get(b, 0, x, b->ents_at, i, sizeof *r);
+        if (!r) return b->err;
+        if (r->text >> 24 != kind) continue;
+        __builtin_memcpy(key, r->h, 8);
+        if (text_at(b, 1, x + 1u, r->text, s)) return b->err;
+        if (col_reading(s, "\xE3\x81\x82") && xs_add(&b->s, key, i)) return LB_EIO;       /* (a name that may have one) */
+    }
+    if (xs_end(&b->s)) return LB_EIO;
+    forget(b);
+    for (uint32_t i = 0, j = 0; i < b->s.n; i = j) {
+        int has = 0;
+        for (unsigned again = 0; again < 2u; again++) {          /* find the text, then give it to those that go by another */
+            for (j = i; j < b->s.n; j++) {
+                const struct xs_ent *e = xs_at(&b->s, j);
+                if (!e) return LB_EIO;
+                if (j > i && __builtin_memcmp(e->key, key, 8)) break;
+                __builtin_memcpy(key, e->key, 8);
+                uint32_t num = e->num, place;
+                const struct ent *r = get(b, 0, x, b->ents_at, num, sizeof *r);
+                if (!r) return b->err;
+                place = r->text;
+                int reads = sort_text(b, 1, x + 1u, place, t);
+                if (reads < 0) return b->err;
+                if (again) {
+                    if (reads == has && !col_cmp(s, t)) continue;
+                    if (!undone) {               /* a saved state counts on the entries as they are (and its sector 7 may be ours) */
+                        if (unsave(b)) return LB_EIO;
+                        forget(b);
+                        undone = 1;
+                        if (!get(b, 0, x, b->ents_at, num, sizeof *r)) return b->err;
+                    }
+                    ((struct ent *)(void *)sector(b, x))[num % 32u].text = best;
+                    if (b->x->io->wr(b->x->io->ctx, b->ents_at + num / 32u, 1, sector(b, x))) return LB_EIO;
+                } else if (j == i || reads > has || (reads && col_cmp(t, s) < 0)) {
+                    __builtin_memcpy(s, t, sizeof s);
+                    best = place;
+                    has = reads;
+                }
+            }
+            if (!has) break;
+        }
+    }
+    return LB_OK;
+}
+
 /* the names of a kind in order, or the songs by title */
 static __attribute__((noinline)) int names(struct lb *b, const struct xs_io *io, unsigned kind)
 {
@@ -714,8 +839,9 @@ static __attribute__((noinline)) int names(struct lb *b, const struct xs_io *io,
     const struct nm_io no = { name_more, name_cmp, name_out, &o };
     uint8_t key[XS_KEY];
     char s[TAGS_LIB_TEXT];
-    int e = sort_begin(b, io, titles ? n : b->kinds[kind]);
-    if (e) return e;
+    int e;
+    if (kind < GENRE && b->readings && (e = one_reading(b, io, kind)) != LB_OK) return e;
+    if ((e = sort_begin(b, io, titles ? n : b->kinds[kind])) != LB_OK) return e;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t place;
         uint64_t h = 0;
@@ -730,7 +856,7 @@ static __attribute__((noinline)) int names(struct lb *b, const struct xs_io *io,
             place = r->text;
             h = r->h[0] | (uint64_t)r->h[1] << 32;
         }
-        if (text_at(b, 1, x + 1u, place, s)) return b->err;
+        if (sort_text(b, 1, x + 1u, place, s) < 0) return b->err;
         if (titles) col_key(s, key);
         else nm_key(s, h, key);
         if (xs_add(&b->s, key, i)) return LB_EIO;

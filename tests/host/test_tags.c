@@ -68,6 +68,10 @@ int main(int argc, char **argv)
         if (tags_read_lib(rd, &b, (uint32_t)n, &t2, &l, work) != r) return 5;
         if (strcmp(clean(t2.title), t.title) || strcmp(clean(t2.artist), t.artist) || strcmp(clean(t2.album), t.album) ||
             t2.track != t.track || t2.year != t.year || t2.pic_off != t.pic_off || t2.nskip != t.nskip) return 6;
+        for (unsigned j = 0; j < 4; j++) {
+            if (!memchr(l.sort[j], 0, TAGS_SORT_TEXT)) return 7;
+            printf("|%s", clean(l.sort[j]));
+        }
         char *lf[5] = { l.title, l.artist, l.album, l.album_artist, l.genre };
         for (unsigned j = 0; j < 5; j++) {
             if (!memchr(lf[j], 0, TAGS_LIB_TEXT)) return 7;
