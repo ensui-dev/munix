@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T49: cycles of branches that are taken and not taken, table jumps, returns, PUSH and POP; runs by itself.
+[component]
+name = "t49"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk",
+            "testlog", "autorun"]
+sources = ["main.c", "rows.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# a stack in SYSRAM1, the code's bank, past the image's code
+[[buffer]]
+name = "t49_s1"
+region = "SYSRAM1"
+base = 0x0308F000
+size = 0x100
+
+# code is copied here and run, to see that this memory can hold code
+[[buffer]]
+name = "t49_pmu"
+region = "PMUSRAM"
+base = 0x0309D000
+size = 0x200

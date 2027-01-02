@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+# T47's app, as plain native code
+[component]
+name = "app-t47-native"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["speed.c"]
+
+[app]
+file = "speed"
+name = "Speed"
+id = "org.munix.t47.native"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048

@@ -69,10 +69,12 @@ struct apprun_src {
                                                     is checked (type 4). A file of another kind is refused then: what a list said about
                                                     it can't be wrong */
 };
-/* what a module may need in all: its file and the memory it says it uses. The rest is the VM itself (22.4 KB with its stack),
+/* what a module may need in all: its file and the memory it says it uses. The rest is the VM itself (26.3 KB with its stack),
    what it works with (apps/wasmvm/vm.c's WORK) and the rounding to whole sectors and KiB */
+#define APPRUN_VM_SELF 27648u
 #define APPRUN_VM_WORK 12288u
-#define APPRUN_VM_ROOM(arena_size) ((arena_size) > 24576u + APPRUN_VM_WORK + 4096u ? (arena_size) - 24576u - APPRUN_VM_WORK - 4096u : 0u)
+#define APPRUN_VM_ROOM(arena_size) ((arena_size) > APPRUN_VM_SELF + APPRUN_VM_WORK + 4096u ? \
+                                    (arena_size) - APPRUN_VM_SELF - APPRUN_VM_WORK - 4096u : 0u)
 #define APPRUN_UNSAFE (-2)                       /* its code didn't pass the check; everything else that keeps it from starting is -1 */
 int apprun_start_from(struct apprun *r, const struct apprun_src *s);
 

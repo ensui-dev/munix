@@ -28,8 +28,8 @@ a card only if it can't leave its own memory, in one of two ways:
 
 | `[app]` | What it is | Speed |
 |---|---|---|
-| `confined = true` | native code that keeps to its own memory by construction. The kernel reads all of it before every start and refuses what doesn't | close to native code |
-| `vm = "wasm"` | a WebAssembly module in the VM app | several times slower |
+| `confined = true` | native code that keeps to its own memory by construction. The kernel reads all of it before every start and refuses what doesn't | its own work takes about one and a half times as long as plain native code |
+| `vm = "wasm"` | a WebAssembly module in the VM app | its own work takes about 75 times as long as plain native code ([T47](../docs/t47.md), on the AP30); enough for a game like Snake |
 
 Plain native apps are for those built into an image, and for test images. Whoever builds the image trusts them.
 

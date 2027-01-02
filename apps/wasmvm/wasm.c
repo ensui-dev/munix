@@ -514,6 +514,98 @@ static uint32_t rotr32(uint32_t x, uint32_t k) { k &= 31u; return k ? x >> k | x
 static uint64_t rotl64(uint64_t x, uint64_t k) { k &= 63u; return k ? x << k | x >> (64u - k) : x; }
 static uint64_t rotr64(uint64_t x, uint64_t k) { k &= 63u; return k ? x >> k | x << (64u - k) : x; }
 
+/* A number in the code that is longer than a byte, its first byte included; *pp NULL: damaged. Most are addresses, which a linker may
+   stretch to five bytes. Out of the loop, so that it is there once */
+static __attribute__((noinline)) uint32_t long_u32(const uint8_t **pp, const uint8_t *end)
+{
+    const uint8_t *p = *pp;
+    uint32_t v = 0, b;
+    if (end - p >= 5) {                          /* (never past the end: no look at it for each byte) */
+        b = *p++; v = b & 0x7Fu;
+        if (b & 0x80u) { b = *p++; v |= (b & 0x7Fu) << 7;
+        if (b & 0x80u) { b = *p++; v |= (b & 0x7Fu) << 14;
+        if (b & 0x80u) { b = *p++; v |= (b & 0x7Fu) << 21;
+        if (b & 0x80u) { b = *p++; v |= b << 28; if (b > 0x0Fu) p = 0; } } } }
+        *pp = p;
+        return v;
+    }
+    struct rd r = { p, end, 0 };
+    v = u32(&r);
+    *pp = r.err ? 0 : r.p;
+    return v;
+}
+static __attribute__((noinline)) int32_t long_s32(const uint8_t **pp, const uint8_t *end)
+{
+    const uint8_t *p = *pp;
+    if (end - p >= 5) {
+        uint32_t v = 0, b, shift = 0;
+        do { b = *p++; v |= (b & 0x7Fu) << shift; shift += 7u; } while ((b & 0x80u) && shift < 35u);
+        if (shift < 35u) { if (b & 0x40u) v |= ~0u << shift; }
+        else if ((b & 0x80u) || ((b & 0x78u) != 0u && (b & 0x78u) != 0x78u)) p = 0;   /* the sign and the unused bits above it agree */
+        *pp = p;
+        return (int32_t)v;
+    }
+    struct rd r = { p, end, 0 };
+    int32_t v = (int32_t)sleb(&r, 32);
+    *pp = r.err ? 0 : r.p;
+    return v;
+}
+static __attribute__((noinline)) int64_t long_s64(const uint8_t **pp, const uint8_t *end)
+{
+    struct rd r = { *pp, end, 0 };
+    int64_t v = sleb(&r, 64);
+    *pp = r.err ? 0 : r.p;
+    return v;
+}
+/* A read or write of n bytes at address a + off of the module: where it lies, or NULL. Memory of its own first */
+static __attribute__((noinline)) uint8_t *at_loan(const struct wasm_vm *vm, uint32_t a, uint32_t off, uint32_t n) { return lent(vm, (uint64_t)a + off, n); }
+static inline uint8_t *at_mem(struct wasm_vm *vm, uint32_t a, uint32_t off, uint32_t n)
+{
+    uint32_t ea = a + off, size = vm->mem_size;
+    if (ea >= a && ea <= size && size - ea >= n) return vm->mem + ea;
+    return at_loan(vm, a, off, n);
+}
+
+/* the i64 tests, comparisons and operations but for the divisions, which may trap */
+static __attribute__((noinline)) uint64_t wide(uint8_t op, uint64_t a, uint64_t b)
+{
+    int64_t sa = (int64_t)a, sb = (int64_t)b;
+    switch (op) {
+    case 0x50: return a == 0;
+    case 0x51: return a == b;
+    case 0x52: return a != b;
+    case 0x53: return sa < sb;
+    case 0x54: return a < b;
+    case 0x55: return sa > sb;
+    case 0x56: return a > b;
+    case 0x57: return sa <= sb;
+    case 0x58: return a <= b;
+    case 0x59: return sa >= sb;
+    case 0x5A: return a >= b;
+    case 0x79: return clz64(a);
+    case 0x7A: return ctz64(a);
+    case 0x7B: return pop64(a);
+    case 0x7C: return a + b;
+    case 0x7D: return a - b;
+    case 0x7E: return a * b;
+    case 0x83: return a & b;
+    case 0x84: return a | b;
+    case 0x85: return a ^ b;
+    case 0x86: return a << (b & 63u);
+    case 0x87: return (uint64_t)(sa >> (b & 63u));
+    case 0x88: return a >> (b & 63u);
+    case 0x89: return rotl64(a, b);
+    default: return rotr64(a, b);
+    }
+}
+
+/* The loop that runs a module. What it needs for every instruction is kept in variables of its own (where it reads, the stack, the
+   function's locals) and a number of one byte, which nearly all are, is read right here: on the AP30 that decides how fast an app is.
+   Every check of an address, the stack and the code is made at every instruction all the same. -O1: within 2 % of -O2 in T47, and 2 KB
+   smaller, which are the app's. */
+#if defined(__GNUC__) && !defined(__clang__)
+__attribute__((optimize("O1", "no-tree-loop-distribute-patterns")))
+#endif
 static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned nargs, uint64_t *ret)
 {
     static struct label labels[WASM_LABELS];
@@ -527,12 +619,26 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
 #define ROOM(n) do { if (sp + (uint32_t)(n) > nst) TRAP(WASM_TRAP_STACK); } while (0)
 #define PUSH(v) do { ROOM(1); st[sp++] = (uint64_t)(v); } while (0)
 #define POP() (st[--sp])
-#define IMM32() ({ uint32_t v_ = u32(&r); if (r.err) TRAP(WASM_TRAP_BAD_CODE); v_; })
+#define BYTE() ({ if (p >= end) TRAP(WASM_TRAP_BAD_CODE); *p++; })
+#define LONG(read) ({ const uint8_t *q_ = p; __auto_type v_ = read; if (!q_) TRAP(WASM_TRAP_BAD_CODE); p = q_; v_; })
+#define IMM32() (p < end && *p < 0x80u ? (uint32_t)*p++ : LONG(long_u32(&q_, end)))
 
     int err = WASM_OK;
-    struct rd r = { 0, 0, 0 };
+    const uint8_t *p = 0, *end = 0;              /* where it reads, and the end of this function's code */
+    uint64_t *loc = 0;                           /* this function's locals */
+    uint32_t nloc = 0;
     struct wasm_func *f;
     const struct wasm_type *ft;
+    /* instructions until the next look at the counters: 2^20, or what the budget has left */
+    uint32_t chunk, left;
+#define CHUNK() do { left = chunk = vm->fuel && vm->fuel < (1u << 20) ? (uint32_t)vm->fuel : 1u << 20; } while (0)
+    const int limited = vm->fuel != 0;
+#define COUNT() do { \
+        uint32_t n_ = chunk - left; \
+        vm->steps += n_; \
+        if (vm->steps >= (1u << 20)) { vm->steps -= 1u << 20; vm->steps_hi++; } \
+        if (limited) vm->fuel -= n_; \
+    } while (0)
 
     /* a call: arguments already on the stack (n = the type's params); locals zeroed after them */
 #define ENTER(fi, retpc) do { \
@@ -540,9 +646,10 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
         if (nf >= WASM_FRAMES || nl >= WASM_LABELS) TRAP(WASM_TRAP_STACK); \
         NEED(ft->np); ROOM(f->nlocals - ft->np); \
         frames[nf++] = (struct frame){ (fi), (retpc), sp - ft->np, nl }; \
+        loc = &st[sp - ft->np]; nloc = f->nlocals; \
         for (uint32_t k_ = ft->np; k_ < f->nlocals; k_++) st[sp++] = 0; \
         labels[nl++] = (struct label){ 0, sp, ft->nr, 0 }; \
-        r = (struct rd){ f->code, f->end, 0 }; \
+        p = f->code; end = f->end; \
     } while (0)
 
     if (fidx >= vm->nfuncs) return WASM_TRAP_BAD_CODE;
@@ -556,32 +663,61 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
         if (!e && ret && ft->nr) *ret = v;
         return e;
     }
+    CHUNK();
     ENTER(fidx, 0);
 
+/* two values from the stack, one back: there is room */
+#define BIN32(op, expr) case op: { NEED(2); uint32_t b = (uint32_t)st[sp - 1u], a = (uint32_t)st[sp - 2u]; sp--; st[sp - 1u] = (uint32_t)(expr); break; }
+#define UN32(op, expr)  case op: { NEED(1); uint32_t a = (uint32_t)st[sp - 1u]; st[sp - 1u] = (uint64_t)(expr); break; }
+#define UN64(op, expr)  case op: { NEED(1); uint64_t a = st[sp - 1u]; st[sp - 1u] = (uint64_t)(expr); break; }
+#define LOAD(op, type, as) case op: { \
+        (void)IMM32();                           /* alignment: a hint only */ \
+        uint32_t off = IMM32(); \
+        NEED(1); \
+        const uint8_t *m = at_mem(vm, (uint32_t)st[sp - 1u], off, sizeof(type)); \
+        if (!m) TRAP(WASM_TRAP_MEMORY); \
+        type v; \
+        __builtin_memcpy(&v, m, sizeof v); \
+        st[sp - 1u] = (uint64_t)(as)v; \
+        break; }
+#define STORE(op, type) case op: { \
+        (void)IMM32(); \
+        uint32_t off = IMM32(); \
+        NEED(2); \
+        type v = (type)st[sp - 1u]; \
+        uint8_t *m = at_mem(vm, (uint32_t)st[sp - 2u], off, sizeof(type)); \
+        sp -= 2u; \
+        if (!m) TRAP(WASM_TRAP_MEMORY); \
+        __builtin_memcpy(m, &v, sizeof v); \
+        break; }
+
     for (;;) {
-        if (++vm->steps >= (1u << 20)) { vm->steps = 0; vm->steps_hi++; }
-        if (vm->fuel && !--vm->fuel) TRAP(WASM_TRAP_FUEL);
-        if (r.p >= r.end) TRAP(WASM_TRAP_BAD_CODE);
-        const uint8_t *at = r.p;
-        uint8_t op = *r.p++;
+        if (!--left) {
+            COUNT();
+            if (limited && !vm->fuel) { chunk = left = 0; TRAP(WASM_TRAP_FUEL); }
+            CHUNK();
+        }
+        if (p >= end) TRAP(WASM_TRAP_BAD_CODE);
+        const uint8_t *at = p;
+        uint8_t op = *p++;
         switch (op) {
         case 0x00: TRAP(WASM_TRAP_UNREACHABLE);
         case 0x01: break;
         case 0x02: case 0x03: case 0x04: {
-            uint8_t bt = u8(&r);
+            uint8_t bt = BYTE();
             const struct wasm_ctl *c = ctl_at(vm, f, (uint32_t)(at - vm->bin));
-            if (!c || r.err) TRAP(WASM_TRAP_BAD_CODE);
+            if (!c) TRAP(WASM_TRAP_BAD_CODE);
             uint8_t arity = bt == 0x40 ? 0 : 1;
             if (op == 0x04) {
                 NEED(1);
                 uint32_t cond = (uint32_t)POP();
                 if (!cond) {
-                    if (!c->els) { r.p = vm->bin + c->end + 1; break; }
-                    r.p = vm->bin + c->els + 1;
+                    if (!c->els) { p = vm->bin + c->end + 1; break; }
+                    p = vm->bin + c->els + 1;
                 }
             }
             if (nl >= WASM_LABELS) TRAP(WASM_TRAP_STACK);
-            labels[nl++] = op == 0x03 ? (struct label){ r.p, sp, 0, 1 }
+            labels[nl++] = op == 0x03 ? (struct label){ p, sp, 0, 1 }
                                       : (struct label){ vm->bin + c->end + 1, sp, arity, 0 };
             break;
         }
@@ -594,7 +730,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             if (lb.arity) { uint64_t v = st[sp - 1]; sp = lb.sp; PUSH(v); } else sp = lb.sp;
             if (op == 0x05) {
                 if (lb.loop || !lb.cont) TRAP(WASM_TRAP_BAD_CODE);
-                r.p = lb.cont;
+                p = lb.cont;
             } else if (nl == fr->labels) {
                 goto do_return;                 /* the function's own end */
             }
@@ -625,7 +761,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             NEED(lb.arity);
             if (lb.arity) { uint64_t v = st[sp - 1]; sp = lb.sp; PUSH(v); } else sp = lb.sp;
             nl -= depth + (lb.loop ? 0u : 1u);
-            r.p = lb.cont;
+            p = lb.cont;
             break;
         }
         case 0x0F:
@@ -639,8 +775,11 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             if (!nf) { if (ret && t->nr) *ret = v; err = WASM_OK; goto out; }
             if (t->nr) PUSH(v);                 /* (its caller may have left no room: M-112) */
             f = &vm->funcs[frames[nf - 1].func];
+            loc = &st[frames[nf - 1].locals];
+            nloc = f->nlocals;
             ft = &vm->types[f->type];
-            r = (struct rd){ fr.ret, f->end, 0 };
+            p = fr.ret;
+            end = f->end;
             break;
         }
         case 0x10: case 0x11: {
@@ -650,7 +789,7 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
                 if (fi >= vm->nfuncs) TRAP(WASM_TRAP_BAD_CODE);
             } else {
                 uint32_t ti = IMM32();
-                if (u8(&r) != 0 || ti >= vm->ntypes) TRAP(WASM_TRAP_BAD_CODE);
+                if (BYTE() != 0 || ti >= vm->ntypes) TRAP(WASM_TRAP_BAD_CODE);
                 NEED(1);
                 uint32_t i = (uint32_t)POP();
                 if (i >= vm->ntable || vm->table[i] < 0) TRAP(WASM_TRAP_TABLE);
@@ -668,20 +807,14 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
                 if (gt->nr) PUSH(gt->rt == 0x7F ? (uint32_t)v : v);
                 break;
             }
-            ENTER(fi, r.p);
+            ENTER(fi, p);
             break;
         }
         case 0x1A: NEED(1); sp--; break;
         case 0x1B: { NEED(3); uint32_t c = (uint32_t)POP(); uint64_t b = POP(); uint64_t a = POP(); PUSH(c ? a : b); break; }
-        case 0x20: case 0x21: case 0x22: {
-            uint32_t i = IMM32();
-            struct frame *fr = &frames[nf - 1];
-            if (i >= f->nlocals) TRAP(WASM_TRAP_BAD_CODE);
-            uint64_t *loc = &st[fr->locals + i];
-            if (op == 0x20) PUSH(*loc);
-            else { NEED(1); *loc = op == 0x21 ? POP() : st[sp - 1]; }
-            break;
-        }
+        case 0x20: { uint32_t i = IMM32(); if (i >= nloc) TRAP(WASM_TRAP_BAD_CODE); PUSH(loc[i]); break; }
+        case 0x21: { uint32_t i = IMM32(); if (i >= nloc) TRAP(WASM_TRAP_BAD_CODE); NEED(1); loc[i] = POP(); break; }
+        case 0x22: { uint32_t i = IMM32(); if (i >= nloc) TRAP(WASM_TRAP_BAD_CODE); NEED(1); loc[i] = st[sp - 1u]; break; }
         case 0x23: case 0x24: {
             uint32_t i = IMM32();
             if (i >= vm->nglobals) TRAP(WASM_TRAP_BAD_CODE);
@@ -689,9 +822,9 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             else { NEED(1); if (!vm->gmut[i]) TRAP(WASM_TRAP_BAD_CODE); vm->globals[i] = POP(); }
             break;
         }
-        case 0x3F: if (u8(&r) != 0) TRAP(WASM_TRAP_BAD_CODE); PUSH(vm->pages); break;
+        case 0x3F: if (BYTE() != 0) TRAP(WASM_TRAP_BAD_CODE); PUSH(vm->pages); break;
         case 0x40: {
-            if (u8(&r) != 0) TRAP(WASM_TRAP_BAD_CODE);
+            if (BYTE() != 0) TRAP(WASM_TRAP_BAD_CODE);
             NEED(1);
             uint64_t d = (uint32_t)POP(), old = vm->pages;
             if (d && (old + d) * WASM_PAGE > vm->mem_max) { PUSH(0xFFFFFFFFu); break; }
@@ -700,144 +833,110 @@ static int run(struct wasm_vm *vm, uint32_t fidx, const uint64_t *args, unsigned
             PUSH(old);
             break;
         }
-        case 0x41: { int64_t v = sleb(&r, 32); if (r.err) TRAP(WASM_TRAP_BAD_CODE); PUSH((uint32_t)(int32_t)v); break; }
-        case 0x42: { int64_t v = sleb(&r, 64); if (r.err) TRAP(WASM_TRAP_BAD_CODE); PUSH((uint64_t)v); break; }
-        default:
-            if (op >= 0x28 && op <= 0x3E) {     /* memory access */
-                (void)IMM32();                  /* alignment: a hint only */
-                uint32_t off = IMM32();
-                static const uint8_t size[23] = { 4, 8, 0, 0, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4, 4, 8, 0, 0, 1, 2, 1, 2, 4 };
-                uint8_t n = size[op - 0x28];
-                if (!n) TRAP(WASM_TRAP_BAD_CODE);
-                uint64_t val = 0;
-                if (op >= 0x36) { NEED(2); val = POP(); }
-                else NEED(1);
-                uint64_t ea = (uint64_t)(uint32_t)POP() + off;
-                uint8_t *p = ea + n <= vm->mem_size ? vm->mem + ea : lent(vm, ea, n);
-                if (!p) TRAP(WASM_TRAP_MEMORY);
-                if (op >= 0x36) {
-                    for (unsigned k = 0; k < n; k++) p[k] = (uint8_t)(val >> (8u * k));
-                    break;
-                }
-                uint64_t v = 0;
-                for (unsigned k = 0; k < n; k++) v |= (uint64_t)p[k] << (8u * k);
-                switch (op) {
-                case 0x2C: v = (uint32_t)(int32_t)(int8_t)v; break;
-                case 0x2E: v = (uint32_t)(int32_t)(int16_t)v; break;
-                case 0x30: v = (uint64_t)(int64_t)(int8_t)v; break;
-                case 0x32: v = (uint64_t)(int64_t)(int16_t)v; break;
-                case 0x34: v = (uint64_t)(int64_t)(int32_t)v; break;
-                default: break;
-                }
-                PUSH(v);
-                break;
-            }
-            if (op >= 0x45 && op <= 0x4F) {     /* i32 tests and comparisons */
-                if (op == 0x45) { NEED(1); st[sp - 1] = (uint32_t)st[sp - 1] == 0; break; }
-                NEED(2);
-                uint32_t b = (uint32_t)POP(), a = (uint32_t)POP();
-                int32_t sa = (int32_t)a, sb = (int32_t)b;
-                uint32_t c = op == 0x46 ? a == b : op == 0x47 ? a != b : op == 0x48 ? sa < sb : op == 0x49 ? a < b :
-                             op == 0x4A ? sa > sb : op == 0x4B ? a > b : op == 0x4C ? sa <= sb : op == 0x4D ? a <= b :
-                             op == 0x4E ? sa >= sb : a >= b;
-                PUSH(c);
-                break;
-            }
-            if (op >= 0x50 && op <= 0x5A) {     /* i64 tests and comparisons */
-                if (op == 0x50) { NEED(1); st[sp - 1] = st[sp - 1] == 0; break; }
-                NEED(2);
-                uint64_t b = POP(), a = POP();
-                int64_t sa = (int64_t)a, sb = (int64_t)b;
-                uint32_t c = op == 0x51 ? a == b : op == 0x52 ? a != b : op == 0x53 ? sa < sb : op == 0x54 ? a < b :
-                             op == 0x55 ? sa > sb : op == 0x56 ? a > b : op == 0x57 ? sa <= sb : op == 0x58 ? a <= b :
-                             op == 0x59 ? sa >= sb : a >= b;
-                PUSH(c);
-                break;
-            }
-            if (op >= 0x67 && op <= 0x69) {     /* i32 clz ctz popcnt */
-                NEED(1);
-                uint32_t a = (uint32_t)st[sp - 1];
-                st[sp - 1] = op == 0x67 ? clz32(a) : op == 0x68 ? ctz32(a) : pop32(a);
-                break;
-            }
-            if (op >= 0x6A && op <= 0x78) {     /* i32 binary */
-                NEED(2);
-                uint32_t b = (uint32_t)POP(), a = (uint32_t)POP(), v = 0;
-                switch (op) {
-                case 0x6A: v = a + b; break;
-                case 0x6B: v = a - b; break;
-                case 0x6C: v = a * b; break;
-                case 0x6D: if (!b) TRAP(WASM_TRAP_DIV); if (a == 0x80000000u && b == 0xFFFFFFFFu) TRAP(WASM_TRAP_OVERFLOW);
-                           v = (uint32_t)((int32_t)a / (int32_t)b); break;
-                case 0x6E: if (!b) TRAP(WASM_TRAP_DIV); v = a / b; break;
-                case 0x6F: if (!b) TRAP(WASM_TRAP_DIV); v = (a == 0x80000000u && b == 0xFFFFFFFFu) ? 0 : (uint32_t)((int32_t)a % (int32_t)b); break;
-                case 0x70: if (!b) TRAP(WASM_TRAP_DIV); v = a % b; break;
-                case 0x71: v = a & b; break;
-                case 0x72: v = a | b; break;
-                case 0x73: v = a ^ b; break;
-                case 0x74: v = a << (b & 31u); break;
-                case 0x75: v = (uint32_t)((int32_t)a >> (b & 31u)); break;
-                case 0x76: v = a >> (b & 31u); break;
-                case 0x77: v = rotl32(a, b); break;
-                default: v = rotr32(a, b); break;
-                }
-                PUSH(v);
-                break;
-            }
-            if (op >= 0x79 && op <= 0x7B) {     /* i64 clz ctz popcnt */
-                NEED(1);
-                uint64_t a = st[sp - 1];
-                st[sp - 1] = op == 0x79 ? clz64(a) : op == 0x7A ? ctz64(a) : pop64(a);
-                break;
-            }
-            if (op >= 0x7C && op <= 0x8A) {     /* i64 binary */
-                NEED(2);
-                uint64_t b = POP(), a = POP(), v = 0;
-                const uint64_t MIN = 0x8000000000000000ull;
-                switch (op) {
-                case 0x7C: v = a + b; break;
-                case 0x7D: v = a - b; break;
-                case 0x7E: v = a * b; break;
-                case 0x7F: if (!b) TRAP(WASM_TRAP_DIV); if (a == MIN && b == ~0ull) TRAP(WASM_TRAP_OVERFLOW);
-                           v = sdiv64(a, b, 0); break;
-                case 0x80: { uint64_t rr; if (!b) TRAP(WASM_TRAP_DIV); v = udivmod64(a, b, &rr); break; }
-                case 0x81: if (!b) TRAP(WASM_TRAP_DIV); v = (a == MIN && b == ~0ull) ? 0 : sdiv64(a, b, 1); break;
-                case 0x82: if (!b) TRAP(WASM_TRAP_DIV); (void)udivmod64(a, b, &v); break;
-                case 0x83: v = a & b; break;
-                case 0x84: v = a | b; break;
-                case 0x85: v = a ^ b; break;
-                case 0x86: v = a << (b & 63u); break;
-                case 0x87: v = (uint64_t)((int64_t)a >> (b & 63u)); break;
-                case 0x88: v = a >> (b & 63u); break;
-                case 0x89: v = rotl64(a, b); break;
-                default: v = rotr64(a, b); break;
-                }
-                PUSH(v);
-                break;
-            }
-            NEED(1);
-            switch (op) {                       /* conversions and sign extension */
-            case 0xA7: st[sp - 1] = (uint32_t)st[sp - 1]; break;
-            case 0xAC: st[sp - 1] = (uint64_t)(int64_t)(int32_t)(uint32_t)st[sp - 1]; break;
-            case 0xAD: st[sp - 1] = (uint32_t)st[sp - 1]; break;
-            case 0xC0: st[sp - 1] = (uint32_t)(int32_t)(int8_t)st[sp - 1]; break;
-            case 0xC1: st[sp - 1] = (uint32_t)(int32_t)(int16_t)st[sp - 1]; break;
-            case 0xC2: st[sp - 1] = (uint64_t)(int64_t)(int8_t)st[sp - 1]; break;
-            case 0xC3: st[sp - 1] = (uint64_t)(int64_t)(int16_t)st[sp - 1]; break;
-            case 0xC4: st[sp - 1] = (uint64_t)(int64_t)(int32_t)st[sp - 1]; break;
-            default: TRAP(WASM_TRAP_BAD_CODE);
-            }
+        case 0x41: {
+            if (p < end && *p < 0x80u) PUSH((uint32_t)((int32_t)((uint32_t)*p++ << 25) >> 25));
+            else PUSH((uint32_t)LONG(long_s32(&q_, end)));
             break;
         }
-        if (r.err) TRAP(WASM_TRAP_BAD_CODE);
+        case 0x42: PUSH((uint64_t)LONG(long_s64(&q_, end))); break;
+
+        LOAD(0x28, uint32_t, uint32_t)  LOAD(0x2D, uint8_t, uint32_t)   LOAD(0x2F, uint16_t, uint32_t)
+        STORE(0x36, uint32_t)           STORE(0x3A, uint8_t)            STORE(0x3B, uint16_t)
+        case 0x29: case 0x2C: case 0x2E: case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: case 0x35: {
+            (void)IMM32();
+            uint32_t off = IMM32(), n = op == 0x29 ? 8u : op >= 0x34 ? 4u : op == 0x2E || op >= 0x32 ? 2u : 1u;
+            NEED(1);
+            const uint8_t *m = at_mem(vm, (uint32_t)st[sp - 1u], off, n);
+            if (!m) TRAP(WASM_TRAP_MEMORY);
+            uint64_t v = 0;
+            for (unsigned k = 0; k < n; k++) v |= (uint64_t)m[k] << (8u * k);
+            switch (op) {
+            case 0x2C: v = (uint32_t)(int32_t)(int8_t)v; break;
+            case 0x2E: v = (uint32_t)(int32_t)(int16_t)v; break;
+            case 0x30: v = (uint64_t)(int64_t)(int8_t)v; break;
+            case 0x32: v = (uint64_t)(int64_t)(int16_t)v; break;
+            case 0x34: v = (uint64_t)(int64_t)(int32_t)v; break;
+            default: break;
+            }
+            st[sp - 1u] = v;
+            break;
+        }
+        case 0x37: case 0x3C: case 0x3D: case 0x3E: {
+            (void)IMM32();
+            uint32_t off = IMM32(), n = op == 0x37 ? 8u : op == 0x3C ? 1u : op == 0x3D ? 2u : 4u;
+            NEED(2);
+            uint64_t v = POP();
+            uint8_t *m = at_mem(vm, (uint32_t)POP(), off, n);
+            if (!m) TRAP(WASM_TRAP_MEMORY);
+            for (unsigned k = 0; k < n; k++) m[k] = (uint8_t)(v >> (8u * k));
+            break;
+        }
+
+        UN32(0x45, a == 0)              /* i32 tests and comparisons */
+        BIN32(0x46, a == b)             BIN32(0x47, a != b)
+        BIN32(0x48, (int32_t)a < (int32_t)b)    BIN32(0x49, a < b)
+        BIN32(0x4A, (int32_t)a > (int32_t)b)    BIN32(0x4B, a > b)
+        BIN32(0x4C, (int32_t)a <= (int32_t)b)   BIN32(0x4D, a <= b)
+        BIN32(0x4E, (int32_t)a >= (int32_t)b)   BIN32(0x4F, a >= b)
+        case 0x50 ... 0x5A: case 0x79 ... 0x7E: case 0x83 ... 0x8A: {      /* i64: rarer, in a function of their own */
+            unsigned two = !(op == 0x50 || (op >= 0x79 && op <= 0x7B));
+            NEED(1u + two);
+            uint64_t b = two ? POP() : 0;
+            st[sp - 1u] = wide(op, st[sp - 1u], b);
+            break;
+        }
+        UN32(0x67, clz32(a))            UN32(0x68, ctz32(a))            UN32(0x69, pop32(a))
+        BIN32(0x6A, a + b)              BIN32(0x6B, a - b)              BIN32(0x6C, a * b)
+        case 0x6D: case 0x6E: case 0x6F: case 0x70: {
+            NEED(2);
+            uint32_t b = (uint32_t)POP(), a = (uint32_t)st[sp - 1u];
+            int over = a == 0x80000000u && b == 0xFFFFFFFFu;
+            if (!b) TRAP(WASM_TRAP_DIV);
+            if (op == 0x6D && over) TRAP(WASM_TRAP_OVERFLOW);
+            st[sp - 1u] = op == 0x6D ? (uint32_t)((int32_t)a / (int32_t)b) : op == 0x6E ? a / b :
+                          op == 0x6F ? (over ? 0 : (uint32_t)((int32_t)a % (int32_t)b)) : a % b;
+            break;
+        }
+        BIN32(0x71, a & b)              BIN32(0x72, a | b)              BIN32(0x73, a ^ b)
+        BIN32(0x74, a << (b & 31u))     BIN32(0x75, (int32_t)a >> (b & 31u))    BIN32(0x76, a >> (b & 31u))
+        BIN32(0x77, rotl32(a, b))       BIN32(0x78, rotr32(a, b))
+
+        case 0x7F: case 0x80: case 0x81: case 0x82: {
+            NEED(2);
+            uint64_t b = POP(), a = st[sp - 1u], q, rem;
+            int over = a == 0x8000000000000000ull && b == ~0ull;
+            if (!b) TRAP(WASM_TRAP_DIV);
+            if (op == 0x7F && over) TRAP(WASM_TRAP_OVERFLOW);
+            if (op == 0x7F) q = sdiv64(a, b, 0);
+            else if (op == 0x81) q = over ? 0 : sdiv64(a, b, 1);
+            else { q = udivmod64(a, b, &rem); if (op == 0x82) q = rem; }
+            st[sp - 1u] = q;
+            break;
+        }
+        UN64(0xA7, (uint32_t)a)         /* conversions and sign extension */
+        UN32(0xAC, (int64_t)(int32_t)a) UN32(0xAD, a)
+        UN32(0xC0, (uint32_t)(int32_t)(int8_t)a)  UN32(0xC1, (uint32_t)(int32_t)(int16_t)a)
+        UN64(0xC2, (int64_t)(int8_t)a)  UN64(0xC3, (int64_t)(int16_t)a)  UN64(0xC4, (int64_t)(int32_t)a)
+        default: TRAP(WASM_TRAP_BAD_CODE);
+        }
     }
 out:
+    COUNT();
     return err;
 #undef TRAP
 #undef NEED
 #undef ROOM
 #undef PUSH
 #undef POP
+#undef BYTE
+#undef LONG
 #undef IMM32
+#undef CHUNK
+#undef COUNT
 #undef ENTER
+#undef BIN32
+#undef UN32
+#undef UN64
+#undef LOAD
+#undef STORE
 }

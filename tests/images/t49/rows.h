@@ -1,0 +1,28 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Copyright (c) the MUNIX contributors */
+/* rows.S's bodies in order, for main.c: number, name, where its data is: 0 SYSRAM0, 1 the stack in SYSRAM1, 2 the table in
+   SYSRAM1, 3 the table in SYSRAM0 */
+ROW(00, "CMP", 0)
+ROW(01, "CMP.W", 0)
+ROW(02, "CMP, BNE NOT", 0)
+ROW(03, "CMP, BNE.W NOT", 0)
+ROW(04, "CMP, BNE.W NOT X2", 0)
+ROW(05, "CMP, BNE.W NOT X3", 0)
+ROW(06, "NOP CMP BNE.W NOT", 0)
+ROW(07, "CMP.W, BHI.W NOT", 0)
+ROW(08, "B NEXT", 0)
+ROW(09, "B.W NEXT", 0)
+ROW(10, "CMP, BEQ NEXT", 0)
+ROW(11, "CMP, BEQ.W NEXT", 0)
+ROW(12, "TBB", 0)
+ROW(13, "TBH", 0)
+ROW(14, "TBH, WORD ALIGNED", 0)
+ROW(15, "ADDS", 0)
+ROW(16, "ADDS, LDR PC", 2)
+ROW(17, "SAME, TABLE BANK 0", 3)
+ROW(18, "BL, BX LR", 0)
+ROW(19, "BL, PUSH2, POP2 PC", 0)
+ROW(20, "BL, PUSH4, POP4 PC", 0)
+ROW(21, "BL PUSH2 POP2 BX LR", 0)
+ROW(22, "PUSH2, POP2", 0)
+ROW(23, "SAME, STACK BANK 1", 1)

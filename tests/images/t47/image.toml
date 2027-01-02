@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+# T47: how fast apps run, in their three forms (docs/t47.md).
+[product]
+test = true
+name = "t47"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kernel/user", "kernel/mem", "kernel/confine", "sdk",
+              "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc", "soc/rknanod/clk", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/display", "services/storage",
+              "services/cfgstore", "services/inflash", "services/res", "services/apps", "services/apprun", "services/appmem",
+              "services/appsrv", "services/appsrv/display", "services/appsrv/input", "apps/wasmvm",
+              "tests/images/t47/game", "tests/images/t47/game_safe", "tests/images/t47/game_vm",
+              "tests/common/testlog", "tests/common/testlog_store", "tests/common/autorun", "tests/images/t47"]
+image = "T47.IMG"
+mkimage_flags = "--storage-in mshc_"
+
+[[resource]]
+name = "native.mapp"
+app = "speed"
+
+[[resource]]
+name = "safe.mapp"
+app = "speed_s"
+
+[[resource]]
+name = "vm.mapp"
+app = "speedvm"
+
+[[resource]]
+name = "wasmvm.mapp"
+app = "wasmvm"
+
+[image]
+data_limit = 0x03011000
+
+[options]
+"soc-rknanod-mshc.writes" = true

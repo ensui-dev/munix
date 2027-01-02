@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[component]
+name = "t47"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "kernel-user", "port-cpu", "port-soc", "screen", "disp", "console", "input", "clk", "dmac",
+            "mshc", "inflash", "res", "app-run", "appsrv", "appsrv-display", "appsrv-input", "testlog", "autorun"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+[[buffer]]
+name = "t47_fb"
+region = "SYSRAM0"
+base = 0x03011000
+size = 0x22B00
+
+[[buffer]]
+name = "t47_arena"
+region = "SYSRAM0"
+base = 0x03033B00
+size = 0x1C500

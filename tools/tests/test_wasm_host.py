@@ -105,6 +105,22 @@ class WasmHost(unittest.TestCase):
             self.assertEqual(out[:2], ["err", code], f"{fn}: {out}")
         self.assertEqual(self.call("t_oob", [65536 - 4]), ["ok", "0"])     # the last word is still inside
 
+    def test_budget(self):
+        """a number of instructions: counted exactly, and never taken for "no limit" when it is used up (also at whole 2^20)"""
+        def run(fuel, arg):
+            r = subprocess.run([self.exe, self.wasm, "fib", str(arg)], capture_output=True, text=True, timeout=120,
+                               env=dict(os.environ, WASM_FUEL=str(fuel)))
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            w = r.stdout.split()
+            return int(w[1]), int(w[3]), w[4:6]
+        for arg, least in ((10, 1000), (26, 3 << 20)):
+            steps, left, end = run(0, arg)                       # no limit
+            self.assertGreater(steps, least)
+            self.assertEqual((left, end[0]), (0, "ok"))
+            self.assertEqual(run(steps + 1, arg), (steps, 1, end))
+            for fuel in (1, steps // 2, steps, *((1 << 20, 2 << 20, (1 << 20) + 1) if arg == 26 else ())):
+                self.assertEqual(run(fuel, arg), (fuel, 0, ["err", "-30"]), fuel)
+
     def test_work_area(self):
         """every size of the work area: the module loads and gives its results, or is refused as too big; nothing between"""
         seen = set()

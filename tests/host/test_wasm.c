@@ -83,8 +83,10 @@ int main(int argc, char **argv)
     int na = argc - 3;
     for (int i = 0; i < na && i < 8; i++) args[i] = (uint64_t)strtoull(argv[3 + i], 0, 0);
     /* i32 parameters are passed as their 32-bit pattern */
+    if (getenv("WASM_FUEL")) vm.fuel = strtoull(getenv("WASM_FUEL"), 0, 0);
     e = wasm_call(&vm, argv[2], args, (unsigned)na, &r);
     whole();
+    if (getenv("WASM_FUEL")) printf("steps %llu left %llu\n", (unsigned long long)vm.steps_hi << 20 | vm.steps, (unsigned long long)vm.fuel);
     if (e) printf("err %d %s\n", e, wasm_error(e));
     else printf("ok %lld\n", (long long)r);
     free(b);

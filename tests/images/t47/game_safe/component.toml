@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+# T47's app, as native code that the kernel checks before it starts
+[component]
+name = "app-t47-safe"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["../game/speed.c"]
+
+[app]
+file = "speed_s"
+name = "Speed"
+id = "org.munix.t47.safe"
+version = "1.0.0"
+perms = ["display", "input"]
+stack = 2048
+confined = true

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) the MUNIX contributors
+# T47's app, for the virtual machine
+[component]
+name = "app-t47-vm"
+layer = "app"
+origin = "own"
+licence = "MIT"
+sources = ["../game/speed.c"]
+
+[app]
+file = "speedvm"
+name = "Speed"
+id = "org.munix.t47.vm"
+version = "1.0.0"
+perms = ["display", "input"]
+vm = "wasm"

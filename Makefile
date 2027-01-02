@@ -235,7 +235,7 @@ $(APP_DIR)/$(1)/wobj/%.c.o: %.c $(BUILD)/compiler.txt
 	$$(WASMCC) $$(WASMFLAGS) -DMUNIX_APP -I$(M)sdk/include $$(addprefix -I,$$(call at,$$(GEN_WAPP_$(1)_INCS))) -MMD -MP -c $$< -o $$@
 $(APP_DIR)/$(1).wasm: $$(WAPP_$(1)_OBJS)
 	$$(WASMLD) --no-entry --export=__heap_base -z stack-size=8192 --initial-memory=65536 --max-memory=65536 \
-		--gc-sections $$(WAPP_$(1)_OBJS) -o $$@
+		--gc-sections -O2 --strip-debug --compress-relocations $$(WAPP_$(1)_OBJS) -o $$@
 $(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).wasm sdk/tools/mkapp.py sdk/include/munix/sysno.h
 	$$(PYTHON) $(M)sdk/tools/mkapp.py $$< $$(GEN_WAPP_$(1)_FLAGS) -o $$@
 -include $$(WAPP_$(1)_OBJS:.o=.d)
