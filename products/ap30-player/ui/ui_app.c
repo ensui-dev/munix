@@ -591,12 +591,12 @@ static uint32_t bad_seen;                        /* the skipped files counted wh
                                                     chosen, as the player counts anew with each folder or list (M-078) */
 static int bad_known;
 static uint8_t chosen;                           /* 1: since a song was chosen the page still shows the one before it, */
-static uint16_t chosen_track;                    /* whose count says nothing about the new list; for CHOSEN_MS at most */
-static uint32_t chosen_hash, chosen_pos, chosen_text;    /* that song's file, position, and title and album */
-static uint32_t chosen_ms;
+static struct now_pick pick;                     /* whose count says nothing about the new list (ui_nowmsg.h) */
 static char n_pick[40];                          /* its name as its row had it: the page shows that meanwhile; "": as it was */
-#define CHOSEN_MS 3000u
 static uint32_t pick_hash;                       /* the file that came for it: n_pick is its title until its tags are read */
+static uint8_t refused;                          /* the chosen file was skipped and another plays: said on the song for */
+static uint32_t refused_ms;                      /* REFUSED_MS, or until a key (M-221) */
+#define REFUSED_MS 6000u
 static int picked(void) { return chosen && n_pick[0]; }
 static void now_from_page(void);
 static void pic_refresh(void);
@@ -605,12 +605,9 @@ void ui_chosen(const char *name, int file)
 {
     bad_seen = 0;
     bad_known = chosen = 1;
-    chosen_track = pl.c_track;
-    chosen_hash = pl.file_hash;
-    chosen_pos = pl.pos_ms;
-    chosen_text = page_text();
+    now_pick_start(&pick, &pl, page_text(), sys_time_ms());
     pick_hash = 0;
-    chosen_ms = sys_time_ms();
+    refused = 0;
     idle = 0;
     n_pick[0] = 0;
     if (!name) return;                           /* (the song that plays, from its start: its page is right) */
@@ -666,14 +663,13 @@ static void now_from_page(void)
        storage, which always mounts when it is sound, so it means damaged storage, not a missing card */
     now.problem = now.fix = now.msg_head = 0;
     now.idle = 0;
-    /* its file is there: another one, or one of the same name with other tags or from its start. (c_track alone moves for the
-       same song too, as when its list takes over.) */
-    if (chosen && pl.file_hash && (pl.file_hash != chosen_hash || (chosen_text && page_text() && page_text() != chosen_text) ||
-                                   (pl.c_track != chosen_track && pl.pos_ms < chosen_pos))) {
-        chosen = 0;
-        pick_hash = pl.file_hash;
+    if (chosen) {
+        int r = now_pick_step(&pick, &pl, page_text(), !n_pick[0] || ui_hash_str(UI_HASH_INIT, n_pick) == ui_hash_str(UI_HASH_INIT, n_title),
+                              sys_time_ms());
+        chosen = r == NOW_PICK_WAIT;
+        if (r == NOW_PICK_CAME) pick_hash = pl.file_hash;
+        if (r == NOW_PICK_REFUSED) { refused = 1; refused_ms = sys_time_ms(); }
     }
-    if (chosen && sys_time_ms() - chosen_ms > CHOSEN_MS) chosen = 0;
     if (!pl.title[0] && n_pick[0] && pick_hash && pl.file_hash == pick_hash) scpy(n_title, sizeof n_title, n_pick);
     if (plp && !chosen && (now.playing >= 0 || !bad_known)) { bad_seen = pl.skipped; bad_known = 1; }
     if (now.playing >= 0) idle = 0;
@@ -718,6 +714,11 @@ static void now_from_page(void)
     sh.soon = ops.bt && bt_soon();
     now.note[0] = 0;
     if (ops.bt) (void)bt_lost(now.note);
+    if (refused && !now.note[0]) {
+        now.note[0] = "That file can't be played";
+        now.note[1] = n_pick;
+        now.note[2] = "The next one plays instead.";
+    }
     n_next[0] = 0;                               /* what follows by itself (a repeated song is no news) */
     if (pl.size >= offsetof(struct pl_status, next) + sizeof pl.next && pl.repeat != PL_REPEAT_SONG && !pl.place_soon && !picked())
         file_title(n_next, sizeof n_next, pl.next);
@@ -1088,12 +1089,19 @@ static void state_load(void)
 }
 
 /* ---- events ----------------------------------------------------------------------------------------------------- */
+static void refused_end(uint32_t ms)
+{
+    refused = 0;
+    now_from_page();
+    ui_shell_event(&sh, UI_EV_STATE, 0, ms);
+}
 static int wheel_mine;                           /* (what the system last heard from us) */
 static void input(uint32_t ms)
 {
     struct app_event e;
     while (app_input_get(&e) == 1) {
         fresh = 0;
+        if (refused && sys_time_ms() - refused_ms > 500u) refused_end(ms);   /* (not the press that chose it) */
         if (e.key == APP_KEY_WHEEL) {
             if (e.type == APP_IN_TURN && e.detents) {
                 ui_shell_event(&sh, UI_EV_WHEEL, e.detents, ms);
@@ -1373,14 +1381,19 @@ int app_main(const struct app_start *st)
             if (wait > MEM_AGAIN_MS) wait = MEM_AGAIN_MS;
         }
         if (picked()) {                          /* (never begun: the page as the player has it) */
-            uint32_t d = sys_time_ms() - chosen_ms;
-            if (d > CHOSEN_MS) {
+            uint32_t d = sys_time_ms() - pick.ms;
+            if (d > NOW_CHOSEN_MS) {
                 now_from_page();
                 pic_refresh();
                 ui_shell_event(&sh, UI_EV_TRACK, 0, sys_time_ms());
                 continue;
             }
-            if (CHOSEN_MS - d < wait) wait = CHOSEN_MS - d + 1u;
+            if (NOW_CHOSEN_MS - d < wait) wait = NOW_CHOSEN_MS - d + 1u;
+        }
+        if (refused) {
+            uint32_t d = sys_time_ms() - refused_ms;
+            if (d >= REFUSED_MS) { refused_end(sys_time_ms()); continue; }
+            if (REFUSED_MS - d < wait) wait = REFUSED_MS - d;
         }
         if (cover) wait = 0;                     /* (more of the cover: only a look at what came) */
         uint32_t got = 0;

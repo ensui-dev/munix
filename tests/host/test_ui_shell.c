@@ -152,8 +152,47 @@ static void menu_go(int i)
     CHECK(sh.sel[UI_SCR_MENU] == i);
 }
 
+/* a song chosen, and the page that comes for it (ui_nowmsg.h; M-221) */
+static void test_pick(void)
+{
+    static const struct {
+        const char *what;
+        struct { uint32_t hash, pos, text, skipped; uint16_t track; } was, is;
+        int named;
+        uint32_t after;
+        int want;
+    } t[] = {
+        { "nothing yet",                    { 7, 9000, 5, 0, 3 }, { 7, 9040, 5, 0, 3 }, 0, 40, NOW_PICK_WAIT },
+        { "nothing yet, one skipped before", { 7, 9000, 5, 1, 3 }, { 7, 9040, 5, 1, 3 }, 0, 40, NOW_PICK_WAIT },
+        { "the list is being read",         { 7, 9000, 5, 1, 3 }, { 0, 0, 0, 0, 4 },    0, 90, NOW_PICK_WAIT },
+        { "it came",                        { 7, 9000, 5, 0, 3 }, { 8, 0, 0, 0, 4 },    0, 90, NOW_PICK_CAME },
+        { "it came, one skipped before",    { 7, 9000, 5, 2, 3 }, { 8, 0, 0, 0, 4 },    0, 90, NOW_PICK_CAME },
+        { "the first one at all",           { 0, 0, 0, 0, 0 },    { 8, 0, 0, 0, 1 },    0, 90, NOW_PICK_CAME },
+        { "the same name elsewhere, tags",  { 7, 0, 5, 0, 3 },    { 7, 0, 6, 0, 4 },    0, 90, NOW_PICK_CAME },
+        { "the same name elsewhere",        { 7, 9000, 0, 0, 3 }, { 7, 0, 0, 0, 4 },    0, 90, NOW_PICK_CAME },
+        { "only its list took over",        { 7, 9000, 5, 0, 3 }, { 7, 9040, 5, 0, 4 }, 0, 90, NOW_PICK_WAIT },
+        { "refused, another plays",         { 7, 9000, 5, 0, 3 }, { 8, 0, 0, 1, 4 },    0, 90, NOW_PICK_REFUSED },
+        { "refused, nothing before",        { 0, 0, 0, 0, 0 },    { 8, 0, 0, 3, 1 },    0, 90, NOW_PICK_REFUSED },
+        { "refused, the one before again",  { 7, 9000, 0, 0, 3 }, { 7, 0, 0, 1, 3 },    0, 90, NOW_PICK_REFUSED },
+        { "refused twice, likewise",        { 7, 9000, 0, 1, 3 }, { 7, 0, 0, 1, 3 },    0, 90, NOW_PICK_REFUSED },
+        { "it plays, the next one is bad",  { 7, 9000, 0, 0, 3 }, { 8, 0, 0, 1, 4 },    1, 90, NOW_PICK_CAME },
+        { "never begun",                    { 7, 9000, 5, 0, 3 }, { 7, 9000, 5, 0, 3 }, 0, 3001, NOW_PICK_LATE },
+        { "nothing can be played",          { 7, 9000, 5, 0, 3 }, { 0, 0, 0, 4, 4 },    0, 3001, NOW_PICK_LATE },
+    };
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        struct pl_status was = { .file_hash = t[i].was.hash, .pos_ms = t[i].was.pos, .skipped = t[i].was.skipped, .c_track = t[i].was.track };
+        struct pl_status is = { .file_hash = t[i].is.hash, .pos_ms = t[i].is.pos, .skipped = t[i].is.skipped, .c_track = t[i].is.track };
+        struct now_pick k;
+        now_pick_start(&k, &was, t[i].was.text, 0xFFFFFF00u);           /* (the clock wraps on the way) */
+        int got = now_pick_step(&k, &is, t[i].is.text, t[i].named, 0xFFFFFF00u + t[i].after);
+        if (got != t[i].want) printf("%s: %d\n", t[i].what, got);
+        CHECK(got == t[i].want);
+    }
+}
+
 int main(void)
 {
+    test_pick();
     for (int y = 0; y < 62; y++) {
         int x = 0;
         while ((62 - x) * (62 - x) + (62 - y) * (62 - y) > 62 * 62) x++;
