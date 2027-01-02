@@ -1122,6 +1122,9 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         if b.size <= 0:
             errors.append(f"{tag}: size must be positive")
             continue
+        if b.align <= 0 or b.align & (b.align - 1):
+            errors.append(f"{tag}: align must be a power of two, not {b.align}")
+            continue
         if b.base is None:
             start = cursor.get(b.region, r0)
             start = (start + b.align - 1) & ~(b.align - 1)

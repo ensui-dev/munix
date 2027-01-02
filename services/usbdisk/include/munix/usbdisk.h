@@ -29,6 +29,7 @@ struct usbdisk_conf {
 
 void usbdisk_start(const struct usbdisk_conf *c);        /* from a task; c stays */
 void usbdisk_media(unsigned lun, uint32_t blocks);       /* a medium came, changed or went (0 blocks); any task */
+uint32_t usbdisk_more(void);                             /* in a disk's read(): the blocks that this command reads after these */
 void usbdisk_stop(void);                                 /* before the power goes: off the bus */
 
 #endif

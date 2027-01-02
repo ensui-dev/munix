@@ -12,7 +12,8 @@
 
 enum { AP30_VOL_INTERNAL = 0, AP30_VOL_CARD };
 uint32_t ap30_vol_blocks(unsigned vol);          /* 512-byte blocks now; 0: not there */
-int ap30_vol_read(unsigned vol, uint32_t lba, uint32_t n, void *buf);     /* 0 = ok; from a task; buf 4-byte aligned */
+int ap30_vol_read(unsigned vol, uint32_t lba, uint32_t n, void *buf, uint32_t more);    /* 0 = ok; from a task;
+                                                    buf 4-byte aligned; more: munix/blk.h blk_read_on */
 uint32_t ap30_card_changes(void);                /* another number: the card came or went */
 const uint32_t *ap30_flash_cid(void);            /* four words; never shown or logged as they are */
 struct brapp;

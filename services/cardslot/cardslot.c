@@ -67,7 +67,9 @@ int cardslot_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
     if (!s->ok || !s->conf->in_slot()) return -1;
     if (dead_check(&s->dead, lba, n)) return BLK_ENODATA;
     k_time_t t0 = k_now();
-    int e = sd_read(s->conf->dma_ok(dst) ? &s->card : &s->pio, lba, n, dst);
+    struct sd_card *c = s->conf->dma_ok(dst) ? &s->card : &s->pio;
+    c->more = s->conf->more ? *s->conf->more : 0u;
+    int e = sd_read(c, lba, n, dst);
     if (!e) blk_took(&s->watch, 0, t0);
     if (e == MSHC_ETIMEOUT && s->conf->in_slot()) {
         dead_silent(&s->dead, lba, n);

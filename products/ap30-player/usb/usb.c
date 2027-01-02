@@ -6,7 +6,7 @@
 #include "ap30_player.h"
 #include "ap30_workram.h"
 
-static int rd(void *ctx, uint32_t lba, uint32_t n, void *buf) { return ap30_vol_read((unsigned)(uintptr_t)ctx, lba, n, buf); }
+static int rd(void *ctx, uint32_t lba, uint32_t n, void *buf) { return ap30_vol_read((unsigned)(uintptr_t)ctx, lba, n, buf, usbdisk_more()); }
 static struct usbmsc_lun luns[2] = {
     { "AP30 INTERNAL", 0, 0, rd, (void *)AP30_VOL_INTERNAL },
     { "AP30 MICROSD", 0, 0, rd, (void *)AP30_VOL_CARD },

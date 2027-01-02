@@ -43,7 +43,7 @@ static int here(void) { return in_slot; }
 static int dma_ok(const void *p) { return p != cpu_buf; }
 static uint32_t ms(void) { return now; }
 static void log_it(const char *t) { (void)t; said++; }
-static const struct cardslot_conf conf = { 7, here, dma_ok, ms, log_it, sect };
+static const struct cardslot_conf conf = { 7, here, dma_ok, ms, log_it, sect, 0 };
 static struct cardslot s = { .conf = &conf };
 int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *d) { CHECK(b && d && !n); return cardslot_read(&s, lba, n, d); }
 static struct blk_srv blk;

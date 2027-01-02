@@ -19,8 +19,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
 * **The codec modules from the store too:** `wav.mmod`, `flac.mmod`, `mp3.mmod`, `dsd.mmod`, `opus.mmod` are not
   linked into the base. The player reads each container's header at start-up and the whole container on demand, straight into the
   core-B code slot it goes to, where it is checked and placed in place (`player_cfg.mod_read`). The internal flash
-  has a block server of its own, so the app's loads and the modules' never meet in the driver; reads into HIGHRAM go
-  by PIO (DMAC1's reach into HIGHRAM0 is not established), reads into SYSRAM by DMA.
+  has a block server of its own, so the app's loads and the modules' never meet in the driver; all reads go by
+  DMA (DMAC1 reaches all of the memory: M3b on the device).
 * **The EQ:** the stage `PEQB` on core B with its core-A half (`services/eq`). The stored EQ setting (key 0x0110) is
   applied at boot and whenever the key changes, so a UI only stores it (or sets it live with `PL_DSP_SET`).
   The stage is a part of the store too (`peq.mmod`), read into core B's memory each time core B starts. Without it the music plays
@@ -96,8 +96,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   `SYSI_USB_CHARGER` with only power; a computer reading keeps the screen on, and core A keeps its full clock while
   USB is up. The Rockchip vendor command reboots into loader USB mode (alpha gate item 5). The class state,
   its two 8 KiB transfer buffers (`products/ap30-player/workram`, which the library borrows while it builds its index) and
-  the USB tasks' stacks live in PMU-SRAM; reads into memory that DMAC1 is not known to
-  reach (PMU-SRAM, HIGHRAM0) go by PIO.
+  the USB tasks' stacks live in PMU-SRAM. A computer's READ is one transfer of the card, which stays
+  open from one 8 KiB piece to the next (`blk_read_on`, `mshc.c`): the time a card takes before its first byte counts once
+  for the whole READ. Another reader, such as the music, ends it, and the next piece opens a new one.
 * **Start-up and power-off screens:** the firmware's name in the chosen colours, drawn by the base: at start from the
   moment the settings are read until the UI's first frame (nothing waits for it), and for 0.7 s when an app asks for the
   power-off (`SYSI_POWER_OFF`) or Power is held. The base then keeps the place and the settings, ends the app, draws the
@@ -170,7 +171,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   CPU's, all equal). In ap30emu, with the filter's time fitted to that run, eight demanding 24-bit files (seven at 192 kHz, one at
   96; blocks of 8,192 samples and order 32 throughout among them) play without gaps and exact from the first sample. If the filter
   stops answering, one block (4,096 samples in the test) is silent and the CPU decodes from there on; the heaviest files can then
-  drop out (M-186). The player itself has not been run on a device with the filter on.
+  drop out (M-186). The player has run on the device with the filter on
+  (munix 99bdcd4 and 6493fcb); how the heaviest files do there isn't noted.
 * **DSD (M-201):** DSD64 takes 58 % of core B at 100 MHz, 84 % with two bands of the EQ, and DSD128 83 %; none of them has a gap in
   ap30emu. On the device (the M12a image, 2027-01-01): 59 % and 84 to 85 %, no underrun, also with the EQ; clean to the ear (listened to with the EQ flat). With
   the filters before, DSD64 took 86 % and DSD128 dropped out.
@@ -443,8 +445,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 699f142d58653a20227fb9259262213f3e0b556546717ca506e514a212809689. The version before
-this one is 5ce6d73f5ce52a48d40b26d3b3bddafd56a92175d07189bfbbc00d98648266f6.
+Image sha256 e08b7b84737ef8375ef5c55df8ffe2f7eeb75aad824cb134934e68e91fdaf8b6. The version before
+this one is 699f142d58653a20227fb9259262213f3e0b556546717ca506e514a212809689.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and
@@ -483,3 +485,7 @@ the song goes on at the same time once it is back.
   impression); track 128 into 129 without a gap, as far as heard.
 * **Found:** Now playing opens about 2.4 s after the key with a cover, the screen before it standing still meanwhile;
   a theme's number is missing beside a title of two lines; the volume overlay shows only with Wheel = Volume + lists.
+
+2027-01-02, the image of munix 6493fcb (sha256 5ce6d73f...), the same owner and card, two apps copied into a folder "Apps" on the card:
+* **Snake for the virtual machine (`apps/snake_vm`) opened from the card and played**, smoothly by feel; nothing was measured.
+* **The same game as plain native code was refused**, as it should be.

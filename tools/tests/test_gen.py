@@ -367,6 +367,10 @@ class GenChecks(unittest.TestCase):
         del p["product"]["first_stage"]
         self.assertGenError([], "needs a first_stage", product=p)
 
+    def test_buffer_alignment(self):
+        for n in (0, -4, 3, 24):
+            self.assertGenError([comp("a", buffer=[{"name": "x", "region": "PMUSRAM", "size": 4, "align": n}])], "power of two")
+
     def test_buffer_across_two_memories(self):
         def buf(**kw):
             return [comp("a", buffer=[dict({"name": "x", "region": "SYSRAM0", "base": 0x0304B000, "size": 0x6000,

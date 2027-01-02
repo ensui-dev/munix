@@ -120,8 +120,8 @@ static struct k_task t_srv, t_brs, t_base, t_player;
 static struct apprun app;                        /* the UI (munix/apprun.h); its task struct starts the panel first */
 
 /* ---- the card, the player ----------------------------------------------------------------------------------------- */
-/* DMAC1 is known to reach SYSRAM (and HIGHRAM1's rings); HIGHRAM0 and PMU-SRAM are not established: PIO there */
-static int dma_dst(const void *dst) { uintptr_t a = (uintptr_t)dst; return a >= 0x03000000u && a < 0x03090000u; }
+/* DMAC1 reaches all of the memory (M3b, on the device): SYSRAM and PMU-SRAM, HIGHRAM */
+static int dma_dst(const void *dst) { uintptr_t a = (uintptr_t)dst; return a - 0x03000000u < 0xA0000u || a - 0x01000000u < 0x60000u; }
 static struct fs_vol bvol;                       /* the microSD's volume, shared (D-037): its FAT window belongs to the card's
                                                     block server */
 static uint32_t sect[128] __attribute__((aligned(8)));
@@ -130,7 +130,7 @@ static uint32_t s_blk[256] __attribute__((aligned(8)));
 static volatile uint32_t read_errs;
 static int slot_has_card(void) { return gpio_read(BOARD_PIN_CARD_DETECT) == 0; }
 static const struct cardslot_conf slot_conf = { .host = MSHC_SDMMC, .in_slot = slot_has_card, .dma_ok = dma_dst, .ms = now_ms, .log = log_msg,
-                                .sect = sect };
+                                .more = &blk.more, .sect = sect };
 static struct cardslot slot;
 /* the internal flash: the firmware's files, the user's volume, MUNIX's own area (services/inflash) */
 static const struct inflash_conf infl_conf = { .host = MSHC_EMMC, .dma_ok = dma_dst, .log = log_msg, .sect = sect };
@@ -1020,9 +1020,9 @@ uint32_t ap30_vol_blocks(unsigned v)
     if (v) return slot.ok ? slot.card.sectors : 0u;
     return infl.up && infl.map.user_end > infl.map.user ? infl.map.user_end - infl.map.user : 0u;
 }
-int ap30_vol_read(unsigned v, uint32_t lba, uint32_t n, void *buf)
+int ap30_vol_read(unsigned v, uint32_t lba, uint32_t n, void *buf, uint32_t more)
 {
-    if (v) return blk_read(&blk, lba, n, buf);
+    if (v) return blk_read_on(&blk, lba, n, buf, more);
     uint32_t end = ap30_vol_blocks(0);
     return lba > end || n > end - lba ? -1 : inflash_read(&infl, infl.map.user + lba, n, buf);
 }

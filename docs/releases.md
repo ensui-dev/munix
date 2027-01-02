@@ -12,7 +12,7 @@ What a second firmware could use belongs to MUNIX; what only this player needs s
 The milestones (M0-M14) are engineering steps and are counted separately. What alpha, beta and v1 mean for the
 player is defined in the specification (architecture.md § 11.1); for MUNIX, the lists below say it.
 
-Status: 2026-12-28. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **in work**,
+Status: 2027-01-02. Marks: **done**, **built** (built and checked in ap30emu, waiting for the device), **in work**,
 **open** (not started), **waits** (blocked on a decision in the last section).
 
 # MUNIX
@@ -52,21 +52,21 @@ longer use, then the freeze of the interfaces.
 
 | # | Gate | State |
 |---|---|---|
-| A-1 | Device runs passed: [M8a](m8a.md), [M8b](m8b.md), [M12a](m12a.md), [M13a](m13a.md) R3, [T14](t14.md), [T15](t15.md), [M3b](m3b.md) R2 ([device queue](device_queue.md)) | **partly**: M3b R2 passed 2026-12-26; open: M8a, M8b, M12a, M13a R3, T14, T15 (the player's daily use covers much of them, but no run is recorded) |
+| A-1 | Device runs passed: [M8a](m8a.md), [M8b](m8b.md), [M12a](m12a.md), [M13a](m13a.md) R3, [T14](t14.md), [T15](t15.md), [M3b](m3b.md) R2 ([device queue](device_queue.md)) | **partly**: M3b R2 (2026-12-26), T14 and M12a's FLAC filter (A3) passed 2027-01-01, T15 done but for the current, M13a R5 and R6 passed in place of R3; open: M8a, M8b, the rest of M12a, the currents of T14 and T15 |
 | A-2 | The "AP30 player" preset (D-031 to D-033, architecture § 6.6): the base image (kernel, drivers, core services behind versioned service interfaces: player with its DSP chain and status page, settings, browser data, power, USB) plus the bundled default UI app, the codec modules and the EQ as a DSP module | **done**: the [AP30 player](ap30-player.md) in daily use on the device |
 | A-3 | A minimal player UI (D-025, D-026): main menu (Now playing, Folders, Library, Settings; Library opens with A-9) with a now-playing bar; folder and file browser; Now playing in two layouts; Play key = play / pause; wheel = volume, with a setting for other wheel behaviour; dark and light themes; row size and accent as settings | **done**: in daily use; polish points in [ui_backlog.md](ui_backlog.md) |
 | A-4 | A 2-hour mixed-use soak without a reboot or an underrun | **open**: 2 h 55 min of listening with 0 underruns on 2026-12-27, on an earlier image; to be repeated, mixed use, on the alpha's |
-| A-5 | The vendor reboot reaches loader mode, so an alpha can always be left without the button combination | **built**: fixed after M13a R2, not yet repeated on the device (M13a R3) |
+| A-5 | The vendor reboot reaches loader mode, so an alpha can always be left without the button combination | **done**: M13a R5 and R6 and T40 on 2027-01-01, and several player versions since |
 | A-6 | The settings store (volume, EQ, last position, theme, wheel behaviour), surviving power cuts (D-017 stage 1, D-018): a ring of checksummed slots in MUNIX's own area, the last 1 MiB of part 1 | **done**: [M12b](m12b.md) passed on the device 2026-12-27, and the AP30 player's user confirms the same day that theme, key actions and settings stay |
 | A-7 | A tagged release with published hashes and an install / recovery guide for the few testers (D-019) | **open** |
-| A-8 | Loader mode from the computer, without buttons, with a tool that needs no administrator rights | **built**: the reboot is A-5's; the tool needs root today |
+| A-8 | Loader mode from the computer, without buttons, with a tool that needs no administrator rights | **partly**: the way works on the device (A-5); the tool still needs administrator rights |
 | A-9 | The music library: artists, albums, genres, search by letter, playlists; its index built once and kept, never a rebuild after a power cut | **in work**: runs in ap30emu with 20,000 songs, with the list of favourites and the card's playlists (`.m3u`, `.m3u8`); **in the player since 2027-01-01**: its index is a file in the hidden folder `.munix` on the card, tried on the device for some ten hours on 2026-12-28 and 29 with an earlier image |
 | A-10 | Favourites that survive a card swap (F-001), and the actions menu for a track (UI backlog B-8) | **in work**: the menu, and marking the playing track as a favourite; the list of favourites comes with the library (A-9) |
 | A-11 | Writes to the card and the user volume: MUNIX's own files first (D-017 stage 1), FAT32 and exFAT | **in work**: T25 passed on the device, with the power cut in the middle of writing; on the card the player writes the library's index since 2027-01-01, on the internal volume nothing yet |
 | A-12 | Copying music over USB: the computer writes the card and the user volume (D-017 stage 2) | **open**: the USB class is read-only today |
 | A-13 | The updater (D-010, D-017 stage 3): the new version goes to FW2, is tried there and then copied over FW1; header-last writes, return to the old version by itself; the official firmware always accepted | **open**: designed (architecture.md § 8.3); a tool on the computer installs with a saved way back |
 | A-14 | AAC, our own decoder, AAC-LC first (D-021) | **open** |
-| A-15 | Bluetooth: MUNIX powers and drives the JieLi module (D-022), as a service loaded only when it is switched on (D-041) | **open**: loading a service on demand works in ap30emu ([T26](t26.md)); the module's commands are known from the stock firmware (peripherals.md § 3); the protocol and the serial line are written and run against ap30emu's model of the module ([T27](t27.md), 2026-12-27); [T20](t20.md) listens to the real one first. Open: the remembered devices, the volume while connected, the UI, the player's part |
+| A-15 | Bluetooth: MUNIX powers and drives the JieLi module (D-022), as a service loaded only when it is switched on (D-041) | **built**, and used on the device: search, connect, remembered speakers, the music and the volume on the way to them, the screens. Open: switching between cable and speaker while the speaker stays connected; loading the service only when it is on ([T26](t26.md)) |
 | A-16 | USB DAC mode: the audio path handed to the Realtek chip (D-022), loaded on demand in the same way (D-041) | **open**: the switch order is known from the stock firmware, some pins' roles are not |
 | A-17 | A friendly build tool and the configurator (D-033): choose by needs, see at once what fits, get an image | **in work**: MUNIX's X-4 and X-5 |
 
@@ -106,6 +106,6 @@ Grouped by the release they block. Each one is answered here when it is taken, a
 | N10 | Player v1 | Scripts beyond Latin in the UI font (tags, folder names) | the stock fonts are not ours to ship; a free font and its size in flash decide it | **decided** D-023: the image has ASCII only; other scripts, CJK included, as font files on the card or user volume |
 | N11 | MUNIX v1 | Testers with other AP30 units (e.g. Kickstarter backers): when and how to ask | needs a beta and user-facing recovery documentation | **open**, decided when the beta exists (user, 2026-12-23) |
 | N12 | MUNIX v1 | Versioning and release channel: version numbers for kernel and player, where images are published | GitHub releases of ensui-dev/munix with hashes is the obvious default | **decided** D-024: SemVer, kernel and player versioned separately, GitHub releases with hashes |
-| N13 | — | Writing the USB FIFO-size registers (design review U1) | undocumented fields; the M13a screen shows the reset values | **waits** for M13a R3 |
+| N13 | — | Writing the USB FIFO-size registers (design review U1) | undocumented fields; the M13a screen shows the reset values | **waits** for a device run |
 | N14 | — | D-016: our own WebAssembly interpreter for the interpreted tier | built as a proof of concept in M11b, passed on the device | **decided**: D-016 approved |
 | N15 | Alpha | How the UI is built (asked 2026-12-23) | the UI was a privileged component linked into test images | **decided** D-031 (the UI is an app on service interfaces), D-032 (EQ and other DSP as core-B modules), D-033 (base image, presets, later a configurator), D-034 (the UI toolkit is MIT, in the SDK) |

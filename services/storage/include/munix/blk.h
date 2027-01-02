@@ -19,6 +19,7 @@ struct blk_srv {
     int (*write)(void *ctx, uint32_t lba, uint32_t n, const void *src);   /* NULL: reads only */
     void *ctx;
     volatile uint32_t calls, errors;
+    uint32_t more;                               /* for read, in the server's task: blk_read_on's */
 };
 
 /* before or after k_start(): creates the server task (prio = its own priority when idle) */
@@ -28,6 +29,9 @@ int blk_srv_start(struct blk_srv *b, uint32_t *stack, uint32_t stack_words, uint
    is there and answers, but had no data for this place within the time limit (about 0.2 s, each time it is asked) */
 #define BLK_ENODATA (-6)
 int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst);
+/* the same for a run of reads, one after the other: the caller reads `more` sectors right after these. The device may keep them
+   coming then; others may read in between all the same */
+int blk_read_on(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst, uint32_t more);
 /* the device's write function (the caller's guard and driver decide what may be written); before any blk_write */
 void blk_srv_writer(struct blk_srv *b, int (*write)(void *ctx, uint32_t lba, uint32_t n, const void *src));
 /* write n sectors from src at lba through the server, in turn with its reads; 0 = ok, -1 without a writer */

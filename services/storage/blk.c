@@ -38,6 +38,7 @@ static void blk_entry(void *arg)
             (void)k_reply(tok, &m);
             continue;
         }
+        b->more = m.w[4];
         int r = m.w[3] ? (b->write ? b->write(b->ctx, m.w[0], m.w[1], (const void *)(uintptr_t)m.w[2]) : -1)
                        : b->read(b->ctx, m.w[0], m.w[1], (void *)(uintptr_t)m.w[2]);
         b->calls++;
@@ -61,9 +62,11 @@ int blk_srv_start(struct blk_srv *b, uint32_t *stack, uint32_t stack_words, uint
     return k_task_create(&b->task, &d) ? 0 : -1;
 }
 
-int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst)
+int blk_read(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst) { return blk_read_on(b, lba, n, dst, 0); }
+
+int blk_read_on(struct blk_srv *b, uint32_t lba, uint32_t n, void *dst, uint32_t more)
 {
-    k_msg_t req = { { lba, n, (uint32_t)(uintptr_t)dst, 0, 0, 0 } }, rep;
+    k_msg_t req = { { lba, n, (uint32_t)(uintptr_t)dst, 0, more, 0 } }, rep;
     if (k_call(&b->ep, &req, &rep) != K_OK)
         return -1;
     return (int)rep.w[0];

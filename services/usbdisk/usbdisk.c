@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* USB storage mode: munix/usbdisk.h. The class state and the firmware's transfer buffers are read into by PIO (dma_dst). */
+/* USB storage mode: munix/usbdisk.h. */
 #include "config.h"
 #include "munix/usbdisk.h"
 #include "munix/kernel.h"
@@ -29,10 +29,11 @@ static uint8_t bufs_want;                        /* a command of the computer wa
 static void buf_want(void) { bufs_want = 1; }
 static volatile struct { uint32_t blocks; uint8_t changed; } media[USBDISK_LUNS];
 
-static volatile struct { unsigned lun; uint32_t lba, n; void *buf; int err; } rq;
+static volatile struct { unsigned lun; uint32_t lba, n, more; void *buf; int err; } rq;
+uint32_t usbdisk_more(void) { return rq.more; }
 static int read_start(unsigned lun, uint32_t lba, uint32_t n, void *buf)
 {
-    rq.lun = lun; rq.lba = lba; rq.n = n; rq.buf = buf;
+    rq.lun = lun; rq.lba = lba; rq.n = n; rq.buf = buf; rq.more = msc.rd_left;
     k_signal(&t_rd, BIT_READ_REQ);
     return 0;
 }

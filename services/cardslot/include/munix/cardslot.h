@@ -56,6 +56,7 @@ struct cardslot_conf {
     uint32_t (*ms)(void);
     void (*log)(const char *text);
     uint32_t *sect;                              /* 512 bytes the DMA controller reaches, during an identification */
+    const uint32_t *more;                        /* the block server's (munix/blk.h), or NULL */
 };
 
 struct cardslot {                                /* zeroed, conf set before the block server starts */

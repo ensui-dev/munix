@@ -80,7 +80,7 @@
 
 static uint32_t refused;
 static int dma_ch[2] = { -1, -1 };              /* per controller: the two may read at once from two tasks */
-static uint8_t fifoth_changed[2];               /* FIFOTH holds a value other than mshc_init's */
+static uint8_t started[2];                      /* mshc_init was here: the registers may be touched */
 #define MSHC_LLI 10u                            /* 256 sectors = 32768 words = 9 blocks of 4080 */
 static struct rk_dma_lli dma_lli[2][MSHC_LLI];
 static uint32_t cur_hz[2] = { 400000u, 400000u };
@@ -201,6 +201,7 @@ uint32_t mshc_set_clock(unsigned id, uint32_t hz)
 {
     if (!hz)
         return 0;
+    mshc_close(id);
 #if MSHC_WRITES
     if (mshc_wait_busy(id, 500))                 /* never while the card programs: see mshc_ready */
         return 0;
@@ -264,8 +265,11 @@ static void mshc_stop(unsigned id)
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
 }
 
+static struct { uint32_t next, left; } going[2];   /* an open transfer: the block it goes on at, those it still has (0: none) */
+
 static void mshc_abort(unsigned id, int multi)
 {
+    going[id].left = 0;
     RG(id, R_CTRL) = RG(id, R_CTRL) | 6u;        /* FIFO + DMA reset */
     (void)mshc_wait_clear(id, R_CTRL, 6u, 10);
     if (multi)
@@ -273,8 +277,20 @@ static void mshc_abort(unsigned id, int multi)
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
 }
 
+static uint8_t burst_code = 3u;                  /* mshc_set_burst */
+static void mshc_fifoth(unsigned id)             /* by default burst 16, RX watermark 15, TX 16 (stock) */
+{
+    RG(id, R_FIFOTH) = ((uint32_t)burst_code << 28) | (((2u << burst_code) - 1u) << 16) | 16u;
+}
+
+void mshc_close(unsigned id)
+{
+    if (going[id].left) mshc_abort(id, 1);
+}
+
 int mshc_init(unsigned id)
 {
+    mshc_close(id);
     if (id == MSHC_EMMC) {
         /* the loader left the internal flash's host clocked and its pins muxed: no pin or CRU reset change */
         cru_gate(CLK_HCLK_EMMC, 0);
@@ -292,8 +308,8 @@ int mshc_init(unsigned id)
         return MSHC_ETIMEOUT;
     RG(id, R_INTMASK) = 0;
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
-    RG(id, R_FIFOTH) = (3u << 28) | (15u << 16) | 16u;   /* burst 16, RX watermark 15, TX 16 (stock) */
-    fifoth_changed[id & 1u] = 0;
+    mshc_fifoth(id);
+    started[id & 1u] = 1;
     RG(id, R_TMOUT) = 0xFFFFFFFFu;
     RG(id, R_CTYPE) = 0;
     cur_width[id & 1u] = 1;
@@ -346,27 +362,27 @@ void mshc_use_dma(int channel) { dma_ch[0] = dma_ch[1] = channel; hook_dma(); }
 void mshc_use_dma_for(unsigned id, int channel) { if (id < 2u) dma_ch[id] = channel; hook_dma(); }
 /* burst of the FIFO-to-DMA handshake (FIFOTH bits 30:28 and the DMAC1 burst, codes 1 / 2 / 3 = 4 / 8 / 16 words,
    RX watermark = burst - 1): 16 words as stock by default; design_review C6 sweeps it */
-static unsigned burst_code = 3u;
-void mshc_set_burst(unsigned code) { if (code >= 1u && code <= 3u) burst_code = code; }
+void mshc_set_burst(unsigned code)
+{
+    if (code < 1u || code > 3u) return;
+    burst_code = (uint8_t)code;
+    for (unsigned id = 0; id < 2u; id++)
+        if (started[id]) mshc_fifoth(id);
+}
 void mshc_sleep_while_waiting(int on) { sleep_waits = on; hook_dma(); }
 
 /* parks while the DMA runs (its interrupt ends the park), at most 2 ms at a time: a data error that stops the
    transfer early ends no DMA, so the loop looks at the controller's error bits again (with 200 us sleeps it did
    every 200 us; a read that fails this way is noticed within 2 ms instead of at the read's limit). Once the DMA is
    done and only the controller's data-over is missing, short sleeps */
-static void dma_wait_step(unsigned id, k_time_t end)
+static void dma_wait_step(unsigned id)
 {
     if (!sleep_waits || !k_self())
         return;
-    if (rk_dma_busy((unsigned)dma_ch[id])) {
-        k_time_t now = port_now();
-        if (now < end) {
-            k_time_t left = end - now, cap = 2u * MS;
-            (void)k_park((uint32_t)(left < cap ? left : cap));
-        }
-    } else {
+    if (rk_dma_busy((unsigned)dma_ch[id]))
+        (void)k_park(2u * MS);
+    else
         k_sleep(20u * (uint32_t)K_TICKS_PER_US);
-    }
 }
 
 /* start DMAC1 from the host's FIFO window into buf */
@@ -390,17 +406,98 @@ static void mshc_dma_stop(unsigned id)
 static int (*presence[2])(void);
 void mshc_set_presence(unsigned id, int (*present)(void)) { presence[id & 1u] = present; }
 /* 1 once the slot has read empty for 1 ms; *since: when it first did in this wait (0: it has a card) */
-static int slot_empty(unsigned id, k_time_t *since)
+static int slot_empty(unsigned id, uint32_t now, uint32_t *since)
 {
     int (*f)(void) = presence[id & 1u];
-    if (!f || f()) { *since = 0; return 0; }
-    k_time_t now = port_now();
-    if (!*since) { *since = now | 1u; return 0; }
-    return now > *since && now - *since >= 1u * MS;
+    if (!f || f()) *since = 0;
+    else if (!*since) *since = now | 1u;
+    return *since && (int32_t)(now - *since) >= (int32_t)(1u * MS);
 }
 #else
-#define slot_empty(id, since) ((void)(since), 0)
+#define slot_empty(id, now, since) ((void)(since), 0)
 #endif
+
+/* the data of a read, by the DMA or by the CPU. more: the transfer stays open for that many blocks after these */
+static int mshc_data(unsigned id, struct mshc_cmd *c, int use_dma, int multi, uint32_t more)
+{
+    volatile uint32_t *fifo = (volatile uint32_t *)(mshc_base(id) + R_FIFO);
+    uint32_t *p = (uint32_t *)c->buf;
+    uint32_t bytes = (uint32_t)c->blksz * c->nblk, left = use_dma ? 0u : bytes / 4u, st;
+    /* twice the bus time at the current clock and width, plus 200 ms (SD read access <= 100 ms) */
+    uint32_t bus_ms = bytes * 8u / (cur_hz[id & 1u] / 1000u * cur_width[id & 1u]) + 1u;
+    uint32_t lim = 200u + 2u * bus_ms;
+    if (lim > 1000u)                             /* stay below the 1.4 s watchdog: callers keep runs short */
+        lim = 1000u;
+    uint32_t from = (uint32_t)port_now(), out = 0, quiet = 0;   /* (the low word is enough for a second.) quiet: since when
+                                                    no word came; 0: one did */
+    int e;
+    for (;;) {
+        st = RG(id, R_RINTSTS);
+        e = MSHC_EDATA;
+        if (st & I_DERR)
+            goto fail;
+        if (use_dma) {                           /* data transfer over and the DMAC done */
+            if (((st & I_DTO) || more) && !rk_dma_busy((unsigned)dma_ch[id]))
+                break;
+            dma_wait_step(id);
+        } else {
+            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu;
+            if (n > left) n = left;
+            uint32_t some = n;                   /* words taken: `left` falls, so a look that took some needs no clock */
+            left -= n;
+            for (; n >= 4u; n -= 4u, p += 4) {   /* at 48 MHz the bus is as fast as this loop */
+                uint32_t a = *fifo, b = *fifo, d = *fifo, f = *fifo;
+                p[0] = a; p[1] = b; p[2] = d; p[3] = f;
+            }
+            for (; n; n--) *p++ = *fifo;
+            if (st & I_RXDR)
+                RG(id, R_RINTSTS) = I_RXDR;
+            if (more ? !left : (st & I_DTO) && !((RG(id, R_STATUS) >> 17) & 0x1FFFu))
+                break;
+            if (some) {
+                quiet = 0;
+                continue;
+            }
+        }
+        uint32_t now = (uint32_t)port_now();
+        e = MSHC_ETIMEOUT;
+        if (now - from > lim * MS || slot_empty(id, now, &out))
+            goto fail;
+        if (use_dma)
+            continue;
+        /* a card answers in under 1 ms as a rule, but may take 100: from then on the task sleeps between looks, and tasks
+           below it run (as write_wait_step). With its FIFO full the controller stops the card's clock: no word is lost */
+        if (!quiet) quiet = now | 1u;
+        else if ((int32_t)(now - quiet) > (int32_t)(1u * MS) && sleep_waits && k_self()) k_sleep(MS / 4u);
+    }
+    e = MSHC_OK;
+    if (use_dma) {
+        if (rk_dma_wait_poll((unsigned)dma_ch[id], 24000u))
+            e = MSHC_EDATA;
+        RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
+    } else if (left) {
+        e = MSHC_EDATA;
+    }
+    if (more)                                    /* the last block's checksum comes after its data: 16 card clocks */
+        for (uint32_t t = (uint32_t)port_now(); (uint32_t)port_now() - t < 2u * K_TICKS_PER_US;) {
+        }
+    c->rintsts = RG(id, R_RINTSTS);
+    if (more && (c->rintsts & (I_DERR & ~I_HTO)))
+        e = MSHC_EDATA;
+    going[id].next = c->arg + c->nblk;
+    going[id].left = more;
+    if (e)
+        mshc_abort(id, multi);
+    else if (multi && !more)
+        mshc_stop(id);
+    return e;
+fail:
+    c->rintsts = st;
+    if (use_dma)
+        mshc_dma_stop(id);
+    mshc_abort(id, multi);
+    return e;
+}
 
 int mshc_cmd(unsigned id, struct mshc_cmd *c)
 {
@@ -410,8 +507,16 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
     }
     if (c->blksz && (!c->buf || ((uintptr_t)c->buf & 3u) || !c->nblk || (c->blksz & 3u)))
         return MSHC_EPARAM;
-    int use_dma = c->dma && c->blksz && dma_ch[id] >= 0 && ((uint32_t)c->blksz * c->nblk) % 64u == 0 &&
-                  (uint32_t)c->blksz * c->nblk / 4u <= RK_DMA_BLOCK_MAX * MSHC_LLI;
+    uint32_t bytes = (uint32_t)c->blksz * c->nblk, st;
+    int use_dma = c->dma && bytes && dma_ch[id] >= 0 && bytes % 64u == 0 && bytes / 4u <= RK_DMA_BLOCK_MAX * MSHC_LLI;
+
+    int multi = !c->app && c->idx == 18u;
+    uint32_t more = multi ? c->more : 0u;
+    int on = multi && going[id].left >= c->nblk && going[id].next == c->arg;
+    if (on)
+        more = going[id].left - c->nblk;
+    else
+        mshc_close(id);
 
     uint32_t w = C_START | C_HOLD | (c->idx & 0x3Fu);
     if (c->resp != MSHC_R_NONE)
@@ -429,147 +534,50 @@ int mshc_cmd(unsigned id, struct mshc_cmd *c)
     if (c->blksz) {
         w |= C_DATA;                             /* read: the write-direction bit stays clear */
         /* CMD18 ends with our own CMD12 after the data (the stock driver's way; no auto-stop) */
-        RG(id, R_CTRL) = RG(id, R_CTRL) | 2u;     /* FIFO reset */
-        (void)mshc_wait_clear(id, R_CTRL, 2u, 10);
-        if (burst_code != 3u || fifoth_changed[id & 1u]) {   /* the default (init value): no extra write */
-            unsigned words = burst_code == 1u ? 4u : burst_code == 2u ? 8u : 16u;
-            RG(id, R_FIFOTH) = (burst_code << 28) | ((words - 1u) << 16) | 16u;
-            fifoth_changed[id & 1u] = burst_code != 3u;
+        if (!on) {
+            RG(id, R_CTRL) = RG(id, R_CTRL) | 2u; /* FIFO reset */
+            (void)mshc_wait_clear(id, R_CTRL, 2u, 10);
         }
-        RG(id, R_BLKSIZ) = c->blksz;
-        RG(id, R_BYTCNT) = (uint32_t)c->blksz * c->nblk;
+        if (!on) {
+            RG(id, R_BLKSIZ) = c->blksz;
+            RG(id, R_BYTCNT) = bytes + c->blksz * more;
+        }
         if (use_dma) {
             RG(id, R_CTRL) = RG(id, R_CTRL) | (1u << 5);         /* external DMA interface on */
             if (sleep_waits && k_self()) {
                 dma_waiter[waiter_slot(id)] = k_self();
                 (void)k_park(K_NOWAIT);          /* an unpark left from an earlier transfer */
             }
-            if (mshc_dma_start(id, c->buf, (uint32_t)c->blksz * c->nblk / 4u)) {
+            if (mshc_dma_start(id, c->buf, bytes / 4u)) {
                 RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
+                mshc_close(id);
                 return MSHC_EPARAM;
             }
         }
+    }
+    if (on) {                                    /* no command. An error since the last read stays in RINTSTS and counts */
+        RG(id, R_RINTSTS) = I_HTO;               /* (the FIFO was full for long: only a pause) */
+        goto data;
     }
     RG(id, R_RINTSTS) = 0xFFFFFFFFu;
     RG(id, R_CMDARG) = c->arg;
     mshc_cmd_store(id, w);
 
-    if (mshc_wait_clear(id, R_CMD, C_START, 50)) {
-        c->rintsts = RG(id, R_RINTSTS);
-        if (use_dma)
-            mshc_dma_stop(id);
-        return MSHC_ETIMEOUT;
-    }
-    k_time_t end = port_now() + 200u * MS;
-    uint32_t st;
-    while (!((st = RG(id, R_RINTSTS)) & (I_CD | I_RTO)))
-        if (port_now() > end) {
-            c->rintsts = st;
-            if (use_dma)
-                mshc_dma_stop(id);
-            return MSHC_ETIMEOUT;
-        }
+    int late = mshc_wait_clear(id, R_CMD, C_START, 50);
+    for (k_time_t end = port_now() + 200u * MS; !((st = RG(id, R_RINTSTS)) & (I_CD | I_RTO)) && !late;)
+        late = port_now() > end;
     c->rintsts = st;
-    if ((st & I_RTO) || ((w & C_CRC) && (st & I_RCRC)) || (st & I_RE)) {
+    if (late || (st & (I_RTO | I_RE)) || ((w & C_CRC) && (st & I_RCRC))) {
         if (use_dma)
             mshc_dma_stop(id);
-        return (st & I_RTO) ? MSHC_ETIMEOUT : MSHC_ECRC;
+        return late || (st & I_RTO) ? MSHC_ETIMEOUT : MSHC_ECRC;
     }
-    c->r[0] = RG(id, R_RESP0);
-    c->r[1] = RG(id, R_RESP0 + 4u);
-    c->r[2] = RG(id, R_RESP0 + 8u);
-    c->r[3] = RG(id, R_RESP0 + 12u);
+    for (unsigned i = 0; i < 4u; i++)
+        c->r[i] = RG(id, R_RESP0 + 4u * i);
 
-    if (c->blksz && use_dma) {
-        int multi = !c->app && c->idx == 18u;
-        uint32_t bus_ms = (uint32_t)((uint64_t)c->blksz * c->nblk * 8u * 1000u /
-                                     ((uint64_t)cur_hz[id & 1u] * cur_width[id & 1u])) + 1u;
-        uint32_t lim = 200u + 2u * bus_ms;
-        if (lim > 1000u)
-            lim = 1000u;
-        end = port_now() + lim * MS;
-        k_time_t out = 0;
-        for (;;) {                               /* data transfer over and the DMAC done */
-            st = RG(id, R_RINTSTS);
-            if (st & I_DERR) {
-                c->rintsts = st;
-                mshc_dma_stop(id);
-                mshc_abort(id, multi);
-                return MSHC_EDATA;
-            }
-            if ((st & I_DTO) && !rk_dma_busy((unsigned)dma_ch[id]))
-                break;
-            dma_wait_step(id, end);
-            if (port_now() > end || slot_empty(id, &out)) {
-                c->rintsts = st;
-                mshc_dma_stop(id);
-                mshc_abort(id, multi);
-                return MSHC_ETIMEOUT;
-            }
-        }
-        int de = rk_dma_wait_poll((unsigned)dma_ch[id], 24000u);
-        RG(id, R_CTRL) = RG(id, R_CTRL) & ~(1u << 5);
-        c->rintsts = RG(id, R_RINTSTS);
-        if (multi)
-            mshc_stop(id);
-        if (de)
-            return MSHC_EDATA;
-    } else if (c->blksz) {
-        volatile uint32_t *fifo = (volatile uint32_t *)(mshc_base(id) + R_FIFO);
-        uint32_t *p = (uint32_t *)c->buf;
-        uint32_t left = (uint32_t)c->blksz * c->nblk / 4u;
-        /* twice the bus time at the current clock and width, plus 200 ms (SD read access <= 100 ms) */
-        uint32_t bus_ms = (uint32_t)((uint64_t)c->blksz * c->nblk * 8u * 1000u /
-                                     ((uint64_t)cur_hz[id & 1u] * cur_width[id & 1u])) + 1u;
-        uint32_t lim = 200u + 2u * bus_ms;
-        if (lim > 1000u)                         /* stay below the 1.4 s watchdog: callers keep runs short */
-            lim = 1000u;
-        end = port_now() + lim * MS;
-        int multi = !c->app && c->idx == 18u;
-        k_time_t out = 0, quiet = 0;             /* since when no word came; 0: one did */
-        for (;;) {
-            st = RG(id, R_RINTSTS);
-            if (st & I_DERR) {
-                c->rintsts = st;
-                mshc_abort(id, multi);
-                return MSHC_EDATA;
-            }
-            uint32_t n = (RG(id, R_STATUS) >> 17) & 0x1FFFu;
-            if (n > left) n = left;
-            uint32_t some = n;                   /* words taken: `left` falls, so a look that took some needs no clock */
-            left -= n;
-            for (; n >= 4u; n -= 4u, p += 4) {   /* at 48 MHz the bus is as fast as this loop */
-                uint32_t a = *fifo, b = *fifo, d = *fifo, e = *fifo;
-                p[0] = a; p[1] = b; p[2] = d; p[3] = e;
-            }
-            for (; n; n--) *p++ = *fifo;
-            if (st & I_RXDR)
-                RG(id, R_RINTSTS) = I_RXDR;
-            if ((st & I_DTO) && !((RG(id, R_STATUS) >> 17) & 0x1FFFu))
-                break;
-            if (some) {
-                quiet = 0;
-                continue;
-            }
-            k_time_t now = port_now();
-            if (now > end || slot_empty(id, &out)) {
-                c->rintsts = st;
-                mshc_abort(id, multi);
-                return MSHC_ETIMEOUT;
-            }
-            /* a card answers in under 1 ms as a rule, but may take 100: from then on the task sleeps between looks, and tasks
-               below it run (as write_wait_step). With its FIFO full the controller stops the card's clock: no word is lost */
-            if (!quiet) quiet = now | 1u;
-            else if (sleep_waits && k_self() && now > quiet && now - quiet > 1u * MS) k_sleep(MS / 4u);
-        }
-        c->rintsts = RG(id, R_RINTSTS);
-        if (multi)
-            mshc_stop(id);
-        if (left) {
-            mshc_abort(id, multi);
-            return MSHC_EDATA;
-        }
-    }
+data:
+    if (c->blksz)
+        return mshc_data(id, c, use_dma, multi, more);
     if (!c->app && (c->idx == 7u || c->idx == 12u))   /* R1b: wait while the card holds D0 low */
         (void)mshc_wait_clear(id, R_STATUS, 1u << 9, 500);
     return MSHC_OK;
@@ -624,6 +632,7 @@ int mshc_write(unsigned id, uint32_t lba, int byte_addr, uint32_t n, const void 
         refused++;
         return MSHC_EREFUSED;
     }
+    mshc_close(id);
     int multi = n > 1u;
     const uint32_t *p = (const uint32_t *)buf;
     uint32_t left = n * 128u;

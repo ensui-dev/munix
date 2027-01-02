@@ -61,6 +61,8 @@ struct mshc_cmd {
     uint16_t blksz;                              /* data read: block size; 0 = no data */
     uint32_t nblk;
     void *buf;                                   /* 4-byte aligned */
+    uint32_t more;                               /* CMD18, block addressing: blocks the caller reads right after these.
+                                                    The card's transfer stays open for them: below */
     uint32_t r[4];                               /* response words: r[0] = RESP0 (bits 31:0) ... */
     uint32_t rintsts;                            /* raw interrupt status at the end */
 };
@@ -77,6 +79,10 @@ int mshc_init(unsigned id);
 uint32_t mshc_set_clock(unsigned id, uint32_t hz);
 void mshc_set_width(unsigned id, unsigned bits); /* 1 or 4 */
 int mshc_cmd(unsigned id, struct mshc_cmd *c);
+/* An open transfer: the card goes on sending where the last read ended, so the next one needs no command. Between the two the
+   controller stops the card's clock once its FIFO is full, and no word is lost. A read that goes on there takes it up; any other
+   command, a write or a new clock ends it first. mshc_close: the caller wants no more of it (none open: does nothing) */
+void mshc_close(unsigned id);
 uint32_t mshc_refused(void);                     /* count of refused commands */
 /* DMAC1 channel for data reads (requests 12 SDMMC / 13 EMMC), or -1 for PIO only. The caller has initialised
    DMAC1 (rk_dmac1_init). Transfers must be whole 64-byte bursts (sectors are). */

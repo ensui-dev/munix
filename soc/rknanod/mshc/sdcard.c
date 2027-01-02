@@ -277,7 +277,8 @@ int sd_read(struct sd_card *c, uint32_t lba, uint32_t n, void *buf)
     int e = MSHC_OK;
     for (int t = 0; t < SD_READ_TRIES; t++) {
         struct mshc_cmd m = { .idx = (uint8_t)(n == 1u ? 17 : 18), .resp = MSHC_R_SHORT,
-                              .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf, .dma = c->dma };
+                              .arg = c->ccs ? lba : lba * 512u, .blksz = 512, .nblk = n, .buf = buf, .dma = c->dma,
+                              .more = n > 1u && c->ccs && c->more <= c->sectors - lba - n ? c->more : 0u };
         e = run(c, &m);
         if (!e || e == MSHC_EPARAM || e == MSHC_EREFUSED)
             break;

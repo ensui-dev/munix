@@ -11,7 +11,7 @@
 
 static int no(const struct inflash *f, const char *why) { f->conf->log(why); return -1; }
 
-/* in the server's task. The DMA controller doesn't reach every RAM: those buffers go by the CPU */
+/* in the server's task. Buffers that dma_ok refuses go by the CPU */
 static int dev_read(void *ctx, uint32_t lba, uint32_t n, void *dst)
 {
     struct inflash *f = ctx;
