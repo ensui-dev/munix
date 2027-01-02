@@ -33,6 +33,7 @@
 #include "munix/panel.h"
 #include "munix/input.h"
 #include "munix/testlog.h"
+#include "munix/autorun.h"
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -43,26 +44,23 @@
 enum { ST_NEW, ST_LOADER, ST_COREB, ST_ROWS, ST_CARD, ST_SAVE, ST_DONE };
 #define MAGIC 0x54333831u                        /* "T381" */
 struct start { uint32_t usr, lsr, iir, sfe, reg3, clksel7, clksel10, sar, gates[3], timer[2][2], iomux[3][4], pull[3][4]; };
-struct persist { uint32_t magic, stage, ticks[2], odd_pc, odd_cfsr; struct start first; };
+struct persist { uint32_t magic, stage, ticks[2]; struct start first; };
 static volatile struct persist *const pers = (volatile struct persist *)CFG_BUF_T38_PERSIST_BASE;
 _Static_assert(sizeof(struct persist) <= CFG_BUF_T38_PERSIST_SIZE, "persist");
 static struct start st;
 static uint32_t bad;                             /* anything that isn't a plain result */
 
-static void stage(uint32_t s) { pers->stage = s; cpu_dsb(); }
+static void stage(uint32_t s) { pers->stage = s; autorun_step(s); }
 static void restart(void) { cpu_dsb(); cpu_system_reset(); for (;;) { } }
 
 void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
 {
     (void)exc_return; (void)ipsr;
-    pers->odd_pc = frame[FRAME_PC];
-    pers->odd_cfsr = REG32(SCB_CFSR);
-    restart();
+    autorun_fail(AR_FAULT, frame[FRAME_PC]);
 }
 void irq_unexpected(uint32_t ipsr)
 {
-    pers->odd_pc = 0xFFFF0000u | ipsr;
-    restart();
+    autorun_fail(AR_FAULT, 0xFFFF0000u | ipsr);
 }
 
 /* ---- A: the start state ------------------------------------------------------------------------------------------------ */
@@ -123,6 +121,7 @@ static void loader_go(void)
     stage(ST_LOADER);
     pers->ticks[0] = REG32(TIMER_CH(0) + TIMER_CUR0);
     pers->ticks[1] = REG32(TIMER_CH(1) + TIMER_CUR0);
+    autorun_planned();
     restart();
 }
 static void loader_back(void)
@@ -260,15 +259,12 @@ static void card_part(void)
 static void all(void)
 {
     uint32_t s = pers->stage;
+    autorun_begin();
     if (s == ST_LOADER) {
         show(&pers->first, "AT THE FIRST START:");
         if (differs(&pers->first, &st)) show(&st, "AT THE START AFTER THE RESET:");
         else tl_note("AFTER THE RESET: THE SAME");
         loader_back();
-    } else {                                     /* a part never came back: say so and go on behind it */
-        tl_line("STOPPED IN PART "); tl_dec(s); tl_str(" PC "); tl_hex(pers->odd_pc, 8); tl_str(" "); tl_hex(pers->odd_cfsr, 8); tl_end();
-        pers->odd_pc = pers->odd_cfsr = 0;
-        bad++;
     }
     if (s < ST_COREB) { tl_busy("  PART 1 OF 3: THE SECOND CORE"); stage(ST_COREB); core_b(); }
     if (s < ST_ROWS) {
@@ -286,9 +282,8 @@ static void all(void)
     if (rc) { tl_note("200 MHZ: FAILED"); bad++; }
     if (s < ST_ROWS) { rows(1); show_rows(); }
     if (s < ST_CARD) { tl_busy("  PART 3 OF 3: THE CARD, 25 SECONDS"); stage(ST_CARD); card_part(); }
-    tl_result(!bad, bad ? "SOME PARTS ARE MISSING, SEE THE PAGES" : "ALL PARTS RAN");
-    if (s < ST_SAVE) { stage(ST_SAVE); (void)tl_save(); }
     stage(ST_DONE);
+    autorun_end(!bad, bad ? "SOME PARTS ARE MISSING, SEE THE PAGES" : "ALL PARTS RAN");
 }
 
 static struct k_task t_ui;
@@ -332,7 +327,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *es)
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
     gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
     gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
-    if (!tl_open("T38") || pers->magic != MAGIC || pers->stage > ST_DONE) {     /* a new run: part C comes first */
+    if (!autorun_open("T38", 60000u) || pers->magic != MAGIC || pers->stage > ST_DONE) {     /* a new run: part C comes first */
         for (uint32_t i = 0; i < sizeof(struct persist) / 4u; i++) ((volatile uint32_t *)pers)[i] = 0;
         for (uint32_t i = 0; i < sizeof st / 4u; i++) ((volatile uint32_t *)&pers->first)[i] = ((const uint32_t *)&st)[i];
         pers->magic = MAGIC;
@@ -347,7 +342,7 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *es)
     GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
     rk_kport_time_init();
     k_init();
-    k_task_create(&t_ui, &ui_def);
+    if (!autorun_start()) k_task_create(&t_ui, &ui_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     input_init(48000000u, 24, &tm, &t_ui, BIT_INPUT);
     rk_kport_wd_start(9u);

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# For tests that need nobody: starts by itself, ends in the USB boot loader with its log saved, also when it hangs.
+# docs/autorun.md.
+[component]
+name = "autorun"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["autorun"]
+requires = ["kernel", "port-cpu", "port-soc", "testlog", "testlog-save", "input"]
+sources = ["autorun.c"]
+include = ["include"]
+uses = ["charger_stat"]                          # the backlight, which it switches off, is the image's
+
+# what was under way, read again after a reset
+[[buffer]]
+name = "autorun"
+region = "PMUSRAM"
+base = 0x0309B000
+size = 0x40

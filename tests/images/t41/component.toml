@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T41: hangs on purpose, one way in each of three images, and must end in the boot loader with its log saved.
+[component]
+name = "t41"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "testlog", "autorun"]
+sources = ["main.c"]
+uses = ["powerhold", "backlight", "bt_power"]
+
+[options.way]
+type = "int"
+default = 0

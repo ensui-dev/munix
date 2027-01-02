@@ -91,6 +91,7 @@ void rk_kport_wd_start(unsigned torr)
     cru_reset(RST_WDT, 0);
     REG32(RK_WDT_BASE + WDT_TORR) = torr & 15u;
     REG32(RK_WDT_BASE + WDT_CRR) = WDT_KICK;
+    (void)REG32(RK_WDT_BASE + WDT_EOI);          /* a warning from before a restart: SYSRESETREQ leaves the watchdog as it was (T39) */
     REG32(RK_WDT_BASE + WDT_CR) = WDT_CR_PULSE(7u) | WDT_CR_RMOD_IRQ | WDT_CR_EN;
 }
 

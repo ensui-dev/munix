@@ -32,6 +32,9 @@
 #include "munix/console.h"
 #include "munix/input.h"
 #include "munix/testlog.h"
+#if CFG_T40_AUTO
+#include "munix/autorun.h"                       /* T40A: steps 1 to 5 by itself, then into the loader (docs/autorun.md) */
+#endif
 
 #define MS K_TICKS_PER_MS
 #define BIT_INPUT 1u
@@ -64,8 +67,13 @@ struct persist { uint32_t magic, step, at, tick, back, came_late, lost, usb_ok, 
 static volatile struct persist *const pers = (volatile struct persist *)CFG_BUF_T40_PERSIST_BASE;
 _Static_assert(sizeof(struct persist) <= CFG_BUF_T40_PERSIST_SIZE, "persist");
 
+#if CFG_T40_AUTO
+void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr) { (void)exc_return; (void)ipsr; autorun_fail(AR_FAULT, frame[FRAME_PC]); }
+void irq_unexpected(uint32_t ipsr) { autorun_fail(AR_FAULT, 0xFFFF0000u | ipsr); }
+#else
 void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr) { (void)frame; (void)exc_return; (void)ipsr; cpu_system_reset(); for (;;) { } }
 void irq_unexpected(uint32_t ipsr) { (void)ipsr; cpu_system_reset(); for (;;) { } }
+#endif
 
 /* ---- what the start finds, read before anything else ------------------------------------------------------------------------ */
 static struct found { uint32_t reg[4], mode, sel0, sel1, pll0, pll1, inter0, gate8, rst[4], wdt, wdt_now, chen, pull20, usbphy0, dctl, dsts, tick, tctl; } f;
@@ -206,6 +214,9 @@ static void __attribute__((noreturn)) go(const struct step *s)
     WDT(WDT_CRR) = WDT_KICK;
     uint32_t mark = s->loader ? PMU_MARK_LOADER_REQ : 0u;
     pers->at = AT_RESTART;
+#if CFG_T40_AUTO
+    autorun_planned();
+#endif
     cpu_dsb();
     wait_us(10);
     pers->tick = REG32(TIMER_CH(0) + TIMER_CUR0);
@@ -316,6 +327,9 @@ static void __attribute__((noreturn)) run(unsigned n)
     tl_busy(t);
     pers->step = n;
     pers->at = AT_SETUP;
+#if CFG_T40_AUTO
+    autorun_step(n + 1u);
+#endif
     cpu_dsb();
     k_sleep(700u * MS);
     const struct step *s = &steps[n];
@@ -340,10 +354,20 @@ static void ui_entry(void *arg)
         pers->at = AT_REST;
         if (next < FIRST_LOADER) run(next);
         result(next);
+#if CFG_T40_AUTO
+        uint32_t want = (1u << next) - 1u;
+        int ok = (pers->back & want) == want && !pers->came_late && (pers->usb_ok & want) == want;
+        autorun_end(ok, ok ? "ALL CAME BACK, USB ANSWERED EACH TIME" : "NOT AS EXPECTED, SEE THE PAGES");
+#else
         (void)tl_save();
+#endif
     } else {                                     /* a fresh start: A begins, LEFT and RIGHT choose the step to begin with */
         static char t[] = "A: START AT STEP 01";
         next = pers->step < NSTEP ? pers->step : 0;
+#if CFG_T40_AUTO
+        autorun_begin();
+        run(0);
+#endif
         for (;;) {
             num2(t + 17, next + 1u);
             panel_fill(0, 0, PANEL_W - 1, PANEL_H - 1, 0);
@@ -383,7 +407,12 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *es)
     GRF_REG(GRF_IOMUX(2, 0)) = RK_MASKED(0xCF00u, 0u);
     gpio_set_output(BOARD_PIN_BT_POWER, !BOARD_BT_POWER_ACTIVE_HIGH);
     gpio_set_output(BOARD_PIN_BACKLIGHT, !BOARD_BACKLIGHT_ACTIVE_HIGH);
-    if (!tl_open("T40") || pers->magic != MAGIC || pers->step >= NSTEP || pers->at > AT_RESTART) {
+#if CFG_T40_AUTO
+    int goes_on = autorun_open("T40A", 30000u);
+#else
+    int goes_on = tl_open("T40");
+#endif
+    if (!goes_on || pers->magic != MAGIC || pers->step >= NSTEP || pers->at > AT_RESTART) {
         for (uint32_t i = 0; i < sizeof(struct persist) / 4u; i++) ((volatile uint32_t *)pers)[i] = 0;
         pers->magic = MAGIC;
     }
@@ -407,6 +436,9 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *es)
     GRF_REG(GRF_PULL(2, 1)) = (0x02u << 16) | 0x02u;
     rk_kport_time_init();
     k_init();
+#if CFG_T40_AUTO
+    if (!autorun_start())
+#endif
     k_task_create(&t_ui, &ui_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     input_init(48000000u, 24, &tm, &t_ui, BIT_INPUT);

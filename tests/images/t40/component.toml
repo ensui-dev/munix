@@ -19,3 +19,7 @@ name = "t40_persist"
 region = "PMUSRAM"
 base = 0x03090000
 size = 0x200
+
+[options.auto]                                   # T40A
+type = "bool"
+default = false

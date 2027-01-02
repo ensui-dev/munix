@@ -66,7 +66,7 @@ static int row_at(int key)
 static int p_count(void *c) { (void)c; return dev ? 2 : ready() ? s.n + 3 : 1; }
 static const char *p_title(void *c) { (void)c; return dev ? name_of(row_of(dev)) : "Bluetooth"; }
 
-enum { H_WHAT, H_SILENT, H_RESTS, H_PAIR, H_NONE, H_CANT, H_THERE, H_HERE, H_ANSWER, H_ENDS, H_AUTO, H_DROP, H_FORGET };
+enum { H_WHAT, H_SILENT, H_RESTS, H_PAIR, H_NONE, H_CANT, H_THERE, H_HERE, H_ANSWER, H_ENDS, H_LEAVES, H_AUTO, H_DROP, H_FORGET };
 static const char *const help[][2] = {
     [H_WHAT] = { "Play on wireless headphones", "or a speaker." },
     [H_SILENT] = { "It didn't start.", "A tries again." },
@@ -78,6 +78,7 @@ static const char *const help[][2] = {
     [H_HERE] = { "Your music plays here now.", "The device has its own volume too." },
     [H_ANSWER] = { "Is it on, and close by?", "A tries again." },
     [H_ENDS] = { b_page, "The music waits." },
+    [H_LEAVES] = { b_page, "" },
     [H_AUTO] = { "After switching on, to the", "device you used last." },
     [H_DROP] = { "The music pauses.", "Play goes on by cable." },
     [H_FORGET] = { "To use it again, set it to", "pairing once more." },
@@ -106,8 +107,13 @@ static const char *p_item(void *c, int i, struct ui_item *it, char *val, unsigne
         h = H_THERE;
         if (r == on && s.state == BTS_CONNECTED) {
             v = "Connected";
-            act = "OPEN";
-            h = H_HERE;
+            if (s.heard) {
+                act = "OPEN";
+                h = H_HERE;
+            } else if (asked == r->id) {         /* chosen, the sound is on its way. (By itself it isn't: then OK brings it there) */
+                v = "One moment";
+                off = ends;
+            }
         } else if (r == on && s.state == BTS_CONNECTING) {
             v = "Connecting";
             off = 1;
@@ -126,7 +132,7 @@ static const char *p_item(void *c, int i, struct ui_item *it, char *val, unsigne
             off = 2;
         } else if (on) {
             line(b_page, sizeof b_page, "This disconnects ", said(on, "your device"), ".");
-            h = H_ENDS;
+            h = H_ENDS + !s.heard;               /* (by cable it plays on) */
         } else if (s.fail == BTS_F_SEARCH) {
             h = H_CANT;
         } else if (s.searched && !s.n) {
@@ -166,7 +172,7 @@ static int p_ok(void *c, int i)
     if (key == R_SWITCH) (void)bts_req(BTS_POWER, s.state == BTS_OFF);
     else if (key == R_SEARCH) (void)bts_req(BTS_SEARCH, 1);
     else if (key == R_AUTO) { self ^= 1u; (void)set_put(SETK_BT_AUTO, &self, 1); }
-    else if (s.state == BTS_CONNECTED && s.row[i - 1].flags & BTR_IN_USE) { dev = (uint8_t)key; return 1; }
+    else if (s.state == BTS_CONNECTED && s.heard && s.row[i - 1].flags & BTR_IN_USE) { asked = 0; dev = (uint8_t)key; return 1; }
     else (void)bts_req(BTS_USE, (uint32_t)key);
     return 0;
 }
@@ -197,6 +203,7 @@ int bt_news(int *row)
     int key = dev ? dev : key_at(*row), was = ready();
     take(&n);
     if (s.state != BTS_LEAVING && s.state != BTS_CONNECTED && s.state != BTS_CONNECTING) asked = 0;     /* (the sound goes first, then the link) */
+    if (s.state == BTS_CONNECTED && s.heard && !ends && in_use() && asked == in_use()->id) asked = 0;     /* it is there */
     if (dev) {                                   /* its page is about the device in use, and goes with it */
         const struct row *r = in_use();
         if (s.state == BTS_CONNECTED && r && r->id == dev) return 1;

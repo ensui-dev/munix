@@ -8,5 +8,6 @@ name = "testlog-store"
 layer = "test"
 origin = "own"
 licence = "GPL-2.0-only"
+provides = ["testlog-save"]
 requires = ["mshc", "sdcard", "part", "cfgstore", "testlog"]
 sources = ["store.c"]

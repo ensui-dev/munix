@@ -196,7 +196,7 @@ static void states(void)
     pg.fail_id = 0;
     pg.row[0].flags |= BTR_IN_USE;
     state(BTS_CONNECTED, 0);
-    CHECK(!now.out);                             /* (not heard there yet) */
+    CHECK(!now.out && is("Bay Speaker", "Connected", "USE", "Your music goes"));      /* (not heard there yet) */
     pg.heard = 1;
     state(BTS_CONNECTED, 0);
     CHECK(is("Bay Speaker", "Connected", "OPEN", "Your music plays") && now.out && !strcmp(now.out, "Bay Speaker"));
@@ -241,6 +241,27 @@ static void states(void)
     pg.fail_id = 7;
     state(BTS_IDLE, BTS_F_LOST);
     CHECK(view.total == 5 && is("Bay Speaker", "", "USE", "") && !now.out);
+    pg.row[0].flags |= BTR_IN_USE;               /* it connected by itself: silent until it is chosen */
+    state(BTS_CONNECTED, BTS_F_LOST);
+    CHECK(is("Bay Speaker", "Connected", "USE", "Your music goes") && !now.out);
+    key(UI_KEY_DOWN); key(UI_KEY_DOWN);
+    CHECK(is("Look for more", "", "START", "This disconnects Bay Speaker.") && !view.page_help[1][0]);
+    key(UI_KEY_UP); key(UI_KEY_UP);
+    for (int i = 0; i < 2; i++) {                /* (twice does no harm) */
+        key(UI_KEY_A);
+        CHECK(asked == BTS_USE && arg == 7 && view.total == 5);
+    }
+    state(BTS_CONNECTED, BTS_F_LOST);
+    CHECK(is("Bay Speaker", "One moment", "USE", ""));
+    pg.heard = 1;
+    state(BTS_CONNECTED, 0);
+    CHECK(is("Bay Speaker", "Connected", "OPEN", "Your music plays") && now.out);
+    pg.heard = 0;                                /* and by cable again, still connected: no longer on its way */
+    state(BTS_CONNECTED, 0);
+    CHECK(is("Bay Speaker", "Connected", "USE", "Your music goes"));
+    pg.row[0].flags &= (uint8_t)~BTR_IN_USE;
+    pg.fail_id = 7;
+    state(BTS_IDLE, BTS_F_LOST);
     CHECK(now.note[0] && !strcmp(now.note[1], "Bay Speaker: off or too far."));
     strcpy(pg.row[0].name, "A Speaker With A Very Long Name");
     pg.c_rows++;

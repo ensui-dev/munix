@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T39: what the chip does at a clock change and over a restart; runs by itself.
+[component]
+name = "t39"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk", "testlog",
+            "autorun"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# the step under way and what each start found, read again after the restarts; the DMA's words
+[[buffer]]
+name = "t39_persist"
+region = "PMUSRAM"
+base = 0x0309C000
+size = 0x2000

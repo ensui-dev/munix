@@ -14,7 +14,10 @@ void firmware_start(uint32_t core_hz);
 /* how the last run ended, kept through a reset but not through switching off. SYS_END_FAULT | 12: a store through a null
    pointer (option null_watch) */
 enum { SYS_END_NONE = 0, SYS_END_WATCHDOG = 0x10, SYS_END_FAULT = 0x20, SYS_END_IRQ = 0x30, SYS_END_CORRUPT = 0x40 };
-struct system_last { uint32_t boots, code, phase; };   /* boots: 1 after switching on; code: SYS_END_* | detail */
+struct system_last {
+    uint32_t boots, code, phase;                 /* boots: 1 after switching on; code: SYS_END_* | detail */
+    uint32_t where[3];                           /* SYS_END_FAULT: the instruction, the return address, the fault bits (CFSR); else 0 */
+};
 const struct system_last *system_last(void);
 /* goes up when a warning of the watchdog has ended well. The warning switched the amplifier off: whoever owns the sound
    switches it on again now, and not before, or the restart would be heard */

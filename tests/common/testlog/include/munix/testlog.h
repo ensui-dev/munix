@@ -35,7 +35,9 @@ extern int tl_saved;                             /* set by tl_save() (tests/comm
 extern uint32_t tl_run;
 
 int tl_open(const char *image);
+void tl_memory(void);                            /* switches the log's memory on (tl_open does it too) */
 void tl_clear(void);                             /* the next tl_open starts a new log */
+void tl_unfinish(void);                          /* the next tl_open goes on with a log that had its result but wasn't saved */
 void tl_line(const char *s);
 void tl_str(const char *s);
 void tl_dec(uint32_t v);

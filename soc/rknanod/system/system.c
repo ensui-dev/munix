@@ -16,7 +16,7 @@
 
 #define MS K_TICKS_PER_MS
 #define MAGIC 0x5359534Du                        /* "MSYS" */
-struct record { uint32_t magic, boots, code, phase; };
+struct record { uint32_t magic, boots, code, phase, where[3]; };   /* where: pc, lr, CFSR of a fault */
 static volatile struct record *const rec = (volatile struct record *)CFG_BUF_SYSTEM_RECORD_BASE;
 _Static_assert(CFG_BUF_SYSTEM_RECORD_SIZE >= sizeof(struct record), "record");
 static struct system_last last;
@@ -59,7 +59,13 @@ void rk_irq8_handler(void)
 
 void fault_handler_c(uint32_t *frame, uint32_t exc_return, uint32_t ipsr)
 {
-    (void)frame; (void)exc_return;
+    (void)exc_return;
+    rec->where[2] = REG32(SCB_CFSR);
+    /* a stack that ran out of RAM has no frame, and reading one there would lock the core up */
+    if ((uintptr_t)frame - RK_SYSRAM0_BASE < RK_RAM_END - RK_SYSRAM0_BASE - 32u) {
+        rec->where[0] = frame[6];
+        rec->where[1] = frame[5];
+    }
     end(SYS_END_FAULT | (ipsr & 15u));
 }
 
@@ -101,12 +107,14 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     if (rec->magic == MAGIC) {
         last.code = rec->code;
         last.phase = rec->phase;
+        for (int i = 0; i < 3; i++) last.where[i] = rec->where[i];
         last.boots = ++rec->boots;
     } else {
         last.boots = rec->boots = 1;
     }
     rec->magic = MAGIC;
     rec->code = rec->phase = 0;
+    for (int i = 0; i < 3; i++) rec->where[i] = 0;
 #if CFG_SOC_RKNANOD_SYSTEM_NULL_WATCH
     /* the chip ignores a store through a null pointer, it goes to the boot ROM (T31): the core has to look (D-049) */
     _Static_assert(RK_BOOTROM_BASE == 0u && RK_BOOTROM_SIZE == 1u << 14, "the watch covers the ROM");
@@ -119,10 +127,10 @@ void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
     k_init();
     k_task_create(&t_beat, &beat_def);
     firmware_start(rk_clk_sys_hz());
+    rk_kport_wd_start(9u);                       /* (first: it ends a warning left from before the restart) */
     REG8(NVIC_IPR_BYTE(8)) = 0x00u;
     REG32(NVIC_ICPR(0)) = 1u << 8;
     REG32(NVIC_ISER(0)) = 1u << 8;
-    rk_kport_wd_start(9u);
     k_wd_kick_interval(500u * MS);
     k_start();
 }

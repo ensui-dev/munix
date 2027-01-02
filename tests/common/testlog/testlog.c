@@ -31,11 +31,15 @@ static uint32_t crc(const uint8_t *p, const uint8_t *end)
     return ~c;
 }
 
-int tl_open(const char *image)
+void tl_memory(void)
 {
     cru_gate(CLK_PMU_RAM_IF, 0);
     cru_gate(CLK_PMU_RAM0, 0);
     cpu_dsb();
+}
+int tl_open(const char *image)
+{
+    tl_memory();
     uint32_t c = crc(__text_start, __text_end);
     if (L->magic == MAGIC && L->check == ~MAGIC && same(L->image, image) && L->code_crc == c && !L->finished) {
         L->boots++;
@@ -50,6 +54,7 @@ int tl_open(const char *image)
     return 0;
 }
 void tl_clear(void) { L->magic = 0; cpu_dsb(); }
+void tl_unfinish(void) { L->finished = 0; cpu_dsb(); }
 const struct tl_log *tl_get(void) { return L; }
 
 void tl_str(const char *s) { while (*s && len < TL_TEXT - 1u) cur[len++] = *s++; }
