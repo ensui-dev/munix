@@ -84,6 +84,9 @@ def cmd_parts(b, a):
         ans = "comes with others" if p.follows else "yes" if why is None else \
             "no: " + why[0] + (f" (+{len(why) - 1} more)" if len(why) > 1 else "")
         print(f"{p.title:<30} {size(store) if store else '-':>9} {size(code + data) if code + data else '-':>9}  {ans}")
+    code, data = b.together(os.path.basename(os.path.dirname(base)))
+    if code:
+        print(f"{'(parts compiled together)':<30} {size(code):>9} {size(code + data):>9}  no: this firmware always has them")
     print("\nstorage: in the firmware slot. memory: taken all the time, code included; '-' = none, or not known apart.\n"
           "'yes' means that the build's checks allow it, not that it was tried on a device.\n"
           "'comes with others': there because other parts require it; it goes with the last of them.")

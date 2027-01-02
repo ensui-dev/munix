@@ -111,7 +111,7 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
 int ls_rows(struct lib_reader *q, struct lib_search *s, struct lib_row *r, uint32_t *n)
 {
     struct ls_text k;
-    struct ls_hit h;
+    struct ls_hit h = { 0 };
     uint32_t most = *n, left = LS_SLICE;
     int e;
     *n = 0;

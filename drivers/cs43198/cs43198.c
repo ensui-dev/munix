@@ -23,14 +23,9 @@ int cs43198_read(struct cs43198 *d, uint32_t reg, uint8_t *val)
     int e = rk_i2c_write(d->bus, d->addr7, f, 4);
     if (!e) {
         e = rk_i2c_read(d->bus, d->addr7, val, 1, d->read_mode);
-        if (e == RK_I2C_ENAK || e == RK_I2C_ETIMEOUT) {
-            /* the other read form of the controller (TRM 22.3.2 item 6); keep whichever works */
-            int m = d->read_mode == RK_I2C_READ_TRX ? RK_I2C_READ_RX : RK_I2C_READ_TRX;
-            if (rk_i2c_write(d->bus, d->addr7, f, 4) == 0 && rk_i2c_read(d->bus, d->addr7, val, 1, m) == 0) {
-                d->read_mode = m;
-                e = 0;
-            }
-        }
+        /* once more, the address too, the same way: the controller's other one addresses nobody and reads 0xFF (T43) */
+        if ((e == RK_I2C_ENAK || e == RK_I2C_ETIMEOUT) && rk_i2c_write(d->bus, d->addr7, f, 4) == 0)
+            e = rk_i2c_read(d->bus, d->addr7, val, 1, d->read_mode);
     }
     d->last_err = e;
     return e;

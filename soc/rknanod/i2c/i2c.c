@@ -334,8 +334,8 @@ int rk_i2c_read(unsigned bus, unsigned addr7, uint8_t *data, unsigned n, int mod
     if (e)
         return i2c_end(bus, con, e, 0);
     R(bus, R_CON) = con;
-    /* TRX: the controller sends the address with W, then (no register bytes valid) restarts with R.
-       RX: the R/W bit comes from MRXADDR bit 0. */
+    /* TRX without a register byte: the controller sends the address once, with R, whatever bit 0 says; with one: the address
+       with W, the byte, START again, the address with R. RX: no address at all (T43 [AP30]) */
     R(bus, R_MRXADDR) = ((addr7 << 1) | (mode == RK_I2C_READ_RX ? 1u : 0u)) | ADDR_VLD_L;
     R(bus, R_MRXRADDR) = 0;
     st[bus].phase = 2;

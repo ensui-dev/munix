@@ -252,6 +252,8 @@ class Builder:
                 reasons.append(f"{n} is not in this firmware, so it can't be left out.")
             elif known[n].layer == "product" and known[n].dir.rstrip("/") == os.path.dirname(base):
                 reasons.append(f"{known[n].title} can't be left out: it is this firmware's own program.")
+            elif n in product["product"].get("joined", []):
+                reasons.append(f"{known[n].title} can't be left out: this firmware always has it.")
         if reasons:
             raise Refused(reasons)
         gone = self._orphans(choice.without, parts)
@@ -489,7 +491,7 @@ class Builder:
             if f is None:
                 missing.append(key)
             return f
-        objs = {s: get("objects", s.replace(gen + "/", "GEN/")) for s in v["GEN_SRCS"].split()}
+        path = {o: get("objects", key) for o, (key, _) in ready.linked(v, name).items()}
         files = {f"build/{name}/apps/{a}.mapp": get("apps", a) for a in v["GEN_APPS"].split()}
         files |= {f"build/{name}/modules/{m}.mmod": get("modules", m) for m in v["GEN_MODULES"].split()}
         files |= {p: get("data", p.replace(gen + "/", "GEN/")) for p in (g.partition(":")[2] for g in v["GEN_RES_GENS"].split())}
@@ -502,7 +504,6 @@ class Builder:
         if os.path.exists(stamp):                # (what is there from now on belongs to this choice, finished or not)
             os.remove(stamp)
         script, read = self.script(prod, cfg)
-        path = {f"build/{name}/obj/{s}.o": f for s, f in objs.items()}
         try:
             out, over = link.link(script, list(path), lambda p: self.ready.read(path[p]) if p in path else read(p)), None
         except link.Overflow as e:
@@ -705,9 +706,8 @@ class Builder:
         off, size = struct.unpack_from("<II", head, self.mkimage.group_offset("unk") + 4 + 8)
         return off + size if size else struct.unpack_from("<I", head, self.mkimage.OFF_SIZE)[0]
 
-    def linked(self, build, parts):
-        """{part name: (code bytes, data bytes)} of the parts linked into the base, from the linker's map. Leaving one
-        out saves at least about this much: what only it called goes too."""
+    def _placed(self, build):
+        """{object below obj/: [code bytes, data bytes]} from the linker's map"""
         with open(self.path("build", build, build + ".map"), encoding="utf-8", errors="replace") as f:
             text = f.read().partition("Linker script and memory map")[2]
         sums = {}
@@ -715,7 +715,17 @@ class Builder:
             if int(a, 16) >= self.mkimage.VECTORS:  # (0 = thrown away; debug sections count from 0 up)
                 c = sums.setdefault(os.path.relpath(obj, f"build/{build}/obj"), [0, 0])
                 c[0 if int(a, 16) >= self.mkimage.STAGE3_BASE else 1] += int(n, 16)
-        out = {}
+        return sums
+
+    def together(self, build):
+        """(code bytes, data bytes) of the parts compiled as one object ([product] joined): not known apart, and none of
+        them can be left out"""
+        return tuple(self._placed(build).get("../joined/joined.o", (0, 0)))
+
+    def linked(self, build, parts):
+        """{part name: (code bytes, data bytes)} of the parts linked into the base, from the linker's map. Leaving one
+        out saves at least about this much: what only it called goes too. Parts compiled together: see together()."""
+        sums, out = self._placed(build), {}
         for p in parts:
             if p.layer in ("app", "codec-module", "dsp-module", "coreb-exec"):
                 continue

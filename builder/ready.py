@@ -153,6 +153,15 @@ class _Build:
         return {"set": {m: self.macros.get(m) for m in sorted(want)} if conf else {}, "rest": self.rest if conf else "", "made": made}
 
 
+def linked(v, name):
+    """the objects a firmware is linked from, in the order the Makefile gives them: {path: (key in the index, its sources)}"""
+    own = v.get("GEN_JOINED_SRCS", "").split()
+    out = {f"build/{name}/obj/{s}.o": (s.replace(f"build/{name}/gen/", "GEN/"), [s]) for s in v["GEN_SRCS"].split() if s not in own}
+    if own:                                      # ([product] joined: one object, which is another one with other sources)
+        out[f"build/{name}/joined/joined.o"] = ("joined " + sha(" ".join(own).encode()), own)
+    return out
+
+
 def _both(needs):
     out = {"set": {}, "rest": "", "made": {}}
     for n in needs:
@@ -270,13 +279,12 @@ def pack(b, bases, out, log=lambda *_: None):
                 n = x.needs([(f"{x.dir}/apps/{a}/obj/{s}.o", s, ["-Isdk/include"]) for s in v[f"GEN_APP_{a}_SRCS"].split()])
                 add("apps", a, n, read(f"{x.dir}/apps/{a}.mapp"))
                 embedded.append(n)
-            for s in v["GEN_SRCS"].split():
-                o = f"{x.dir}/obj/{s}.o"
-                n = x.needs([(o, s, inc("GEN_INCS"))])
-                if s.endswith(".S") and ".incbin" in x.text(s):
+            for o, (key, srcs) in linked(v, os.path.basename(x.dir)).items():
+                n = x.needs([(f"{x.dir}/obj/{s}.o", s, inc("GEN_INCS")) for s in srcs])
+                if any(s.endswith(".S") and ".incbin" in x.text(s) for s in srcs):
                     n = _both([n] + embedded)
                 data = _strip(b.path(o))
-                add("objects", s.replace(x.gen + "/", "GEN/"), n, data)
+                add("objects", key, n, data)
                 if sha(data) not in index["stack"]:
                     index["stack"][sha(data)] = stack(b.stackcheck, b.path(o))
             for g in v["GEN_RES_GENS"].split():

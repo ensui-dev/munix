@@ -49,9 +49,24 @@ static inline void rk_reboot_spin(unsigned n)
         ;
 }
 
+/* Core B and both DMA controllers stop. A reset request stops neither (T39 [AP30]): a copy that runs on could write into
+ * what the boot loader loads next. Core B stays held, as after a power-on; the DMA controllers are free again, their channels off */
+static inline void rk_masters_stop(void)
+{
+    cru_reset(RST_CAL_CORE, 1);
+    cru_reset(RST_SYSDMA, 1);
+    cru_reset(RST_DMA2, 1);
+    cpu_dsb();
+    rk_reboot_spin(50u);
+    cru_reset(RST_SYSDMA, 0);
+    cru_reset(RST_DMA2, 0);
+    cpu_dsb();
+}
+
 static inline __attribute__((noreturn)) void rk_reboot(uint32_t marker)
 {
     cpu_irq_disable();
+    rk_masters_stop();
     REG32(SYST_CSR) = 0;
     for (unsigned i = 0; i < NVIC_REG_COUNT; i++) {
         REG32(NVIC_ICER(i)) = 0xFFFFFFFFu;

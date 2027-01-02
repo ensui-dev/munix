@@ -42,7 +42,7 @@
 /* ---- kept over a restart ------------------------------------------------------------------------------------------------ */
 #define MAGIC 0x54333931u                        /* "T391" */
 #define NBLOCK 12u
-#define NWAY 3u
+#define NWAY 4u
 #define NWD 700u
 enum { P_IDLE, P_LEFT, P_OVER, P_OVER_DONE, P_PLAIN_DONE };      /* what the next start has to do */
 struct left { uint32_t set[NBLOCK], got[NBLOCK], closed, tick, back, tctl, b0, b1, bn0, bn1, bset, bclosed, d0, d1, dset, chen, bheld; };
@@ -214,7 +214,7 @@ static const struct block { const char *name; uint32_t addr, val; uint8_t gate, 
     { "DMA CH3 SAR", RK_DMAC1_BASE + DMAC_CH(3) + DMAC_SAR, 0x03001000u, CLK_HCLK_DMA, NOID, RST_SYSDMA },
     { "USB DCFG", RK_USB_BASE + USB_DCFG, 0x55u << 4, CLK_HCLK_USBC, CLK_USBPHY, RST_USBOTG },
 };
-static const char *const way_name[NWAY] = { "SYSRESETREQ", "CRU GLOBAL", "WATCHDOG" };
+static const char *const way_name[NWAY] = { "SYSRESETREQ", "CRU GLOBAL", "WATCHDOG", "OUR USUAL RESTART" };
 
 /* core B: the time into one word, its rounds into the next, for ever. A restart of core B would begin at round 1 */
 __asm(".section .rodata.t39_b,\"a\"\n.balign 4\n.global t39_b_start\nt39_b_start:\n"
@@ -296,6 +296,7 @@ static void __attribute__((noreturn)) restart(unsigned way)
     l->tick = NOW();
     cpu_dsb();
     if (way == 1u) { CRU_REG(CRU_GLB_SRST_FST) = CRU_GLB_SRST_MAGIC; cpu_dsb(); }
+    if (way == 3u) rk_reboot(0);
     if (way == 0u) cpu_system_reset();           /* nothing prepared: no block's own reset before it */
     for (;;) { }
 }
@@ -428,13 +429,13 @@ static void test_entry(void *arg)
         (void)log_left(way);
         k_sleep(300u * MS);
         if (way + 1u < NWAY) restart(way + 1u);
-        autorun_step(5);                         /* the watchdog, over our usual restart, which into an image leaves it on */
+        autorun_step(6);                         /* the watchdog, over our usual restart, which into an image leaves it on */
         pers->phase = P_OVER;
         wd_arm();
         rk_reboot(0);
     }
     if (was == P_OVER_DONE) {
-        autorun_step(6);
+        autorun_step(7);
         pers->way = (uint32_t)log_wd(1);
         k_sleep(300u * MS);
         pers->phase = P_PLAIN_DONE;
@@ -447,6 +448,7 @@ static void test_entry(void *arg)
     if (was == P_PLAIN_DONE) {
         good = log_wd(0) && way;
         for (unsigned i = 0; i < NWAY; i++) good &= pers->left[i].bset && pers->left[i].dset && pers->left[i].tick;
+        if (pers->left[3].bn1 != pers->left[3].bn0 || pers->left[3].d1 != pers->left[3].d0 || !pers->left[3].bheld) { good = 0; tl_note("OUR RESTART LEFT SOMETHING RUNNING"); }
         autorun_end(good, good ? "ALL OF IT MEASURED, SEE THE PAGES" : "PARTS ARE MISSING, SEE THE PAGES");
     } else {
         autorun_begin();

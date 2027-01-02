@@ -72,7 +72,7 @@
 
 struct cs43198 {
     unsigned bus, addr7;
-    int read_mode;                      /* RK_I2C_READ_* that worked last */
+    int read_mode;                      /* RK_I2C_READ_TRX */
     int last_err;
     uint8_t loudest;                    /* no volume register gets less attenuation than this (its code, 0.5 dB a step), from
                                            whatever code it is written; 0: no limit. The caller sets it before the first use */

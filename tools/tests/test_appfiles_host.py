@@ -79,7 +79,7 @@ class AppFilesHost(unittest.TestCase):
         """a chain that comes back to its start: the reading ends, with an error (M-115)"""
         img = os.path.join(self.tmp, "loop.img")
         f = fsimage.Fat32(img, 80000)
-        for i in range(32):                      # 4 entries each: they fill the root's 4 KiB
+        for i in range(32):                      # 4 entries each: 4 of them fill a cluster
             f.add_file(f.root, f"a long name for a small file {i:03}.txt", b"x")
         f.finish()
         with open(img, "r+b") as h:

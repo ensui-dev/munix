@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T45: the APB divider to 1, and what core B's accesses cost; runs by itself.
+[component]
+name = "t45"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk", "testlog",
+            "autorun"]
+sources = ["main.c", "coreb.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]

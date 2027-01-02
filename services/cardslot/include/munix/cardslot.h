@@ -61,6 +61,7 @@ struct cardslot_conf {
 struct cardslot {                                /* zeroed, conf set before the block server starts */
     const struct cardslot_conf *conf;
     volatile uint8_t ok;                         /* identified, with a partition map: card and map are valid */
+    volatile uint8_t answers;                    /* the last identification could read its first sector, whatever it held */
     struct sd_card card, pio;                    /* the same card: data by DMA, and by the CPU for other buffers */
     struct part_sd0 map;
     struct deadspot dead;

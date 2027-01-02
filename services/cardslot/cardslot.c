@@ -15,7 +15,7 @@ _Static_assert(MSHC_ENODATA == BLK_ENODATA, "a card's unreadable place, as blk_r
 
 static int identify(struct cardslot *s)          /* the block server's task only */
 {
-    s->ok = 0;
+    s->ok = s->answers = 0;
 #if CARDSLOT_FILES
     s->vol.sectors = 0;                          /* perhaps another card: not written until cardslot_writable */
 #endif
@@ -31,7 +31,9 @@ static int identify(struct cardslot *s)          /* the block server's task only
     if (e) return e == MSHC_EBUSY ? e : -1;
     s->pio = *c;
     s->pio.dma = 0;
-    if (sd_read(c, 0, 1, s->conf->sect) || !part_map_sd0(&s->map, (const uint8_t *)s->conf->sect, c->sectors)) return -1;
+    if (sd_read(c, 0, 1, s->conf->sect)) return -1;
+    s->answers = 1;
+    if (!part_map_sd0(&s->map, (const uint8_t *)s->conf->sect, c->sectors)) return -1;
     s->ok = 1;
     dead_back(&s->dead);
     s->silent = 0;                               /* identified again: the silent card is over for everyone */

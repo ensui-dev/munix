@@ -37,6 +37,12 @@ LDLIBS    :=
 
 all: image
 
+# The compiler and its flags: with another one everything is compiled again (an object of each would still link).
+CC_ID := $(shell $(CC) --version 2>/dev/null | head -n 1) $(CFLAGS)
+$(BUILD)/compiler.txt: FORCE
+	@mkdir -p $(dir $@)
+	@echo '$(CC_ID)' | cmp -s - $@ || echo '$(CC_ID)' > $@
+
 # Inputs of the generator: manifests, the third-party registry and the
 # vendored trees it hashes, the repo NOTICE it checks.
 MANIFESTS := $(shell find . -name component.toml -not -path './build/*' 2>/dev/null) \
@@ -66,21 +72,47 @@ IMAGE := $(BUILD)/$(GEN_IMAGE)
 ROOM_2 := -fno-schedule-insns2 -fno-move-loop-invariants
 ROOM_4 := $(ROOM_2) -fno-tree-dominator-opts -fno-if-conversion
 ROOM := $(ROOM_4) -fno-inline-small-functions
-$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,kernel arch soc)): ROOM :=
-$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/player services/eq drivers)): ROOM := $(ROOM_4)
+room_of = $(foreach b,obj joined,$(addprefix $(BUILD)/$(b)/,$(addsuffix /%.c.o,$(1))))
+$(call room_of,kernel arch soc): ROOM :=
+$(call room_of,services/player services/eq drivers): ROOM := $(ROOM_4)
 # the parts of the chip that are set up once or seldom asked
-$(addprefix $(BUILD)/obj/soc/rknanod/,$(addsuffix /%.c.o,usb uart system adc pwm clk coreb coreclk)): ROOM := $(ROOM_4)
+$(call room_of,$(addprefix soc/rknanod/,usb uart system adc pwm clk coreb coreclk)): ROOM := $(ROOM_4)
 # the library's own files (its index comes out the same, as fast: ap30emu, 4 010 songs), and the pictures
-$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/library/index services/appsrv/library)): ROOM := $(ROOM_4) -fno-tree-sra
-$(addprefix $(BUILD)/obj/,$(addsuffix /%.c.o,services/image)): ROOM := $(ROOM_2)
+$(call room_of,services/library/index services/appsrv/library): ROOM := $(ROOM_4) -fno-tree-sra
+$(call room_of,services/image): ROOM := $(ROOM_2)
 
-$(BUILD)/obj/%.c.o: %.c $(GEN)/config.h
+$(BUILD)/obj/%.c.o: %.c $(GEN)/config.h $(BUILD)/compiler.txt
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) $(ROOM) $(INCS) -MMD -MP -c $< -o $@
 
-$(BUILD)/obj/%.S.o: %.S
+$(BUILD)/obj/%.S.o: %.S $(BUILD)/compiler.txt
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) $(INCS) -c $< -o $@
+
+# [product] joined: the C files that the image always has as one ordinary object (tools/joined.py, docs/building.md). Each
+# is compiled alone first, as ever: with every warning, and to know its names. Then once more behind a wrapper that marks the
+# names used from outside, and all of them together. The fixed seeds make every build come out the same.
+ifneq ($(strip $(GEN_JOINED_SRCS)),)
+ALONE := $(patsubst %,$(BUILD)/obj/%.o,$(GEN_JOINED_SRCS))
+JOINED := $(BUILD)/joined/joined.o
+OTHERS := $(filter-out $(ALONE),$(OBJS))
+OBJS := $(OTHERS) $(JOINED)
+$(BUILD)/joined/uses.txt: FORCE
+	@mkdir -p $(dir $@)
+	$(PYTHON) tools/joined.py uses --out $@ $(GEN_JOINED_SRCS)
+$(BUILD)/joined/%.c: $(BUILD)/obj/%.c.o $(BUILD)/joined/uses.txt tools/joined.py
+	@mkdir -p $(dir $@)
+	$(PYTHON) tools/joined.py wrap --src $*.c --obj $< --uses $(BUILD)/joined/uses.txt --nm $(CROSS)nm --out $@
+$(BUILD)/joined/%.c.o: $(BUILD)/joined/%.c $(BUILD)/obj/%.c.o
+	$(CC) $(CFLAGS) $(ROOM) -iquote . $(INCS) -flto -frandom-seed=$*.c -c $< -o $@
+$(JOINED): $(patsubst %,$(BUILD)/joined/%.o,$(GEN_JOINED_SRCS)) $(OTHERS)
+	$(CC) $(CFLAGS) -flto=1 -flto-partition=one -fwhole-program -fno-use-linker-plugin -flinker-output=nolto-rel \
+		-frandom-seed=joined -nostdlib -r -o $@ $(patsubst %,$(BUILD)/joined/%.o,$(GEN_JOINED_SRCS))
+	$(PYTHON) tools/joined.py check --nm $(CROSS)nm --object $@ --alone $(ALONE) -- $(filter %.o,$(OTHERS))
+$(ALONE): | $(GEN_VENDOR_STAMPS) $(GEN_GENERATED)
+-include $(ALONE:.o=.d)
+.SECONDARY: $(patsubst %,$(BUILD)/joined/%,$(GEN_JOINED_SRCS))
+endif
 
 # Third-party sources compile from build/<p>/vendor/<name>/ (patches applied);
 # the stamp rules come from sources.mk.
@@ -96,11 +128,11 @@ COREB_INCS := -I$(GEN) -Iarch/armv7m/include $(addprefix -I,$(GEN_COREB_INCS))
 COREB_ELF  := $(COREB_DIR)/coreb_exec.elf
 COREB_BIN  := $(COREB_DIR)/coreb_exec.bin
 
-$(COREB_DIR)/obj/%.c.o: %.c $(GEN)/config.h
+$(COREB_DIR)/obj/%.c.o: %.c $(GEN)/config.h $(BUILD)/compiler.txt
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -DMUNIX_CORE_B $(COREB_INCS) -MMD -MP -c $< -o $@
 
-$(COREB_DIR)/obj/%.S.o: %.S
+$(COREB_DIR)/obj/%.S.o: %.S $(BUILD)/compiler.txt
 	@mkdir -p $(dir $@)
 	$(CC) $(ASFLAGS) -DMUNIX_CORE_B $(COREB_INCS) -c $< -o $@
 
@@ -129,7 +161,7 @@ MOD_DIR := $(BUILD)/modules
 MODFLAGS := -fwrapv
 define MODULE_RULES
 MOD_$(1)_OBJS := $$(patsubst %,$(MOD_DIR)/$(1)/obj/%.o,$$(GEN_MOD_$(1)_SRCS))
-$(MOD_DIR)/$(1)/obj/%.c.o: %.c $(GEN)/config.h
+$(MOD_DIR)/$(1)/obj/%.c.o: %.c $(GEN)/config.h $(BUILD)/compiler.txt
 	@mkdir -p $$(dir $$@)
 	$$(CC) $$(CFLAGS) $$(MODFLAGS) -DMUNIX_CORE_B -DMUNIX_MODULE -I$(GEN) -Iarch/armv7m/include \
 		$$(addprefix -I,$$(GEN_MOD_$(1)_INCS)) -MMD -MP -c $$< -o $$@
@@ -160,7 +192,7 @@ APP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/obj/%.o,$$(GEN_APP_$(1)_SRCS))
 # the compiler itself calls memcpy and the like. The pieces are kept, under fixed names, for the check of the inputs.
 APP_$(1)_LTO := $$(if $$(GEN_APP_$(1)_LTO),-flto)
 APP_$(1)_LTO_LINK := $$(if $$(GEN_APP_$(1)_LTO),$$(CFLAGS) -flto=1 -flto-partition=one -frandom-seed=$(1) -save-temps=obj -dumpdir $(APP_DIR)/$(1).)
-$(APP_DIR)/$(1)/obj/%.c.o: %.c
+$(APP_DIR)/$(1)/obj/%.c.o: %.c $(BUILD)/compiler.txt
 	@mkdir -p $$(dir $$@)
 	$$(CC) $$(CFLAGS) $$(if $$(filter sdk/src/%,$$<),,$$(APP_$(1)_LTO) $$(if $$(APP_$(1)_LTO),-frandom-seed=$$<)) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_APP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
 $(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) $(GEN)/sources.mk tools/linkcheck.py
@@ -185,7 +217,7 @@ WASMFLAGS := --target=wasm32 -mcpu=mvp -Os -std=c11 -ffreestanding -nostdlib -fn
              -Wno-unused-parameter
 define WASM_APP_RULES
 WAPP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/wobj/%.o,$$(GEN_WAPP_$(1)_SRCS))
-$(APP_DIR)/$(1)/wobj/%.c.o: %.c
+$(APP_DIR)/$(1)/wobj/%.c.o: %.c $(BUILD)/compiler.txt
 	@mkdir -p $$(dir $$@)
 	$$(WASMCC) $$(WASMFLAGS) -DMUNIX_APP -Isdk/include $$(addprefix -I,$$(GEN_WAPP_$(1)_INCS)) -MMD -MP -c $$< -o $$@
 $(APP_DIR)/$(1).wasm: $$(WAPP_$(1)_OBJS)
@@ -202,7 +234,7 @@ $(foreach a,$(GEN_WASM_APPS),$(eval $(call WASM_APP_RULES,$(a))))
 CONFINE_FLAGS := $(shell $(PYTHON) sdk/tools/confine.py --flags)
 define CONFINED_APP_RULES
 CAPP_$(1)_OBJS := $$(patsubst %,$(APP_DIR)/$(1)/cobj/%.o,$$(GEN_CAPP_$(1)_SRCS))
-$(APP_DIR)/$(1)/cobj/%.c.o: %.c sdk/tools/confine.py
+$(APP_DIR)/$(1)/cobj/%.c.o: %.c sdk/tools/confine.py $(BUILD)/compiler.txt
 	@mkdir -p $$(dir $$@)
 	$$(CC) $(CONFINE_FLAGS) -std=c11 -ffreestanding -nostdlib -fno-common -Wall -Wextra -Werror -Wno-unused-parameter -DMUNIX_APP \
 		-Isdk/include $$(addprefix -I,$$(GEN_CAPP_$(1)_INCS)) -MMD -MP -MT $$@ -MF $$(@:.o=.d) -S $$< -o $$(@:.o=.s)

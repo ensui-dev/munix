@@ -246,6 +246,7 @@ int fs_opendir(struct fs_vol *v, struct fs_dir *d, const struct fs_entry *dir)
             d->left = nc ? (uint32_t)(nc - 1u) : 0u;
         }
     }
+    d->first = d->mark = d->cluster;
     int ok = clus_ok(v, d->cluster);
     __asm volatile("" ::: "memory");
     return v->gen != d->gen ? FS_ESTALE : ok ? FS_OK : FS_ERANGE;
@@ -274,6 +275,9 @@ static int next_rec(struct fs_dir *d, const uint8_t **out)
                 if (e)
                     return e;
                 if (k.next == END_OF_CHAIN) { d->end = 1; return 0; }
+                /* a ring: back at the start, or at the mark, which moves on after 1, 2, 4, 8, ... clusters (Brent) */
+                if (k.next == d->first || k.next == d->mark) return FS_ERANGE;
+                if (!(d->seen & (d->seen - 1u))) d->mark = k.next;
                 d->cluster = k.next;
             }
         }

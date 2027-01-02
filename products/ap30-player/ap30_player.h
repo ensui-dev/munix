@@ -23,6 +23,10 @@ struct cfg_io;
 int ap30_own_area(struct cfg_io *io, uint32_t *lba);      /* MUNIX's area on the internal flash (munix/part.h): 1 = there */
 int ap30_dsp_add(const struct player_dsp *stage);        /* PART_EARLY only: a sound stage, after those before it */
 struct fs_vol *ap30_card(void);                  /* the microSD's */
+/* why it has no volume, only remembered, from any task: no card; a card that gives no answer; one without a file system we know;
+   one that is in and hasn't been tried yet */
+enum { AP30_CARD_NONE = 0, AP30_CARD_SILENT, AP30_CARD_UNKNOWN, AP30_CARD_NEW };
+int ap30_card_trouble(void);
 fsw_write_fn ap30_card_write(void);              /* how files get written on it, in the card's task, whichever card is in; NULL:
                                                     not in this image (the option cardslot.files) */
 /* the internal volume, NULL: none (from PART_READY on). *write: how files get written there, in the volume's own task;

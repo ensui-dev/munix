@@ -22,8 +22,9 @@
 #define RK_I2C_RX_MAX   32u
 
 /* read modes (TRM 22.3.2 item 6) */
-#define RK_I2C_READ_TRX  0      /* device address (W) -> restart -> device address (R) -> receive */
-#define RK_I2C_READ_RX   1      /* receive only: device address (R) from MRXADDR, then receive */
+#define RK_I2C_READ_TRX  0      /* device address (R), then receive: two bytes on the bus for one of data (T43 [AP30]) */
+#define RK_I2C_READ_RX   1      /* receive only: NO address is sent, so no device answers and 0xFF is read (T43 [AP30]). Not for a
+                                   whole transfer; kept for the test images */
 
 /* bus 0..2, route 0..2 = A..C (pins: TRM 22.5), SCL in Hz (<= 400 kHz). Ungates and releases the block, muxes the
    route's two pins and selects the route in GRF_IOMUX_CON. Returns the SCL actually set (Hz), 0 on bad arguments. */

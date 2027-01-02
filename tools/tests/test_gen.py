@@ -615,6 +615,39 @@ class RealManifests(unittest.TestCase):
 
 
 
+class JoinedParts(unittest.TestCase):
+    """[product] joined: the list of files depends on the parts named there, not on what else was chosen."""
+
+    def joined(self, change=lambda comps, product: None):
+        soc, board, comps, product, dirs = gen.load_product(os.path.join(ROOT, "products/ap30-player/image.toml"), ROOT)
+        both = [(c, d) for c, d in zip(comps, dirs)]
+        change(both, product)
+        class Cfg:
+            components = [c for c, d in both]
+        Cfg.product = product
+        return gen.joined_sources(Cfg, [d for c, d in both], ROOT)
+
+    def test_list(self):
+        srcs = self.joined()
+        self.assertIn("products/ap30-player/main.c", srcs)
+        self.assertIn("services/player/player.c", srcs)
+        self.assertEqual(srcs, sorted(set(srcs)))
+        for s in srcs:
+            self.assertRegex(s, r"^(services|products)/.*\.c$")
+
+    def test_a_part_left_out_changes_nothing(self):
+        gone = ("ap30-player-bluetooth", "ap30-player-fonts", "ap30-player-usb", "ap30-player-search")
+        def leave(both, product):
+            both[:] = [(c, d) for c, d in both if c["component"]["name"] not in gone]
+        self.assertEqual(self.joined(leave), self.joined())
+
+    def test_off_and_wrong(self):
+        self.assertEqual(self.joined(lambda b, p: p["product"].pop("joined")), [])
+        for bad in ("ap30-player", ["nothing"], [5]):
+            with self.assertRaises(gen.GenError, msg=repr(bad)):
+                self.joined(lambda b, p: p["product"].update(joined=bad))
+
+
 class ProductTitle(unittest.TestCase):
     def test_title(self):
         class Cfg:

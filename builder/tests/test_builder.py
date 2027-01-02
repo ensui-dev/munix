@@ -301,7 +301,7 @@ class Real(unittest.TestCase):
             fig = {x.name: x for x in b.limits(r)}
             linked = b.linked(name, r.parts)
             for i, n in enumerate(("program code", "permanent memory")):
-                self.assertLessEqual(abs(sum(x[i] for x in linked.values()) - fig[n].used), fig[n].used // 50, (base, n))
+                self.assertLessEqual(abs(sum(x[i] for x in linked.values()) + b.together(name)[i] - fig[n].used), fig[n].used // 50, (base, n))
             for part in [n for n, why in b.optional(base).items() if why is None]:
                 r = b.resolve(core.Choice(base, "builder-test", [part]))
                 if not b.joinable(r):

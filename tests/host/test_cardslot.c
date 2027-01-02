@@ -118,9 +118,9 @@ int main(void)
     /* what can fail */
     hs_ok = 0; CHECK(cardslot_identify(&blk) == 0 && clock_hz == 25000000u); hs_ok = 1;
     is_sd = 0; clock_hz = 0; CHECK(cardslot_identify(&blk) == 0 && !clock_hz); is_sd = 1;
-    map_ok = 0; CHECK(cardslot_identify(&blk) == -1 && !s.ok && rd(1) == -1); map_ok = 1;
-    id_e = -3; CHECK(cardslot_identify(&blk) == -1 && !s.ok); id_e = 0;
-    in_slot = 0; CHECK(cardslot_identify(&blk) == -1 && !s.ok); in_slot = 1;
+    map_ok = 0; CHECK(cardslot_identify(&blk) == -1 && !s.ok && s.answers && rd(1) == -1); map_ok = 1;
+    id_e = -3; CHECK(cardslot_identify(&blk) == -1 && !s.ok && !s.answers); id_e = 0;
+    CHECK(cardslot_identify(&blk) == 0 && s.answers); in_slot = 0; CHECK(cardslot_identify(&blk) == -1 && !s.ok && !s.answers); in_slot = 1;
     /* still programming an earlier write: asked again until it is free, with the watchdog told each time */
     beats = 0; programs = 5; CHECK(cardslot_identify(&blk) == 0 && s.ok && !programs && beats == 5);
     CHECK(cardslot_identify(&blk) == 0 && beats == 5);

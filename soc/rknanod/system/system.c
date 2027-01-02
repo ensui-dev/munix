@@ -28,6 +28,7 @@ static void __attribute__((noreturn)) end(uint32_t code)
 {
     board_amp_off();
     note(code);
+    rk_masters_stop();
     cpu_system_reset();
 }
 void system_phase(uint32_t phase) { rec->phase = phase; cpu_dsb(); }

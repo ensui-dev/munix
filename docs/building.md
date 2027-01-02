@@ -36,10 +36,23 @@ sources (from components) ── arm-none-eabi-gcc ──> build/<p>/<p>.elf (+ 
 <p>.map ── tools/linkcheck.py (post-link provenance check)
 <p>.elf ── tools/mkimage.py build ──> build/<p>/<IMAGE>.IMG ── mkimage.py info (pre-flight)
 ```
+With another compiler or other flags everything is compiled again (`build/<p>/compiler.txt`).
 Compiler flags: `-mcpu=cortex-m3 -mthumb -Os -ffreestanding -nostdlib -fno-delete-null-pointer-checks
 -freorder-blocks-algorithm=stc`, `-Wall -Wextra -Werror`, garbage-collected sections; linked with `-nostdlib -nostartfiles` and **no libraries at all**: no libgcc, no libc. The
 few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are our own, in
 `soc/rknanod/src/` (D-012: kernel-side code is 100 % our own).
+
+### One object for what is always there
+Each C file is compiled alone, so the compiler can't see that a function has one caller, or that two files hold the same one.
+With `[product] joined = ["<part>", …]` the C files below `services/` and `products/` of those parts, and of everything they
+require, are compiled together as well, into one object, `build/<p>/joined/joined.o`. The player gets 2.7 KB smaller.
+* **Name only parts that the firmware always has.** The object then comes out with the same code whatever else is chosen, and it
+  can be linked like any other, without a compiler. It holds no data of the compiler's own.
+* The kernel and the hardware's parts aren't in it: they hold code that has to stay as it is written.
+* `tools/joined.py` finds the names that somebody outside uses by looking through the sources. The build stops when another object
+  asks for a name that it missed, weakly too, or brings one of its own by that name.
+* Each file is still compiled alone first, with all warnings. The names of the group's own functions can change in the list
+  (`.lst`), such as `entry.lto_priv.0`.
 
 ## Manifests
 * **`soc/<soc>/soc.toml`**: IRQ line count, RAM blocks, the **loader-owned RAM**
@@ -71,6 +84,7 @@ few helpers the compiler may call (`memset`, `memcpy`, `__aeabi_uldivmod`) are o
   `version` its version: MUNIX and `kernel/VERSION` are the kernel's.
   A product with a `first_stage` may also start its code higher (`code_base`, 256-byte aligned): `mkimage.py`
   writes the address into reserved word 7 of the main image's vector table, where the first stage reads it.
+  `[product] joined = ["<part>", …]`: see [One object for what is always there](#one-object-for-what-is-always-there).
   The room below goes to a NOLOAD buffer marked `across = true`, which may run on into the next memory.
 
 ## The folder on the card

@@ -64,6 +64,8 @@ second, no compiler, the same file. That is how the builder can run in a browser
   relocation it doesn't know is an error, never a guess.
 * Each piece is stored with the settings it was compiled for. If a choice needs a piece in a form that isn't there, the
   builder refuses it. Few pieces have more than one form: those that change with a part's `[without]` `ui`.
+* Parts named in `[product] joined` and what they require are one object, packed as such. They can't be left out, and the
+  list of parts shows their size together.
 * A joined program gets the same checks as a compiled one: that every part of the hardware has its driver and every
   interrupt its handler (`tools/hardware.py`), and how much stack a system call needs (`tools/stackcheck.py`). There is no
   disassembler to ask then, so each piece is stored with what the stack check found in its functions, and each component

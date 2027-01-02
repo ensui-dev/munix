@@ -1208,7 +1208,7 @@ static int feed_step(void)
         ring_data();
         return 1;
     }
-    uint32_t lba, left;
+    uint32_t lba = 0, left = 0;
     if (!file_lba(fd.fpos, &lba, &left)) { mark_bad(fd.t, "SHORT FILE"); fd.active = 0; return 1; }
     uint32_t o = fd.fpos % 512u;
     uint32_t want = fd.fend - fd.fpos;

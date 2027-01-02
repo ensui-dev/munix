@@ -9,6 +9,7 @@
 static uint8_t vol[2];                           /* registers B, A */
 static unsigned writes, loud;
 static uint8_t limit;
+static unsigned naks;                            /* this many reads fail */
 
 int rk_i2c_write(unsigned bus, unsigned addr7, const uint8_t *f, unsigned n)
 {
@@ -23,7 +24,9 @@ int rk_i2c_write(unsigned bus, unsigned addr7, const uint8_t *f, unsigned n)
 }
 int rk_i2c_read(unsigned bus, unsigned addr7, uint8_t *b, unsigned n, int mode)
 {
-    (void)bus; (void)addr7; (void)mode;
+    (void)bus; (void)addr7;
+    if (mode != RK_I2C_READ_TRX) { memset(b, 0xFF, n); return 0; }        /* as on the chip: nobody is addressed, and no error */
+    if (naks) { naks--; return RK_I2C_ENAK; }
     memset(b, CS43198_INT_XTAL_READY, n);
     return 0;
 }
@@ -35,6 +38,10 @@ static int checks, fails;
 int main(void)
 {
     struct cs43198 d = { .bus = 1, .addr7 = 0x30 };
+    uint8_t v = 0;
+    naks = 1; CHECK(cs43198_read(&d, CS43198_INT_STATUS1, &v) == 0 && v == CS43198_INT_XTAL_READY);      /* once more helps */
+    naks = 2; v = 0; CHECK(cs43198_read(&d, CS43198_INT_STATUS1, &v) == RK_I2C_ENAK && v == 0);          /* a lasting one is told */
+    CHECK(cs43198_read(&d, CS43198_INT_STATUS1, &v) == 0 && v == CS43198_INT_XTAL_READY);                /* and nothing stays changed */
     /* no limit: every code goes through */
     for (unsigned c = 0; c < 256u; c++) { CHECK(!cs43198_set_volume(&d, (uint8_t)c)); CHECK(vol[0] == c && vol[1] == c); }
     /* a limit of -20 dB: louder codes become it, quieter ones stay */

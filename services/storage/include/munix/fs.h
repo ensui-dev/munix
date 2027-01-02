@@ -124,6 +124,7 @@ struct fs_dir {
     uint32_t cluster;                            /* current cluster */
     uint32_t sec;                                /* sector within the cluster */
     uint32_t seen;                               /* sectors of the clusters before it */
+    uint32_t first, mark;                        /* clusters it has been in: meeting one again means a ring (M-216) */
     uint32_t off;                                /* byte within the sector */
     uint8_t contiguous;
     uint32_t left;                               /* contiguous: clusters left after the current one */

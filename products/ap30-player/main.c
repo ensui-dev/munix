@@ -188,6 +188,8 @@ static int card_attach(void);
 static int vol_busy(unsigned vol);
 static int card_present(void) { return cardslot_reader(&slot); }
 static volatile uint8_t player_up;
+static volatile uint8_t card_trouble;            /* ap30_card_trouble */
+static int card_told(int e) { card_trouble = !e ? AP30_CARD_NONE : slot.answers ? AP30_CARD_UNKNOWN : AP30_CARD_SILENT; return e; }
 /* the identified card's volume; with the option cardslot.files, files may be written on it from here on */
 static int card_mount(void)
 {
@@ -201,7 +203,7 @@ static int card_mount(void)
 static int card_up(void)
 {
     if (!slot_has_card()) { log_msg("NO MICROSD CARD"); return -1; }
-    if (cardslot_identify(&blk) || card_mount()) { log_msg("SD: NO VOLUME"); return -1; }
+    if (card_told(cardslot_identify(&blk) || card_mount())) { log_msg("SD: NO VOLUME"); return -1; }
     return 0;
 }
 /* the internal user volume (part 2 of the slot map), the player's volume 1: mounted at boot */
@@ -511,7 +513,7 @@ static int card_attach(void)
 {
     if (!parts_up) return -1;                    /* the parts still look for their files on the old view, in the base task,
                                                     with the same directory buffer: the player asks again in a moment */
-    int e = cardslot_identify(&blk) || browser_remount();
+    int e = card_told(cardslot_identify(&blk) || browser_remount());
     if (!e) folder_again();
     if (slot.ok && !e) { brapp_volume(&bra, 0, &bvol); hooks_card(1); }   /* (after folder_again: the
                                                     directory buffer is free again) */
@@ -521,13 +523,21 @@ static int card_attach(void)
 }
 /* the base task, every pass: a card pulled is gone for everyone at once; a card put in with the player running is
    the player's to attach (card_attach), without one the base attaches it and starts the player */
+static uint32_t card_since, card_wait;           /* a card to attach, when it is time (card_since 0: none) */
+static void card_again(void)                     /* it gave no answer: once more, later and later, as each try holds this task up */
+{
+    if (card_trouble != AP30_CARD_SILENT) return;
+    card_since = now_ms() | 1u;
+    card_wait = card_wait < 16000u ? 4u * card_wait : 32000u;
+}
 static void card_watch(uint32_t t)
 {
-    static uint32_t since;
     int in = cardslot_in(&slot, CARDSLOT_SYSTEM);
     if (in != card_seen) {
         card_seen = in;
-        since = t;
+        card_since = t | 1u;
+        card_wait = 500u;
+        card_trouble = in ? AP30_CARD_NEW : AP30_CARD_NONE;
         if (!in) {
             cardslot_gone(&slot);
             brapp_volume(&bra, 0, 0);
@@ -541,8 +551,8 @@ static void card_watch(uint32_t t)
     }
     /* a card in: the base's to attach when the player is not reading the card (not started, or on the internal
        volume); otherwise the player's (card_attach) */
-    if (in && since && t - since >= 500u && (!player_up || player_st.vol)) {
-        since = 0;
+    if (in && card_since && (int32_t)(t - card_since) >= (int32_t)card_wait && (!player_up || player_st.vol)) {
+        card_since = 0;
         if (player_up) {                         /* the browser may be reading the card's old view: take it first */
             brapp_volume(&bra, 0, 0);
             browser_drain();
@@ -554,6 +564,8 @@ static void card_watch(uint32_t t)
             hooks_card(1);
             card_changes++;
             log_msg("MICROSD IN");
+        } else {
+            card_again();
         }
     }
 }
@@ -1023,6 +1035,7 @@ int ap30_own_area(struct cfg_io *io, uint32_t *lba)
     return settings_flash && inflash_own(&infl, io, lba);
 }
 struct fs_vol *ap30_card(void) { return &bvol; }
+int ap30_card_trouble(void) { return card_trouble; }
 #if CARDSLOT_FILES
 fsw_write_fn ap30_card_write(void) { return cardslot_write; }
 #else
@@ -1180,6 +1193,8 @@ static void base_entry(void *arg)
     if (!card_err || ivol_ok) player_start(!card_err);
     else log_msg("NO VOLUME: THE PLAYER WAITS FOR A CARD");
     card_seen = slot_has_card();
+    card_wait = 500u;
+    if (card_err) card_again();
     brapp_init(&bra, &srv_brs, card_err ? 0 : &bvol, ivol_ok ? &ivol : 0);
     brapp_pictures(&bra, playing_pic, 0);
     k_wd_checkin();

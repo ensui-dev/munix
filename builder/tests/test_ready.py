@@ -230,6 +230,26 @@ class Choosable(unittest.TestCase):
         self.assertEqual((can, needs), ({"a"}, {}))
 
 
+class Joined(unittest.TestCase):
+    """[product] joined: several sources in one object"""
+    def test_linked_objects(self):
+        v = {"GEN_SRCS": "a.c build/x/gen/t.c s/b.c s/c.c d.S"}
+        alone = ready.linked(v, "x")
+        self.assertEqual(alone["build/x/obj/build/x/gen/t.c.o"], ("GEN/t.c", ["build/x/gen/t.c"]))
+        got = ready.linked(v | {"GEN_JOINED_SRCS": "s/b.c s/c.c"}, "x")
+        self.assertEqual(list(got), [o for o in alone if "/s/" not in o] + ["build/x/joined/joined.o"])   # the Makefile's order
+        key, srcs = got["build/x/joined/joined.o"]
+        self.assertEqual(srcs, ["s/b.c", "s/c.c"])
+        self.assertNotEqual(key, ready.linked(v | {"GEN_JOINED_SRCS": "s/b.c"}, "x")["build/x/joined/joined.o"][0])
+
+    def test_a_joined_part_stays(self):
+        b = core.Builder(ROOT)
+        for base in b.bases():
+            for n in b.gen.load_toml(b.path(base))["product"].get("joined", []):
+                with self.assertRaisesRegex(core.Refused, "can't be left out"):
+                    b.resolve(core.Choice(base, "check", [n]), full=False)
+
+
 @unittest.skipUnless(os.environ.get("BUILDER_BUILD"), "real builds only with BUILDER_BUILD=1")
 class Real(unittest.TestCase):
     """every firmware, and each part that can be left out: joined from the pack, with no compiler to be found, and compiled"""

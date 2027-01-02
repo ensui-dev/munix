@@ -13,6 +13,7 @@ static unsigned checks, bad, reads, asked, gives_up;
 
 /* the FAT at sector 100: a ring of two far apart (10, 90000), a straight file (20 to 59, then its end), one that hops by
    two (100, 102, ... its end after 50000 pieces) */
+static uint32_t tail, ring;                      /* from 300000 on: so many clusters, then a ring of so many; 0: an end */
 static uint32_t entry(uint32_t c)
 {
     if (c == 1) return 0x0FFFFFFFu;              /* FAT32: closed properly */
@@ -20,6 +21,7 @@ static uint32_t entry(uint32_t c)
     if (c == 90000) return 10;
     if (c >= 20 && c < 59) return c + 1;
     if (c == 59) return 0xFFFFFFFFu;
+    if (c >= 300000 && c - 300000 < tail + ring) return c - 299999 < tail + ring ? c + 1 : ring ? 300000 + tail : 0xFFFFFFFFu;
     if (c >= 200000 && c < 300000 && !(c & 1u)) return c == 299998 ? 0xFFFFFFFFu : c + 2;
     return 0;
 }
@@ -73,7 +75,8 @@ int main(void)
         e = (struct fs_entry){ .cluster = 2, .contiguous = 1, .size = all };         /* the whole volume in one piece */
         CHECK(fs_extents(&v, &e, x, 8, &n, &total) == FS_OK && n == 1 && x[0].sectors == CLUSTERS * 8u);
 
-        /* asked along a chain and in a folder that is a ring: the walk ends soon after the answer, wherever it was */
+        /* asked along a chain and in a folder without an end in sight: the walk ends soon after the answer, wherever it was */
+        v.root = 200000;                         /* a long chain: 50000 clusters */
         fs_late = late;
         for (gives_up = 1; gives_up < 60; gives_up += 7) {
             asked = 0;
@@ -86,6 +89,21 @@ int main(void)
             CHECK(r == FS_EIO && asked <= gives_up + 1u);
         }
         fs_late = 0;
+        v.root = 10;
+        /* a folder that is a ring ends with an error soon after all of it was read: at once if it leads back to its start;
+           one without a ring is read to its end, never stopped for one */
+        for (tail = 0; tail < 70; tail += 1 + tail / 9)
+            for (ring = 0; ring < 70; ring += 1 + ring / 9) {
+                if (!(tail + ring)) continue;
+                v.fat_cached = 0xFFFFFFFFu;
+                e = (struct fs_entry){ .cluster = 300000, .attr = FS_ATTR_DIR };
+                int r = fs_opendir(&v, &d, &e);
+                while (r >= 0 && (r = fs_readdir(&d, &e)) > 0) { }
+                uint32_t n8 = d.seen / 8u, most = tail > ring ? tail : ring;
+                CHECK(r == (ring ? FS_ERANGE : 0) && n8 >= tail + ring);
+                CHECK(n8 <= (ring && tail ? 2u * most + ring + 1u : tail + ring));
+            }
+        tail = ring = 0;
         {   /* the writer, whose searches go through the folder themselves: for exFAT's bitmap, and for a name */
             static struct fsw w;
             struct fs_entry made;

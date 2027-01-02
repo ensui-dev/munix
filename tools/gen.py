@@ -1326,6 +1326,34 @@ def emit_stack_rule(root: str) -> str:
            + " ".join("--through " + x for x in STACK_THROUGH) + "\n"
 
 
+# what may be joined: not the kernel and the hardware's parts, which hold code that must stay as it is written (start,
+# context switch, register order)
+JOINED_DIRS = ("services/", "products/")
+
+
+def joined_sources(cfg: Config, comp_dirs: list, root: str) -> list:
+    """[product] joined = ["<part>", ...]: the C files below JOINED_DIRS of these parts and of all they require, directly or
+    through others. Parts that a firmware always has: then no choice changes the list."""
+    roots = cfg.product["product"].get("joined", [])
+    who = {}
+    for c, d in zip(cfg.components, comp_dirs):
+        for prov in c["component"].get("provides", []) + [c["component"]["name"]]:
+            who[prov] = (c["component"], d)
+    if type(roots) is not list or not all(r in who for r in roots):
+        raise GenError([f"product: joined = {roots!r} isn't a list of parts that the image has"])
+    todo, seen, srcs = list(roots), set(), []
+    while todo:
+        meta, d = who.get(todo.pop(), (None, None))
+        if meta is None or meta["name"] in seen:
+            continue
+        seen.add(meta["name"])
+        todo += meta.get("requires", [])
+        if meta.get("core", "a") == "a" and meta.get("layer") != "app" and meta.get("origin") != "third-party":
+            files = [os.path.relpath(os.path.join(d, x), root) for x in meta.get("sources", [])]
+            srcs += [f for f in files if f.endswith(".c") and f.startswith(JOINED_DIRS)]
+    return sorted(srcs)
+
+
 def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | None = None,
                     gen_out: str | None = None, product_path: str | None = None) -> str:
     """Sources and include dirs for make. Third-party sources and include dirs
@@ -1445,6 +1473,9 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             incs += [os.path.join(gdir, i) for i in g.get("include", [])]
     out.append(emit_stack_rule(root))
     out.append("GEN_SRCS := " + " ".join(srcs) + "\n")
+    joined = joined_sources(cfg, comp_dirs, root)
+    if joined:
+        out.append("GEN_JOINED_SRCS := " + " ".join(joined) + "\n")
     out.append("GEN_INCS := " + " ".join(incs) + "\n")
     out.append(f"GEN_IMAGE := {cfg.product['product'].get('image', 'IMAGE.IMG')}\n")
     out.append(f"GEN_MKIMAGE_FLAGS := {cfg.product['product'].get('mkimage_flags', '')}\n")

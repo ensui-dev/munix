@@ -32,13 +32,13 @@ static struct app_item f[64];
 int main(int argc, char **argv)
 {
     if (argc == 1) return printf("%u\n", (unsigned)sizeof(struct app_start)) < 0;     /* (wider here than on the device) */
-    if (argc == 2) {                             /* a root folder whose last cluster names the first as the next */
+    if (argc == 2) {                             /* a root folder whose first cluster, with 4 files, names itself as the next */
         int r;
         unsigned n = 0;
         if (!(img = fopen(argv[1], "rb"))) return 2;
         CHECK(fs_mount(&v, rd, 0, 0, 0xFFFFFFFFu) == FS_OK && fs_opendir(&v, &dir, 0) == FS_OK);
         while ((r = fs_readdir(&dir, &ent)) > 0) n++;
-        CHECK(r == FS_ERANGE && n > 1000);
+        CHECK(r == FS_ERANGE && n == 4);        /* each file of the lap once */
         printf("%s\n", bad ? "BAD" : "OK");
         return bad;
     }

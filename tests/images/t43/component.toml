@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T43: how long the I2C controller takes for each part of a transfer, and a start of a timer at a count of 0; runs by
+# itself. The DAC answers; its output stays off.
+[component]
+name = "t43"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "i2c", "dac",
+            "testlog", "autorun"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power", "gpio2_14_unknown",
+        "amp_enable"]

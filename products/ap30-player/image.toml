@@ -28,6 +28,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "soc/rknanod/uart", "boards/ap30/radio", "services/bt", "services/btsound", "products/ap30-player/bluetooth"]
 image = "AP30PLAY.IMG"
 first_stage = "products/first-stage/image.toml"   # the loader copies a small program that reads the rest itself
+joined = ["ap30-player", "ap30-player-library"]     # what it always has, optimised as one piece: docs/building.md
 # SD/eMMC addresses only inside mshc_*, the driver whose writes go through its guard.
 mkimage_flags = "--storage-in mshc_"
 ui_tokens = "products/ap30-player/ui/look/tokens.toml"   # the player's own look: blue, pale
