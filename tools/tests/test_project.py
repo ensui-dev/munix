@@ -165,6 +165,45 @@ class OwnLines(unittest.TestCase):
 
 
 @unittest.skipUnless(host_test.CC, "needs a host C compiler")
+class Notices(unittest.TestCase):
+    """build/<name>/NOTICE.generated of a firmware outside MUNIX: its parts under its own notice, MUNIX's under MUNIX's"""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.project, self.munix = t.name, os.path.join(t.name, "munix")
+        def part(name, licence):
+            return {"component": {"name": name, "layer": "service", "origin": "own", "licence": licence}}
+        self.comps = [part("kernel", "GPL-2.0-only"), part("blink", "ISC OR MIT")]
+        self.dirs = [os.path.join(self.munix, "kernel"), os.path.join(self.project, "parts", "blink")]
+        self.cfg = gen.Config({"product": {"name": "lamp"}}, {}, {}, self.comps, {})
+
+    def text(self):
+        return gen.emit_notice(self.cfg, self.munix, self.project, gen.of_project(self.comps, self.dirs, self.munix, self.project))
+
+    def test_whose_parts(self):
+        self.assertEqual(gen.of_project(self.comps, self.dirs, self.munix, self.project), self.comps[1:])
+        self.assertEqual(gen.of_project(self.comps, self.dirs, self.munix), [])
+        theirs, _, ours = self.text().partition("-" * 72)
+        self.assertTrue(theirs.startswith("lamp: notices"))
+        self.assertIn("Copyright (c) the lamp contributors", theirs)
+        self.assertIn("blink (service): ISC License or MIT License", theirs)
+        self.assertNotIn("MUNIX", theirs)
+        self.assertIn(gen.OWN_COPYRIGHT, ours)
+        self.assertIn("kernel (service)", ours)
+        self.assertNotIn("blink", ours)
+
+    def test_its_own_file(self):
+        put(self.project, "NOTICE", "lamp\nCopyright (c) 2027 A. Maker\n")
+        text = self.text()
+        self.assertIn("\nlamp\nCopyright (c) 2027 A. Maker\n\nParts of lamp:\n", text)
+        self.assertNotIn("the lamp contributors", text)
+
+    def test_munix_own_image(self):
+        text = gen.emit_notice(self.cfg, self.munix)
+        self.assertTrue(text.startswith("MUNIX lamp: notices"))
+        self.assertIn("blink (service)", text)
+
+
 class PcTests(unittest.TestCase):
     def test_munix_own(self):
         for f in sorted(glob.glob(os.path.join(ROOT, "tests", "host", "*.toml"))):
@@ -207,7 +246,7 @@ class NewProject(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already there"):
             new_project.make(self.dir)
         self.assertEqual(os.listdir(self.dir), ["README.md"])
-        for bad in ({"name": "My Clock"}, {"board": "nothing"}):
+        for bad in ({"name": "My Clock"}, {"board": "nothing"}, {"licence": "MIT"}, {"licence": "GPL"}):
             with self.assertRaises(ValueError):
                 new_project.make(self.dir + "2", **bad)
 
@@ -223,6 +262,10 @@ class NewProject(unittest.TestCase):
             text = f.read()
         self.assertIn(" parts/my-clock/main.c", text)
         self.assertNotIn("munix/kernel/", text)
+        with open(os.path.join(self.dir, "build", "my-clock", "NOTICE.generated"), encoding="utf-8") as f:
+            theirs, _, ours = f.read().partition("-" * 72)
+        self.assertIn("  my-clock (product): GNU", theirs)
+        self.assertIn("  kernel (", ours)
 
 
 if __name__ == "__main__":

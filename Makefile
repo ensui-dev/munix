@@ -61,7 +61,7 @@ endif
 
 # Generated configuration (GNU make re-reads sources.mk once it is built)
 $(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(GEN)/devices.txt $(BUILD)/NOTICE.generated &: $(PRODUCT) $(addprefix $(M),tools/gen.py tools/hardware.py tools/interface_debt.toml \
-		NOTICE kernel/include/munix/kernel.h) $(MANIFESTS) $(VENDORED)
+		NOTICE kernel/include/munix/kernel.h) $(if $(M),$(wildcard NOTICE NOTICE.txt NOTICE.md)) $(MANIFESTS) $(VENDORED)
 	@mkdir -p $(GEN)
 	$(PYTHON) $(M)tools/gen.py $(PRODUCT) $(if $(M),--project .) --out $(GEN) --notice $(BUILD)/NOTICE.generated
 

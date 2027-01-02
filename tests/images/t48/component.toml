@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T48: where the sound is lost when USB power arrives: the mute line and the amplifier switched at fixed times, everything logged.
+[component]
+name = "t48"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input",
+            "clk", "i2c", "dac", "i2s", "dmac", "testlog"]
+sources = ["main.c"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power", "dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power",
+        "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]

@@ -146,6 +146,15 @@ The header of an `.IMG` has room for numbers up to 9999. That format comes with 
 as 9999, with a note from the build; nothing in MUNIX reads it. Your code has the whole version as
 `MUNIX_PRODUCT_VERSION`, and apps get it from the system service (`product_version` in `munix/svc_system.h`).
 
+## Whose work it is
+`build/<name>/NOTICE.generated` names the authors and licences of everything in the image; hand it on together with the image. Your own parts stand first,
+under the text of a file `NOTICE` in your folder, or under "Copyright (c) the <name> contributors" if there is none. MUNIX's parts and those of others follow.
+
+A part's licence is the one its `component.toml` names. Parts linked into the firmware itself are one program with MUNIX's kernel, and the build takes
+GPL-2.0-only for them. Apps and codec modules are programs of their own and may also be MIT or Apache-2.0.
+
+Code by others (`origin = "third-party"`) is looked for only in MUNIX's own `third_party/` so far, not in your folder.
+
 ## Build it
 `make` in your folder; `make PRODUCT=tests/images/x/image.toml` builds another image of yours. In MUNIX's own folder it is
 `make PRODUCT=products/stopwatch/image.toml`. The build stops with a reason when a part is missing, two parts want the same pin, interrupt or memory, or the image

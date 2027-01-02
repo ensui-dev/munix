@@ -173,7 +173,7 @@ changes the hash and fails the build.
 component, `requires` something a non-MIT component provides, or `#include` a header that
 resolves into a non-MIT component, `arch/armv7m/include` or the generated `config.h`.
 
-**Notices:** `licences.txt` lists every component with origin, layer, licence and provenance;
+**Notices** (for a firmware outside MUNIX see [new-firmware.md](new-firmware.md), "Whose work it is")**:** `licences.txt` lists every component with origin, layer, licence and provenance;
 `build/<p>/NOTICE.generated` holds the own copyright and, per third-party component, upstream,
 version, licence, patch count and its upstream `NOTICE` verbatim. The build also fails if the
 repo `NOTICE` lacks the own copyright line or the full name of a licence used by an own

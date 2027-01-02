@@ -16,6 +16,9 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import gen  # noqa: E402
+
 FROM = os.path.join(ROOT, "tools", "new_project")
 FILES = {"Makefile": "Makefile", "image.toml": "image.toml", "README.md": "README.md", "gitignore": ".gitignore",
          "part.toml": "parts/@NAME@/component.toml", "main.c": "parts/@NAME@/main.c", "build.yml": ".github/workflows/build.yml"}
@@ -28,6 +31,9 @@ def make(folder, board="ap30", name=None, licence="GPL-2.0-only"):
         raise ValueError(f"{name!r} can't be the name: small letters, digits and '-', at most 20 (--name)")
     if not os.path.isfile(os.path.join(ROOT, "boards", board, "board.toml")):
         raise ValueError(f"no board {board!r}: there are " + ", ".join(sorted(os.listdir(os.path.join(ROOT, "boards")))))
+    wrong, _ = gen.licence_check(licence, "product", "own")     # (or the build would be the first to say it)
+    if wrong:
+        raise ValueError(f"--licence {licence}: {wrong[0]}. Apps and codec modules of yours may have others: docs/new-firmware.md")
     with open(os.path.join(ROOT, "kernel", "VERSION"), encoding="utf-8") as f:
         version = f.read().strip()
     word = {"NAME": name, "IDENT": name.replace("-", "_").upper(), "BUFFER": name.replace("-", "_"), "BOARD": board,

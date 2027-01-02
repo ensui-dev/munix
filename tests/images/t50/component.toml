@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T50: the virtual machine's way to an instruction piece by piece, single steps, stores behind branches, returns; runs by itself.
+[component]
+name = "t50"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk",
+            "testlog", "autorun"]
+sources = ["main.c", "rows.S"]
+include = ["."]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# a stack in SYSRAM1, the code's bank, past the image's code
+[[buffer]]
+name = "t50_s1"
+region = "SYSRAM1"
+base = 0x0308F000
+size = 0x200
+
+# code is copied here and run, to see that this memory can hold code
+[[buffer]]
+name = "t50_pmu"
+region = "PMUSRAM"
+base = 0x0309D000
+size = 0x200

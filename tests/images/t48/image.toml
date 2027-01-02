@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[product]
+test = true
+name = "t48"
+board = "boards/ap30/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",
+              "soc/rknanod/clk", "soc/rknanod/i2c", "soc/rknanod/i2s", "soc/rknanod/dmac", "soc/rknanod/mshc",
+              "services/storage", "services/cfgstore", "boards/ap30/panel", "ui/console", "services/input",
+              "drivers/cs43198", "tests/common/testlog", "tests/common/testlog_store", "tests/images/t48"]
+image = "T48.IMG"
+mkimage_flags = "--storage-in mshc_"
+
+[options]
+"soc-rknanod-mshc.writes" = true
