@@ -9,7 +9,7 @@
 
 enum { K_GROUND = 1, K_HEAD, K_FOOT, K_SONG, K_TIME, K_COVER, K_TITLE, K_TITLE2, K_ARTIST, K_ALBUM, K_PLACE, K_DIGITS, K_STATE,
        K_LEFT, K_CELLS, K_FORMAT, K_LEVELS, K_NEXT, K_VOLUME, K_NOTE, K_LEVEL, K_EQ_NAME, K_EQ_AT, K_EQ_RULE, K_EQ_LO, K_EQ_HI, K_EQ, K_EQ_LAST = K_EQ + 4,
-       K_LETTER, K_AZ, K_AZ_RULE, K_AZ_NAME, K_AZ_WITH, K_AZ_COUNT, K_MSG, K_MSG_LAST = K_MSG + 7, K_DONE, K_WAIT, K_HELP, K_HELP2, K_RULE, K_ROW0 = 64 };
+       K_LETTER, K_AZ, K_AZ_RULE, K_AZ_NAME, K_AZ_WITH, K_AZ_COUNT, K_MSG, K_MSG_LAST = K_MSG + 7, K_DONE, K_WAIT, K_HELP, K_HELP2, K_RULE, K_ROW0 = 64, K_SIDE = 128 };
 
 static struct ui_box bx(int x0, int y0, int x1, int y1)
 {
@@ -123,20 +123,6 @@ void lk_sc_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, int 
                 const struct ui_now *now)
 {
     rows(s, u, it, n, sel, first, marks, now, 0);
-}
-
-/* ---- a few settings and what the chosen one is for ---- */
-void lk_sc_help(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, int first,
-                const char *const help[2])
-{
-    int w = u->c->w, y = LK_BAND + LK_HELP_ROWS * LK_ROW;
-    if (n > LK_HELP_ROWS) n = LK_HELP_ROWS;
-    ui_node_fill(s, K_GROUND, bx(0, LK_BAND + n * LK_ROW, w - 1, u->c->h - LK_BAND - 1), lk_ground(u->t));
-    ui_node_fill(s, K_RULE, bx(0, y, w - 1, y), lk_ink(u->t));
-    row_nodes(s, u, it, n, sel, first, 0, 0, 0);
-    for (int i = 0; i < 2; i++)
-        if (help[i][0]) (void)n_text(s, (uint16_t)(K_HELP + i), LK_EDGE, y + 14 + 18 * i, help[i], u->ty->caption, 0, w - 2 * LK_EDGE,
-                                     lk_ink(u->t), lk_ground(u->t));
 }
 
 /* ---- the home without lists ---- */
@@ -322,6 +308,27 @@ void lk_sc_options(struct ui_scene *s, struct ui *u, const struct ui_item *it, i
     }
     ui_node_fill(s, K_RULE, bx(SIDE_X, LK_BAND, SIDE_X + 1, b), lk_ink(u->t));
     row_nodes(s, u, it, n, sel, 0, 0, 0, SIDE_X + 2);
+}
+
+/* rows and what the chosen one is for */
+void lk_sc_help(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, int first,
+                const char *const help[2], const char *const *side, int side_n, int side_at)
+{
+    int w = u->c->w, y = LK_BAND + LK_HELP_ROWS * LK_ROW;
+    if (n > LK_HELP_ROWS) n = LK_HELP_ROWS;
+    ui_node_fill(s, K_GROUND, bx(0, LK_BAND + n * LK_ROW, w - 1, u->c->h - LK_BAND - 1), lk_ground(u->t));
+    ui_node_fill(s, K_RULE, bx(0, y, w - 1, y), lk_ink(u->t));
+    row_nodes(s, u, it, n, sel, first, 0, 0, side_n ? SIDE_X + 2 : 0);
+    if (side_n) {                                /* more about one of a list's rows: the list's names stay beside it */
+        ui_node_fill(s, K_SIDE, bx(0, LK_BAND, SIDE_X - 1, y - 1), lk_ground(u->t));
+        ui_node_fill(s, K_SIDE + 1, bx(SIDE_X, LK_BAND, SIDE_X + 1, y - 1), lk_ink(u->t));
+        for (int i = 0; i < side_n; i++)
+            (void)n_text(s, (uint16_t)(K_SIDE + 2 + i), LK_EDGE, LK_BAND + i * LK_ROW + 12, side[i], u->ty->body, 0, SIDE_X - LK_EDGE - 4,
+                         i == side_at ? lk_ink(u->t) : lk_mid(u->t), lk_ground(u->t));
+    }
+    for (int i = 0; i < 2; i++)
+        if (help[i][0]) (void)n_text(s, (uint16_t)(K_HELP + i), LK_EDGE, y + 14 + 18 * i, help[i], u->ty->caption, 0, w - 2 * LK_EDGE,
+                                     lk_ink(u->t), lk_ground(u->t));
 }
 
 #define NOTE_Y (LK_BAND + 5 * LK_ROW)

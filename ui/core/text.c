@@ -220,6 +220,24 @@ __attribute__((optimize("O2"))) static void glyph_cols1(struct ui_canvas *c, int
 {
     glyph_impl(c, x, base, f, g, color, lut, 1, 1);
 }
+/* An app for one board whose frame buffer and fonts are in columns can say so in a header of its own, munix/ui_columns.h
+   (empty): the copies for rows and for any mix are left out, 1.6 KB. A font in rows is not drawn then */
+#if defined(MUNIX_APP) && defined(__has_include)
+#if __has_include("munix/ui_columns.h")
+#define COLUMNS_ONLY 1
+#endif
+#endif
+#ifdef COLUMNS_ONLY
+static void glyph_none(struct ui_canvas *c, int x, int base, const struct ui_font *f, const struct ui_glyph *g, uint16_t color,
+                       const uint16_t *lut)
+{
+    (void)c; (void)x; (void)base; (void)f; (void)g; (void)color; (void)lut;
+}
+__attribute__((always_inline)) static inline glyph_fn *glyph_for(const struct ui_canvas *c, const struct ui_font *f)
+{
+    return f->columns && c->ystep == 1 ? glyph_cols1 : glyph_none;
+}
+#else
 __attribute__((optimize("O2"))) static void glyph_rows1(struct ui_canvas *c, int x, int base, const struct ui_font *f,
                                                         const struct ui_glyph *g, uint16_t color, const uint16_t *lut)
 {
@@ -233,12 +251,17 @@ __attribute__((optimize("O2"))) static void glyph_any(struct ui_canvas *c, int x
     else
         glyph_impl(c, x, base, f, g, color, lut, 0, 0);
 }
+__attribute__((always_inline)) static inline glyph_fn *glyph_for(const struct ui_canvas *c, const struct ui_font *f)
+{
+    return f->columns && c->ystep == 1 ? glyph_cols1 : !f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+}
+#endif
 
 static int text(struct ui_canvas *c, int x, int y, const char *s, const struct ui_font *f, uint16_t color,
                 const uint16_t *lut)
 {
     /* the copy for this font and canvas, chosen once per string */
-    glyph_fn *fn = f->columns && c->ystep == 1 ? glyph_cols1 : !f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+    glyph_fn *fn = glyph_for(c, f);
     int x0 = x, base = y + f->ascent;
     uint32_t cp;
     ui_text_prefetch(f, s);
@@ -254,8 +277,7 @@ static int text(struct ui_canvas *c, int x, int y, const char *s, const struct u
                 else gl.g = 0;                   /* (no strike: the replacement box) */
             }
             if (gl.g && gl.g->w) {
-                glyph_fn *fx = gl.f->columns && c->ystep == 1 ? glyph_cols1
-                             : !gl.f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+                glyph_fn *fx = glyph_for(c, gl.f);
                 fx(c, x, base, gl.f, gl.g, color, gl.f->mask_bits ? 0 : lut);
             } else if (!gl.g) {
                 struct ui_box b = ui_gl_box(f, x, base);
@@ -277,8 +299,7 @@ static int text(struct ui_canvas *c, int x, int y, const char *s, const struct u
             if (gl.f == f) {
                 fn(c, x, base, f, gl.g, color, lut);
             } else {                             /* a fallback strike: its own format may differ */
-                glyph_fn *fx = gl.f->columns && c->ystep == 1 ? glyph_cols1
-                             : !gl.f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+                glyph_fn *fx = glyph_for(c, gl.f);
                 fx(c, x, base, gl.f, gl.g, color, gl.f->mask_bits ? 0 : lut);
             }
         }
@@ -318,7 +339,7 @@ void ui_glyph_bg(struct ui_canvas *c, int x, int y, const struct ui_font *f, uns
     for (unsigned a = 1; a < 15u; a++)
         lut[a] = blend_w(bg, fs, weight5[a]);
     lut[15] = color;
-    glyph_fn *fn = f->columns && c->ystep == 1 ? glyph_cols1 : !f->columns && c->xstep == 1 ? glyph_rows1 : glyph_any;
+    glyph_fn *fn = glyph_for(c, f);
     fn(c, x, y + f->ascent, f, gl, color, f->mask_bits ? 0 : lut);
 }
 

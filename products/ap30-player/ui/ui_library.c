@@ -141,11 +141,13 @@ static int enter(unsigned list, uint32_t a, uint32_t b, const uint32_t *id, uint
 static struct app_item *app;                     /* APPS_MAX of them, borrowed while the list is open; NULL: no room for them */
 static struct app_item app_end;                  /* the one that ended last, while app_ended says how */
 static uint8_t can_apps, app_ended, app_unsafe, app_go;
+static uint8_t info;                             /* what an app uses is open beside the list: 1 + its row */
 static uint32_t app_n, app_cut, app_unread;     /* the apps in the list; more than fit; bit v: volume v not read to its end */
 void ul_apps(int can) { can_apps = can != 0; }
 int ul_leaving(void) { return app_go; }
 static void apps_drop(void)
 {
+    info = 0;
     if (app) (void)sys_mem_put(app, APPS_BYTES);
     app = 0;
     app_ended = 0;
@@ -167,6 +169,7 @@ static int app_after(const struct app_item *a, const struct app_item *b)
 static int apps_read(const struct app_item *at, int row)
 {
     struct app_item was = { 0 };
+    info = 0;
     if (at) was = *at;                           /* (it may lie in the list) */
     if (!app) app = sys_mem_get(APPS_BYTES, SYS_MEM_ASK);
     app_unread = app_cut = 0;
@@ -196,10 +199,64 @@ static int apps_enter(int row)
     (void)apps_read(0, 0);
     return 1;
 }
+/* what an app uses, and where it is: always the same rows, so that apps can be compared. Only for apps that can be opened: those get
+   the screen and the keys at most, and one that asks for anything else isn't opened (APP_WHY_ASKS), so the rest is a No for all */
+enum { I_FILES, I_SCREEN, I_MUSIC, I_SETTINGS, I_PLACE, I_VERSION, I_N };
+static void info_item(int i, char *l, unsigned ls, char *v, unsigned vs)
+{
+    static const char row[I_N][2][10] = { { "Files", "None" }, { "Screen", "Yes" }, { "Music", "No" }, { "Settings", "No" },
+                                          { "Stored on", "Card" }, { "Version", "" } };
+    const struct app_item *a = &app[info - 1];
+    if (i >= I_N) return;
+    cat(l, ls, row[i][0]);
+    cat(v, vs, i == I_PLACE && a->vol ? "Player" : i == I_SCREEN && !(a->perms & MAPP_P_DISPLAY) ? "No" : row[i][1]);
+    if (i != I_VERSION) return;
+    cat_year(v, vs, a->version >> 16);
+    cat(v, vs, ".");
+    cat_year(v, vs, a->version >> 8 & 255u);
+}
+static void info_help(int i, const char *t[2])
+{
+    static const char *const say[I_N][2] = {
+        [I_FILES] = { "It can't see any of your files.", "" },
+        [I_SCREEN] = { "", "" },
+        [I_MUSIC] = { "It can't play, stop or change", "your music." },
+        [I_SETTINGS] = { "It can't change the settings.", "" },
+        [I_PLACE] = { "Copy or delete it", "with a computer." },
+        [I_VERSION] = { m1, "" },
+    };
+    t[0] = say[i][0];
+    t[1] = say[i][1];
+    if (i == I_SCREEN) {
+        int shows = app[info - 1].perms & MAPP_P_DISPLAY, keys = app[info - 1].perms & MAPP_P_INPUT;
+        t[0] = shows ? keys ? "It has the whole screen, and" : "It has the whole screen." : keys ? "It shows nothing, but it gets" : "It shows nothing.";
+        if (keys) t[1] = "the keys while it runs.";
+    }
+    if (i != I_VERSION) return;
+    m1[0] = 0;
+    cat(m1, sizeof m1, "The app takes up ");
+    cat_year(m1, sizeof m1, (app[info - 1].size + 1023u) / 1024u);
+    cat(m1, sizeof m1, " KB.");
+}
+/* ui_lib_ops side */
+static int l_side(void *c, int i, int go, const char **name)
+{
+    (void)c;
+    if (!in_apps() || !app || i < 0 || i >= (int)app_n) return 0;
+    if (go) {
+        if (app[i].why) return 0;
+        if (go > 1) info = (uint8_t)(i + 1);
+    } else {
+        if (!info) return 0;
+        *name = app[i].name;
+    }
+    return 1 + (i == info - 1);
+}
 static void app_item(int i, struct ui_item *it, char *l, unsigned ls, char *val, unsigned vs)
 {
     static const char *const why[] = { "", "Can't read", "Not an app", "Incomplete", "Not yet", "Other version", "Too big", "Not allowed", "Unprotected" };
-    if (!app || i >= (int)top()->len) return;
+    if (!app || i >= (int)top()->len + I_N) return;
+    if (info) { info_item(i, l, ls, val, vs); return; }
     if (i >= (int)app_n) { cat(l, ls, "Some may be missing"); it->enabled = 0; return; }
     cat(l, ls, app[i].name);
     if (!app[i].why) return;
@@ -210,7 +267,7 @@ static int l_help(void *c, int i, const char *t[2])
 {
     static const char again[] = "Copy it to the card again.";
     static const char *const why[][2] = {
-        [APP_WHY_OK] = { m1, "Function brings you back here." },
+        [APP_WHY_OK] = { "Can't see any of your files.", "Function brings you back here." },
         [APP_WHY_READ] = { "The card can't read this file.", again },
         [APP_WHY_NOT_APP] = { "There is no app in this file.", "" },
         [APP_WHY_CUT] = { "A part of this file is missing.", again },
@@ -222,7 +279,9 @@ static int l_help(void *c, int i, const char *t[2])
         [APP_WHY_UNSAFE] = { "This app didn't pass the safety", "check, so it can't run here." },
     };
     (void)c;
-    if (!in_apps() || !app || !top()->len || i < 0 || i >= (int)top()->len) return 0;
+    if (!in_apps() || !app || !top()->len || i < 0) return 0;
+    if (info && i < I_N) { info_help(i, t); return 1; }
+    if (i >= (int)top()->len) return 0;
     if (i >= (int)app_n) {
         t[0] = app_unread ? "Not all files could be read." : "The list ends after 64 apps.";
         t[1] = app_unread ? "Go back and try again." : "Remove some to see the others.";
@@ -240,11 +299,6 @@ static int l_help(void *c, int i, const char *t[2])
         t[1] = crash ? "It failed or didn't answer." : again;
         return 1;
     }
-    cat(m1, sizeof m1, " ");
-    cat_year(m1, sizeof m1, a->version >> 16);
-    cat(m1, sizeof m1, ".");
-    cat_year(m1, sizeof m1, a->version >> 8 & 255u);
-    cat(m1, sizeof m1, a->vol ? ", in the player" : ", on the card");
     if (y >= sizeof why / sizeof why[0]) y = APP_WHY_KIND;       /* (a reason this page doesn't know) */
     t[0] = why[y][0];
     t[1] = why[y][1];
@@ -279,6 +333,7 @@ static int apps_msg(const char *t[3])
 }
 static int app_open(int i)
 {
+    if (info) i = info - 1;
     if (!app || i >= (int)app_n || app[i].why) return 0;
     if (apps_open(&app[i]) == APP_OK) { app_go = 1; return 0; }
     stale = 1;                                   /* (the card changed: the list is read again) */
@@ -496,13 +551,13 @@ static int l_again(void *c, int go, char *val, unsigned vs)
 }
 
 /* ---- the shell's callbacks -------------------------------------------------------------------------------------- */
-static const char *l_title(void *c) { (void)c; return n_lv ? top()->title : "Home"; }
+static const char *l_title(void *c) { (void)c; return !n_lv ? "Home" : info ? app[info - 1].name : top()->title; }
 static int l_count(void *c)
 {
     (void)c;
     if (n_lv) {
         if (!known && !top()->len) (void)load(0);    /* (after a change: its length may be another) */
-        return (int)top()->len + has_all(top());
+        return info ? I_N : (int)top()->len + has_all(top());
     }
     int n = 0;
     while (root_row(n) >= 0) n++;
@@ -612,7 +667,10 @@ static int l_up(void *c)
 {
     (void)c;
     if (!n_lv) return 0;
-    int r = (int)top()->row;
+    int r = info;
+    info = 0;
+    if (r) return r;
+    r = (int)top()->row;
     if (in_apps()) { apps_drop(); r = root_at(R_APPS); }
     n_lv--;
     drop();
@@ -752,6 +810,7 @@ static void pick_volume(void)
 static int resync(int v0)
 {
     int keep = 0, r = seen_row, cut = 0, first = !n_lv;
+    if (info) seen_row = info - 1;
     if (in_apps()) return apps_read(app && seen_row >= 0 && seen_row < (int)app_n ? &app[seen_row] : 0, seen_row);
     left = 0;
     uint32_t row = LIB_NOROW;
@@ -855,6 +914,6 @@ int ul_init(struct ui_lib_ops *o)
     drop();
     (void)app_page_read(page, &st, sizeof st);
     pick_volume();
-    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again, l_help, l_find };
+    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again, l_help, l_find, l_side };
     return 1;
 }

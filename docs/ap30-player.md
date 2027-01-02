@@ -246,6 +246,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   * Files the player can't play are listed, dimmed, with the reason.
   * One that turns out to be unplayable only when it is opened: the next one plays, and the song's screen says so for 6 s,
     with the file's name, or until a key (M-221).
+  * **Apps:** Left on an app that can be opened shows beside the list what it uses (files, screen, music, settings), where it
+    is stored, its version and its size. A opens it from there too, B closes it. For one that can't be opened the list says why.
   * **Japanese names** stand where their reading belongs, if the file has one: the tags for sorting of ID3 (`TSOT`, `TSOP`,
     `TSOA`, `TSO2`), Vorbis comments (`TITLESORT`, `ARTISTSORT`, `ALBUMSORT`, `ALBUMARTISTSORT`) and M4A (`sonm`, `soar`,
     `soal`, `soaa`), when they begin with kana. The first 15 kana count. Search finds such a name by its reading too. The name
@@ -445,8 +447,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 e08b7b84737ef8375ef5c55df8ffe2f7eeb75aad824cb134934e68e91fdaf8b6. The version before
-this one is 699f142d58653a20227fb9259262213f3e0b556546717ca506e514a212809689.
+Image sha256 fc73449a52f04be78abc4a919bddf36fb6849ab5b36fc774c818542fef372e41. The version before
+this one is e08b7b84737ef8375ef5c55df8ffe2f7eeb75aad824cb134934e68e91fdaf8b6.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

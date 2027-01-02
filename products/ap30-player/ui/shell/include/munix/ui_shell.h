@@ -166,6 +166,10 @@ struct ui_lib_ops {
     /* may be NULL: the search. What is typed is the owner's (*text), and what it finds the list on top while it is open. op: a
        character to add, or UI_FIND_* (row: the home's, to come back to). 0: no, or nothing to erase */
     int (*find)(void *ctx, unsigned op, int row, const char **text);
+    /* may be NULL: more about row i (an app), beside the list; the rows, the title and the help are its own then, and Back closes
+       it. go 1: there is some, 2: open it. 0: what stands beside it, the list's row i by *name. Returns 0: no; 1; 2: it is
+       the one that more is shown about */
+    int (*side)(void *ctx, int i, int go, const char **name);
 };
 enum { UI_FIND_CAN = 1,          /* it can be opened here */
        UI_FIND_OPEN, UI_FIND_ERASE,
@@ -273,6 +277,7 @@ struct ui_shell {
     uint32_t vol_until;                          /* the volume overlay shows until then (L-9); vol_shown: it does */
     int vol_shown;
     uint8_t wait_at;                             /* the waiting sign's lit piece */
+    uint8_t side;                                /* more about a row is open: the list's first row then (ui_lib_ops side) */
     int az;                                      /* A-Z is open over a library list: the letter chosen (0..) + 1; 0: closed */
     unsigned letter;                             /* the letter overlay (L-7) shows this one until letter_until, 0: none */
     uint32_t letter_t, letter_until;             /* letter_t: the last jump */

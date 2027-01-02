@@ -132,11 +132,13 @@ static uint32_t before[UI_LETTERS];
 static int lib_left;                             /* a list was open when the home was asked for */
 static int lib_in, lib_kana, sorted, lib_none, lib_done;     /* lib_none: no lists, 1 to 3 */
 #define NAMES 60
+static int more_on, more;                        /* its rows have a panel with more about them; 1 + the row it is open for */
+static const char *more_name(int i) { static char n[8][24]; snprintf(n[i % 8], sizeof n[0], "Name %d", i - 1); return n[i % 8]; }
 static int letter_of(int name) { return name < 2 ? 0 : name < 50 ? 1 + name / 2 : name < 58 && lib_kana ? 27 + name % 8 / 4 * 5 : 37; }
 static const uint32_t *lletters(void *x, int *names, int *off, const char **unit)
 {
     (void)x;
-    if (lib_in != 1 || !sorted) return 0;
+    if (lib_in != 1 || !sorted || more_on) return 0;
     for (int k = 0, n = 0; k < UI_LETTERS; before[k++] = (uint32_t)n) while (n < NAMES && letter_of(n) < k) n++;
     *names = NAMES;
     *off = 1;
@@ -174,8 +176,8 @@ static int kana_glyph(void *x, const struct ui_font *f, uint32_t cp, const struc
     return 1;
 }
 static const struct ui_font_ext kana_ext = { kana_glyph, 0, 0 };
-static const char *ltitle(void *x) { (void)x; return lib_in == 2 ? "Search: words" : lib_in ? "Songs" : "Home"; }
-static int lcount(void *x) { (void)x; return lib_in == 2 ? finds_n() : lib_in ? NAMES + 1 : lib_none ? 2 : 4; }
+static const char *ltitle(void *x) { (void)x; return more ? more_name(more - 1) : lib_in == 2 ? "Search: words" : lib_in ? "Songs" : "Home"; }
+static int lcount(void *x) { (void)x; return more ? 6 : lib_in == 2 ? finds_n() : lib_in ? NAMES + 1 : lib_none ? 2 : 4; }
 static void litem(void *x, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)x;
@@ -186,13 +188,13 @@ static void litem(void *x, int i, struct ui_item *it, char *l, unsigned ls, char
 static int lopen(void *x, int i)
 {
     (void)x;
-    if (lib_in) return 2;
+    if (lib_in) { more = 0; return 2; }
     if (i >= lcount(0) - 2) return i == lcount(0) - 2 ? 4 : 5;
     lib_in = 1;
     lib_left = 0;
     return 1;
 }
-static int lup(void *x) { (void)x; if (!lib_in) return 0; lib_in = 0; return 1; }
+static int lup(void *x) { int r = more; (void)x; if (!lib_in) return 0; if (more) { more = 0; return r; } lib_in = 0; return 1; }
 static const char *lempty(void *x) { (void)x; return "No music here"; }
 static int lmsg(void *x, const char *t[3])
 {
@@ -208,13 +210,29 @@ static int lhome(void *x, int go)
     (void)x;
     if (go == 2) { int r = lib_left && !lib_in; if (r) lib_in = lib_left; lib_left = 0; return r; }
     if (!lib_in) return 0;
-    if (go) { lib_left = lib_in; lib_in = 0; }
+    if (go) { lib_left = lib_in; lib_in = 0; more = 0; }
     return 1;
 }
 static int ldone(void *x) { (void)x; return !lib_in && lib_none == 2 ? lib_done : -1; }
 static int lagain(void *x, int go, char *v, unsigned vs) { (void)x; if (vs) snprintf(v, vs, "%d of 4,010", lib_done); (void)go; return lib_done & 1; }
 static int lwaits(void *x) { (void)x; return !lib_in && lib_none == 2; }
-static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain, 0, lfind };
+static int lhelp(void *x, int i, const char *t[2])
+{
+    (void)x;
+    if (!more_on || lib_in != 1) return 0;
+    t[0] = i % 3 ? "What the chosen row is for" : "In two lines,";
+    t[1] = i % 3 ? "" : "one below the other.";
+    return 1;
+}
+static int lside(void *x, int i, int go, const char **name)
+{
+    (void)x;
+    if (!more_on || lib_in != 1 || i < 0 || i > NAMES || (!go && !more) || (go && i % 5 == 4)) return 0;
+    if (go > 1) more = i + 1;
+    if (!go) *name = more_name(i);
+    return 1 + (i == more - 1);
+}
+static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain, lhelp, lfind, lside };
 static const struct ui_shell_ops ops = { .lib = &lib, .folder_count = fcount, .folder_item = fitem, .folder_open = fopen_, .folder_up = fup, .play_pause = pp };
 
 /* what the look promises of every screen: its four shades and no other colour; under the glass's round corners only areas
@@ -271,7 +289,7 @@ static void shell(int th)
         if (a.az && key >= UI_KEY_A && rand() % 3) key = 1u + (unsigned)rand() % 4u;     /* (stay in A-Z for a while) */
         if (a.find && rand() % 8 == 0) { a.find = 1 + 28; key = UI_KEY_A; }     /* (the key to the kana) */
         else if (a.find && key >= UI_KEY_A && rand() % 4) key = rand() % 3 ? UI_KEY_A : 1u + (unsigned)rand() % 4u;
-        seen |= (a.find ? a.find > UI_FIND_KANA ? 16 | 32 : 16 : 0) | (a.az ? 1 : 0) | (a.letter ? 2 : 0) | (a.adj ? 4 : 0) | (a.sub == UI_SUB_EQB ? 8 : 0);
+        seen |= (a.find ? a.find > UI_FIND_KANA ? 16 | 32 : 16 : 0) | (a.az ? 1 : 0) | (a.letter ? 2 : 0) | (a.adj ? 4 : 0) | (a.sub == UI_SUB_EQB ? 8 : 0) | (more ? 64 : 0);
         if (rand() % 25 == 0) {                  /* the lists come and go, a reading goes on, the song too */
             if (!lib_in) lib_none = rand() % 2 ? 1 + rand() % 3 : 0;
             lib_done = rand() % 1001;
@@ -303,8 +321,9 @@ static void shell(int th)
         if (memcmp(px, whole, sizeof px)) printf("step %d key %u scr %d sub %d drawn %d\n", i, key, a.scr, a.sub, k);
         CHECK(!memcmp(px, whole, sizeof px));
     }
-    if (seen != 63) printf("seen %d\n", seen);
-    CHECK(seen == 63);                           /* (it went through them all) */
+    int all = more_on ? 124 : 63;                /* (no letters where the rows have a panel) */
+    if ((seen & all) != all) printf("seen %d\n", seen);
+    CHECK((seen & all) == all);                           /* (it went through them all) */
 }
 
 /* Left opens A-Z at the letter the list is at; the arrows go round the ends and over the gap; OK goes, Back stays */
@@ -459,6 +478,50 @@ static void no_library(void)
     ui_shell_event(&a, UI_EV_NOW, 0, 6000); CHECK(a.scr == UI_SCR_MENU);
     now.playing = -1;                                                               /* no song: nowhere else to go */
     ui_shell_event(&a, UI_EV_NOW, 0, 7000); CHECK(a.scr == UI_SCR_MENU);
+}
+
+/* more about a row, beside the list: the list's names stay where they are, and the list itself is the same picture after it */
+static void beside(void)
+{
+    static struct ui_shell a, q;                 /* (asked what it shows, a shell takes it as drawn: a copy is asked) */
+    static uint16_t was[W * H];
+    struct ui_shell_view w;
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &ops, &now);
+    ui_scene_init(&s, &cost);
+    lib_in = more_on = 1;
+    more = 0;
+    a.scr = UI_SCR_LIB;
+    a.dirty = UI_DIRTY_ALL;
+    for (int i = 0; i < 12; i++) ui_shell_key(&a, UI_KEY_DOWN, 1u, 1000);
+    for (int i = 0; i < 2; i++) ui_shell_key(&a, UI_KEY_UP, 1u, 1000);
+    int sel = a.sel[UI_SCR_LIB], first = a.first[UI_SCR_LIB];
+    q = a;
+    CHECK(sel == 10 && first > 0 && first < sel && ui_shell_view(&q, &w) && w.can_side && !w.side_n);
+    (void)ui_shell_draw_scene(&a, &s);
+    memcpy(was, px, sizeof px);
+    ui_shell_key(&a, UI_KEY_LEFT, 1u, 1000);
+    q = a;
+    CHECK(more == 11 && !a.sel[UI_SCR_LIB] && ui_shell_view(&q, &w) && w.side_n == 6 && w.side_at == sel - first && !w.can_side && w.n == 6);
+    (void)ui_shell_draw_scene(&a, &s);
+    promises(a.u.t);
+    int line = 0, at = LK_BAND + (sel - first) * LK_ROW, off = 0;
+    for (int y = LK_BAND; y < LK_BAND + 6 * LK_ROW; y++) line += px[y * W + 134] == lk_ink(a.u.t);
+    CHECK(line == 6 * LK_ROW);                   /* the line between them */
+    for (int y = LK_BAND; y < LK_BAND + 6 * LK_ROW; y++)
+        for (int x = 0; x < 134; x++) {          /* the names: where they were, the one it is about in the ink, the others not */
+            uint16_t v = px[y * W + x];
+            int chosen = y >= at && y < at + LK_ROW;
+            off += v != lk_ground(a.u.t) && v != (chosen ? lk_ink(a.u.t) : lk_mid(a.u.t));
+            if (x < 100) off += (v != lk_ground(a.u.t)) != (was[y * W + x] != was[y * W]);
+        }
+    CHECK(!off);
+    ui_shell_key(&a, UI_KEY_DOWN, 1u, 1000);
+    ui_shell_key(&a, UI_KEY_B, 1u, 1000);
+    CHECK(!more && a.sel[UI_SCR_LIB] == sel && a.first[UI_SCR_LIB] == first);
+    (void)ui_shell_draw_scene(&a, &s);
+    CHECK(!memcmp(px, was, sizeof px));
+    lib_in = more_on = 0;
 }
 
 /* Function: home, and from there back to the place it was pressed at; the playing song's line under the home's rows */
@@ -669,6 +732,11 @@ int main(void)
     srand(7);
     ui_font_set_ext(&kana_ext);
     for (int th = 0; th < UI_THEMES; th++) { screens(th); depth = lib_in = lib_none = 0; sorted = 1; shell(th); }
+    depth = lib_in = lib_none = 0;
+    more_on = 1;
+    shell(0);
+    depth = lib_in = lib_none = more = more_on = 0;
+    beside();
     a_to_z();
     letters_of_search();
     no_library();

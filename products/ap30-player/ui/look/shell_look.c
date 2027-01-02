@@ -96,10 +96,11 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         if (sh->scr == UI_SCR_TRACK) {
             if (now->title && now->title[0]) name = now->title;
             lk_sc_options(sc, u, w.it, w.n, w.sel - w.first, now);
-        } else if (w.page) lk_sc_help(sc, u, w.it, w.n, w.sel - w.first, w.first, w.page_help);
-        else if (ui_shell_help(sh, help)) lk_sc_help(sc, u, w.it, w.n, w.sel - w.first, w.first, help);
+        } else if (w.page) lk_sc_help(sc, u, w.it, w.n, w.sel - w.first, w.first, w.page_help, 0, 0, 0);
+        else if (ui_shell_help(sh, help)) lk_sc_help(sc, u, w.it, w.n, w.sel - w.first, w.first, help, w.side, w.side_n, w.side_at);
         else lk_sc_list(sc, u, w.it, w.n, w.on_song ? LK_SEL_SONG : w.sel - w.first, w.first, marked(&w), now);
         if (w.can_az) add(&f, sh, UI_KEY_LEFT, "A-Z");     /* (four names don't fit: Back goes, B is one step back everywhere) */
+        else if (w.can_side) add(&f, sh, UI_KEY_LEFT, "INFO");
         else if (!w.home) add(&f, sh, UI_KEY_B, "BACK");
         else if (w.can_find) add(&f, sh, UI_KEY_LEFT, "SEARCH");
         if (w.on_song) add(&f, sh, UI_KEY_A, "OPEN");

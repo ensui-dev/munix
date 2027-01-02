@@ -45,6 +45,9 @@ struct ui_shell_view {
     int find_none;                               /* nothing has that text in its name */
     int can_find;                                /* Left opens the search here */
     int can_az;                                  /* Left opens A-Z here */
+    int can_side;                                /* Left opens more about the row */
+    const char *side[6];                         /* that is open: the names in the list beside it, */
+    int side_n, side_at;                         /* and which one it is about */
     uint32_t epoch;                              /* for ui_scene_begin */
 };
 /* 0: nothing changed since the last one, nothing to draw */

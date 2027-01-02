@@ -21,7 +21,8 @@ void lk_sc_list(struct ui_scene *s, struct ui *u, const struct ui_item *it, int 
                 const struct ui_now *now);
 /* a few settings (at most LK_HELP_ROWS) and, in place of the playing song, what the selected one is for */
 #define LK_HELP_ROWS 6
-void lk_sc_help(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, int first, const char *const help[2]);
+void lk_sc_help(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, int first, const char *const help[2],
+                const char *const *side, int side_n, int side_at);      /* side_n: beside a list, of which these names stay (at most 6) */
 /* the song's options beside the song */
 void lk_sc_options(struct ui_scene *s, struct ui *u, const struct ui_item *it, int n, int sel, const struct ui_now *now);
 /* the home without lists: what is going on and a line more, how far it is (0 to 1000, -1: not shown), and under them the

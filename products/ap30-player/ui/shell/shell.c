@@ -864,6 +864,12 @@ int ui_shell_why(struct ui_shell *sh, const char *w[2])
     w[1] = k == UI_TRK_SHOW ? "Its place isn't known." : "It can't be found any more.";
     return 1;
 }
+/* more about a row is open beside the list (ui_lib_ops side) */
+static int side_open(const struct ui_lib_ops *l)
+{
+    const char *n;
+    return l->side && l->side(l->ctx, 0, 0, &n) != 0;
+}
 int ui_shell_help(struct ui_shell *sh, const char *t[2])
 {
     static const char *const help[UI_SET_ROWS][2] = {
@@ -1612,11 +1618,21 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         const struct ui_lib_ops *l = o ? o->lib : 0;
         if (!l || find_key(sh, ev) || az_key(sh, ev)) return;
         if (ev == UI_EV_BACK) {
-            int r = l->up(l->ctx);
+            int beside = side_open(l), r = l->up(l->ctx);
             sh->letter = 0;
-            if (r > 0) sel_mid(sh, r);           /* (0: at home, there is nothing behind it) */
+            if (r > 0 && beside) {               /* (the list as it stood beside it) */
+                sh->sel[s] = r - 1;
+                sh->first[s] = sh->side;
+                sh->dirty = UI_DIRTY_ALL;
+            } else if (r > 0) sel_mid(sh, r);           /* (0: at home, there is nothing behind it) */
         } else if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
             key_move(sh, ev, arg, now_ms);
+        } else if (ev == UI_EV_LEFT) {
+            if (l->side && !side_open(l) && l->side(l->ctx, sh->sel[s], 2, 0)) {
+                sh->side = (uint8_t)sh->first[s];
+                sh->sel[s] = sh->first[s] = 0;
+                sh->dirty = UI_DIRTY_ALL;
+            }
         } else if (ev == UI_EV_OK && home_song(sh) && sh->sel[s] == list_total(sh) - 1) {
             go(sh, UI_SCR_NOW);
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) && list_total(sh) > home_song(sh)) {
@@ -1772,6 +1788,13 @@ int ui_shell_view(struct ui_shell *sh, struct ui_shell_view *w)
         eqb_text(eq_gain(vals(sh), sh->sel[s]), w->val[1], sizeof w->val[1]);
     }
     w->title = title_of(sh);
+    w->can_side = w->side_n = 0;
+    if (s == UI_SCR_LIB && !w->msg && sh->ops->lib && sh->ops->lib->side) {
+        const struct ui_lib_ops *l = sh->ops->lib;
+        for (int k; w->side_n < 6 && (k = l->side(l->ctx, sh->side + w->side_n, 0, &w->side[w->side_n])) != 0; w->side_n++)
+            if (k == 2) w->side_at = w->side_n;
+        w->can_side = !w->side_n && l->side(l->ctx, sh->sel[s], 1, 0);
+    }
     letters_view(sh, w);
     w->popup = overlay(sh);
     /* what changes the whole look: the theme, the font, the text size as drawn (F-5: every role's size and the rows),
@@ -1786,6 +1809,7 @@ int ui_shell_view(struct ui_shell *sh, struct ui_shell_view *w)
                (uint32_t)ui_font_gen() << 16;
     if (w->msg) w->epoch = ui_hash_u32(w->epoch, 1u);    /* (another layout on the same screen) */
     if (w->az) w->epoch = ui_hash_u32(w->epoch, 3u);
+    if (w->side_n) w->epoch = ui_hash_u32(w->epoch, 6u);
     if (w->find) w->epoch = ui_hash_u32(w->epoch, w->find > UI_FIND_KANA ? 5u : 4u);
     if (EXT(sh)) w->epoch = ui_hash_u32(w->epoch, 0x100u + sh->ext_gen);   /* (a theme file: each one loaded its own) */
     return 1;

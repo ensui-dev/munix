@@ -73,8 +73,8 @@ static int lease_take(void)
     int rtl = lease.format == APP_FB_COLUMNS_RTL;
     if (!pg || pg->size < sizeof *pg ||
         ui_tables_use(pg->tables, pg->tables_id, rtl, lease.w, lease.h)) { logs("UI: NO SHARED TABLES"); return -2; }
-    if (rtl) ui_canvas_columns_rtl(&cv, lease.fb, lease.w, lease.h);
-    else ui_canvas_rows(&cv, lease.fb, lease.w, lease.h, lease.w);
+    if (!rtl) { logs("UI: NOT A SCREEN IN COLUMNS"); return -2; }        /* (munix/ui_columns.h) */
+    ui_canvas_columns_rtl(&cv, lease.fb, lease.w, lease.h);
     inset = ui_tab->inset;
     inset_rows = ui_tab->inset_rows;
     ui_scene_init(&scene, &cost);               /* the panel's content is not what the scene last built: all again */

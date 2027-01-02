@@ -448,7 +448,7 @@ static void apps_run(void)
     key(UI_KEY_B);
     mem_no = 0;
     for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) {
-        ap[i] = (struct app_item){ .why = a[i].why, .vol = i == 2, .cluster = 100u + i, .size = 2000, .version = 1u << 16 | 2u << 8, .how = i == 4 ? APP_ITEM_CONFINED : APP_ITEM_VM };
+        ap[i] = (struct app_item){ .why = a[i].why, .vol = i == 2, .cluster = 100u + i, .size = 2000, .version = 1u << 16 | 2u << 8, .perms = MAPP_P_DISPLAY | MAPP_P_INPUT, .how = i == 4 ? APP_ITEM_CONFINED : APP_ITEM_VM };
         strcpy(ap[i].name, a[i].n);
     }
     ap_n = 6;
@@ -461,8 +461,58 @@ static void apps_run(void)
         CHECK(!strcmp(l, order[i]) && (it.enabled & 1u) == (i < 4) && !v[0] == (i < 4));
         CHECK(lops.help(0, i, t) == 1 && t[0][0]);
     }
-    CHECK(lops.help(0, 0, t) && !strcmp(t[0], "Abacus 1.2, on the card"));
-    CHECK(lops.help(0, 1, t) && !strcmp(t[0], "Mines 1.2, in the player"));
+    CHECK(lops.help(0, 0, t) && !strcmp(t[0], "Can't see any of your files.") && strstr(t[1], "back here"));
+    /* Left: what the chosen one uses, beside the list */
+    const char *nm = 0;
+    key(UI_KEY_DOWN);
+    key(UI_KEY_LEFT);
+    CHECK(!strcmp(lops.title(0), "Mines") && lops.count(0) == 6 && SEL() == 0);
+    CHECK(lops.side(0, 0, 0, &nm) == 1 && !strcmp(nm, "Abacus") && lops.side(0, 1, 0, &nm) == 2 && !strcmp(nm, "Mines") && !lops.side(0, 6, 0, &nm));
+    static const char *const uses[6][2] = { { "Files", "None" }, { "Screen", "Yes" }, { "Music", "No" }, { "Settings", "No" },
+                                            { "Stored on", "Player" }, { "Version", "1.2" } };
+    for (int i = 0; i < 6; i++) {
+        row(i, &it, l, v);
+        CHECK(!strcmp(l, uses[i][0]) && !strcmp(v, uses[i][1]) && it.enabled & 1u && lops.help(0, i, t) == 1 && t[0][0]);
+    }
+    CHECK(!strcmp(t[0], "The app takes up 2 KB."));
+    static const struct { uint32_t p; const char *v, *t0, *t1; } scr[] = {   /* the screen and the keys: what it asks for */
+        { 0, "No", "It shows nothing.", "" }, { MAPP_P_DISPLAY, "Yes", "It has the whole screen.", "" },
+        { MAPP_P_INPUT, "No", "It shows nothing, but it gets", "the keys while it runs." },
+        { MAPP_P_DISPLAY | MAPP_P_INPUT, "Yes", "It has the whole screen, and", "the keys while it runs." } };
+    for (int i = 0; i < 4; i++) {
+        app[1].perms = scr[i].p;
+        row(1, &it, l, v);
+        CHECK(!strcmp(v, scr[i].v) && lops.help(0, 1, t) == 1 && !strcmp(t[0], scr[i].t0) && !strcmp(t[1], scr[i].t1));
+    }
+    key(UI_KEY_LEFT);                            /* (nothing more behind it) */
+    key(UI_KEY_UP);
+    CHECK(!strcmp(lops.title(0), "Mines") && SEL() == 5);
+    key(UI_KEY_B);
+    CHECK(!strcmp(lops.title(0), "Apps") && SEL() == 1 && lops.count(0) == 6 && !lops.side(0, 0, 0, &nm));
+    ui_shell_lib_row(&sh, 4);                    /* one that can't run has none: the list says why */
+    key(UI_KEY_LEFT);
+    CHECK(!strcmp(lops.title(0), "Apps") && SEL() == 4);
+    ui_shell_lib_row(&sh, 2);                    /* the card changes meanwhile: the list again, at that app */
+    key(UI_KEY_LEFT);
+    key(UI_KEY_DOWN);
+    srv.vol[0].c_lists++; srv.c_state++;
+    news();
+    CHECK(!strcmp(lops.title(0), "Apps") && SEL() == 2 && lops.count(0) == 6);
+    key(UI_KEY_LEFT);                            /* home from there, and back: the list */
+    key(UI_KEY_FN);
+    CHECK(!strcmp(lops.title(0), "Home") && SEL() == 6 && mem_out == 0);
+    key(UI_KEY_FN);
+    CHECK(!strcmp(lops.title(0), "Apps") && lops.count(0) == 6);
+    ui_shell_lib_row(&sh, 1);                    /* A opens it from there */
+    key(UI_KEY_LEFT);
+    opened = (struct app_item){ 0 };
+    open_ans = SYS_ESTATE;
+    key(UI_KEY_DOWN);
+    key(UI_KEY_A);
+    CHECK(opened.cluster == 102u && !ul_leaving());
+    open_ans = APP_OK;
+    news();
+    CHECK(!strcmp(lops.title(0), "Apps") && SEL() == 1);
     CHECK(lops.help(0, 4, t) && !strcmp(t[0], "It needs more memory"));
     key(UI_KEY_FN);                              /* home, and back to it: its row stays */
     CHECK(!strcmp(lops.title(0), "Home") && SEL() == 6 && mem_out == 0);
@@ -536,6 +586,12 @@ static void apps_run(void)
     key(UI_KEY_A);
     for (int i = 0; i < 70; i++) key(UI_KEY_DOWN);
     CHECK(lops.count(0) == 64 && SEL() == 6);
+    for (int i = 0; i < 20; i++) key(UI_KEY_DOWN);
+    int top1 = sh.first[UI_SCR_LIB];             /* beside a list further down, and back: it stands as it did */
+    key(UI_KEY_LEFT);
+    CHECK(lops.side(0, 26, 0, &nm) == 2 && lops.count(0) == 6 && SEL() == 0);
+    key(UI_KEY_B);
+    CHECK(SEL() == 26 && sh.first[UI_SCR_LIB] == top1);
     key(UI_KEY_B);
     for (int i = 0; i < 3; i++) {                /* not all of them: a last row says so and why, and nothing opens there */
         ap_left = i == 0 ? 3 : 0;
