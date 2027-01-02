@@ -88,6 +88,11 @@ MUNIX v1, plus:
 | P-6 | Presets on the base image (D-033): "AP30 player" and a minimal one; the EQ and later DSP stages as core-B modules (D-032) | **open** |
 | P-5 | Non-ASCII text in tags and folder names: font files on the user volume or the microSD, the image keeps ASCII only (D-023) | **done** 2026-12-24, in use on the device since 2026-12-26 |
 
+## Before an image is given away
+* If it has the kanji readings (D-053): fetch the newest dictionary first, as `third_party/kanjidic2-readings/UPSTREAM.md` says.
+* The download holds the image, its sha256, `NOTICE.generated` from the same build, `COPYING`, and the full text of every licence that the notice names.
+* A player and the card apps of the same release belong together when the app interface changed: give both, and say so.
+
 ## Decisions needed from the developer
 Grouped by the release they block. Each one is answered here when it is taken, and the decision log
 (`decisions.md`) gets a D-number where it shapes the design.

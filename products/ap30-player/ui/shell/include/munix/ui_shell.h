@@ -63,7 +63,7 @@ struct ui_prefs {
 enum ui_set_row {
     UI_SET_THEME, UI_SET_FONT, UI_SET_TEXT, UI_SET_DENSITY, UI_SET_NOW, UI_SET_BATT, UI_SET_VSHOW, UI_SET_VLIMIT, UI_SET_WHEEL, UI_SET_SCREEN_OFF,
     UI_SET_BACKLIGHT, UI_SET_EQ, UI_SET_EQB, UI_SET_KEYS, UI_SET_LONG, UI_SET_READ, UI_SET_COVERS, UI_SET_ABOUT,
-    UI_SET_POWER, UI_SET_BT /* (only in groups, with ui_shell_ops.bt) */, UI_SET_ROWS
+    UI_SET_POWER, UI_SET_BT /* (only in groups, with ui_shell_ops.bt) */, UI_SET_LOADER /* (only in groups, with ui_shell_ops.loader) */, UI_SET_ROWS
 };
 /* a list row's value, bytes with its NUL: the EQ row with its note (L-13), "Loudness \u00b7 off (DSD)", with room for a
    longer format name */
@@ -233,6 +233,9 @@ struct ui_shell_ops {
     /* back from the song to a list: 1 + the playing song's row in it (lib: the library's list, else the folder), 0: it isn't
        in it; NULL: the list stays where it was */
     int (*song_row)(void *ctx, int lib);
+    /* Settings > System > Loader mode: go 0: a computer is connected, so it can be done; go 1 (pressed twice): do it (returns only when it
+       can't); NULL: no such row */
+    int (*loader)(void *ctx, int go);
     const struct ui_page_ops *bt;                /* where the music is heard: in Settings and in the song's options; NULL: no such rows */
 };
 

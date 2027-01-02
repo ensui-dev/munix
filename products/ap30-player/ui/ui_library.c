@@ -19,6 +19,13 @@ static struct level lv[LEVELS];
 static int n_lv;                                 /* 0: the first screen */
 static struct { struct lib_row row[LIB_ROWS]; uint32_t letter[LIB_LETTERS_N]; } mem;    /* the rows win_first.. (win_n of them) and the letters on show */
 static uint32_t win_first, win_n;
+static uint8_t lent;                             /* the rows' memory is the folders' */
+_Static_assert(sizeof mem.row >= UL_LEND, "the folders' window fits");
+void *ul_lend(int take)
+{
+    if (take) { lent = 1; win_n = 0; }
+    return lent ? mem.row : 0;
+}
 static int letters_n;                            /* -1: not read for this list yet */
 static int known;                                /* the open list was read since it was opened or changed */
 static const volatile struct lib_status *page;
@@ -98,6 +105,7 @@ static int load(uint32_t i)
     uint32_t f = i, len = 0;
     if (win_n && i == win_first + win_n && i >= LIB_ROWS - 2u) f = i - (LIB_ROWS - 2u);
     else if (win_n && i < win_first && i + 3u > win_first) f = i > 2u ? i - 2u : 0;
+    lent = 0;
     int32_t n = lib_rows(&v->l, f, LIB_ROWS, mem.row, &len);
     if (n < 0) {
         win_n = 0;
@@ -220,7 +228,8 @@ static void info_item(int i, char *l, unsigned ls, char *v, unsigned vs)
         return;
     }
     cat(l, ls, row[i][0]);
-    cat(v, vs, i == I_PLACE && a->vol ? "Player" : i == I_SCREEN && !(a->perms & MAPP_P_DISPLAY) ? "No" : row[i][1]);
+    cat(v, vs, i == I_PLACE && a->vol ? "Player" : i == I_SCREEN && !(a->perms & MAPP_P_DISPLAY) ? "No"
+                   : i == I_FILES && a->perms & MAPP_P_DATA ? "Its own" : row[i][1]);
 }
 static void info_help(int i, const char *t[2])
 {
@@ -238,6 +247,10 @@ static void info_help(int i, const char *t[2])
         int shows = app[info - 1].perms & MAPP_P_DISPLAY, keys = app[info - 1].perms & MAPP_P_INPUT;
         t[0] = shows ? keys ? "It has the whole screen, and" : "It has the whole screen." : keys ? "It shows nothing, but it gets" : "It shows nothing.";
         if (keys) t[1] = "the keys while it runs.";
+    }
+    if (i == I_FILES && app[info - 1].perms & MAPP_P_DATA) {
+        t[0] = "It sees only what it saved itself,";
+        t[1] = "up to 4 KB on your card.";
     }
     if (i != I_VERSION) return;
     m1[0] = 0;
@@ -311,7 +324,7 @@ static int l_help(void *c, int i, const char *t[2])
         return 1;
     }
     if (y >= sizeof why / sizeof why[0]) y = APP_WHY_KIND;       /* (a reason this page doesn't know) */
-    t[0] = why[y][0];
+    t[0] = y == APP_WHY_OK && a->perms & MAPP_P_DATA ? "Sees only what it saves on the card." : why[y][0];
     t[1] = why[y][1];
     return 1;
 }

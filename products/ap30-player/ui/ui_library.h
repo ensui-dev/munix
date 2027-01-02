@@ -26,6 +26,10 @@ void ul_apps(int can);
 int ul_apps_back(int *row);
 /* an app was opened: the UI has to end by itself now */
 int ul_leaving(void);
+/* the folders' window lies in the same memory as the library's rows, since only one of the two lists is on show. take: it is the folders' from now
+   on, until the library reads rows again; returns the memory, NULL: the library has it */
+enum { UL_LEND = 12 * 60 };
+void *ul_lend(int take);
 /* the status page again. 0: nothing to draw; 1: something changed, the same lists; 2: the lists changed: the opened
    ones are found again (or left, down to the deepest still there) and *row = the row to select */
 int ul_news(int *row);

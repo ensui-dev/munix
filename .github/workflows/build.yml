@@ -32,7 +32,7 @@ jobs:
         run: make test
       - name: All images
         run: |
-          for p in tests/images/*/image.toml products/ap30-player/image.toml products/stopwatch/image.toml; do
+          for p in tests/images/*/image.toml $(ls products/*/image.toml | grep -v /first-stage/); do
             echo "::group::$p"
             make SPARE=256 PRODUCT="$p"
             echo "::endgroup::"

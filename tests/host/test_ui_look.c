@@ -667,6 +667,41 @@ static void levels(void)
     EV(UI_EV_BACK); CHECK(!a.sub && ui_shell_setting_at(&a, a.sel[UI_SCR_SETTINGS]) == UI_SET_EQ);
 }
 
+/* Settings > System > Loader mode: only with a computer, asked first */
+static int ld_pc, ld_n;
+static int ld_do(void *x, int go) { (void)x; if (go && ld_pc) ld_n++; return ld_pc; }
+static int ab_row(void *x, int i, char *l, unsigned ls, char *v, unsigned vs)
+{
+    (void)x;
+    if (i < 0 || i > 1) return 0;
+    if (ls) l[0] = 0;
+    if (vs) v[0] = 0;
+    return 1;
+}
+static void loader_row(void)
+{
+    static struct ui_shell a;
+    struct ui_shell_view w;
+    struct ui_shell_ops o = ops;
+    const char *t[2];
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &o, &now);
+    a.scr = UI_SCR_SETTINGS; a.grp = 6; a.sel[UI_SCR_SETTINGS] = 1;
+    CHECK(ui_shell_setting_at(&a, 0) == UI_SET_ABOUT && ui_shell_setting_at(&a, 1) < 0);      /* (an owner without it) */
+    o.loader = ld_do; o.about = ab_row;
+    CHECK(ui_shell_setting_at(&a, 1) == UI_SET_LOADER);
+    EV(UI_EV_OK); EV(UI_EV_OK); VIEW();
+    CHECK(!ld_n && !a.asked && !w.it[1].enabled && ui_shell_help(&a, t) && strstr(t[0], "computer first"));
+    ld_pc = 1;
+    VIEW(); CHECK(w.it[1].enabled && ui_shell_help(&a, t) && strstr(t[1], "music stops"));
+    EV(UI_EV_OK); VIEW(); CHECK(!ld_n && a.asked && !strcmp(w.val[1], "Press again") && ui_shell_help(&a, t) && strstr(t[0], "hold Power"));
+    EV(UI_EV_BACK); CHECK(!ld_n && !a.asked);
+    a.scr = UI_SCR_SETTINGS; a.grp = 6; a.sel[UI_SCR_SETTINGS] = 1;
+    EV(UI_EV_OK); ld_pc = 0; EV(UI_EV_OK); CHECK(!ld_n);      /* the cable came out in between */
+    ld_pc = 1; EV(UI_EV_LEFT); EV(UI_EV_OK); EV(UI_EV_OK); CHECK(ld_n == 1);
+    a.sel[UI_SCR_SETTINGS] = 0; EV(UI_EV_OK); CHECK(a.sub == UI_SUB_ABOUT && !ui_shell_help(&a, t));
+}
+
 /* the search's letters: every key types what it shows, the arrows, the wide ones, the way to the finds and home */
 static void letters_of_search(void)
 {
@@ -742,6 +777,7 @@ int main(void)
     no_library();
     function_key();
     dim();
+    loader_row();
     levels();
     cover();
     printf(fails ? "%d FAILED\n" : "OK\n", fails);

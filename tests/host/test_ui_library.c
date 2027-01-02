@@ -462,6 +462,9 @@ static void apps_run(void)
         CHECK(lops.help(0, i, t) == 1 && t[0][0]);
     }
     CHECK(lops.help(0, 0, t) && !strcmp(t[0], "Can't see any of your files.") && strstr(t[1], "back here"));
+    app[1].perms |= MAPP_P_DATA;
+    CHECK(lops.help(0, 1, t) && !strcmp(t[0], "Sees only what it saves on the card.") && strstr(t[1], "back here"));
+    app[1].perms &= ~MAPP_P_DATA;
     /* Left: what the chosen one uses, beside the list */
     const char *nm = 0;
     key(UI_KEY_DOWN);
@@ -494,6 +497,12 @@ static void apps_run(void)
         app[1].perms = scr[i].p;
         row(1, &it, l, v);
         CHECK(!strcmp(v, scr[i].v) && lops.help(0, 1, t) == 1 && !strcmp(t[0], scr[i].t0) && !strcmp(t[1], scr[i].t1));
+    }
+    for (int i = 2; i--;) {                      /* its files: what it keeps itself, or none (as the screen has it) */
+        app[1].perms = MAPP_P_DISPLAY | MAPP_P_INPUT | (i ? MAPP_P_DATA : 0u);
+        row(0, &it, l, v);
+        CHECK(!strcmp(v, i ? "Its own" : "None") && lops.help(0, 0, t) == 1 && !strcmp(t[0], i ? "It sees only what it saved itself," : "It can't see any of your files."));
+        CHECK(!strcmp(t[1], i ? "up to 4 KB on your card." : ""));
     }
     key(UI_KEY_LEFT);                            /* (nothing more behind it) */
     key(UI_KEY_UP);

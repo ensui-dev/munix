@@ -99,6 +99,11 @@ require, are compiled together as well, into one object, `build/<p>/joined/joine
   stops when either isn't so.
   `[product] joined = ["<part>", …]`: see [One object for what is always there](#one-object-for-what-is-always-there).
   The room below goes to a NOLOAD buffer marked `across = true`, which may run on into the next memory.
+  `[product] variant_of = "<another image.toml>"` makes a second image out of the same firmware, such as one with more languages: the file says only
+  what is different. Its components and `[[resource]]` entries are added to the other's; anything else it states is added or takes the place of the other's. It
+  needs a folder, a `name` and an `image` of its own, should say what it is in `variation = "Japanese"` (as `title`; Settings > About can show it), and can't be made from another variant. Nothing can be taken away: start from the smaller one.
+  Two variants of the same image that need the same part name it by the same folder, so that the builder can put both into one image.
+  A helper that only the variant's parts need belongs in the variant's list too: in the other's, that image's notices would name a part it doesn't use.
 
 ## A firmware in its own folder
 [new-firmware.md](new-firmware.md) says how to make one. For the build there are then two folders: the firmware's, where make

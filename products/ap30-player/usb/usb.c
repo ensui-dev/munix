@@ -26,7 +26,7 @@ static void make_serial(void)                    /* 12 hex digits from the inter
     for (unsigned i = 0; i < 4u; i++) serial[8u + i] = hx[(g >> (12u - 4u * i)) & 15u];
 }
 
-static struct usbdisk_conf conf = { luns, 2, serial, ap30_usb_state, ap30_before_loader, ap30_log, 0 };
+static struct usbdisk_conf conf = { luns, 2, serial, ap30_usb_state, ap30_loader, ap30_log, 0 };
 _Static_assert(AP30_WORKRAM_BYTES >= USBMSC_BUF_BYTES, "the transfer buffers");
 
 static uint32_t seen;
@@ -47,6 +47,7 @@ static SVC_ONCE void start(void)
     seen = ap30_card_changes();
     for (unsigned v = 0; v < 2u; v++) { luns[v].blocks = ap30_vol_blocks(v); luns[v].present = luns[v].blocks != 0u; }
     hooks_add(&hook);
+    ap30_loader_way(usbdisk_loader);
     conf.bufs = ap30_workram();
     usbdisk_start(&conf);
 }

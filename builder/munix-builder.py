@@ -75,7 +75,7 @@ def cmd_firmwares(b, a):
 def cmd_parts(b, a):
     base = b.find_base(a.what)
     need_base(b, base)
-    parts = b.parts(b.gen.load_toml(b.path(base)))
+    parts = b.parts(b.image(base))
     opt, files = b.optional(base), b.file_sizes(base)
     linked = b.linked(b.build_name(base), parts)
     print(f"{'part':<30} {'storage':>9} {'memory':>9}  can be left out")

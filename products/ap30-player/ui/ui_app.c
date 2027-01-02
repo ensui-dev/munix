@@ -103,8 +103,8 @@ static uint32_t flush_rects(void)
 
 /* ---- the folder browser --------------------------------------------------------------------------------------- */
 #define WIN 12
-static struct brs_item win[WIN];
-static int win_first = -1, win_n;
+_Static_assert(WIN * sizeof(struct brs_item) == UL_LEND, "the window in the library's memory");
+static int win_first = -1, win_n;                /* (good only while ul_lend(0) gives the memory) */
 /* the list is drawn without reading (UI backlog C-9): while a frame is drawn, a row outside the window draws empty
    and the page's rows are noted; the main loop reads the window after the frame is sent and draws again. So a key
    moves the selection at once, and the names follow when the card has read them (one pass of a large folder takes
@@ -184,10 +184,16 @@ static void folder_info(void)
     win_first = -1;
     win_bad = 0;
 }
+static const struct brs_item *in_win(int i)
+{
+    const struct brs_item *win = ul_lend(0);
+    return win && win_first >= 0 && i >= win_first && i < win_first + win_n ? &win[i - win_first] : 0;
+}
 static const struct brs_item *item_at(int i)
 {
     if (i < 0 || i >= entries) return 0;
-    if (win_first < 0 || i < win_first || i >= win_first + win_n) {
+    if (!in_win(i)) {
+        struct brs_item *win = ul_lend(1);
         /* a read copies from one chunk only (the browser's chunks vary in size): a short reply ends at a chunk's
            border, so the rest of the window is read from the next chunk. A page across the border then stays in
            the window whole, instead of each redraw reading one side again (ap30emu, 2,100 tracks: 810 directory
@@ -205,9 +211,8 @@ static const struct brs_item *item_at(int i)
         if (n <= 0) { win_first = -1; return 0; }
         win_first = first;
         win_n = n;
-        if (i >= win_first + win_n) return 0;
     }
-    return &win[i - win_first];
+    return in_win(i);
 }
 static const char *f_title(void *c) { (void)c; return vlist ? "Folders" : ftitle_s; }
 static int f_count(void *c) { (void)c; return vlist ? nvols : entries; }
@@ -235,10 +240,10 @@ static void f_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
         return;
     }
     const struct brs_item *b;
-    if (draw_lazy && !win_bad) {                 /* (in a frame: no read, C-9) */
+    if (draw_lazy && !win_bad && (win_first < 0 || ul_lend(0))) {    /* (in a frame: no read, C-9; but rows that showed and were written over are read at once) */
         if (i < draw_lo) draw_lo = i;
         if (i > draw_hi) draw_hi = i;
-        b = win_first >= 0 && i >= win_first && i < win_first + win_n ? &win[i - win_first] : 0;
+        b = in_win(i);
         if (!b && i >= 0 && i < entries) {       /* not read yet: an empty row */
             draw_miss = 1;
             it->icon = UI_ICON_NONE;
@@ -427,12 +432,14 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)c;
     static const char *const labs[] = { "Kernel", "Firmware", "Uptime", "Battery", "Voltage", "Underruns",
-                                        "Skipped files", "Read errors" };
+                                        "Skipped files", "Read errors", "Variation" };
     int has = ssp && SYSI_STATUS_HAS(ss.size, read_errs), whole = ssp && SYSI_STATUS_HAS(ss.size, product_version);
     const char *kv = whole ? ss.kernel_version : has ? ss.kernel : "", *pv = whole ? ss.product_version : has ? ss.product : "";
     const char *name = ssp && SYSI_STATUS_HAS(ss.size, name) ? ss.name : "";    /* (the firmware's own; it may have none) */
     if (i == UI_ABOUT_NAME) return (int)ui_put(v, vs, 0, name);
-    if (i < 0 || i >= (int)(sizeof labs / sizeof labs[0])) return 0;
+    const char *var = ssp && SYSI_STATUS_HAS(ss.size, variation) ? ss.variation : "";
+    if (i >= 2) i = i == 2 && var[0] ? 8 : i - (var[0] != 0);   /* (below Firmware, only where there is one) */
+    if (i < 0 || i >= (var[0] ? 9 : 8)) return 0;
     if (!ls || !vs) return 1;
     unsigned k = 0;
     k = ui_put(l, ls, k, labs[i]);
@@ -465,6 +472,7 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     case 5: k = ui_put_num(v, vs, k, plp ? pl.underruns : 0u, 1); break;
     case 6: k = ui_put_num(v, vs, k, plp ? pl.skipped : 0u, 1); break;
     case 7: k = ui_put_num(v, vs, k, has ? ss.read_errs : 0u, 1); break;
+    case 8: k = ui_put(v, vs, k, var); break;
     }
     return 1;
 }
@@ -544,6 +552,14 @@ static int p_song_row(void *c, int lib)
 }
 static void p_vol(void *c, int d) { (void)c; (void)pl_cmd(PL_C_VOLUME, d); }
 static int p_stay(void *c) { (void)c; return sysi_stay_paused() == APP_OK; }
+static int p_loader(void *c, int go)
+{
+    (void)c;
+    if (!ssp || ss.usb != SYSI_USB_PC) return 0;
+    sys_msg m = { { SYSI_LOADER, 0, 0, 0, 0, 0 } };
+    if (go) (void)app_req(APP_CAP_SYSTEM, &m);
+    return 1;
+}
 static void p_off(void *c)                       /* Settings > Power off: the system saves and switches off; it comes back
                                                     only where it cannot */
 {
@@ -1032,7 +1048,7 @@ static void light_try(int percent, uint32_t ms, int keep)
 }
 
 static struct ui_shell_ops ops = { 0, f_title, f_count, f_item, f_open, f_up, p_pp, p_skip, p_vol, prefs_keep, f_about, t_item, t_load,
-                                   0, pl_vol_hdb, p_act, p_track, 0, p_stay, p_song_row, 0 };   /* (power_off, bt: set where the system can) */
+                                   0, pl_vol_hdb, p_act, p_track, 0, p_stay, p_song_row, 0, 0 };   /* (power_off, loader, bt: set where the system can) */
 static struct ui_lib_ops lib_ops;
 
 /* the library, or Settings with its row for reading the card again, is showing */
@@ -1150,6 +1166,7 @@ static void system_news(uint32_t ms)
     struct sys_status n = ss;
     if (!ssp || !app_page_read(ssp, &n, sizeof n)) return;
     int bat = n.c_battery != ss.c_battery;
+    if (n.usb != ss.usb && sh.scr == UI_SCR_SETTINGS) sh.dirty = UI_DIRTY_ALL;   /* (Loader mode's row) */
     ss = n;
     if (sh.resume_s != n.resume_in_s) {          /* (the page's fields past an older system's stay 0) */
         sh.resume_s = n.resume_in_s;
@@ -1264,6 +1281,7 @@ int app_main(const struct app_start *st)
     now.battery = ss.battery_pct;
     pic_refresh();
     if (ssp && SYSI_STATUS_HAS(ss.size, can) && (ss.can & SYSI_CAN_POWER_OFF)) ops.power_off = p_off;
+    if (ssp && SYSI_STATUS_HAS(ss.size, can) && (ss.can & SYSI_CAN_LOADER)) ops.loader = p_loader;
 #if THEME_FILES
     if (ui_tab->nthemes == 1) {                  /* one theme: a row to choose it only where themes can come as files */
         struct thm_item it;

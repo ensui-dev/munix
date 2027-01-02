@@ -65,6 +65,11 @@ Parts that are files of their own (codec modules, apps in the resource store) ca
 `tools/mkimage.py` joins what is there. The system's own code in the store (`[piece]`) comes and goes with the parts that call it. The tests check that the joined image and the compiled one are the same file.
 A part linked into the firmware needs a build, or a folder of ready-made parts.
 
+## Variants
+A firmware made from another one (`variant_of`, [building.md](building.md)) can be a base like any other. A choice without anything
+that the variant adds is the other firmware again: it gets that one's name, file name and `variation`. In what the browser
+page reads, the parts that a variant adds are listed as `off`: they start switched off.
+
 ## Ready-made parts
 `pack` compiles each firmware once and puts every compiled piece into a folder, with the manifests and tools the checks
 read: `DIR/munix`. With `--root DIR/munix` (or from that folder itself) the builder then joins a choice instead of compiling it: about a

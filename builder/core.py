@@ -238,6 +238,18 @@ class Builder:
         name, _, base = rest.partition("/")
         return (Builder(self.root, os.path.join(os.path.dirname(self.root), top, name)), base) if top == ready.PROJECTS and base and not self.project else (self, key)
 
+    def image(self, base):
+        """an image.toml as one complete description, a variant too (tools/gen.py's load_image)"""
+        try:
+            return self.gen.load_image(self.path(base), self.root, self.project)
+        except self.gen.GenError as e:
+            raise Refused(e.errors) from None
+
+    def added(self, base, parts):
+        """(the firmware that this one is a variant of, the names of the parts it adds), or (None, set())"""
+        parent, dirs = self.gen.variant_adds(self.path(base)) or (None, [])
+        return parent, {p.name for p in parts if p.dir in dirs}
+
     def _load(self, image):
         """tools/gen.py's load_product for an image.toml"""
         try:
@@ -255,7 +267,7 @@ class Builder:
         names = [f"products/{d}/image.toml" for d in sorted(os.listdir(top))] if os.path.isdir(top) else []
         for rel in (["image.toml"] if self.project else []) + names:
             if os.path.isfile(self.path(rel)):
-                p = self.gen.load_toml(self.path(rel)).get("product", {})
+                p = self.image(rel).get("product", {})
                 found[rel] = p
                 first.add(p.get("first_stage"))
         return {k: v for k, v in found.items() if k not in first}
@@ -272,9 +284,11 @@ class Builder:
                        + (", ".join(p.get("name", k) for k, p in bases.items()) or "none")])
 
     def is_main(self, part, product, base):
-        """the firmware's own program: [product] main names it; an image.toml without that line has it in its own folder"""
+        """the firmware's own program: [product] main names it; an image.toml without that line has it in its own folder, or
+        in that of the firmware it is a variant of"""
         main = product["product"].get("main")
-        return part.name == main if main else part.layer == "product" and part.dir.rstrip("/") == os.path.dirname(base)
+        folders = {os.path.dirname(x) for x in (base, (self.gen.variant_adds(self.path(base)) or ("",))[0]) if x}
+        return part.name == main if main else part.layer == "product" and part.dir.rstrip("/") in folders
 
     def parts(self, product):
         out = []
@@ -290,7 +304,7 @@ class Builder:
     def resolve(self, choice, full=True):
         """Apply a choice and check it with the build's own rules. full: provenance and licences too."""
         base = self.find_base(choice.base)
-        product = self.gen.load_toml(self.path(base))
+        product = self.image(base)
         choice = Choice(base, choice.name or product["product"]["name"][:17] + "-custom", list(dict.fromkeys(choice.without)))
         reasons = []
         if not NAME.fullmatch(choice.name):
@@ -312,6 +326,14 @@ class Builder:
         kept = [p for p in parts if p.name not in gone]
         removed = [p for p in parts if p.name in gone]
         product["product"]["components"] = [p.dir for p in kept]
+        parent, adds = self.added(base, parts)
+        as_parent = bool(adds) and adds <= gone
+        if as_parent:                            # nothing of what makes it the variant: then it is the other firmware
+            other = self.gen.load_toml(self.file(parent))["product"]
+            for k in ("name", "image", "variation"):
+                product["product"].pop(k, None)
+                if k in other:
+                    product["product"][k] = other[k]
         drivers = sorted(p.name for p in removed if p.meta.get("drives"))
         if drivers:                              # (tools/hardware.py: a driver that is missing by choice, not forgotten)
             product["product"]["left_out"] = drivers
@@ -353,7 +375,7 @@ class Builder:
         if any(p.layer == "codec-module" and "module" in p.manifest for p in removed) and \
                 not any(p.layer == "codec-module" and "module" in p.manifest for p in kept):
             warnings.append("No audio format is left: this firmware can't play any file.")
-        return Resolved(choice, prod, kept, removed, cfg, dirs, warnings, remade)
+        return Resolved(choice, prod, kept, removed, cfg, dirs, warnings, remade or as_parent)
 
     def _image_dirs(self):
         out = list(self.bases())
@@ -442,7 +464,7 @@ class Builder:
 
     def optional(self, base):
         """{part name: None when it can be left out on its own, else the reasons} (checked, not built)"""
-        product = self.gen.load_toml(self.path(self.find_base(base)))
+        product = self.image(self.find_base(base))
         parts = self.parts(product)
         out = {}
         for p in parts:
@@ -501,7 +523,7 @@ class Builder:
             return self._assemble(product, name)
         self._source = None                      # the source may have changed since it was last looked at
         stamp = self.path("build", name, STAMP)
-        img = self.path("build", name, self.gen.load_toml(self.path(product))["product"].get("image", "IMAGE.IMG"))
+        img = self.path("build", name, self.image(product)["product"].get("image", "IMAGE.IMG"))
         for f in (stamp, img):                   # make keeps an old image when only the list of stored parts changed
             if os.path.exists(f):
                 os.remove(f)
@@ -544,10 +566,11 @@ class Builder:
         if errs:
             raise Refused(self._plain(errs, [], []))
         gen = f"build/{name}/gen"
-        mk = self._sources_mk(cfg, dirs, self.path("build", name, "vendor"), self.path(gen), product)
-        base = next((self.key(b) for b, p in self.bases().items() if p["name"] == prod["product"]["name"]), None)
-        if base not in self.ready.index["firmwares"]:
-            base = None
+        mk = self._sources_mk(cfg, dirs, self.path("build", name, "vendor"), self.path(gen))
+        known = self.bases()
+        named = [b for b, p in known.items() if p["name"] == prod["product"]["name"]]
+        named += [b for b in known if (self.gen.variant_adds(self.path(b)) or (None,))[0] in named]
+        base = next((k for k in map(self.key, named) if k in self.ready.index["firmwares"]), None)
         now = self.ready.what_now(base, self.gen.emit_config_h(cfg), mk, gen, prod) if base else None
         if now is None:
             raise Refused(["There are no ready-made parts for this firmware: it has to be compiled."])
@@ -680,7 +703,7 @@ class Builder:
 
     def joinable(self, res):
         """True when what is left out are files of their own in the resource store, so the base stays as it is"""
-        base = self.gen.load_toml(self.path(res.choice.base))
+        base = self.image(res.choice.base)
         stored = {r.get("app") for r in base.get("resource", [])} | {r.get("module") for r in base.get("resource", [])}
         for p in res.removed:
             if p.layer == "app" and p.manifest["app"]["file"] in stored:
@@ -690,10 +713,10 @@ class Builder:
             return False
         return True
 
-    def _sources_mk(self, cfg, dirs, vendor, gen, product=None):
+    def _sources_mk(self, cfg, dirs, vendor, gen):
         """tools/gen.py's sources.mk. It looks for a firmware's drawings from the folder make runs in, wherever we are."""
         with contextlib.chdir(self.home):
-            return self.gen.emit_sources_mk(cfg, dirs, self.root, vendor, gen, product, self.project)
+            return self.gen.emit_sources_mk(cfg, dirs, self.root, vendor, gen, self.project)
 
     def _vars(self, res, build):
         """the build's own list of what goes into the image (gen.py's sources.mk), for the files in build/<build>"""

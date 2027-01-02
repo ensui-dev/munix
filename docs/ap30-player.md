@@ -39,8 +39,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     screen went off does nothing. The decision is `settings_key_off()`. The panel sleeps and core A drops to 50 MHz;
   * the UI app draws nothing while the system page says the screen is off, and the display server holds its
     flushes (`dispapp_hold`), so nothing is sent to a sleeping panel; on wake the app draws what changed.
-* **USB power arriving (F-012, `services/power/plug.c`):** it silences the AP30's headphone output for about 4.5 s,
-  from a charger as from a computer (M-044, T24). So when music plays, the base pauses it for 5 s and goes on by
+* **USB power arriving (F-012, `services/power/plug.c`):** the AP30's headphone output falls silent half a second later and is back
+  4.3 s after the power, from a charger as from a computer (M-044, [T48](t48.md)). So when music plays, the base pauses it for 4.5 s (5 s until
+  2027-01-02) and goes on by
   itself; the system page counts the seconds (`resume_in_s`) and the UI shows them. Nothing that would be heard is lost:
   Play changes nothing in that time, another song starts from its beginning when the time is over, and so does the first
   song started after the cable went in. "Stay paused" (`SYSI_STAY_PAUSED`) ends the countdown; so does a card taken out. A short press of Power that begins within 1 s of the power's arrival is
@@ -94,7 +95,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   writes fail as write-protected. The player and the browser go on reading the same media: two readers, no writer,
   so the music keeps playing. The system page reports `SYSI_USB_PC` once a computer has configured the device, and
   `SYSI_USB_CHARGER` with only power; a computer reading keeps the screen on, and core A keeps its full clock while
-  USB is up. The Rockchip vendor command reboots into loader USB mode (alpha gate item 5). The class state,
+  USB is up. The Rockchip vendor command, or the UI through the system service (`SYSI_LOADER`), restarts the player into
+  loader USB mode (alpha gate item 5): the app and the sound end, everything is saved, a page says so and stays lit, as nothing clears the screen on the way. With the cable gone by then
+  it restarts normally, since the loader would hang there. The class state,
   its two 8 KiB transfer buffers (`products/ap30-player/workram`, which the library borrows while it builds its index) and
   the USB tasks' stacks live in PMU-SRAM. A computer's READ is one transfer of the card, which stays
   open from one 8 KiB piece to the next (`blk_read_on`, `mshc.c`): the time a card takes before its first byte counts once
@@ -459,8 +462,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 8489f35a220e1c66d859fa3f6a687253e6b63c04af281798a7330fd38cbb416e. The version before
-this one is 6e2e597097fe6de2259bc5d50d6794b3d56a95d77ee7c36a969a2af34b10a2ae.
+Image sha256 6d2339030ea94ecd9a74e9934bd7dcaa9c3c47c46c25a197a42a20aaa5db3238. The version before
+this one is 8489f35a220e1c66d859fa3f6a687253e6b63c04af281798a7330fd38cbb416e.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

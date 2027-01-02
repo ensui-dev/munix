@@ -212,6 +212,7 @@ static const uint16_t screen_off[5] = { 15, 30, 60, 120, 0 };
 int ui_shell_settings_rows(void) { return NSET; }
 
 /* a row with something to choose: a product may have one theme, one font style or no Large text (its [ui] section) */
+static int grouped(void) { return (ui_shell_fixed() & 4u) != 0; }
 static int set_has(const struct ui_shell *sh, int id)
 {
     const struct ui_shell_ops *o = sh->ops;
@@ -223,6 +224,7 @@ static int set_has(const struct ui_shell *sh, int id)
     /* fall through */
     case UI_SET_EQ: return !(sh->lacks & UI_SHELL_NO_EQ);
     case UI_SET_POWER: return o && o->power_off;
+    case UI_SET_LOADER: return grouped() && o && o->loader;
     case UI_SET_READ: return o && o->lib;
     case UI_SET_COVERS: return ui_shell_fixed() & 1;
     case UI_SET_DENSITY: case UI_SET_NOW: return !(ui_shell_fixed() & 1);
@@ -237,9 +239,8 @@ static const struct { const char *name; uint8_t id[8]; } groups[] = {
     { "Screen", { UI_SET_THEME + 1, UI_SET_COVERS + 1, UI_SET_FONT + 1, UI_SET_TEXT + 1, UI_SET_BACKLIGHT + 1, UI_SET_SCREEN_OFF + 1, UI_SET_BATT + 1 } },
     { "Buttons", { UI_SET_WHEEL + 1, UI_SET_KEYS + 1, UI_SET_LONG + 1 } },
     { "Music", { UI_SET_READ + 1 } },
-    { "System", { UI_SET_ABOUT + 1, UI_SET_POWER + 1 } } };
+    { "System", { UI_SET_ABOUT + 1, UI_SET_LOADER + 1, UI_SET_POWER + 1 } } };
 #define NGROUPS ((int)(sizeof groups / sizeof groups[0]))
-static int grouped(void) { return (ui_shell_fixed() & 4u) != 0; }
 static int group_top(const struct ui_shell *sh) { return grouped() && !sh->grp && !sh->sub; }
 static int group_at(const struct ui_shell *sh, int row)  /* the row-th group with something in it, -1 past the last */
 {
@@ -311,7 +312,7 @@ void ui_shell_setting_value(const struct ui_shell *sh, int i, char *b, unsigned 
         s = set ? "Remapped" : "Default";
         break;
     }
-    case UI_SET_POWER: s = sh->asked == UI_SET_POWER ? "Press again" : ""; break;
+    case UI_SET_POWER: case UI_SET_LOADER: s = sh->asked == i ? "Press again" : ""; break;
     case UI_SET_READ:
         name[0] = 0;
         if (sh->ops && sh->ops->lib) (void)sh->ops->lib->again(sh->ops->lib->ctx, 0, name, sizeof name);
@@ -351,6 +352,7 @@ const char *const ui_set_labels[UI_SET_ROWS] = {
     [UI_SET_BACKLIGHT] = "Brightness", [UI_SET_EQ] = "Equaliser", [UI_SET_EQB] = "Own bands", [UI_SET_KEYS] = "Keys",
     [UI_SET_LONG] = "Long press", [UI_SET_READ] = "Read card again",
     [UI_SET_ABOUT] = "About", [UI_SET_POWER] = "Switch off", [UI_SET_BT] = "Bluetooth",
+    [UI_SET_LOADER] = "Loader mode",
 };
 
 /* the band editor's rows: a band's gain, "+3 dB" */
@@ -791,7 +793,7 @@ static void list_items(struct ui_shell *sh, struct ui_item *it, char lab[][64], 
         } else if (sh->scr == UI_SCR_SETTINGS) {
             k = set_id(sh, k);
             ui_shell_setting_value(sh, k, val[i], sizeof val[i]);
-            uint8_t can = (uint8_t)!(k == UI_SET_FONT && sh->u.t->retro);
+            uint8_t can = (uint8_t)!((k == UI_SET_FONT && sh->u.t->retro) || (k == UI_SET_LOADER && !sh->ops->loader(sh->ops->ctx, 0)));
             if (k == UI_SET_READ && sh->ops->lib->again(sh->ops->lib->ctx, 0, 0, 0)) can |= UI_ITEM_DOES;
             it[i] = (struct ui_item){ UI_ICON_NONE, can,
                                       k == UI_SET_VLIMIT && sh->asked == k && !sh->adj ? "Hearing risk" :
@@ -888,6 +890,7 @@ int ui_shell_help(struct ui_shell *sh, const char *t[2])
         [UI_SET_READ] = { "If songs are missing. Your", "favourites stay." },
         [UI_SET_ABOUT] = { "This player and its firmware.", "" },
         [UI_SET_POWER] = { "Your place in the song is kept.", "" },
+        [UI_SET_LOADER] = { "Lets a computer install firmware.", "The music stops." },
     };
     const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
     if (l && l->help) return l->help(l->ctx, sh->sel[UI_SCR_LIB], t);
@@ -895,6 +898,10 @@ int ui_shell_help(struct ui_shell *sh, const char *t[2])
     if (k < 0) return 0;
     t[0] = help[k][0];
     t[1] = help[k][1];
+    if (k == UI_SET_LOADER) {
+        if (!sh->ops->loader(sh->ops->ctx, 0)) { t[0] = "Connect a computer first."; t[1] = "A charger isn't enough."; }
+        else if (sh->asked == k) { t[0] = "To get out of it, hold Power"; t[1] = "for about 8 seconds."; }
+    }
     if (k == UI_SET_WHEEL && !vals(sh)->wheel) { t[0] = "The wheel is always the volume,"; t[1] = "in lists too."; }
     return 1;
 }
@@ -1568,9 +1575,11 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             sh->first[s] = 0;
             sh->sel[s] = theme_current(sh);
             list_move(sh, 0, 1);
-        } else if (set_sel(sh) == UI_SET_POWER && (ev == UI_EV_OK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
-            if (ev == UI_EV_OK && ask) o->power_off(o->ctx);
-            else sh->asked = ev == UI_EV_OK ? UI_SET_POWER : 0;   /* (Up from the first row lands here: one press is not enough) */
+        } else if ((set_sel(sh) == UI_SET_POWER || set_sel(sh) == UI_SET_LOADER) && (ev == UI_EV_OK || ev == UI_EV_LEFT || ev == UI_EV_RIGHT)) {
+            int ld = set_sel(sh) == UI_SET_LOADER;
+            if (ld && !o->loader(o->ctx, 0)) ;   /* (no computer: the lines below say so) */
+            else if (ev == UI_EV_OK && ask) { if (ld) (void)o->loader(o->ctx, 1); else o->power_off(o->ctx); }
+            else sh->asked = (uint8_t)(ev == UI_EV_OK ? set_sel(sh) : 0);   /* (Up from the first row lands here: one press is not enough) */
             sh->dirty = UI_DIRTY_ALL;
         } else if ((ev == UI_EV_OK || ev == UI_EV_RIGHT) &&
             (set_sel(sh) == ROW_EQB || (set_sel(sh) == UI_SET_EQ && ui_shell_fixed() & 1u) || set_sel(sh) == ROW_KEYS || set_sel(sh) == UI_SET_LONG ||

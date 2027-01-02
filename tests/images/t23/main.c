@@ -213,7 +213,7 @@ _Static_assert(CFG_BUF_T23_BRAPP_SIZE >= sizeof(struct brapp), "browser");
 static struct setapp seta;
 static struct sysapp sysa;
 static volatile uint32_t backlight_pct = 60, screen_off_s = 30;
-static void sys_power_off(void *c);
+static void sys_power_off(void *c, int loader);
 static void sys_policy(void *c, uint32_t off_s, uint32_t bl)
 {
     (void)c;
@@ -389,9 +389,9 @@ static void app_ended(void)
     (void)start_app();
 }
 
-static void sys_power_off(void *c)
+static void sys_power_off(void *c, int loader)
 {
-    (void)c;
+    (void)c; (void)loader;
     log_msg("POWER OFF (APP)");
     base_screen("POWER OFF", "");
     k_sleep(300u * MS);

@@ -190,7 +190,8 @@ static void changed(void *c, uint16_t k) { (void)c; changed_key = k; }
 
 static int powered_off;
 static uint32_t pol_off, pol_bl;
-static void power_off(void *c) { (void)c; powered_off++; }
+static int to_loader;
+static void power_off(void *c, int loader) { (void)c; powered_off++; to_loader = loader; }
 static uint32_t try_bl = 99, try_ms;
 static int try_keep;
 static void light_try(void *c, uint32_t bl, uint32_t ms, int keep) { (void)c; try_bl = bl; try_ms = ms; try_keep = keep; }
@@ -853,13 +854,14 @@ int main(int argc, char **argv)
     sn.resume_in_s = 0;
     sysapp_update(&sya, &sn);
     CHECK(signalled == APP_EV_SYSTEM && ss->resume_in_s == 0);
-    sysapp_versions(&sya, "0.1.0-dev", "my player", "0.2.3-alpha.1");
+    sysapp_versions(&sya, "0.1.0-dev", "my player", "0.2.3-alpha.1", "Japanese");
+    CHECK(SYSI_STATUS_HAS(ss->size, variation) && strcmp(ss->variation, "Japanese") == 0);
     CHECK(SYSI_STATUS_HAS(ss->size, read_errs) && ss->read_errs == 3 && strcmp(ss->kernel, "0.1.0-dev") == 0 &&
           strcmp(ss->product, "0.2.3-alpha.1") == 0 && SYSI_STATUS_HAS(ss->size, name) && strcmp(ss->name, "my player") == 0);
-    sysapp_versions(&sya, "0.1.0-a-very-long-pre-release", 0, 0);   /* cut to fit, NUL-terminated */
+    sysapp_versions(&sya, "0.1.0-a-very-long-pre-release", 0, 0, 0);   /* cut to fit, NUL-terminated */
     CHECK(strlen(ss->kernel) == 15 && ss->product[0] == 0 && ss->name[0] == 0);
-    CHECK(SYSI_STATUS_HAS(ss->size, product_version) && strcmp(ss->kernel_version, "0.1.0-a-very-long-pre-release") == 0 && !ss->product_version[0]);
-    sysapp_versions(&sya, "0.1.0", "x", "2027.12.31-beta.1+build.20270102");   /* 32: one more than fits */
+    CHECK(SYSI_STATUS_HAS(ss->size, product_version) && strcmp(ss->kernel_version, "0.1.0-a-very-long-pre-release") == 0 && !ss->product_version[0] && !ss->variation[0]);
+    sysapp_versions(&sya, "0.1.0", "x", "2027.12.31-beta.1+build.20270102", "");   /* 32: one more than fits */
     CHECK(strcmp(ss->product, "2027.12.31-beta") == 0 && strcmp(ss->product_version, "2027.12.31-beta.1+build.2027010") == 0);
     m = msg(SYSI_POLICY, 60, 80, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
@@ -900,7 +902,20 @@ int main(int argc, char **argv)
     m = msg(SYSI_STATE_LOAD, (uint32_t)(uintptr_t)(region + 3100), 64, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && m.w[1] == 8);
     m = msg(SYSI_POWER_OFF, 0, 0, 0, 0, 0);
-    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && powered_off == 1);
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && powered_off == 1 && !to_loader);
+    /* the boot loader: only in an image that can, and while a computer uses the player */
+    m = msg(SYSI_LOADER, 0, 0, 0, 0, 0);
+    sya.page.usb = SYSI_USB_PC;
+    CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == SYS_ENOSYS && powered_off == 1);
+    sya.page.can |= SYSI_CAN_LOADER;
+    for (unsigned u = SYSI_USB_NONE; u <= SYSI_USB_PC; u++) {
+        sya.page.usb = (uint8_t)u;
+        m = msg(SYSI_LOADER, 0, 0, 0, 0, 0);
+        CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == (u == SYSI_USB_PC ? APP_OK : SYS_EINVAL) && powered_off == (u == SYSI_USB_PC ? 2 : 1));
+    }
+    CHECK(to_loader == 1);
+    sya.page.can &= ~SYSI_CAN_LOADER;
+    sya.page.usb = SYSI_USB_NONE;
     CHECK(SYSI_STATUS_HAS(ss->size, can) && ss->can == SYSI_CAN_POWER_OFF);
     static struct sysapp without;                                     /* an image that cannot switch itself off */
     static struct appsrv srv2;

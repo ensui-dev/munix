@@ -7,6 +7,7 @@
 #include "rknanod/entry.h"
 #include "rknanod/pmu.h"
 #include "munix/kernel.h"
+#include "munix/prio.h"
 #include "munix/port.h"
 #include "munix/port_watch.h"
 #include "munix/rk_kport.h"
@@ -84,7 +85,7 @@ static void beat_entry(void *arg)
     k_wd_register(k_self(), 200u * MS);
     for (;;) { k_sleep(100u * MS); k_wd_checkin(); }
 }
-static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 128, 20 };
+static const struct k_task_def beat_def = { "beat", beat_entry, 0, s_beat, 128, K_PRIO_ALIVE };
 
 void __attribute__((noreturn)) munix_entry(const struct rk_entry_state *st)
 {

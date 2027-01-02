@@ -28,6 +28,7 @@
 #include "rknanod/cru.h"
 #include "munix/confine.h"
 #include "munix/kernel.h"
+#include "munix/prio.h"
 #include "munix/rk_pwm.h"
 #include "munix/ksys.h"
 #include "munix/port.h"
@@ -181,7 +182,7 @@ static struct player_cfg pcfg = {
 /* 4 KiB (6 until 2026-12-28): 2,624 bytes at most in ap30emu (two minutes of random keys over FAT32 cards with WAV, MP3
    and FLAC, a computer connected), 2,700 worked out from the code (looking through an exFAT folder for the next song) */
 static const struct k_task_def player_def = { "player", player_task, &pcfg, (uint32_t *)CFG_BUF_AP30_PLAYER_STACK_BASE,
-                                               CFG_BUF_AP30_PLAYER_STACK_SIZE / 4u, 16 };
+                                               CFG_BUF_AP30_PLAYER_STACK_SIZE / 4u, K_PRIO_SOUND };
 
 static void resume_lookup(int card);
 static int card_attach(void);
@@ -444,7 +445,7 @@ static struct light light;                       /* the brightness: the setting,
 #define LIGHT_AT_START 70u                       /* after a saved 0 */
 static volatile uint32_t screen_off_s = 30;
 static volatile int policy_dirty;                /* the screen-off time changed: the base task applies it */
-static void sys_power_off(void *c);
+static void sys_power_off(void *c, int loader);
 static void sys_light_try(void *c, uint32_t bl, uint32_t ms, int keep)
 {
     (void)c;
@@ -686,7 +687,7 @@ static void iflash_up(void)
 {
     struct line l;
     infl.conf = &infl_conf;                      /* (set here: as an initialiser it would put the struct into .data) */
-    if (inflash_up(&infl, s_iblk, 256, 12)) return;
+    if (inflash_up(&infl, s_iblk, 256, K_PRIO_STORAGE)) return;
     /* the slot the loader booted: PMU_SYS_REG3's low half (platform.md § Boot handoff) */
     uint32_t mark = PMU_REG(PMU_SYS_REG(3)) & 0xFFFFu;
     int err = inflash_slot(&infl, mark == PMU_MARK_FW2);
@@ -729,7 +730,7 @@ static int served(void)
     return !appmem_clear(&amem);
 }
 static struct apprun_conf app_conf = { .name = "ui.mapp", .vm = "wasmvm.mapp", .arena = ARENA, .arena_size = ARENA_SIZE, .guard = GUARD, .sect = sect,
-    .w = DISP_W, .h = DISP_H, .prio = 5, .owner = &t_base, .owner_bits = BIT_APP_END, .log = log_msg,
+    .w = DISP_W, .h = DISP_H, .prio = K_PRIO_APP, .owner = &t_base, .owner_bits = BIT_APP_END, .log = log_msg,
     .clear = app_clear, .started = app_started, .served = served, .written = CFG_AP30_PLAYER_CHECKED_APPS ? rk_dma_writes : 0 };      /* (0: no checked apps) .files: once the slot is read (iflash_up) */
 
 /* ---- the frame buffer while the screen is off (munix/mem.h) ------------------------------------------------------
@@ -847,11 +848,12 @@ static void app_ended(void)
 }
 
 /* an app asked (svc_system.h): the base task does it (power_off), the app waits for a reply that never comes */
-static volatile int power_req;
-static void sys_power_off(void *c)
+static volatile int power_req;                   /* 1 off, 2 to the boot loader */
+static void (*to_loader)(int lit);
+static void sys_power_off(void *c, int loader)
 {
     (void)c;
-    power_req = 1;
+    power_req = 1 + loader;
     for (;;) k_sleep(1000u * MS);
 }
 
@@ -983,16 +985,20 @@ static void battery_off(const char *why)
 }
 
 /* the player switched off by its user: the music down, the place and the settings kept, the power-off screen */
-static void power_off(void) __attribute__((noreturn));
-static void power_off(void)
+static void power_off(int loader) __attribute__((noreturn));
+static void power_off(int loader)
 {
-    log_msg("POWER OFF");
+    log_msg(loader ? "BOOT LOADER" : "POWER OFF");
     if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
     sound_off();
     keep_all();
-    name_screen();
+    if (loader) {
+        base_screen("LOADER MODE", "LEAVE THE CABLE IN");
+        if (fb_home()) { disp_text(60, 136, "TO GET OUT: HOLD POWER 8 S", 0xC618u, 0, 1); disp_flush(); }
+    } else name_screen();
     disp_wait();
     if (light_due) light_on(&light, 1);          /* from a dark screen: the main loop, which would do it, is over */
+    if (loader) { to_loader(1); for (;;) k_sleep(1000u * MS); }
     k_sleep(700u * MS);
     drop_power();
 }
@@ -1122,12 +1128,8 @@ void ap30_usb_state(int up, int computer)
     (void)k_clock_floor(&need_usb, up ? K_CLOCK_FULL : 0u);
     usb_pc = computer;
 }
-void ap30_before_loader(int dark)
-{
-    if (dark) { light_on(&light, 0); return; }
-    if (app.running) { dispapp_revoke(&dispa); (void)apprun_kill(&app); }
-    player_cmd(PLAYER_MUTE, 1);
-}
+void ap30_loader(void) { power_req = 2; k_signal(&t_base, BIT_INPUT); }
+void ap30_loader_way(void (*way)(int lit)) { to_loader = way; ap30_can(SYSI_CAN_LOADER); }
 
 /* ---- the base ------------------------------------------------------------------------------------------------- */
 /* the apps' system page: the battery, USB, the screen, the uptime */
@@ -1147,7 +1149,7 @@ static void panel_entry(void *arg)
     board_screen_init();
     k_signal(&t_base, BIT_PANEL);
 }
-static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_ARENA_BASE, 256, 11 };
+static const struct k_task_def panel_def = { "panel", panel_entry, 0, (uint32_t *)CFG_BUF_AP30_PLAYER_ARENA_BASE, 256, K_PRIO_WORK };
 
 /* the base task looks for the resume point's folder and the font file: on a damaged card that may take for ever, and the
    watchdog would restart the player, each time anew. It gives up 1 s after it last checked in */
@@ -1171,7 +1173,7 @@ static void base_entry(void *arg)
 #endif
     light_init(&light, board_backlight, set.v.backlight, LIGHT_AT_START);
     system_phase(0x10);
-    if (blk_srv_start(&blk, s_blk, 256, 12, cardslot_read, &slot)) log_msg("SD: NO BLOCK SERVER");
+    if (blk_srv_start(&blk, s_blk, 256, K_PRIO_STORAGE, cardslot_read, &slot)) log_msg("SD: NO BLOCK SERVER");
     int card_err = card_up();
     ivol_up();
 #if INFLASH_FILES || CARDSLOT_FILES
@@ -1180,7 +1182,7 @@ static void base_entry(void *arg)
     uint32_t got_panel = 0;
     while (!(got_panel & BIT_PANEL)) { (void)k_wait(BIT_PANEL, 100u * MS, &got_panel); k_wd_checkin(); }
     while (app.task.state != K_EXITED) k_sleep(1u * MS);
-    disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, 13);
+    disp_init((uint16_t *)CFG_BUF_AP30_PLAYER_FB_BASE, DISP_DMA_CH, K_PRIO_SCREEN);
     fb_init();
     int cell_ok = power_start(&power, &pm_ops, &pm_policy_default);
     pm_policy_from_settings();
@@ -1291,7 +1293,7 @@ static void base_entry(void *arg)
         unsigned pe = power_step(&power, t);
         if (power_req || (pe & POWER_HELD)) {
             pm_screen(&power.pm, 1, t);          /* the power-off screen shows, whatever the screen was doing */
-            power_off();
+            power_off(power_req > 1);
         }
         if (pe & POWER_LOW) {
             log_msg("BATTERY LOW");
@@ -1317,9 +1319,9 @@ static uint32_t s_brs[768] __attribute__((aligned(8)));
    files on an exFAT card) */
 static uint32_t s_base[640] __attribute__((aligned(8)));
 static const struct k_task_def srv_def = { "srv", appsrv_task, &srv, (uint32_t *)CFG_BUF_AP30_PLAYER_SRVSTACK_BASE,
-                                            CFG_BUF_AP30_PLAYER_SRVSTACK_SIZE / 4u, 14 };
-static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, 11 };
-static const struct k_task_def base_def = { "base", base_entry, 0, s_base, sizeof s_base / 4u, 10 };
+                                            CFG_BUF_AP30_PLAYER_SRVSTACK_SIZE / 4u, K_PRIO_SERVER };
+static const struct k_task_def brs_def = { "brs", appsrv_task, &srv_brs, s_brs, 768, K_PRIO_WORK };
+static const struct k_task_def base_def = { "base", base_entry, 0, s_base, sizeof s_base / 4u, K_PRIO_MAIN };
 
 void firmware_start(uint32_t core_hz)
 {
@@ -1339,13 +1341,13 @@ void firmware_start(uint32_t core_hz)
     sysapp_init(&sysa, &srv, sys_power_off, sys_policy, 0);
     sysa.stay_paused = sys_stay_paused;
     sysa.light_try = sys_light_try;
-    sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_TITLE, MUNIX_PRODUCT_VERSION);
+    sysapp_versions(&sysa, MUNIX_KERNEL_VERSION, MUNIX_PRODUCT_TITLE, MUNIX_PRODUCT_VERSION, MUNIX_PRODUCT_VARIATION);
 
     k_task_create(&t_srv, &srv_def);
     k_task_create(&t_brs, &brs_def);
     k_task_create(&t_base, &base_def);
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
-    input_init(core_hz, 24, &tm, &t_base, BIT_INPUT);
+    input_init(core_hz, K_PRIO_INPUT, &tm, &t_base, BIT_INPUT);
     clock_points_hold(1u << SD_DMA_CH | 1u << IFLASH_DMA_CH);
     h_clock_low(0);                              /* before USB can say that it needs nothing */
 }

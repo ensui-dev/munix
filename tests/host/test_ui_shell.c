@@ -79,7 +79,7 @@ static int track(void *c, int row, int go)
 }
 static int song_at;                              /* 1 + the playing song's row in the folder */
 static int song_row(void *c, int lib) { (void)c; return lib ? 0 : song_at; }
-static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay, song_row, 0 };
+static const struct ui_shell_ops ops = { 0, ftitle, fcount, fitem, fopen_, fup, pp, skip, volume, prefs_keep, about, 0, 0, off, hdb, act, track, 0, stay, song_row, 0, 0 };
 
 /* settings: a RAM store */
 static uint8_t disk[64 * 512];

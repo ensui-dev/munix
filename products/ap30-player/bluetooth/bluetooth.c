@@ -6,6 +6,7 @@
 #include "munix/btsound.h"
 #include "munix/hooks.h"
 #include "munix/kernel.h"
+#include "munix/prio.h"
 #include "munix/port.h"
 #include "munix/settings.h"
 #include "munix/svc_system.h"
@@ -95,7 +96,7 @@ static void entry(void *arg)
         bso_tick(s, now_ms());
     }
 }
-static const struct k_task_def def = { "bt", entry, 0, 0, sizeof ram->stack / 4u, 10 };
+static const struct k_task_def def = { "bt", entry, 0, 0, sizeof ram->stack / 4u, K_PRIO_MAIN };
 
 /* ---- kept: version, on, level, then the known devices (munix/bt.h). In the main loop, where the store is written */
 #define KEPT 3u

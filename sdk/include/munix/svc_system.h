@@ -28,6 +28,9 @@ enum {
                            SYSI_POLICY, which ends the try. w2 = 0: ends it now. Asked again: the new value and time.
                            w3 = 0, or percent (1-100) + 1: that is what comes back, saved in the same step (its light
                            doesn't show in between). An older system: SYS_EINVAL */
+    SYSI_LOADER = 8,    /* as SYSI_POWER_OFF, but the player restarts into its boot loader, for a computer that installs something
+                           (no reply). Only while a computer uses the player (usb == SYSI_USB_PC in the page), else SYS_EINVAL; the
+                           cable gone by then: a plain restart. SYS_ENOSYS without SYSI_CAN_LOADER in the page's can */
 };
 #define SYSI_TRY_MAX 60000u
 #define SYSI_STATE_MAX 256u
@@ -37,6 +40,7 @@ enum { SYSI_USB_NONE = 0, SYSI_USB_CHARGER, SYSI_USB_PC };
 #define SYSI_CAN_EQ        2u           /* the image has the EQ; without it (or on an older system): show nothing of it */
 #define SYSI_CAN_APPS      8u           /* apps from the card can be listed and opened (munix/svc_apps.h) */
 #define SYSI_CAN_BT        16u          /* music can be heard over Bluetooth (munix/svc_bt.h) */
+#define SYSI_CAN_LOADER    32u          /* SYSI_LOADER */
 #define SYSI_CAN_FAVS      4u           /* the image has favourites, whether or not they can be kept in this run */
 struct sys_status {
     volatile uint32_t seq;              /* odd while the system writes the page */
@@ -58,6 +62,8 @@ struct sys_status {
     uint8_t light, pad4[3];             /* the brightness that shows now, in percent: on trial or not, 0 dark (no event of
                                            its own; appended 2026-12-28) */
     char kernel_version[32], product_version[32];   /* the versions whole (SemVer, D-052), NUL-terminated (appended 2027-01-02) */
+    char variation[16];                 /* what sets this image of the firmware apart from its others ([product] variation), such as "Japanese",
+                                           NUL-terminated; "" for the usual one (appended 2027-01-02) */
 };
 #define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 

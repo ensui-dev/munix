@@ -45,6 +45,10 @@ FILES = {
 }
 
 
+VARIANT = {"kana/component.toml": '[component]\nname = "kana"\nlayer = "service"\nrequires = ["letters"]\n' + OWN,
+           "letters/component.toml": '[component]\nname = "letters"\nlayer = "service"\nhelper = true\nprovides = ["letters"]\n' + OWN,
+           "products/q/image.toml": '[product]\nvariant_of = "products/p/image.toml"\nname = "q"\nimage = "Q.IMG"\nvariation = "Kana"\n'
+                                    'components = ["kana", "letters"]\n'}
 PIECE = {"p/component.toml": '[component]\nname = "load"\nlayer = "service"\nhelper = true\nprovides = ["load"]\nsources = ["load.c"]\n' + OWN
          + '[piece]\nname = "load"\nentries = ["load_it"]\n',
          "free/component.toml": '[component]\nname = "free"\nlayer = "service"\nrequires = ["load"]\n' + OWN, "p/load.c": ""}
@@ -85,6 +89,24 @@ class Small(unittest.TestCase):
         r = self.b.resolve(core.Choice("p", without=["free"]), full=False)
         self.assertEqual({q.name for q in r.removed}, {"free", "load"})
         self.assertEqual([x["name"] for x in r.product["resource"]], ["m.mmod", "ui.mapp"])
+
+    def test_variant(self):
+        """a firmware made from another one (variant_of): without all that it adds, it is that one again"""
+        for f, t in VARIANT.items():
+            os.makedirs(os.path.dirname(os.path.join(self.d, f)), exist_ok=True)
+            with open(os.path.join(self.d, f), "w") as o:
+                o.write(t)
+        named = lambda r: [r.product["product"].get(k) for k in ("name", "image", "variation")]  # noqa: E731
+        r = self.b.resolve(core.Choice("q"), full=False)
+        self.assertEqual(named(r), ["q", "Q.IMG", "Kana"])
+        self.assertEqual(self.b.added("products/q/image.toml", r.parts), ("products/p/image.toml", {"kana", "letters"}))
+        self.assertEqual(named(self.b.resolve(core.Choice("q", without=["free"]), full=False)), ["q", "Q.IMG", "Kana"])
+        r = self.b.resolve(core.Choice("q", "t", ["kana"]), full=False)
+        self.assertEqual({p.name for p in r.removed}, {"kana", "letters"})
+        self.assertEqual(r.product, self.b.resolve(core.Choice("p", "t"), full=False).product)
+        self.assertTrue(r.remade)                # (its figures aren't the variant's)
+        with self.assertRaisesRegex(core.Refused, "own program"):
+            self.b.resolve(core.Choice("q", without=["main"]), full=False)
 
     def with_hardware(self, helper=False):
         """the made-up board gets a clock: zeta needs its driver"""

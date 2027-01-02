@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "config.h"
 #include "munix/kernel.h"
+#include "munix/prio.h"
 #include "munix/system.h"
 #include "munix/board.h"
 #include "munix/screen.h"
@@ -155,11 +156,11 @@ static void main_entry(void *arg)
 
 static struct k_task t_main;
 static uint32_t s_main[1024] __attribute__((aligned(8)));         /* drawing takes about 2 KB of it */
-static const struct k_task_def main_def = { "main", main_entry, 0, s_main, 1024, 10 };
+static const struct k_task_def main_def = { "main", main_entry, 0, s_main, 1024, K_PRIO_MAIN };
 
 void firmware_start(uint32_t core_hz)
 {
     static const struct input_timing tm = INPUT_TIMING_DEFAULT;
     k_task_create(&t_main, &main_def);
-    input_init(core_hz, 24, &tm, &t_main, BIT_INPUT);
+    input_init(core_hz, K_PRIO_INPUT, &tm, &t_main, BIT_INPUT);
 }

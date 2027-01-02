@@ -5,6 +5,7 @@ import copy
 import os
 import sys
 import tempfile
+import tomllib
 import unittest
 
 TOOLS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -123,15 +124,32 @@ class GenChecks(unittest.TestCase):
         def rules(ui, command):
             c = comp("u", generated=[{"files": ["a.c"], "command": command, "deps": ["tools/t.py"], "compile": ["a.c"]}])
             p = {**PRODUCT, **({"ui": ui} if ui is not None else {})}
-            mk = gen.emit_sources_mk(self.resolve([c], product=p), ["u"], "/r", gen_out="/r/b/gen", product_path="p/image.toml")
+            mk = gen.emit_sources_mk(self.resolve([c], product=p), ["u"], "/r", gen_out="/r/b/gen")
             return mk[mk.index("&:") if "&:" in mk else 0:].split("\n")[:2]
         asks, plain = "tools/t.py {tokens} {ui}", "tools/t.py {tokens}"
         dep, cmd = rules({"themes": ["dark"]}, asks)
-        self.assertIn("p/image.toml", dep)
-        self.assertTrue(cmd.endswith("--ui p/image.toml"), cmd)
+        self.assertIn("b/gen/ui.toml", dep)
+        self.assertTrue(cmd.endswith("--ui b/gen/ui.toml"), cmd)
         for ui, command in ((None, asks), ({"themes": ["dark"]}, plain), (None, plain)):
             dep, cmd = rules(ui, command)
-            self.assertNotIn("image.toml", dep + cmd)
+            self.assertNotIn("ui.toml", dep + cmd)
+
+    def test_ui_file(self):
+        """the file those tools read says what the complete description says, a variant's with what it takes over"""
+        ui = {"name": 'A "b" \\ é', "themes": ["dark", "light"], "large_text": False, "chars": {"hero": "0:.", "body": ""},
+              "scene": {"nodes": 16, "arena": 512}}
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (("a", '[product]\nname = "a"\nimage = "A.IMG"\n[ui]\nstyles = ["pixel"]\nlarge_text = false\n'),
+                               ("b", '[product]\nvariant_of = "a/image.toml"\nname = "b"\nimage = "B.IMG"\n[ui]\nlarge_text = true\n')):
+                os.makedirs(os.path.join(tmp, name))
+                with open(os.path.join(tmp, name, "image.toml"), "w") as o:
+                    o.write(text)
+            took = gen.load_image(os.path.join(tmp, "b", "image.toml"), tmp)["ui"]
+        self.assertEqual(took, {"styles": ["pixel"], "large_text": True})
+        for want in (ui, took, {}):
+            cfg = self.resolve([comp("a")])
+            cfg.product = {**cfg.product, "ui": want}
+            self.assertEqual(tomllib.loads(gen.emit_ui(cfg)), {"ui": want})
 
     def test_clean_config_resolves(self):
         cfg = self.resolve([comp("a", uses=["backlight"], pin=[{"pin": "GPIO2_8", "role": "x"}],
@@ -443,6 +461,35 @@ class GenChecks(unittest.TestCase):
             with self.assertRaises(gen.GenError):
                 gen.load_product(f, root)
 
+    def test_variant_of(self):
+        """an image made from another one: what it adds, what it replaces, what is refused"""
+        with tempfile.TemporaryDirectory() as tmp:
+            def put(name, text):
+                os.makedirs(os.path.join(tmp, name), exist_ok=True)
+                with open(os.path.join(tmp, name, "image.toml"), "w") as o:
+                    o.write(text)
+                return os.path.join(tmp, name, "image.toml")
+            base = put("a", '[product]\nname = "a"\nimage = "A.IMG"\nversion = "1.2.3"\nboard = "b"\ncomponents = ["x", "y"]\n'
+                            '[[resource]]\nname = "r"\npiece = "r"\n[options]\n"x.one" = 1\n"x.two" = 2\n[image]\ncode_base = 5\n')
+            head = '[product]\nvariant_of = "a/image.toml"\n'
+            got = gen.load_image(put("b", head + 'name = "b"\nimage = "B.IMG"\ncomponents = ["z"]\n[[resource]]\nname = "s"\npiece = "s"\n'
+                                                 '[options]\n"x.two" = 3\n"z.new" = true\n'), tmp)
+            self.assertEqual(got, {
+                "product": {"name": "b", "image": "B.IMG", "version": "1.2.3", "board": "b", "components": ["x", "y", "z"]},
+                "resource": [{"name": "r", "piece": "r"}, {"name": "s", "piece": "s"}],
+                "options": {"x.one": 1, "x.two": 3, "z.new": True}, "image": {"code_base": 5}})
+            self.assertEqual(gen.variant_adds(os.path.join(tmp, "b", "image.toml")), ("a/image.toml", ["z"]))
+            self.assertIsNone(gen.variant_adds(base))
+            self.assertEqual(gen.load_image(base, tmp), gen.load_toml(base))             # the other one is as it was
+            mine = 'name = "b"\nimage = "B.IMG"\n'
+            for text, why in ((head, "name"), (head + 'name = "b"\nimage = "A.IMG"\n', "image"),
+                              (head + mine + 'components = ["y"]\n', "has these already: y"),
+                              (head + mine + '[[resource]]\nname = "r"\npiece = "q"\n', "has these already: r"),
+                              ('[product]\nvariant_of = "b/image.toml"\nname = "c"\nimage = "C.IMG"\n', "is a variant itself")):
+                with self.assertRaises(gen.GenError) as cm:
+                    gen.load_image(put("c", text), tmp)
+                self.assertIn(why, " ".join(cm.exception.errors))
+
     def test_errors_are_collected(self):
         with self.assertRaises(gen.GenError) as cm:
             self.resolve([comp("a", irq=[irq(99)], pin=[{"pin": "GPIO1_0", "role": "x"}])])
@@ -708,6 +755,9 @@ class ProductTitle(unittest.TestCase):
         class Cfg:
             product = {"product": {"name": "x"}}
         self.assertEqual(gen.product_title(Cfg), "")
+        self.assertEqual(gen.product_title(Cfg, "variation"), "")
+        Cfg.product["product"]["variation"] = "Japanese"
+        self.assertEqual((gen.product_title(Cfg), gen.product_title(Cfg, "variation")), ("", "Japanese"))
         for ok in ("My player", "a", "123456789012345", "R-2 (beta)"):
             Cfg.product["product"]["title"] = ok
             self.assertEqual(gen.product_title(Cfg), ok)

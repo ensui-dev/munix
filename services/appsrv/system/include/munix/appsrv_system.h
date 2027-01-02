@@ -19,7 +19,7 @@ struct sysapp {
     struct appsrv *srv;
     struct sys_status page;
     struct sysapp_now last;
-    void (*power_off)(void *ctx);
+    void (*power_off)(void *ctx, int loader);    /* loader: 1 = SYSI_LOADER */
     void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct);
     void (*stay_paused)(void *ctx);              /* NULL or set after sysapp_init (SYSI_STAY_PAUSED) */
     void (*light_try)(void *ctx, uint32_t backlight_pct, uint32_t ms, int keep);   /* the same (SYSI_LIGHT_TRY).
@@ -33,7 +33,7 @@ struct sysapp {
     uint8_t kept[SYSI_STATE_MAX];
 };
 
-void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *ctx),
+void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *ctx, int loader),
                  void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct), void *ctx);
 /* the launcher: the app now running (its MAPP id); its kept state is offered to it, another's
    isn't, and waits until that app is back */
@@ -41,7 +41,7 @@ void sysapp_app(struct sysapp *a, const char *id, unsigned idlen);
 void sysapp_update(struct sysapp *a, const struct sysapp_now *now);
 /* a part of the image says that it is there (SYSI_CAN_*): after sysapp_init, before the first app starts */
 void sysapp_can(struct sysapp *a, uint32_t can);
-/* for the page, once, after sysapp_init: the kernel's version, the product's name ("" or 0: none) and its version */
-void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product);
+/* for the page, once, after sysapp_init: the kernel's version, the product's name ("" or 0: none), its version and its variation (the same) */
+void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product, const char *variation);
 
 #endif

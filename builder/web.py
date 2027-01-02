@@ -79,7 +79,7 @@ def figures(b, base):
                                  enumerate(zip(("program code", "permanent memory"), rows[key]))]
     out = {"base": b.key(base), "name": res.product["product"]["name"], "image": res.product["product"].get("image", "IMAGE.IMG"),
            "totals": {x.name: x.total for x in b.limits(res) if x.total}, "rows": rows,
-           "parts": [], "always": [], "with": [[p.title, p.name] for p in res.parts if p.follows]}
+           "off": sorted(n for n in b.added(base, res.parts)[1] if n in can), "parts": [], "always": [], "with": [[p.title, p.name] for p in res.parts if p.follows]}
     for p in parts:
         if p.name in linked or p.name in can and p.name in files:
             d = {"id": p.name, "title": p.title, "text": p.text, "licence": p.meta["licence"]}

@@ -4,6 +4,7 @@
    a few seconds), and every task struct each time. Damage ends in a restart that goes on with the music. */
 #include "munix/hooks.h"
 #include "munix/kguard.h"
+#include "munix/prio.h"
 #include "munix/port_watch.h"
 #include "rknanod/entry.h"
 #include "ap30_player.h"
@@ -26,6 +27,6 @@ static SVC_ONCE void start(void)
     (void)port_watch_stores(1, (uint32_t)(uintptr_t)rk_boot_vectors, 7);
     (void)port_watch_stores(2, WATCH_BASE, 12);
     (void)port_watch_stores(3, 0x03054000u, 14);
-    (void)kg_start(6, 100);                      /* one step above the apps: none can keep it from looking */
+    (void)kg_start(K_PRIO_GUARD, 100);           /* one step above the apps: none can keep it from looking */
 }
 SVC_PART(guard, PART_LATE, start);

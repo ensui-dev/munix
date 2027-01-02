@@ -59,8 +59,12 @@ ifneq ($(M),)
 $(foreach d,$(filter-out build,$(patsubst $(M)%/,%,$(wildcard $(M)*/))),$(eval vpath $(d)/% $(M)))
 endif
 
+# the image that this one is a variant of (docs/building.md), if it is one
+VARIANT_OF := $(shell sed -n 's/^variant_of *= *"\([^"]*\)".*/\1/p' $(PRODUCT) 2>/dev/null)
+VARIANT_OF := $(if $(VARIANT_OF),$(or $(wildcard $(VARIANT_OF)),$(M)$(VARIANT_OF)))
+
 # Generated configuration (GNU make re-reads sources.mk once it is built)
-$(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(GEN)/devices.txt $(BUILD)/NOTICE.generated &: $(PRODUCT) $(addprefix $(M),tools/gen.py tools/hardware.py tools/interface_debt.toml \
+$(GEN)/sources.mk $(GEN)/config.h $(GEN)/image.ld $(GEN)/devices.txt $(BUILD)/NOTICE.generated &: $(PRODUCT) $(VARIANT_OF) $(addprefix $(M),tools/gen.py tools/hardware.py tools/interface_debt.toml \
 		NOTICE kernel/include/munix/kernel.h) $(if $(M),$(wildcard NOTICE NOTICE.txt NOTICE.md)) $(MANIFESTS) $(VENDORED)
 	@mkdir -p $(GEN)
 	$(PYTHON) $(M)tools/gen.py $(PRODUCT) $(if $(M),--project .) --out $(GEN) --notice $(BUILD)/NOTICE.generated

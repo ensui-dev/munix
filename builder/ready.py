@@ -263,12 +263,15 @@ def pack(root, bases, out, log=lambda *_: None, projects=()):
         log(f"{name}: building")
         if not b.is_built(name):
             b.build_base(base)
-        builds = [_Build(b, name, b.gen.load_toml(b.path(base)))]
+        builds = [_Build(b, name, b.image(base))]
         res = b.resolve(core.Choice(base, "pack"), full=True)
         heads = index["headers"].setdefault(name if b.project else "", {})
         heads |= b.headers([p.manifest for p in res.parts], res.dirs)
-        change = [p.name for p in res.parts if p.manifest.get("without", {}).get("ui")]
-        for i, w in enumerate(w for n in range(1, len(change) + 1) for w in itertools.combinations(change, n)):
+        # what changes other parts when it is left out, and a variant without all that it adds: built again for each
+        change = [[p.name] for p in res.parts if p.manifest.get("without", {}).get("ui")]
+        adds = b.added(base, res.parts)[1]
+        change += [[p.name for p in res.parts if p.name in adds and not p.follows]] if adds else []
+        for i, w in enumerate([x for c in w for x in c] for n in range(1, len(change) + 1) for w in itertools.combinations(change, n)):
             tag = f"pack-{i}-{name}"[:24]
             r = b.resolve(core.Choice(base, tag, list(w)))
             log(f"{name}: building again without " + ", ".join(w))
@@ -359,7 +362,7 @@ for base in bases:
     r = b.resolve(core.Choice(base, "pack"))
     b.script(r.product, r.cfg, lambda p: note(b.file(p)))
     b.gen.emit_config_h(r.cfg)
-    b.gen.emit_sources_mk(r.cfg, r.dirs, b.root, b.path("v"), b.path("g"), base, b.project)
+    b.gen.emit_sources_mk(r.cfg, r.dirs, b.root, b.path("v"), b.path("g"), b.project)
     isfile = os.path.isfile                      # (the notice only asks whether a licence is there, and counts patches)
     os.path.isfile = lambda p: isfile(p) and (note(p) or True)
     b.notice(r.cfg, r.dirs)

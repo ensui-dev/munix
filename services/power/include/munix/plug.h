@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * What USB power arriving does on the AP30 besides charging (measured with T24, 2026-12-27):
- *  - the headphone output is silent for about 4.5 s, a charger or a computer alike (GPIO0_14 and GPIO1_0 make no difference): the
+ * What USB power arriving does on the AP30 besides charging (measured with T24, 2026-12-27, and T48, 2027-01-02):
+ *  - the headphone output falls silent 0.46 s after the power came and is back after 4.28 to 4.30 s, a charger or a computer alike. No
+ *    line of ours makes a difference (GPIO0_14, GPIO1_0, the amplifier's): the
  *    player is held paused until PLUG_HOLD_MS after the power came and then goes on by itself, so the music loses
  *    next to nothing. Whoever starts it in that time (Play, another song, the first song after the cable) is paused
  *    again: it could not be heard (the user, 2026-12-27);
@@ -14,7 +15,7 @@
 
 #include <stdint.h>
 
-#define PLUG_HOLD_MS  5000u     /* the silence, measured by ear 4.5-4.6 s with the reaction time in it */
+#define PLUG_HOLD_MS  4500u     /* the silence's end, 4296 ms at most in five measured on one player, and 0.2 s more */
 #define PLUG_GHOST_MS 1000u     /* a Power press beginning this close to the power's arrival is not taken */
 #define PLUG_AGAIN_MS 200u      /* a pause that doesn't show is asked for again: a song just opening can't take it yet */
 #define PLUG_LATE_MS  500u      /* Play pressed this soon after the music went on by itself still answers the countdown */

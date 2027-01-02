@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T51: the battery from full to empty and back, logged once a minute on the internal flash (docs/t51.md).
+[component]
+name = "t51"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "adc", "clk", "i2c", "dac", "i2s",
+            "dmac", "coreb-ctl", "mshc", "sdcard", "part", "cfgstore", "board", "power-manager"]
+sources = ["main.c", "coreb.S"]
+include = ["."]
+uses = ["dac_i2c_sda", "dac_i2c_scl", "dac_mute", "dac_power", "gpio2_14_unknown", "amp_enable", "usb_audio_sel"]
+
+# how many times faster every wait is: 1 on the player, 60 for the emulator
+[options.speed]
+type = "int"
+default = 1

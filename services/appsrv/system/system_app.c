@@ -15,7 +15,12 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
         return APP_OK;
     case SYSI_POWER_OFF:
         if (!a->power_off) return SYS_ENOSYS;
-        a->power_off(a->ctx);
+        a->power_off(a->ctx, 0);
+        return APP_OK;
+    case SYSI_LOADER:
+        if (!(a->page.can & SYSI_CAN_LOADER)) return SYS_ENOSYS;
+        if (a->page.usb != SYSI_USB_PC) return SYS_EINVAL;
+        a->power_off(a->ctx, 1);
         return APP_OK;
     case SYSI_POLICY:
         if (!m->w[2] || m->w[2] > 100u) return SYS_EINVAL;  /* it is saved: never 0 */
@@ -55,7 +60,7 @@ static int32_t serve(void *ctx, const struct appsrv_caller *c, k_msg_t *m)
     }
 }
 
-void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *ctx),
+void sysapp_init(struct sysapp *a, struct appsrv *srv, void (*power_off)(void *ctx, int loader),
                  void (*policy)(void *ctx, uint32_t screen_off_s, uint32_t backlight_pct), void *ctx)
 {
     uint8_t *p = (uint8_t *)a;
@@ -85,13 +90,14 @@ static void text(char *d, unsigned n, const char *s)
     for (; s && s[i] && i < n - 1u; i++) d[i] = s[i];
     d[i] = 0;
 }
-void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product)
+void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product, const char *variation)
 {
     text(a->page.kernel, sizeof a->page.kernel, kernel);
     text(a->page.name, sizeof a->page.name, name);
     text(a->page.product, sizeof a->page.product, product);
     text(a->page.kernel_version, sizeof a->page.kernel_version, kernel);
     text(a->page.product_version, sizeof a->page.product_version, product);
+    text(a->page.variation, sizeof a->page.variation, variation);
 }
 
 void sysapp_update(struct sysapp *a, const struct sysapp_now *n)

@@ -36,8 +36,14 @@
 #endif
 /* The scene's size: the nodes of one screen and the bytes for their arguments and texts, twice each. An app (MUNIX_APP)
    is built apart from the product it runs on, so the product's [ui] scene has no effect on it: it has these, or what
-   its own build defines. The app's are smaller, 3.3 KB for 5.0, because its memory is the arena's: the player's fullest screens
-   take 18 nodes and 904 bytes (host tests, with pointers of 8 bytes). One that needs more is drawn whole. */
+   its own build defines; with a header munix/ui_few_nodes.h of its own (empty) it has 26 nodes. The app's are smaller,
+   3.3 KB for 5.0, because its memory is the arena's: the player's fullest screens
+   take 21 nodes. One that needs more is drawn whole. */
+#if !defined(UI_SCENE_NODES) && defined(MUNIX_APP) && defined(__has_include)
+#if __has_include("munix/ui_few_nodes.h")
+#define UI_SCENE_NODES 26
+#endif
+#endif
 #ifndef UI_SCENE_NODES
 #if defined(MUNIX_APP)
 #define UI_SCENE_NODES 32

@@ -80,6 +80,7 @@ extern void (*ap30_app_starts)(const struct app_image *img);     /* a part's, or
 void ap30_apps(const struct ap30_apps *a);       /* before the first app */
 void ap30_log(const char *text);
 void ap30_usb_state(int up, int computer);       /* for the clock and the apps' system page */
-void ap30_before_loader(int dark);               /* a reboot into loader mode follows: 0 apps and sound end, 1 dark */
+void ap30_loader(void);                          /* to the boot loader: everything ends and is saved first */
+void ap30_loader_way(void (*way)(int lit));      /* the part that can go there */
 
 #endif

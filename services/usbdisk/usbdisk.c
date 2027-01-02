@@ -4,6 +4,7 @@
 #include "config.h"
 #include "munix/usbdisk.h"
 #include "munix/kernel.h"
+#include "munix/prio.h"
 #include "munix/board.h"
 #include "munix/rk_usbd.h"
 #include "rknanod/pmu.h"
@@ -62,17 +63,17 @@ static void rd_entry(void *arg)
 static void say(const char *s) { if (conf->log) conf->log(s); }
 static void tell(int u, int computer) { if (conf->state) conf->state(u, computer); }
 
+static volatile uint8_t go;                      /* to the loader: 1 dark, 2 lit */
+void usbdisk_loader(int lit) { go = lit ? 2u : 1u; }
+
 static void reboot_to_loader(void)
 {
-    say("REBOOT TO LOADER: LEAVE THE CABLE IN");
-    if (conf->before_loader) conf->before_loader(0);
     k_sleep(400u * MS);                          /* the host has the CSW */
     rk_usbd_stop();
-    if (conf->before_loader) conf->before_loader(1);
     board_radio_off();
-    board_backlight(0);                          /* black screen: the cue, as stock (and the PWM stopped) */
+    board_backlight(go > 1u ? 100u : 0u);        /* either way a plain level: the restart stops the PWM */
     k_sleep(50u * MS);
-    rk_reboot(PMU_MARK_LOADER_REQ);              /* clocks, resets and the PHY back to reset values first */
+    rk_reboot(rk_usbd_vbus() ? PMU_MARK_LOADER_REQ : 0u);   /* clocks, resets and the PHY back to reset values first */
 }
 
 static void usb_entry(void *arg)
@@ -80,7 +81,7 @@ static void usb_entry(void *arg)
     (void)arg;
     usbmsc_init(&msc, &io, conf->luns, conf->nluns, conf->serial);
     int vbus = 0, computer = 0;
-    uint32_t vbus_since = 0;
+    uint32_t vbus_since = 0, asked = 0;
     for (;;) {
         uint32_t got = 0;
         (void)k_wait(BIT_USB | BIT_READ_DONE | BIT_BUFS, (up ? (msc.retry ? 2u : 20u) : 200u) * MS, &got);
@@ -99,7 +100,14 @@ static void usb_entry(void *arg)
             if (up) usbmsc_media_changed(&msc, i);
         }
         if (up) (void)usbmsc_retry(&msc);
-        if (msc.reboot_loader && msc.state == MSC_IDLE) reboot_to_loader();
+        if (msc.reboot_loader == 1u && msc.state == MSC_IDLE) {
+            msc.reboot_loader = 2;
+            asked = t;
+            say("REBOOT TO LOADER: LEAVE THE CABLE IN");
+            if (conf->loader) conf->loader();
+            else go = 1;
+        }
+        if (go || (msc.reboot_loader > 1u && t - asked >= USBDISK_LOADER_MS)) reboot_to_loader();
         int v = rk_usbd_vbus();
         if (v != vbus) { vbus = v; vbus_since = t; }
         if (vbus && !up && t - vbus_since >= VBUS_STABLE_MS) {
@@ -123,9 +131,9 @@ static void usb_entry(void *arg)
 }
 
 /* the stacks are in PMU-SRAM: neither runs a hot loop */
-static const struct k_task_def usb_def = { "usb", usb_entry, 0, (uint32_t *)CFG_BUF_USBDISK_STACKS_BASE, STACK_WORDS, 15 };
+static const struct k_task_def usb_def = { "usb", usb_entry, 0, (uint32_t *)CFG_BUF_USBDISK_STACKS_BASE, STACK_WORDS, K_PRIO_USB };
 static const struct k_task_def rd_def = { "usbrd", rd_entry, 0, (uint32_t *)CFG_BUF_USBDISK_STACKS_BASE + STACK_WORDS,
-                                          STACK_WORDS, 12 };
+                                          STACK_WORDS, K_PRIO_STORAGE };
 
 void usbdisk_start(const struct usbdisk_conf *c)
 {

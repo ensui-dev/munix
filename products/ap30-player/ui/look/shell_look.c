@@ -119,6 +119,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
             else if (set == UI_SET_READ) act = w.it[w.sel - w.first].enabled & UI_ITEM_DOES ? "START" : 0;       /* (it reads already) */
             else if (set == UI_SET_POWER) act = "OFF";
             else if (set >= 0 && !w.it[w.sel - w.first].enabled) act = 0;                /* (the line below says why) */
+            else if (set == UI_SET_LOADER) act = "RESTART";
             else if (set >= 0 && set != UI_SET_THEME && set != UI_SET_EQ && set != UI_SET_EQB && set != UI_SET_KEYS && set != UI_SET_LONG && set != UI_SET_ABOUT) act = "CHANGE";
             else if (sh->scr == UI_SCR_TRACK && !no && w.val[w.sel - w.first][0] && !(w.it[w.sel - w.first].enabled & UI_ITEM_OPENS)) act = "CHANGE";
             if (act) add(&f, sh, UI_KEY_A, act);

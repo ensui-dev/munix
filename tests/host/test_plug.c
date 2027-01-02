@@ -7,6 +7,8 @@
 static int checks, fails;
 #define CHECK(c) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
 
+#define HOLD PLUG_HOLD_MS
+
 static void run(uint32_t t0)
 {
     struct plug p = { 0 };
@@ -20,7 +22,7 @@ static void run(uint32_t t0)
     unsigned last = 5, seen = 1, resumes = 0;
     for (uint32_t d = 100; d <= 7000; d += 50) {
         int r = plug_tick(&p, 1, 0, resumes ? 0 : 1, 1, t + d);
-        if (r == PLUG_RESUME) { resumes++; CHECK(d == 5000); }
+        if (r == PLUG_RESUME) { resumes++; CHECK(d == HOLD); }
         else CHECK(r == PLUG_NONE);
         unsigned s = plug_resume_in_s(&p, t + d);
         if (s != last) { CHECK(s == last - 1u); last = s; seen++; }
@@ -39,7 +41,7 @@ static void run(uint32_t t0)
     resumes = 0;
     for (uint32_t d = 1600; d < 9000; d += 50) {
         int r = plug_tick(&p, 1, 1, !resumes, 1, t + d);
-        CHECK(r == (d == 5050 ? PLUG_RESUME : PLUG_NONE));
+        CHECK(r == (d == HOLD + 50 ? PLUG_RESUME : PLUG_NONE));
         resumes |= r == PLUG_RESUME;
     }
     /* "stay paused" 2 s in: nothing goes on by itself; Play at 3 s is held for the rest again */
@@ -50,9 +52,9 @@ static void run(uint32_t t0)
         (void)plug_tick(&p, 1, 1, 1, 1, t + 100);
         CHECK(plug_stay(&p, t + 2000) == PLUG_NONE && plug_resume_in_s(&p, t + 2000) == 0);
         for (uint32_t d = 2050; d < 3000; d += 50) CHECK(plug_tick(&p, 1, 1, 1, 1, t + d) == PLUG_NONE);
-        if (again) CHECK(plug_tick(&p, 1, 1, 0, 1, t + 3000) == PLUG_PAUSE && plug_resume_in_s(&p, t + 3000) == 3);
+        if (again) CHECK(plug_tick(&p, 1, 1, 0, 1, t + 3000) == PLUG_PAUSE && plug_resume_in_s(&p, t + 3000) == 2);
         for (uint32_t d = 3050; d < 9000; d += 50)
-            CHECK(plug_tick(&p, 1, 1, !again || d <= 5050, 1, t + d) == (again && d == 5050 ? PLUG_RESUME : PLUG_NONE));
+            CHECK(plug_tick(&p, 1, 1, !again || d <= HOLD + 50, 1, t + d) == (again && d == HOLD + 50 ? PLUG_RESUME : PLUG_NONE));
     }
     /* "stay paused" before the pause shows: still asked for, then left alone; also when it never shows */
     for (int shows = 0; shows < 2; shows++) {
@@ -66,10 +68,10 @@ static void run(uint32_t t0)
     t += 20000;
     (void)plug_tick(&p, 0, 1, 0, 1, t);
     (void)plug_tick(&p, 1, 1, 0, 1, t + 50);
-    CHECK(plug_tick(&p, 1, 1, 1, 1, t + 5050) == PLUG_RESUME);
+    CHECK(plug_tick(&p, 1, 1, 1, 1, t + HOLD + 50) == PLUG_RESUME);
     struct plug r2 = p;
-    CHECK(plug_stay(&p, t + 5400) == PLUG_PAUSE && plug_stay(&p, t + 5450) == PLUG_NONE);
-    CHECK(plug_stay(&r2, t + 5600) == PLUG_NONE);
+    CHECK(plug_stay(&p, t + HOLD + 400) == PLUG_PAUSE && plug_stay(&p, t + HOLD + 450) == PLUG_NONE);
+    CHECK(plug_stay(&r2, t + HOLD + 600) == PLUG_NONE);
     /* no card: a player that still shows itself as playing is not paused */
     t += 20000;
     (void)plug_tick(&p, 0, 1, 0, 0, t);
@@ -81,15 +83,15 @@ static void run(uint32_t t0)
     (void)plug_tick(&p, 1, 1, 1, 1, t + 100);
     for (uint32_t d = 1000; d < 1400; d += 50) CHECK(plug_tick(&p, 1, 0, 0, 1, t + d) == PLUG_NONE && plug_resume_in_s(&p, t + d));
     CHECK(plug_tick(&p, 1, 1, 0, 1, t + 1400) == PLUG_PAUSE);
-    CHECK(plug_tick(&p, 1, 1, 1, 1, t + 5049) == PLUG_NONE && plug_tick(&p, 1, 1, 1, 1, t + 5050) == PLUG_RESUME);
-    /* nothing played when the power came; a song started 3 s later waits for the rest; one started after 5 s doesn't */
+    CHECK(plug_tick(&p, 1, 1, 1, 1, t + HOLD + 49) == PLUG_NONE && plug_tick(&p, 1, 1, 1, 1, t + HOLD + 50) == PLUG_RESUME);
+    /* nothing played when the power came; a song started 3 s later waits for the rest; one started after the time doesn't */
     for (int late = 0; late < 2; late++) {
-        uint32_t st = late ? 5100 : 3000;
+        uint32_t st = late ? HOLD + 100u : 3000u;
         t += 20000;
         (void)plug_tick(&p, 0, late, late, 1, t);
         for (uint32_t d = 0; d < st; d += 50) CHECK(plug_tick(&p, 1, late, late, 1, t + d) == PLUG_NONE && !plug_resume_in_s(&p, t + d));
         CHECK(plug_tick(&p, 1, 1, 0, 1, t + st) == (late ? PLUG_NONE : PLUG_PAUSE) && plug_resume_in_s(&p, t + st) == (late ? 0 : 2));
-        for (uint32_t d = st + 50; d < 9000; d += 50) CHECK(plug_tick(&p, 1, 1, !late && d <= 5000, 1, t + d) == (!late && d == 5000 ? PLUG_RESUME : PLUG_NONE));
+        for (uint32_t d = st + 50; d < 9000; d += 50) CHECK(plug_tick(&p, 1, 1, !late && d <= HOLD, 1, t + d) == (!late && d == HOLD ? PLUG_RESUME : PLUG_NONE));
     }
     /* the card out during the hold: no resume, also with the card back */
     t += 20000;
@@ -104,14 +106,14 @@ static void run(uint32_t t0)
     CHECK(plug_tick(&p, 1, 1, 0, 1, t + 50) == PLUG_PAUSE);
     CHECK(plug_tick(&p, 0, 1, 1, 1, t + 2050) == PLUG_NONE && plug_resume_in_s(&p, t + 2050) == 3);
     CHECK(plug_tick(&p, 1, 1, 1, 1, t + 3050) == PLUG_NONE && plug_resume_in_s(&p, t + 3050) == 5);
-    CHECK(plug_tick(&p, 1, 1, 1, 1, t + 8000) == PLUG_NONE);
-    CHECK(plug_tick(&p, 1, 1, 1, 1, t + 8050) == PLUG_RESUME);
+    CHECK(plug_tick(&p, 1, 1, 1, 1, t + 3000 + HOLD) == PLUG_NONE);
+    CHECK(plug_tick(&p, 1, 1, 1, 1, t + 3050 + HOLD) == PLUG_RESUME);
     /* Play just after the music went on by itself: dropped with its release, once; later it pauses as always */
-    CHECK(plug_late_play(&p, 1, t + 8030) == 1 && plug_late_play(&p, 0, t + 8150) == 1);
-    CHECK(plug_late_play(&p, 1, t + 8550) == 1 && plug_late_play(&p, 0, t + 9000) == 1);
-    CHECK(plug_late_play(&p, 1, t + 8551) == 0 && plug_late_play(&p, 0, t + 8700) == 0);
-    (void)plug_tick(&p, 1, 1, 0, 1, t + 8600);
-    CHECK(plug_late_play(&p, 1, t + 8600) == 0);
+    CHECK(plug_late_play(&p, 1, t + 3030 + HOLD) == 1 && plug_late_play(&p, 0, t + 3150 + HOLD) == 1);
+    CHECK(plug_late_play(&p, 1, t + 3550 + HOLD) == 1 && plug_late_play(&p, 0, t + 4000 + HOLD) == 1);
+    CHECK(plug_late_play(&p, 1, t + 3551 + HOLD) == 0 && plug_late_play(&p, 0, t + 3700 + HOLD) == 0);
+    (void)plug_tick(&p, 1, 1, 0, 1, t + 3600 + HOLD);
+    CHECK(plug_late_play(&p, 1, t + 3600 + HOLD) == 0);
     /* a player that never pauses: asked now and then, and left alone afterwards */
     t += 20000;
     (void)plug_tick(&p, 0, 1, 0, 1, t);
@@ -119,9 +121,9 @@ static void run(uint32_t t0)
     for (uint32_t d = 50; d < 9000; d += 50) {
         int r = plug_tick(&p, 1, 1, 0, 1, t + d);
         asked += r == PLUG_PAUSE;
-        CHECK(r != PLUG_PAUSE || d < 5050);
+        CHECK(r != PLUG_PAUSE || d < HOLD + 50);
     }
-    CHECK(asked == 25);
+    CHECK(asked == (HOLD + PLUG_AGAIN_MS - 1u) / PLUG_AGAIN_MS);
 
     /* the wheel press nobody made: T24's two pulses, one just before the power is seen, and real presses */
     static const struct { int press, drop; } g[] = { { 4, 1 }, { 178, 1 }, { -40, 1 }, { 1000, 1 }, { 1100, 0 },
@@ -159,17 +161,18 @@ static void toggles(void)
             uint32_t t = t0 + 10 + d;
             if (cmd && t == cmd_at) { cmd = 0; if (out) paused = !paused; }
             if (opening && t == open_at) { opening = 0; out = 1; }
-            if (presses && d > 200 && d < 4400 && d >= next && !rnd(1500)) {
+            if (presses && d > 200 && d < HOLD - 600u && d >= next && !rnd(1500)) {
                 presses--;
                 next = d + 100u;                 /* (a finger; twice within one look of the base is no press at all) */
-                if (rnd(2)) { paused = 0; out = 0; opening = 1; open_at = t + 5 + rnd(150); wants = 1; }     /* another song */
+                if (rnd(2)) { paused = 0; out = 0; opening = 1; open_at = t + 5 + rnd(150); wants = 1;
+                    next = d + 300u; }           /* another song (Play while it opens, or just after, does pause it) */
                 else if (!cmd) { cmd = 1; cmd_at = t + lag; wants = 1; }                                     /* Play */
             }
             if (d % 10 == 0) {
                 int r = plug_tick(&p, 1, out, paused, 1, t);
                 if ((r == PLUG_PAUSE && !paused) || (r == PLUG_RESUME && paused)) if (!cmd) { cmd = 1; cmd_at = t + lag; }
             }
-            if (d < 5000 && out && !paused) runs++;
+            if (d < HOLD && out && !paused) runs++;
         }
         CHECK(paused == !wants);
         CHECK(runs <= 4u * (lag + 220u));
