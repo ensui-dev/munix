@@ -122,4 +122,4 @@ def image(b, base, without):
         data = f.read()
     got = {x.name: x.used for x in b.limits(r, path)}
     return {"path": path, "name": os.path.basename(path), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
-            "program code": got["program code"], "permanent memory": got["permanent memory"]}
+            "program code": got["program code"], "permanent memory": got["permanent memory"], "notice": b.notice(r.cfg, r.dirs)}

@@ -18,6 +18,7 @@ Every figure carries its state: "measured" (read from a finished build of exactl
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import importlib.util
 import io
@@ -570,6 +571,7 @@ class Builder:
         stamp = self.path("build", name, STAMP)
         if os.path.exists(stamp):                # (what is there from now on belongs to this choice, finished or not)
             os.remove(stamp)
+        files[f"build/{name}/NOTICE.generated"] = None
         script, read = self.script(prod, cfg)
         try:
             out, over = link.link(script, list(path), lambda p: self.ready.read(path[p]) if p in path else read(p)), None
@@ -577,7 +579,7 @@ class Builder:
             out, over = e.linked, {w: e.over[r] for r, w in self.REGIONS if r in e.over}
         except link.LinkError as e:
             raise Refused(["The parts could not be joined:", str(e)]) from None
-        for p, data in [(p, self.ready.read(f)) for p, f in files.items()] + [(f"build/{name}/{name}.map", out.map().encode())] \
+        for p, data in [(p, self.ready.read(f) if f else self.notice(cfg, dirs).encode()) for p, f in files.items()] + [(f"build/{name}/{name}.map", out.map().encode())] \
                 + ([] if over else [(f"build/{name}/{name}.elf", out.elf())]):
             os.makedirs(os.path.dirname(self.path(p)), exist_ok=True)
             with open(self.path(p), "wb") as o:
@@ -594,6 +596,12 @@ class Builder:
                 raise Refused(said.getvalue().splitlines())
         with open(stamp, "w") as f:
             json.dump({"source": self.ready.source}, f)
+
+    def notice(self, cfg, dirs):
+        """whose work is in the image and under what licence: the text the build writes to NOTICE.generated (tools/gen.py)"""
+        every, where = self.gen.with_app_parts(cfg.components, dirs)
+        return self.gen.emit_notice(dataclasses.replace(cfg, components=every), self.root, self.project,
+                                    self.gen.of_project(every, where, self.root, self.project))
 
     def _joined(self, out, path, v, devices):
         """the checks the Makefile makes on a linked program: the stack a system call needs, and the interrupts"""

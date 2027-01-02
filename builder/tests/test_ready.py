@@ -279,7 +279,12 @@ class Real(unittest.TestCase):
                             finally:
                                 os.environ["PATH"] = path
                         self.assertEqual(*got)
-                        if isinstance(got[0], str):      # the stack check says the same of both, to the word
+                        if isinstance(got[0], str):      # the notices and the stack check say the same of both, to the word
+                            notices = []
+                            for x in (b, w):
+                                with open(x.path("build/ready-test/NOTICE.generated"), encoding="utf-8") as f:
+                                    notices.append(f.read())
+                            self.assertEqual(*notices)
                             with open(b.path("build/ready-test/ready-test.lst")) as f:
                                 known = b.stackcheck.facts(b.stackcheck.parse(f.read()))
                             r = b.resolve(core.Choice(base, "ready-test", without))

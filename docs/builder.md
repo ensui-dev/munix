@@ -68,7 +68,7 @@ A part linked into the firmware needs a build, or a folder of ready-made parts.
 ## Ready-made parts
 `pack` compiles each firmware once and puts every compiled piece into a folder, with the manifests and tools the checks
 read: `DIR/munix`. With `--root DIR/munix` (or from that folder itself) the builder then joins a choice instead of compiling it: about a
-second, no compiler, the same file. That is how the builder can run in a browser, on the user's own computer.
+second, no compiler, the same file, and beside it the same `NOTICE.generated` (whose work is in the image, under what licence). That is how the builder can run in a browser, on the user's own computer.
 
 `--with FOLDER`, as often as you like, takes along a firmware that lies outside MUNIX. Its own files go to
 `DIR/projects/<its folder's name>/`; MUNIX's files and equal pieces are there once. To join from such a pack, name both:

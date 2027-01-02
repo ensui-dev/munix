@@ -360,6 +360,13 @@ for base in bases:
     b.script(r.product, r.cfg, lambda p: note(b.file(p)))
     b.gen.emit_config_h(r.cfg)
     b.gen.emit_sources_mk(r.cfg, r.dirs, b.root, b.path("v"), b.path("g"), base, b.project)
+    isfile = os.path.isfile                      # (the notice only asks whether a licence is there, and counts patches)
+    os.path.isfile = lambda p: isfile(p) and (note(p) or True)
+    b.notice(r.cfg, r.dirs)
+    os.path.isfile = isfile
+    for d in {c["component"].get("vendor_dir") for c in b.gen.with_app_parts(r.cfg.components, r.dirs)[0]} - {None}:
+        for p in b.gen.vendor_patches(os.path.join(b.root, d)):
+            note(p)
 seen = {(i, re.sub(r"__pycache__/(\w+)\.[^/]*$", r"\1.py", p)) for i, p in seen}      # (a module read from Python's cache)
 print(json.dumps(sorted(x for x in seen if not x[1].startswith("build/"))))
 """
