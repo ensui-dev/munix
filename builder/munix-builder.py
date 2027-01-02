@@ -10,6 +10,7 @@
     munix-builder.py image  FIRMWARE|CHOICE.toml   build the image
 
     munix-builder.py pack   FIRMWARE ... --out FOLDER   compile once, so that choices can be joined without a compiler
+                            --with FOLDER               also a firmware that lies outside MUNIX (can be repeated)
 
 A firmware in a folder of its own: start it there, or give --project FOLDER. FIRMWARE can be left out when there is only one.
 show, choose and image take --without PART,PART and --name NAME; show and choose take --save CHOICE.toml.
@@ -168,12 +169,15 @@ def cmd_image(b, a):
 
 
 def cmd_pack(b, a):
-    ready.pack(b, a.firmware, a.out, print)
+    if not a.firmware + a.projects:
+        raise core.Refused(["Name a firmware, or a folder with --with."])
+    index = ready.pack(b, a.firmware, a.out, print, a.projects)
     if a.figures:
-        w = core.Builder(a.out)
+        w = core.Builder(os.path.join(a.out, ready.MUNIX))
         with open(a.figures, "w", encoding="utf-8") as f:
-            json.dump([web.figures(w, x) for x in a.firmware], f, separators=(",", ":"), ensure_ascii=False)
-        shutil.rmtree(os.path.join(a.out, "build"), ignore_errors=True)
+            json.dump([web.figures(w, x) for x in index["firmwares"]], f, separators=(",", ":"), ensure_ascii=False)
+        for x in index["firmwares"]:
+            shutil.rmtree(w.at(x)[0].path("build"), ignore_errors=True)
     print(f"Ready-made parts: {a.out}")
 
 
@@ -185,7 +189,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("firmwares").set_defaults(fn=cmd_firmwares)
     p = sub.add_parser("pack", help="compile firmwares once, so that choices can be joined without a compiler")
-    p.add_argument("firmware", nargs="+")
+    p.add_argument("firmware", nargs="*")
+    p.add_argument("--with", dest="projects", action="append", default=[], metavar="FOLDER", help="also a firmware outside MUNIX (can be repeated)")
     p.add_argument("--out", required=True, metavar="FOLDER")
     p.add_argument("--figures", metavar="FILE.json", help="also work out every combination's figures, for a page")
     p.set_defaults(fn=cmd_pack)

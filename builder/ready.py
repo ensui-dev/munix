@@ -2,7 +2,7 @@
 # Copyright (c) the MUNIX contributors
 """Ready-made parts: a firmware's compiled objects, so that a choice can be joined without a compiler.
 
-pack() makes a folder that is a small copy of the repository: what the build's checks read (manifests, tools, linker
+pack() makes a folder whose munix/ is a small copy of the repository: what the build's checks read (manifests, tools, linker
 scripts) and, in ready/, every compiled piece, stripped of debug information and named by its hash. With such a folder
 as its root the builder (core.py) joins instead of compiling; everything else it does is the same code.
 
@@ -27,6 +27,7 @@ import tempfile
 import link
 
 INDEX = "ready/index.json"
+PROJECTS, MUNIX = "projects", "munix"             # in a pack: a folder for each firmware that lies outside MUNIX, beside MUNIX itself
 WORD = re.compile(r"[A-Za-z_]\w*")
 
 
@@ -54,7 +55,8 @@ def recipes(mk, gen, product):
     out = {}
     for files, cmd in re.findall(r"^(\S.*?) &: .*\n\t(.*)$", mk.replace(gen + "/", "GEN/"), re.M):
         for f in files.split():
-            out[f] = sha(re.sub(r"--ui \S+", lambda _: "--ui " + look, cmd))
+            # ($(M): gen.py puts it before a file of MUNIX that it finds there, and a pack doesn't have them all)
+            out[f] = sha(re.sub(r"--ui \S+", lambda _: "--ui " + look, cmd.replace("$(M)", "")))
     return out
 
 
@@ -103,7 +105,7 @@ class Ready:
 class _Build:
     """what one finished build folder was compiled from"""
     def __init__(self, b, name, product, known=None):
-        self.root, self.dir = b.root, f"build/{name}"
+        self.b, self.root, self.dir = b, b.home, f"build/{name}"
         self.gen = f"{self.dir}/gen"
         self.config = self.text(f"{self.gen}/config.h")
         self.mk = self.text(f"{self.gen}/sources.mk")
@@ -117,6 +119,10 @@ class _Build:
         with open(os.path.join(self.root, p), encoding="utf-8", errors="replace") as f:
             return f.read()
 
+    def source(self, name):
+        """a source by its name in the build, as a path for the folder make runs in"""
+        return os.path.relpath(self.b.file(name), self.root)
+
     def words(self, p):
         if p not in self._words:
             self._words[p] = set(WORD.findall(self.text(p)))
@@ -129,7 +135,7 @@ class _Build:
             t = self.text(d)
         else:                                    # (an assembler file: the Makefile writes no list for it)
             t = subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "gcc", "-M", "-mcpu=cortex-m3", "-mthumb",
-                                "-nostdinc", *flags, src], cwd=self.root, capture_output=True, text=True, check=True).stdout
+                                "-nostdinc", *(f"-I{self.source(x[2:])}" if x[:2] == "-I" else x for x in flags), self.source(src)], cwd=self.root, capture_output=True, text=True, check=True).stdout
         return [os.path.normpath(x) for x in t.replace("\\\n", " ").split("\n")[0].partition(": ")[2].split()]
 
     def needs(self, objs):
@@ -217,15 +223,28 @@ def joined(out, stacks):
     return known, sorted(n for n, a, _, info, _ in out.symbols if info & 15 == link.T_FUNC and a & ~1 not in known)
 
 
-def pack(b, bases, out, log=lambda *_: None):
-    """b: core.Builder on the repository. out: a new folder."""
+def pack(root, bases, out, log=lambda *_: None, projects=()):
+    """root: core.Builder on MUNIX. bases: firmwares in it; projects: folders of firmwares outside it, each with its
+    image.toml. out: a new folder. munix/ gets a copy of what the checks read of MUNIX and, in ready/, the compiled pieces
+    of all; projects/<its folder's name>/ each project's own files."""
     import core
-    if b.project:
-        raise core.Refused(["Ready-made parts of a firmware outside MUNIX's folder can't be made yet."])
+    if root.project:
+        raise core.Refused(["Name the firmware's folder with --with: parts are made from MUNIX's side."])
     if os.path.exists(out) and os.listdir(out):
         raise core.Refused([f"{out} isn't empty"])
+    jobs = [(root, root.find_base(x)) for x in bases]
+    for p in projects:
+        b = core.Builder(root.root, p)
+        jobs.append((b, b.find_base("image.toml")))
+    for what, names in (("folders", [b.build_name(x) for b, x in jobs]), ("firmwares", [b.bases()[x]["name"] for b, x in jobs])):
+        twice = sorted({n for n in names if names.count(n) > 1})
+        if twice:
+            raise core.Refused([f"Two {what} have the same name: " + ", ".join(twice)])
+    beside, out = os.path.join(out, PROJECTS), os.path.join(out, MUNIX)
     os.makedirs(os.path.join(out, "ready"), exist_ok=True)
-    index = {"version": 2, "headers": {}, "stack": {}, "source": b.source_id(), "epoch": os.environ.get("SOURCE_DATE_EPOCH"), "firmwares": {}}
+    ids = [b.source_id() for b, _ in jobs]
+    index = {"version": 3, "headers": {}, "stack": {}, "source": ids[0] if len(set(ids)) == 1 else hashlib.sha256(" ".join(ids).encode()).hexdigest(),
+             "epoch": os.environ.get("SOURCE_DATE_EPOCH"), "firmwares": {}}
     stored = {}
 
     def put(data):
@@ -239,15 +258,15 @@ def pack(b, bases, out, log=lambda *_: None):
     def read(p):
         with open(b.path(p), "rb") as f:
             return f.read()
-    bases = [b.find_base(x) for x in bases]
-    for base in bases:
+    for b, base in jobs:
         name = b.build_name(base)
         log(f"{name}: building")
         if not b.is_built(name):
             b.build_base(base)
         builds = [_Build(b, name, b.gen.load_toml(b.path(base)))]
         res = b.resolve(core.Choice(base, "pack"), full=True)
-        index["headers"] |= b.headers([p.manifest for p in res.parts], res.dirs)
+        heads = index["headers"].setdefault(name if b.project else "", {})
+        heads |= b.headers([p.manifest for p in res.parts], res.dirs)
         change = [p.name for p in res.parts if p.manifest.get("without", {}).get("ui")]
         for i, w in enumerate(w for n in range(1, len(change) + 1) for w in itertools.combinations(change, n)):
             tag = f"pack-{i}-{name}"[:24]
@@ -257,9 +276,9 @@ def pack(b, bases, out, log=lambda *_: None):
             os.makedirs(os.path.dirname(b.path(rel)), exist_ok=True)
             b.gen.write_if_changed(b.path(rel), core.to_toml(r.product))
             # it may be too large to link: only its pieces are wanted (each must be there, see below)
-            subprocess.run(["make", "-k", f"-j{core.JOBS}", f"PRODUCT={rel}"], cwd=b.root, capture_output=True)
+            subprocess.run(b.make(rel, "-k"), cwd=b.home, capture_output=True)
             builds.append(_Build(b, tag, r.product, builds[0].known))
-        fw = index["firmwares"][base] = {"macros": sorted(builds[0].macros), "incs": sorted(set(builds[0].v["GEN_INCS"].replace(builds[0].gen + "/", "GEN/").split())),
+        fw = index["firmwares"][b.key(base)] = {"macros": sorted(builds[0].macros), "incs": sorted(set(builds[0].v["GEN_INCS"].replace(builds[0].gen + "/", "GEN/").split())),
                                          "objects": {}, "apps": {}, "modules": {}, "data": {}, "first": None}
 
         def add(kind, key, needs, data):
@@ -283,7 +302,7 @@ def pack(b, bases, out, log=lambda *_: None):
                 embedded.append(n)
             for o, (key, srcs) in linked(v, os.path.basename(x.dir)).items():
                 n = x.needs([(f"{x.dir}/obj/{s}.o", s, inc("GEN_INCS")) for s in srcs])
-                if any(s.endswith(".S") and ".incbin" in x.text(s) for s in srcs):
+                if any(s.endswith(".S") and ".incbin" in x.text(x.source(s)) for s in srcs):
                     n = _both([n] + embedded)
                 data = _strip(b.path(o))
                 add("objects", key, n, data)
@@ -303,21 +322,47 @@ def pack(b, bases, out, log=lambda *_: None):
     with open(os.path.join(out, INDEX), "w", encoding="utf-8") as f:
         json.dump(index, f, separators=(",", ":"), sort_keys=True)
     # what the checks read: found by letting them run once
-    for p in sorted(_files(b, bases, index["headers"])):
-        os.makedirs(os.path.dirname(os.path.join(out, p)), exist_ok=True)
-        shutil.copyfile(b.path(p), os.path.join(out, p))
+    for b in dict.fromkeys(b for b, _ in jobs):
+        for top, p in sorted(_files(b, [x for y, x in jobs if y is b], index["headers"][os.path.basename(b.project) if b.project else ""])):
+            to = os.path.join(beside, os.path.basename(b.project), p) if top else os.path.join(out, p)
+            os.makedirs(os.path.dirname(to), exist_ok=True)
+            shutil.copyfile(os.path.join(b.project if top else b.root, p), to)
     return index
 
 
+READS = r"""
+import sys, os, re, json
+root, project, *bases = sys.argv[1:]
+tops = [os.path.realpath(x) for x in (root, project) if x]
+seen = set()
+def note(path):
+    p = os.path.realpath(path)
+    for i, top in enumerate(tops):               # (MUNIX first: it may lie in the project)
+        if p.startswith(top + "/"):
+            seen.add((i, p[len(top) + 1:]))
+            return
+def hook(e, a):
+    if e == "open" and isinstance(a[0], str) and os.path.isfile(a[0]):
+        note(a[0])
+sys.addaudithook(hook)
+sys.dont_write_bytecode = True
+sys.path.insert(0, root + "/builder")
+import core, ready, link, web
+b = core.Builder(root, project or None)
+b._headers = json.load(sys.stdin)                # (known: else it reads every source)
+for base in bases:
+    b.optional(base)
+    r = b.resolve(core.Choice(base, "pack"))
+    b.script(r.product, r.cfg, lambda p: note(b.file(p)))
+    b.gen.emit_config_h(r.cfg)
+    b.gen.emit_sources_mk(r.cfg, r.dirs, b.root, b.path("v"), b.path("g"), base, b.project)
+seen = {(i, re.sub(r"__pycache__/(\w+)\.[^/]*$", r"\1.py", p)) for i, p in seen}      # (a module read from Python's cache)
+print(json.dumps(sorted(x for x in seen if not x[1].startswith("build/"))))
+"""
+
+
 def _files(b, bases, headers):
-    code = ("import sys, os, re\nseen = set()\nroot = os.path.realpath(sys.argv[1]) + '/'\n"
-            "def hook(e, a):\n"
-            "    if e == 'open' and isinstance(a[0], str) and os.path.realpath(a[0]).startswith(root) and os.path.isfile(a[0]):\n"
-            "        seen.add(os.path.realpath(a[0])[len(root):])\n"
-            "sys.addaudithook(hook)\nsys.dont_write_bytecode = True\nsys.path.insert(0, root + 'builder')\nimport core, ready, link, web, json\n"
-            "b = core.Builder(root)\nb._headers = json.load(sys.stdin)   # (known: else it reads every source)\nfor base in sys.argv[2:]:\n"
-            "    b.optional(base)\n    r = b.resolve(core.Choice(base, 'pack'))\n    b.script(r.product, r.cfg, seen.add); b.gen.emit_config_h(r.cfg)\n    b.gen.emit_sources_mk(r.cfg, r.dirs, root, root + 'v', root + 'g', base)\n"
-            "seen = {re.sub(r'__pycache__/(\\w+)\\.[^/]*$', r'\\1.py', p) for p in seen}   # (a module read from Python's cache)\n"
-            "print('\\n'.join(sorted(p for p in seen if not p.startswith('build/'))))\n")
-    r = subprocess.run([sys.executable, "-I", "-c", code, b.root, *bases], cwd=b.root, capture_output=True, text=True, check=True, input=json.dumps(headers))
-    return set(r.stdout.split("\n")) - {""}
+    """{(0: below MUNIX or 1: below the project, path)} of every file the checks open"""
+    r = subprocess.run([sys.executable, "-I", "-c", READS, b.root, b.project or "", *bases], cwd=b.home, capture_output=True, text=True, check=True,
+                       input=json.dumps(headers))
+    return {tuple(x) for x in json.loads(r.stdout)}

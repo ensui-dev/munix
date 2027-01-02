@@ -23,7 +23,7 @@ its name can be left out:
 python3 -I munix/builder/munix-builder.py parts
 python3 -I munix/builder/munix-builder.py image --without mod-opus --out MY.IMG
 ```
-The part that `main` names in `[product]` can't be left out. `pack` doesn't work on such a firmware yet.
+The part that `main` names in `[product]` can't be left out. For ready-made parts see `pack --with` below.
 
 ## A choice is a file
 ```toml
@@ -67,8 +67,12 @@ A part linked into the firmware needs a build, or a folder of ready-made parts.
 
 ## Ready-made parts
 `pack` compiles each firmware once and puts every compiled piece into a folder, with the manifests and tools the checks
-read. With `--root DIR` (or from the folder itself) the builder then joins a choice instead of compiling it: about a
+read: `DIR/munix`. With `--root DIR/munix` (or from that folder itself) the builder then joins a choice instead of compiling it: about a
 second, no compiler, the same file. That is how the builder can run in a browser, on the user's own computer.
+
+`--with FOLDER`, as often as you like, takes along a firmware that lies outside MUNIX. Its own files go to
+`DIR/projects/<its folder's name>/`; MUNIX's files and equal pieces are there once. To join from such a pack, name both:
+`--root DIR/munix --project DIR/projects/<name>`. Two firmwares of one name are refused.
 
 * `builder/link.py` does what the build's own link does, following the same linker scripts. A statement or a kind of
   relocation it doesn't know is an error, never a guess.

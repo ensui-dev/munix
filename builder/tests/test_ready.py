@@ -259,7 +259,7 @@ class Real(unittest.TestCase):
         path = os.environ["PATH"]
         with tempfile.TemporaryDirectory() as d:
             ready.pack(b, list(b.bases()), d)
-            w = core.Builder(d)
+            w = core.Builder(os.path.join(d, ready.MUNIX))
             said, check = [], w._joined
             w._joined = lambda *a: said.append(check(*a))
             for base in b.bases():
@@ -287,6 +287,69 @@ class Real(unittest.TestCase):
                             self.assertEqual(said[-1], b.stackcheck.system_call(known, b.stackcheck.parser().parse_args(["--lst", "", *rule]))[1])
             sizes = web.figures(w, "stopwatch")
             self.assertEqual(sizes["rows"][""][0], {x.name: x.used for x in b.limits(b.resolve(core.Choice("stopwatch")))}["program code"])
+
+
+    def test_folders_of_their_own(self):
+        """two firmwares outside MUNIX in one pack, each with a part called extra: the parts stay apart, and every choice joined
+        from the pack, with no compiler to be found, is the file that compiling it gives"""
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import new_project
+        os.environ.setdefault("SOURCE_DATE_EPOCH", "1795564800")
+        path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(ROOT)) as top:
+            homes = [os.path.join(top, n) for n in ("one", "two")]
+            for n, d in enumerate(homes):
+                new_project.make(d)
+                os.remove(os.path.join(d, "Makefile"))
+                os.makedirs(os.path.join(d, "parts", "extra"))
+                for f, text in (("component.toml", '[component]\nname = "extra"\nlayer = "service"\norigin = "own"\nlicence = "GPL-2.0-only"\n'
+                                                   'sources = ["extra.c", "more.S"]\ninclude = ["."]\nrequires = ["kernel"]\n'),
+                                ("extra.h", f"#define EXTRA {n + 1}\n"),
+                                ("extra.c", '#include "extra.h"\n#include "munix/kernel.h"\nconst char extra_text[EXTRA * 64] = "extra";\n'),
+                                ("more.S", '#include "extra.h"\n.section .text.more\n.word EXTRA\n')):
+                    with open(os.path.join(d, "parts", "extra", f), "w") as o:
+                        o.write(text)
+                with open(os.path.join(d, "image.toml")) as o:
+                    text = o.read()
+                own = f'"parts/{os.path.basename(d)}"'
+                with open(os.path.join(d, "image.toml"), "w") as o:
+                    o.write(text.replace(own + "]", own + ', "parts/extra"]'))
+            # the second one draws its letters from a file of its own, where MUNIX has none of that name
+            os.makedirs(os.path.join(homes[1], "look"))
+            shutil.copyfile(os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"), os.path.join(homes[1], "look", "own.strokes"))
+            with open(os.path.join(ROOT, "ui", "theme", "tokens.toml")) as o:
+                text = o.read()
+            self.assertIn('source = "ui/fonts/munix-sans.strokes"', text)
+            with open(os.path.join(homes[1], "look", "tokens.toml"), "w") as o:
+                o.write(text.replace('source = "ui/fonts/munix-sans.strokes"', 'source = "look/own.strokes"'))
+            with open(os.path.join(homes[1], "image.toml")) as o:
+                text = o.read()
+            with open(os.path.join(homes[1], "image.toml"), "w") as o:
+                o.write(text.replace('"ui/theme/tokens.toml"', '"look/tokens.toml"'))
+            out = os.path.join(top, "pack")
+            index = ready.pack(core.Builder(ROOT), [], out, projects=homes)
+            keys = ["projects/one/image.toml", "projects/two/image.toml"]
+            self.assertEqual(list(index["firmwares"]), keys)
+            one, two = (index["firmwares"][k]["objects"]["parts/extra/extra.c"] for k in keys)
+            self.assertNotEqual(one[0]["file"], two[0]["file"])
+            self.assertTrue(os.path.isfile(os.path.join(out, "projects", "two", "parts", "extra", "component.toml")))
+            self.assertFalse(os.path.exists(os.path.join(out, "munix", "parts")))
+            self.assertTrue(os.path.isfile(os.path.join(out, "projects", "two", "look", "own.strokes")))
+            w = core.Builder(os.path.join(out, "munix"))
+            for d, key in zip(homes, keys):
+                b = core.Builder(ROOT, d)
+                for without in ([], ["extra"]):
+                    with self.subTest(key=key, without=without):
+                        with open(b.build(b.resolve(core.Choice("image.toml", without=without))), "rb") as o:
+                            want = o.read()
+                        os.environ["PATH"] = ""
+                        try:
+                            got = web.image(w, key, without)
+                        finally:
+                            os.environ["PATH"] = path
+                        with open(got["path"], "rb") as o:
+                            self.assertEqual(o.read(), want)
 
 
 if __name__ == "__main__":

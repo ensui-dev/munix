@@ -124,6 +124,11 @@ def _tool(root, name):
     spec = importlib.util.spec_from_file_location(key, path)
     mod = importlib.util.module_from_spec(spec)
     sys.modules[key] = mod                       # dataclasses look their module up
+    for n, m in list(sys.modules.items()):       # a tool that this one imports: not the one of another folder, loaded before
+        f = getattr(m, "__file__", None) or ""
+        if os.path.exists(os.path.join(root, "tools", n + ".py")) and os.path.basename(os.path.dirname(f)) == "tools" \
+                and os.path.dirname(f) != os.path.join(root, "tools"):
+            del sys.modules[n]
     spec.loader.exec_module(mod)
     return mod
 
@@ -201,7 +206,9 @@ class Builder:
         self.hardware = _tool(self.root, "hardware")
         self.stackcheck = _tool(self.root, "stackcheck")
         self._source, self._headers = None, {}
-        self.ready = None if project else ready.Ready.at(self.root)     # compiled parts beside the manifests: join them, compile nothing
+        # compiled parts beside the manifests: join them, compile nothing (a pack has its projects beside MUNIX)
+        packed = not self.project or os.path.dirname(self.project) == os.path.join(os.path.dirname(self.root), ready.PROJECTS)
+        self.ready = ready.Ready.at(self.root) if packed else None
 
     def path(self, *p):
         """a file of the firmware's own folder, or one the build makes"""
@@ -219,6 +226,16 @@ class Builder:
     def build_name(self, image):
         """the folder below build/ that an image.toml gets (the Makefile's NAME)"""
         return os.path.basename(os.path.dirname(image)) or os.path.basename(self.home)
+
+    def key(self, base):
+        """an image.toml as ready-made parts and the browser page call it, where several projects can lie beside MUNIX's own"""
+        return f"{ready.PROJECTS}/{self.build_name(base)}/{base}" if self.project else base
+
+    def at(self, key):
+        """-> (the builder for it, its image.toml there): key() the other way round, in a folder of ready-made parts"""
+        top, _, rest = key.partition("/")
+        name, _, base = rest.partition("/")
+        return (Builder(self.root, os.path.join(os.path.dirname(self.root), top, name)), base) if top == ready.PROJECTS and base and not self.project else (self, key)
 
     def _load(self, image):
         """tools/gen.py's load_product for an image.toml"""
@@ -322,8 +339,9 @@ class Builder:
                 errs += self.gen.check_own_lines(prod, comps)
                 errs += [e for c in every[len(comps):] for e in self.gen.check_manifest_provenance(c["component"])]
                 errs += self.gen.check_provenance(every, where, self.root, self.gen.load_registry(self.root))
+                theirs = self.gen.of_project(every, where, self.root, self.project)
                 with open(os.path.join(self.root, "NOTICE"), encoding="utf-8") as o:
-                    errs += self.gen.notice_missing(o.read(), every)
+                    errs += self.gen.notice_missing(o.read(), [c for c in every if c not in theirs])
             if errs:
                 raise self.gen.GenError(errs)
         except self.gen.GenError as e:
@@ -347,7 +365,7 @@ class Builder:
     def headers(self, comps, dirs):
         """{component: the hardware headers its own files include}, for the layers the build's check looks at"""
         if self.ready:
-            return self.ready.index.get("headers", {})
+            return self.ready.index.get("headers", {}).get(os.path.basename(self.project) if self.project else "", {})
         for c, d in zip(comps, dirs):
             n = c["component"]["name"]
             if c["component"].get("layer") in self.hardware.ABOVE and n not in self._headers:
@@ -471,6 +489,11 @@ class Builder:
         except (OSError, ValueError):
             return False
 
+    def make(self, product, *more):
+        """the command that builds an image.toml, for the folder self.home"""
+        rules = [] if os.path.isfile(self.path("Makefile")) else ["-f", os.path.relpath(os.path.join(self.root, "project.mk"), self.home)]
+        return ["make", *rules, *more, f"-j{JOBS}", f"PRODUCT={product}"]
+
     def _make(self, product, name):
         if self.ready:
             return self._assemble(product, name)
@@ -481,9 +504,8 @@ class Builder:
             if os.path.exists(f):
                 os.remove(f)
         before = self.source_id()
-        rules = [] if os.path.isfile(self.path("Makefile")) else ["-f", os.path.relpath(os.path.join(self.root, "project.mk"), self.home)]
         try:
-            r = subprocess.run(["make", *rules, f"-j{JOBS}", f"PRODUCT={product}"], cwd=self.home, capture_output=True, text=True)
+            r = subprocess.run(self.make(product), cwd=self.home, capture_output=True, text=True)
         except OSError as e:
             raise Refused([f"make could not be started: {e.strerror}"])
         if r.returncode:
@@ -520,8 +542,10 @@ class Builder:
         if errs:
             raise Refused(self._plain(errs, [], []))
         gen = f"build/{name}/gen"
-        mk = self.gen.emit_sources_mk(cfg, dirs, self.root, self.path("build", name, "vendor"), self.path(gen), product)
-        base = next((b for b in self.ready.index["firmwares"] if self.gen.load_toml(self.path(b))["product"]["name"] == prod["product"]["name"]), None)
+        mk = self._sources_mk(cfg, dirs, self.path("build", name, "vendor"), self.path(gen), product)
+        base = next((self.key(b) for b, p in self.bases().items() if p["name"] == prod["product"]["name"]), None)
+        if base not in self.ready.index["firmwares"]:
+            base = None
         now = self.ready.what_now(base, self.gen.emit_config_h(cfg), mk, gen, prod) if base else None
         if now is None:
             raise Refused(["There are no ready-made parts for this firmware: it has to be compiled."])
@@ -656,9 +680,14 @@ class Builder:
             return False
         return True
 
+    def _sources_mk(self, cfg, dirs, vendor, gen, product=None):
+        """tools/gen.py's sources.mk. It looks for a firmware's drawings from the folder make runs in, wherever we are."""
+        with contextlib.chdir(self.home):
+            return self.gen.emit_sources_mk(cfg, dirs, self.root, vendor, gen, product, self.project)
+
     def _vars(self, res, build):
         """the build's own list of what goes into the image (gen.py's sources.mk), for the files in build/<build>"""
-        text = self.gen.emit_sources_mk(res.cfg, res.dirs, self.root, None, self.path("build", build, "gen"), project=self.project)
+        text = self._sources_mk(res.cfg, res.dirs, None, self.path("build", build, "gen"))
         return dict(re.findall(r"^(GEN_\w+) := ?(.*)$", text, re.M))
 
     def _store(self, v, build):

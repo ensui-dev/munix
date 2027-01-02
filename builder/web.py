@@ -45,6 +45,7 @@ def choosable(b, base, names, can):
 
 
 def figures(b, base):
+    b, base = b.at(base)
     base = b.find_base(base)
     res = b.resolve(core.Choice(base, "figures"))
     b.build_base(base)
@@ -76,7 +77,7 @@ def figures(b, base):
                 if len(e.over) < 2:              # the limit that is kept: its figure is in the map of the parts joined
                     rows[key] = [u if k in e.over else _used(b, "figures", i, r) for i, (k, u) in
                                  enumerate(zip(("program code", "permanent memory"), rows[key]))]
-    out = {"base": base, "name": res.product["product"]["name"], "image": res.product["product"].get("image", "IMAGE.IMG"),
+    out = {"base": b.key(base), "name": res.product["product"]["name"], "image": res.product["product"].get("image", "IMAGE.IMG"),
            "totals": {x.name: x.total for x in b.limits(res) if x.total}, "rows": rows,
            "parts": [], "always": [], "with": [[p.title, p.name] for p in res.parts if p.follows]}
     for p in parts:
@@ -114,6 +115,7 @@ def _used(b, name, which, r):
 
 def image(b, base, without):
     """-> what the page needs to hand the file over: its path, name, hash and the figures read from it"""
+    b, base = b.at(base)
     r = b.resolve(core.Choice(base, "", list(without)))
     path = b.build(r)
     with open(path, "rb") as f:
