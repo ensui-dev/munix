@@ -163,7 +163,13 @@ struct ui_lib_ops {
     int (*again)(void *ctx, int go, char *val, unsigned vsz);
     /* may be NULL. 1: the open list has two lines under it about row i (the apps), in place of the playing song */
     int (*help)(void *ctx, int i, const char *t[2]);
+    /* may be NULL: the search. What is typed is the owner's (*text), and what it finds the list on top while it is open. op: a
+       character to add, or UI_FIND_* (row: the home's, to come back to). 0: no, or nothing to erase */
+    int (*find)(void *ctx, unsigned op, int row, const char **text);
 };
+enum { UI_FIND_CAN = 1,          /* it can be opened here */
+       UI_FIND_OPEN, UI_FIND_ERASE,
+       UI_FIND_SHOWS };          /* its list is on top: 1, and 2 when the search is over */
 /* what UI_TRK_FAV answers: -1 no favourites in this image, else UI_FAV_YES when the track is one, UI_FAV_NONE with no
    track to ask about, and why the last change was not made (or not kept) in UI_FAV_WHY: 1 the list is full, 2 busy,
    3 it can't be read, 4 made, but only until the player is switched off */
@@ -242,6 +248,7 @@ struct ui_shell {
     uint8_t ret, ret_prev, ret_lib;              /* Function brought the home here from this screen + 1 (0: it didn't), that
                                                     one's prev, and the library's lists were open; ret_sel, ret_first: the row */
     int ret_sel, ret_first;
+    uint8_t ret_find;                            /* `find` then */
     uint8_t adj;                                 /* the setting + 1 whose level is being set on a sheet, 0: none */
     uint8_t adj_from;                            /* Brightness as it was when the sheet opened */
     /* a brightness below UI_BL_ASK that is lower than that one is only tried: light shows it for ms without keeping it (ms 0:
@@ -258,6 +265,7 @@ struct ui_shell {
                                                     off; Max volume, to go past UI_VOL_LIMIT_ASK). 0: none */
     uint8_t grp, grp_sel;                        /* Settings in groups: the one open + 1; the row it is on in Settings */
     int sub, sub_sel, sub_first;                 /* Settings shows a sub-list (UI_SUB_*); the row to go back to */
+    uint8_t find, find_at;                       /* the search's letters: the one chosen + 1 (UI_FIND_KANA on: kana), 0: not shown; where it was */
     uint8_t sub_trk;                             /* UI_SUB_BT was opened from the song's options, and goes back there */
     uint32_t dirty;                              /* UI_DIRTY_ALL or 0 */
     uint8_t key_wait;                            /* a key with a long action is down and has done nothing yet, 0: none */

@@ -6,6 +6,7 @@
  * at that place wherever the list is scrolled, the held key's letters, a change of the lists while one is open, the
  * messages without lists, and that drawing through the scene gives the full redraw's pixels.
  */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <string.h>
 #include "munix/svc_library.h"
@@ -135,7 +136,7 @@ uint64_t sys_call4(uint32_t n, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
 static struct app_item ap[APPS_MAX], opened, last_app;
 static int ap_n, ap_state, ap_lists, last_end, mem_out, mem_no;
 static uint32_t ap_unread, ap_left;
-static uint32_t pool[APPS_MAX * sizeof(struct app_item) / 4u];
+static uint32_t pool[APPS_MAX * sizeof(struct app_item) / 4u + 48u * sizeof(struct lib_row) / 4u];   /* (the finds need their own size) */
 static int32_t t_apps(struct app_item *it, uint32_t max, uint32_t *left_out, uint32_t *unread)
 {
     ap_lists++;
@@ -154,6 +155,34 @@ static int32_t t_put(void *p, uint32_t n) { (void)n; mem_out -= p == (void *)poo
 #define apps_list t_apps
 #define apps_open t_open
 #define apps_last t_last
+/* the search: every name with the text in it, folder by folder; a hundred names a call */
+static int no_search, finds;
+static int32_t t_search(const struct lib_search *q, uint32_t max, struct lib_row *r, uint32_t *next)
+{
+    struct lib_row one;
+    uint32_t n = 0, at = q->at, look = 100;
+    static const struct { uint8_t list, kind; } of[3] = { { LIB_L_ARTISTS, LIB_S_ARTISTS }, { LIB_L_ALBUMS, LIB_S_ALBUMS }, { LIB_L_SONGS, LIB_S_SONGS } };
+    if (!q->text[0] || !max || max > LIB_ROWS) return -99;
+    if (no_search) return SYS_EINVAL;
+    if (q->gen != srv.vol[q->volume].c_lists) return SYS_ESTATE;
+    finds++;
+    for (; look && n < max; look--, at++) {
+        uint32_t i = at;
+        int k = 0;
+        struct lib_list l = { 0, q->volume, q->gen, 0, 0 };
+        for (; k < 3; k++) {
+            l.list = of[k].list;
+            if (i < srv_len(&l)) break;
+            i -= srv_len(&l);
+        }
+        if (k == 3) { at = LIB_NOROW; break; }
+        srv_row(&l, i, &one);
+        if (q->kinds & of[k].kind && strcasestr(one.text, q->text)) r[n++] = one;
+    }
+    *next = at;
+    return (int32_t)n;
+}
+#define lib_search_rows t_search
 #define sys_mem_get t_get
 #define sys_mem_put t_put
 #include "../../products/ap30-player/ui/ui_library.c"
@@ -216,6 +245,160 @@ static void news(void)
     int r = 0, k = ul_news(&r);
     if (k == 2) ui_shell_lib_row(&sh, r);
     else if (k) sh.dirty = UI_DIRTY_ALL;
+    draw();
+}
+
+/* what should be found, and that it is */
+static void found_all(const char *text)
+{
+    struct ui_item it;
+    char l[64], v[UI_VAL_MAX];
+    int n = 0, names = 0, more = 0;
+    for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < 3; k++) {
+            struct lib_list a = { k == 0 ? LIB_L_ARTISTS : k == 1 ? LIB_L_ALBUMS : LIB_L_SONGS, (uint8_t)vol, srv.vol[vol].c_lists, 0, 0 };
+            struct lib_row r;
+            if ((k == 2) != pass) continue;
+            for (uint32_t i = 0; i < srv_len(&a); i++) {
+                srv_row(&a, i, &r);
+                if (!text[0] || !strcasestr(r.text, text)) continue;
+                if (pass ? n == 48 : names == 24) { more = 1; break; }
+                row(n, &it, l, v);
+                CHECK(!strcmp(l, r.text) && !strcmp(v, k == 0 ? "Artist" : k == 1 ? "Album" : r.text2));
+                n++;
+                names += !pass;
+            }
+        }
+    CHECK(lops.count(0) == n + more);
+    if (more) { row(n, &it, l, v); CHECK(!(it.enabled & 1u) && !strncmp(l, "More", 4)); }
+}
+static void steps(void)
+{
+    int k = 0, e;
+    while ((e = ul_find_step(1)) == UL_FIND_NEWS && ++k < 200) { sh.dirty = UI_DIRTY_ALL; draw(); }
+    CHECK(e == UL_FIND_DONE && k < 200);
+}
+static const char *typed(void) { const char *t; (void)lops.find(0, UI_FIND_SHOWS, 0, &t); return t; }
+static void type(const char *s)                  /* by the keys, from wherever the chosen letter is */
+{
+    for (; *s; s++) {
+        int want = *s == ' ' ? 26 : *s >= 'A' ? *s - 'A' : 30 + *s - '0', k = 0;
+        while (sh.find && (sh.find - 1) / 10 != want / 10 && k++ < 9) key((sh.find - 1) / 10 > want / 10 ? UI_KEY_UP : UI_KEY_DOWN);
+        while (sh.find && sh.find - 1 != want && k++ < 30) key(UI_KEY_RIGHT);
+        CHECK(sh.find - 1 == want);
+        key(UI_KEY_A);
+    }
+}
+static void find_run(void)
+{
+    struct ui_item it;
+    char l[64], v[UI_VAL_MAX];
+    while (lops.up(0)) { }
+    ui_shell_lib_row(&sh, 2);
+    no_search = 1;                               /* an image without it: nothing opens, and nothing says so */
+    CHECK(ul_init(&lops) == 1);
+    key(UI_KEY_LEFT);
+    CHECK(!sh.find && !strcmp(lops.title(0), "Home"));
+    no_search = 0;
+    CHECK(ul_init(&lops) == 1);
+    key(UI_KEY_LEFT);
+    CHECK(sh.find == 1 && ul_find_step(1) == UL_FIND_DONE && lops.count(0) == 0);
+    type("ONG 12");                              /* (anywhere in the name) */
+    CHECK(!strcmp(typed(), "ONG 12") && !mem_out);
+    steps();
+    CHECK(mem_out == 1);
+    found_all("ONG 12");
+    CHECK(!strcmp(lops.title(0), "Search: ONG 12"));
+    key(UI_KEY_A);                               /* (another 2: the old finds stand until the new ones are there) */
+    CHECK(ul_find_step(0) == UL_FIND_DONE && !mem_out);      /* the screen goes dark: its memory goes back */
+    steps();
+    found_all("ONG 122");
+    key(UI_KEY_B);
+    steps();
+    found_all("ONG 12");
+    while (sh.find) key(UI_KEY_DOWN);            /* to the finds, and back to the letter it was */
+    CHECK(SEL() == 0);
+    key(UI_KEY_DOWN);
+    key(UI_KEY_B);
+    CHECK(sh.find == 33 && !strcmp(typed(), "ONG 12"));
+    ui_shell_event(&sh, UI_EV_WHEEL, -1, t_ms);
+    CHECK(!sh.find && SEL() == 0);
+    key(UI_KEY_DOWN);
+    row(1, &it, l, v);
+    plays = 0;
+    key(UI_KEY_A);                               /* it plays among all songs */
+    CHECK(plays == 1 && played.l.list == LIB_L_SONGS && played.row == 120 && !strcmp(l, "Song 120") && sh.scr == UI_SCR_NOW);
+    key(UI_KEY_B);
+    CHECK(sh.scr == UI_SCR_LIB && !strcmp(lops.title(0), "Search: ONG 12"));
+    steps();
+    key(UI_KEY_B);
+    type("X");
+    steps();
+    CHECK(lops.count(0) == 0 && !strcmp(lops.empty(0), "Nothing found"));
+    int was = sh.find;
+    key(UI_KEY_FN);                              /* home, and back to the letters */
+    CHECK(!sh.find && SEL() == 2 && !strcmp(lops.title(0), "Home"));
+    key(UI_KEY_FN);
+    CHECK(sh.find == was && !strcmp(typed(), "ONG 12X"));
+    for (int i = 0; i < 7; i++) key(UI_KEY_B);
+    CHECK(sh.find && !typed()[0]);
+    key(UI_KEY_B);
+    CHECK(!sh.find && SEL() == 2 && !strcmp(lops.title(0), "Home"));
+    key(UI_KEY_LEFT);
+    type("ARTIST");                              /* too many: names first, with room for songs, and the last row says so */
+    steps();
+    found_all("ARTIST");
+    while (sh.find) key(UI_KEY_DOWN);
+    key(UI_KEY_A);                               /* an artist: its albums, and back to the finds */
+    CHECK(top()->l.list == LIB_L_ARTIST_ALBUMS);
+    CHECK(ul_find_step(1) == UL_FIND_DONE && !mem_out);
+    key(UI_KEY_B);
+    steps();
+    found_all("ARTIST");
+    key(UI_KEY_B);
+    shift = 3;                                   /* the lists change: what was typed is looked for again */
+    srv.vol[0].c_lists++; srv.c_state++;
+    news();
+    steps();
+    found_all("ARTIST");
+    CHECK(sh.find && !strcmp(typed(), "ARTIST"));
+    shift = 0;
+    srv.vol[0].c_lists++; srv.c_state++;
+    news();
+    mem_no = 1;                                  /* no memory just now: asked again later */
+    (void)ul_find_step(0);
+    CHECK(ul_find_step(1) == UL_FIND_LATE);
+    sh.dirty = UI_DIRTY_ALL;
+    draw();
+    mem_no = 0;
+    steps();
+    found_all("ARTIST");
+    for (int i = 0; i < 40; i++) key(UI_KEY_A);  /* the text is full: no more goes in, and none is cut in two */
+    CHECK(strlen(typed()) == sizeof(((struct lib_search *)0)->text) - 1u);
+    for (int i = 0; i < 3000 && fails < 5; i++) {        /* anything */
+        static const uint8_t ks[] = { UI_KEY_UP, UI_KEY_DOWN, UI_KEY_LEFT, UI_KEY_RIGHT, UI_KEY_A, UI_KEY_B, UI_KEY_A, UI_KEY_B, UI_KEY_FN };
+        static unsigned x = 7;
+        x = x * 1103515245u + 12345u;
+        unsigned q = x >> 16;
+        if (q % 5u == 0) { if (ul_find_step(sh.scr == UI_SCR_LIB) == UL_FIND_NEWS) sh.dirty = UI_DIRTY_ALL; draw(); }
+        else if (q % 97u == 1u) { srv.vol[0].c_lists++; srv.c_state++; news(); }
+        else if (q % 23u == 2u) { if (ui_shell_scrolls(&sh)) ui_shell_event(&sh, UI_EV_WHEEL, q & 64u ? 1 : -1, t_ms); draw(); }
+        else key(ks[q / 128u % sizeof ks]);
+        news();
+        CHECK(SEL() >= 0 && mem_out <= 1);
+        if (sh.find && i % 9 == 0) {
+            char s[40];
+            strcpy(s, typed());
+            steps();
+            found_all(s);
+        }
+    }
+    (void)ul_find_step(0);
+    CHECK(!mem_out);
+    if (sh.scr != UI_SCR_LIB) { sh.scr = UI_SCR_LIB; sh.dirty = UI_DIRTY_ALL; }
+    sh.find = 0;
+    while (lops.up(0)) { }
+    ui_shell_lib_row(&sh, 0);
     draw();
 }
 
@@ -762,6 +945,7 @@ static void run(int theme)
     big = 0;
     srv.vol[0].songs = 900; srv.vol[0].left_out = 0; srv.vol[0].c_lists++; srv.c_state++;
     news();
+    find_run();
     apps_run();
     sops.lib = 0;                                /* an image without the library: the menu is its home */
     ui_shell_init(&sh, &ca, inset, 62, &p, &sops, &now);

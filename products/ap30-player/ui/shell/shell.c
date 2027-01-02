@@ -836,7 +836,7 @@ static void list_move(struct ui_shell *sh, int d, int clamp)
 static int menu_list(const struct ui_shell *sh) { return sh->scr == UI_SCR_MENU && sh->u.t->retro; }
 int ui_shell_scrolls(struct ui_shell *sh)
 {
-    return sh->adj || menu_list(sh) || (is_list(sh->scr) && !eq_open(sh) && list_total(sh) > 1);
+    return sh->adj || menu_list(sh) || (is_list(sh->scr) && !eq_open(sh) && list_total(sh) > !sh->find);
 }
 
 #define UI_NOTE_ROWS 2                           /* rows of a list that a note covers */
@@ -959,6 +959,80 @@ static int can_az(struct ui_shell *sh, struct letters *t)
 {
     return ui_shell_has_az() && sh->scr == UI_SCR_LIB && list_total(sh) > ui_shell_rows(sh) && letters_of(sh, t);
 }
+/* ---- the search's letters ---- */
+unsigned ui_find_key(int at, int *wide)
+{
+    static const uint8_t kana[50] = {            /* U+3000 + this; the long mark is U+30FC */
+        0x42, 0x4B, 0x55, 0x5F, 0x6A, 0x6F, 0x7E, 0x84, 0x89, 0x8F,  0x44, 0x4D, 0x57, 0x61, 0x6B, 0x72, 0x7F, 0, 0x8A, 0x92,
+        0x46, 0x4F, 0x59, 0x64, 0x6C, 0x75, 0x80, 0x86, 0x8B, 0x93,  0x48, 0x51, 0x5B, 0x66, 0x6D, 0x78, 0x81, 0, 0x8C, 0xFC,
+        0x4A, 0x53, 0x5D, 0x68, 0x6E, 0x7B, 0x82, 0x88, 0x8D, UI_FIND_OTHER };
+    *wide = 0;
+    if (at >= UI_FIND_KANA) {
+        unsigned c = kana[at - UI_FIND_KANA];
+        return c > UI_FIND_OTHER ? 0x3000u + c : c;
+    }
+    if (at < 26) return (unsigned)('A' + at);
+    if (at >= 30) return (unsigned)('0' + at - 30);
+    *wide = !(at & 1);
+    return at == 26 ? ' ' : at == 28 ? UI_FIND_OTHER : 0;
+}
+/* a font with them is there: else there is no key to them */
+static int find_kana(const struct ui_shell *sh)
+{
+    return ui_glyph_lookup(sh->u.ty->label, 0x304Bu).g && ui_glyph_lookup(sh->u.ty->label, 0x306Au).g;
+}
+static int find_op(const struct ui_shell *sh, unsigned op, const char **text)
+{
+    const struct ui_lib_ops *l = sh->scr == UI_SCR_LIB && sh->ops ? sh->ops->lib : 0;
+    return l && l->find ? l->find(l->ctx, op, sh->sel[UI_SCR_LIB], text) : 0;
+}
+/* an arrow among them: round the ends at the sides and above; below the last row come the finds. 0: to those */
+static int find_move(struct ui_shell *sh, int dr, int dc, int finds)
+{
+    int at = sh->find - 1, base = at < UI_FIND_KANA ? 0 : UI_FIND_KANA, rows = base ? 5 : 4, r = (at - base) / UI_FIND_COLS, c = (at - base) % UI_FIND_COLS, wide;
+    do {
+        r += dr;
+        c = (c + dc + UI_FIND_COLS) % UI_FIND_COLS;
+        if (r == rows && finds) return 0;
+        r = (r + rows) % rows;
+        at = base + r * UI_FIND_COLS + c;
+        if (!base && r == 2 && c > 6 && c & 1 && dc <= 0) at--;      /* (the second half of a wide one) */
+    } while (!ui_find_key(at, &wide));
+    sh->find = (uint8_t)(1 + at);
+    return 1;
+}
+/* a key while they show, or that brings them; 0: not theirs */
+static int find_key(struct ui_shell *sh, enum ui_ev ev)
+{
+    const char *t;
+    int wide, finds;
+    if (!sh->find) {
+        if (ev == UI_EV_LEFT && find_op(sh, UI_FIND_CAN, &t)) { (void)find_op(sh, UI_FIND_OPEN, &t); sh->find = 1; }
+        else if (ev == UI_EV_BACK && find_op(sh, UI_FIND_SHOWS, &t)) sh->find = (uint8_t)(sh->find_at + 1);      /* (from the finds) */
+        else return 0;
+        sh->sel[sh->scr] = sh->first[sh->scr] = 0;
+        sh->dirty = UI_DIRTY_ALL;
+        return 1;
+    }
+    finds = list_total(sh) > 0;
+    sh->dirty = UI_DIRTY_ALL;
+    if (ev == UI_EV_UP || ev == UI_EV_DOWN) {
+        if (!find_move(sh, ev == UI_EV_UP ? -1 : 1, 0, finds)) { sh->find_at = (uint8_t)(sh->find - 1); sh->find = 0; }
+    } else if (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) {
+        (void)find_move(sh, 0, ev == UI_EV_LEFT ? -1 : 1, 0);
+    } else if (ev == UI_EV_OK) {
+        unsigned k = ui_find_key(sh->find - 1, &wide);
+        if (k == UI_FIND_OTHER) {
+            if (sh->find > UI_FIND_KANA) sh->find = 1;
+            else if (find_kana(sh)) sh->find = 1 + UI_FIND_KANA;
+        } else (void)find_op(sh, k, &t);
+    } else if (ev == UI_EV_BACK && !find_op(sh, UI_FIND_ERASE, &t)) {
+        sh->find = 0;
+        return 0;                                /* (nothing left to erase: the home, as from every list) */
+    }
+    return 1;
+}
+
 /* a key while A-Z is open or that opens it; 0: not A-Z's */
 static int az_key(struct ui_shell *sh, enum ui_ev ev)
 {
@@ -993,6 +1067,22 @@ static void letters_view(struct ui_shell *sh, struct ui_shell_view *w)
     struct letters t;
     w->az = w->near_n = 0;
     w->can_az = !w->msg && can_az(sh, &t);
+    w->find = 0;
+    w->can_find = ui_shell_has_az() && w->home && !w->msg && find_op(sh, UI_FIND_CAN, &w->find_text);
+    if (sh->find) {
+        int over = find_op(sh, UI_FIND_SHOWS, &w->find_text);
+        if (!over) sh->find = 0;                 /* (its list went, with the card) */
+        else {
+            w->find_kana = find_kana(sh);
+            if (sh->find > UI_FIND_KANA && !w->find_kana) sh->find = 1;     /* (its font went, with the card) */
+            w->find = sh->find;
+            int seen = UI_FIND_SEEN(sh->find - 1);
+            w->n = list_total(sh) < seen ? list_total(sh) : seen;
+            w->find_none = over == 2 && !w->n;
+            if (w->n) list_items(sh, w->it, w->lab, w->val, 0, w->n);
+            return;
+        }
+    }
     if (w->msg || !(sh->az || sh->letter) || !letters_of(sh, &t)) { sh->az = 0; return; }
     if (!sh->az) {                               /* the letter in the middle, or nearer to an end of the alphabet */
         int name = sh->sel[sh->scr] - t.off, at = letter_at(&t, name > 0 ? name : 0), k = at, n;
@@ -1073,6 +1163,7 @@ static void go(struct ui_shell *sh, int scr)
     sh->ret = 0;                                 /* (left on another way: ui_shell_event sets it) */
     sh->letter = 0;
     sh->az = 0;
+    sh->find = 0;
     sh->dirty = UI_DIRTY_ALL;
 }
 
@@ -1138,10 +1229,12 @@ static void fn_leave(struct ui_shell *sh)
     int at = l && (s == UI_SCR_LIB || prev == UI_SCR_LIB) ? UI_SCR_LIB : s;
     sh->ret_sel = sh->sel[at];
     sh->ret_first = sh->first[at];
+    uint8_t letters = sh->find;                  /* (the search's were open) */
     go_home(sh);
     sh->ret = (uint8_t)(s + 1);
     sh->ret_prev = (uint8_t)prev;
     sh->ret_lib = (uint8_t)(lists ? 1 : 0);
+    sh->ret_find = letters;
 }
 static void fn_back(struct ui_shell *sh)
 {
@@ -1158,6 +1251,7 @@ static void fn_back(struct ui_shell *sh)
     if (lists) {
         sh->sel[UI_SCR_LIB] = sh->ret_sel;
         sh->first[UI_SCR_LIB] = sh->ret_first;
+        sh->find = sh->ret_find;
     }
     if (is_list(to)) list_move(sh, 0, 1);        /* (in view: it may be shorter now) */
 }
@@ -1294,7 +1388,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         }
     }
     if (arg && (ev == UI_EV_LEFT || ev == UI_EV_RIGHT) && !sh->adj &&
-        !(s == UI_SCR_SETTINGS && !sh->sub && set_sel(sh) == UI_SET_VLIMIT) && !sh->az)
+        !(s == UI_SCR_SETTINGS && !sh->sub && set_sel(sh) == UI_SET_VLIMIT) && !sh->az && !sh->find)
         return;                                  /* held: only Max volume's hundred levels and A-Z's letters repeat */
     if (ev == UI_EV_BACK && (overlay(sh) & UI_VOL_RESUME(0, 0))) {
         /* the music stays paused (L-15); nothing else goes back. A system that can't: the countdown goes on */
@@ -1343,6 +1437,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
             uint32_t dt = now_ms - sh->wheel_t;  /* turned fast: 2 or 3 rows a detent (B-2) */
             int k = dt < 50u ? 3 : dt < 100u ? 2 : 1;
             sh->wheel_t = now_ms;
+            if (sh->find) { if (arg < 0 && list_total(sh) > 0) { sh->find_at = (uint8_t)(sh->find - 1); sh->find = 0; sh->dirty = UI_DIRTY_ALL; } return; }
             if (sh->az) { az_move(sh, 0, arg > 0 ? -1 : 1); sh->dirty = UI_DIRTY_ALL; return; }
             list_move(sh, -arg * k, k > 1);      /* up = towards the top */
         } else if (vals(sh)->wheel && menu_list(sh)) {
@@ -1515,7 +1610,7 @@ void ui_shell_event(struct ui_shell *sh, enum ui_ev ev, int arg, uint32_t now_ms
         }
     } else if (s == UI_SCR_LIB) {                /* the library's lists (L-7) */
         const struct ui_lib_ops *l = o ? o->lib : 0;
-        if (!l || az_key(sh, ev)) return;
+        if (!l || find_key(sh, ev) || az_key(sh, ev)) return;
         if (ev == UI_EV_BACK) {
             int r = l->up(l->ctx);
             sh->letter = 0;
@@ -1691,6 +1786,7 @@ int ui_shell_view(struct ui_shell *sh, struct ui_shell_view *w)
                (uint32_t)ui_font_gen() << 16;
     if (w->msg) w->epoch = ui_hash_u32(w->epoch, 1u);    /* (another layout on the same screen) */
     if (w->az) w->epoch = ui_hash_u32(w->epoch, 3u);
+    if (w->find) w->epoch = ui_hash_u32(w->epoch, w->find > UI_FIND_KANA ? 5u : 4u);
     if (EXT(sh)) w->epoch = ui_hash_u32(w->epoch, 0x100u + sh->ext_gen);   /* (a theme file: each one loaded its own) */
     return 1;
 }

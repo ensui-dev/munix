@@ -67,6 +67,10 @@ static struct level *top(void) { return &lv[n_lv - 1]; }
 /* "All songs" stands above an artist's albums and a genre's artists */
 #define NOT_NOW (LIB_F_MISSING | LIB_F_CANT)      /* a song listed that can't be played now */
 #define L_APPS 0xF0u                             /* struct lib_list list: the apps, a list of our own */
+#define L_FIND 0xF1u                             /* likewise: what the search found */
+static int in_find(void) { return n_lv && top()->l.list == L_FIND; }
+static const struct lib_row *find_row(uint32_t i);
+static void find_again(void);
 static int in_apps(void) { return n_lv && top()->l.list == L_APPS; }
 static uint8_t no_favs;
 void ul_no_favs(int none) { no_favs = none != 0; }
@@ -84,7 +88,7 @@ static void drop(void) { win_n = 0; letters_n = -1; known = 0; }
 static int load(uint32_t i)
 {
     struct level *v = top();
-    if (v->l.list == L_APPS) return 0;
+    if (v->l.list == L_APPS || v->l.list == L_FIND) return 0;
     if (i >= win_first && i < win_first + win_n) return 1;
     if (v->l.list == LIB_L_PLAYLISTS && !st.vol[vol].playlists) {    /* (without any the service has no such list) */
         v->len = 0;
@@ -106,7 +110,7 @@ static int load(uint32_t i)
     known = 1;
     return i < f + win_n;
 }
-static const struct lib_row *row_at(uint32_t i) { return load(i) ? &mem.row[i - win_first] : 0; }
+static const struct lib_row *row_at(uint32_t i) { return in_find() ? find_row(i) : load(i) ? &mem.row[i - win_first] : 0; }
 
 static const char *text_of(const struct lib_row *r)
 {
@@ -276,6 +280,122 @@ int ul_apps_back(int *row)
     return 1;
 }
 
+/* ---- search: the text typed, and the first FIND_ROWS songs, artists and albums with it in their name ---------------- */
+#define FIND_ROWS 48u                            /* (more than anyone looks through: another letter is quicker) */
+#define FIND_NAMES 24u                           /* artists and albums come first, and leave room for the songs */
+#define FIND_STEP 3u                             /* asked for at once: a screenful of the letters' (a key waits for no more) */
+static struct lib_row *found;                    /* borrowed while the list shows; NULL: not now */
+static struct { struct lib_search q; uint8_t run, more, n, old; } fi;     /* run: 1 looks for artists and albums, 2 for songs, 0 done;
+                                                    more: than fit; old: rows of the last text, shown until this one's are there */
+static int ready(int v);
+static void find_len(void) { top()->len = (fi.n > fi.old ? fi.n : fi.old) + (uint32_t)(!fi.run && fi.more); }
+static void find_again(void)
+{
+    if (fi.old < fi.n) fi.old = fi.n;
+    fi.q.at = fi.n = fi.more = 0;
+    fi.q.gen = top()->l.gen;
+    fi.q.volume = top()->l.volume;
+    fi.run = fi.q.text[0] != 0;
+    if (!fi.run) fi.old = 0;
+    find_len();
+}
+static const struct lib_row *find_row(uint32_t i)
+{
+    return found && i < (fi.n > fi.old ? fi.n : fi.old) && (found[i].id[0] | found[i].id[1]) ? &found[i] : 0;
+}
+int ul_find_step(int on)
+{
+    if (!on || !in_find()) {                     /* (its memory goes back; looked for again when the list shows) */
+        if (!found) return UL_FIND_DONE;
+        (void)sys_mem_put(found, FIND_ROWS * (uint32_t)sizeof *found);
+        found = 0;
+        if (in_find()) find_again();
+        return UL_FIND_DONE;
+    }
+    if (!fi.run) return UL_FIND_DONE;
+    if (!found) {
+        found = sys_mem_get(FIND_ROWS * (uint32_t)sizeof *found, SYS_MEM_ASK);
+        if (!found) return UL_FIND_LATE;
+        for (unsigned i = 0; i < FIND_ROWS; i++) found[i] = (struct lib_row){ 0 };
+    }
+    uint32_t room = (fi.run == 1 ? FIND_NAMES : FIND_ROWS) - fi.n, at = LIB_NOROW;
+    fi.q.kinds = fi.run == 1 ? LIB_S_ARTISTS | LIB_S_ALBUMS : LIB_S_SONGS;
+    int32_t n = lib_search_rows(&fi.q, room < FIND_STEP ? room : FIND_STEP, found + fi.n, &at);
+    if (n == SYS_ESTATE) stale = 1;
+    if (n < 0) { fi.run = 0; n = 0; }
+    fi.n = (uint8_t)(fi.n + n);
+    fi.q.at = at;
+    if (fi.run && (at == LIB_NOROW || (uint32_t)n == room)) {
+        if (at != LIB_NOROW) fi.more = 1;
+        fi.run = fi.run == 1 ? 2 : 0;
+        fi.q.at = 0;
+    }
+    if (!fi.run) fi.old = 0;
+    find_len();
+    return UL_FIND_NEWS;
+}
+static void find_title(void)
+{
+    top()->title[0] = 0;
+    cat(top()->title, sizeof top()->title, fi.q.text[0] ? "Search: " : "Search");
+    cat(top()->title, sizeof top()->title, fi.q.text);
+}
+static int8_t can;                               /* the image has it: 0 not asked yet, 1 yes, -1 no */
+static int l_find(void *c, unsigned op, int row, const char **text)
+{
+    unsigned k = 0;
+    (void)c;
+    *text = fi.q.text;
+    if (op == UI_FIND_SHOWS) return in_find() ? fi.run || fi.more || !fi.q.text[0] ? 1 : 2 : 0;
+    if (op == UI_FIND_CAN || op == UI_FIND_OPEN) {
+        if (n_lv || vol || !ready(vol)) return 0;   /* (the service searches the card's lists only) */
+        if (!can) {                              /* (of lists that don't exist: nothing is read) */
+            struct lib_row r;
+            uint32_t at;
+            fi.q = (struct lib_search){ .text = "a", .gen = (uint16_t)(st.vol[vol].c_lists + 1u), .volume = (uint8_t)vol, .kinds = LIB_S_SONGS };
+            can = lib_search_rows(&fi.q, 1, &r, &at) == SYS_EINVAL ? -1 : 1;
+        }
+        if (can < 0 || op == UI_FIND_CAN) return can > 0;
+        fi.q.text[0] = 0;
+        fi.n = fi.old = 0;
+        left = 0;
+        n_lv = 1;
+        lv[0] = (struct level){ .l = { L_FIND, (uint8_t)vol, st.vol[vol].c_lists, 0, 0 }, .row = (uint32_t)row };
+        drop();
+    } else {
+        while (fi.q.text[k]) k++;
+        if (op == UI_FIND_ERASE) {
+            if (!k) return 0;
+            while (k && (fi.q.text[--k] & 0xC0) == 0x80) { }
+            fi.q.text[k] = 0;
+        } else {
+            char b[4] = { (char)op, 0, 0, 0 };
+            if (op == ' ' && (!k || fi.q.text[k - 1] == ' ')) return 1;
+            if (op >= 0x800u) { b[0] = (char)(0xE0u | op >> 12); b[1] = (char)(0x80u | (op >> 6 & 63u)); b[2] = (char)(0x80u | (op & 63u)); }
+            cat(fi.q.text, sizeof fi.q.text, b);
+        }
+    }
+    known = 1;
+    find_title();
+    find_again();
+    return 1;
+}
+static void find_item(int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
+{
+    const struct lib_row *r = find_row((uint32_t)i);
+    if (!r) {
+        it->enabled = 0;
+        if (!fi.run && fi.more && i + 1 == (int)top()->len) cat(l, ls, "More with another letter");
+        return;
+    }
+    cat(l, ls, text_of(r));
+    if (r->kind != LIB_R_SONG) { cat(v, vs, r->kind == LIB_R_ALBUM ? "Album" : "Artist"); return; }
+    it->icon = r->flags & LIB_F_PLAYING ? UI_ICON_PLAY : UI_ICON_NOTE;
+    if (r->flags & NOT_NOW) { it->enabled = 0; cat(v, vs, r->flags & LIB_F_MISSING ? "Not found" : "Can't play"); return; }
+    cat(v, vs, r->text2);
+    it->enabled |= UI_ITEM_YIELD;
+}
+
 /* ---- the first screen: the player's home ------------------------------------------------------------------------- */
 static const char *const root_name[R_N] = { "Artists", "Albums", "Songs", "Genres", "Playlists", "Folders", "Try again", "Apps", "Settings" };
 static const uint8_t root_list[R_FOLDERS] = { LIB_L_ARTISTS, LIB_L_ALBUMS, LIB_L_SONGS, LIB_L_GENRES, LIB_L_PLAYLISTS };
@@ -371,6 +491,7 @@ static void l_item(void *c, int i, struct ui_item *it, char *l, unsigned ls, cha
     (void)c;
     if (!n_lv) { root_item(i, it, l, ls, v, vs); return; }
     if (in_apps()) { app_item(i, it, l, ls, v, vs); return; }
+    if (in_find()) { find_item(i, it, l, ls, v, vs); return; }
     const struct level *t = top();
     if (has_all(t) && i-- == 0) {
         int fav = t->l.list == LIB_L_PLAYLISTS;
@@ -444,7 +565,13 @@ static int l_open(void *c, int i)
     uint32_t at = (uint32_t)(i + has_all(t));
     switch (r.kind) {
     case LIB_R_SONG: {
-        int32_t e = lib_play(&t->l, (uint32_t)i, &r);
+        struct lib_list all = t->l;
+        uint32_t k = (uint32_t)i;
+        if (in_find()) {                         /* (it plays among all songs, and they go on from it) */
+            all.list = LIB_L_SONGS;
+            if (lib_find(&all, r.id, 0, &k) != APP_OK || k == LIB_NOROW) { stale = 1; return 0; }
+        }
+        int32_t e = lib_play(&all, k, &r);
         if (e == SYS_ESTATE) stale = 1;
         if (e != APP_OK) return 0;
         ui_chosen(r.flags & LIB_F_PLAYING ? 0 : text_of(&r), 0);
@@ -467,6 +594,7 @@ static int l_up(void *c)
     if (in_apps()) { apps_drop(); r = root_at(R_APPS); }
     n_lv--;
     drop();
+    if (in_find()) find_again();
     return 1 + r;
 }
 /* 0: the first screen is open, else 1 + the row to select there; go 1: leaves the opened lists for it, 2: back to them */
@@ -479,6 +607,7 @@ static int l_home(void *c, int go)
         left = 0;
         drop();
         if (in_apps()) (void)apps_read(0, 0);
+        if (in_find()) find_again();
         return 1;
     }
     if (!n_lv) return 0;
@@ -491,7 +620,7 @@ _Static_assert(LIB_LETTERS_N == UI_LETTERS, "the shell's letters are the service
 static const uint32_t *l_letters(void *c, int *names, int *off, const char **unit)
 {
     (void)c;
-    if (!n_lv || in_apps()) return 0;
+    if (!n_lv || in_apps() || in_find()) return 0;
     if (letters_n < 0) {
         int32_t n = lib_letters(&top()->l, mem.letter);
         if (n == SYS_ESTATE) stale = 1;
@@ -509,7 +638,7 @@ static const char *l_empty(void *c)
 {
     (void)c;
     unsigned l = n_lv ? top()->l.list : 0;
-    return l == LIB_L_FAVS ? "No favourites yet" : l == LIB_L_PLAYLISTS ? "No playlists" : "No music here";
+    return l == L_FIND ? fi.run ? "" : "Nothing found" : l == LIB_L_FAVS ? "No favourites yet" : l == LIB_L_PLAYLISTS ? "No playlists" : "No music here";
 }
 static int l_msg(void *c, const char *t[3])
 {
@@ -605,6 +734,15 @@ static int resync(int v0)
     left = 0;
     uint32_t row = LIB_NOROW;
     drop();
+    if (n_lv && lv[0].l.list == L_FIND) {        /* with other lists: what was typed is looked for again */
+        if (vol == v0 && ready(vol) && lv[0].l.gen == st.vol[vol].c_lists) return r < 0 ? 0 : r;
+        n_lv = ready(vol);
+        if (!n_lv) return 0;
+        lv[0].l.gen = st.vol[vol].c_lists;
+        lv[0].l.volume = (uint8_t)vol;
+        find_again();
+        return 0;
+    }
     for (; keep < n_lv && !cut; keep++) {
         struct level *v = &lv[keep];
         /* (the favourites are both volumes', so they stay open, and the list of playlists above them) */
@@ -674,10 +812,10 @@ void ul_seen(int row)
         seen_id[1] = mem.row[i - win_first].id[1];
     }
 }
-void ul_track(void) { win_n = 0; }
+void ul_track(void) { win_n = 0; if (in_find()) find_again(); }
 int ul_song_row(int at, int n)
 {
-    int i = n_lv ? (int)top()->len - n + at : -1;
+    int i = n_lv && !in_find() ? (int)top()->len - n + at : -1;
     const struct lib_row *r = i >= 0 ? row_at((uint32_t)i) : 0;
     return r && r->kind == LIB_R_SONG && r->flags & LIB_F_PLAYING ? 1 + i + has_all(top()) : 0;
 }
@@ -690,9 +828,11 @@ int ul_init(struct ui_lib_ops *o)
     n_lv = left = vol = stale = seen_row = seen_root = asked = 0;
     app = 0;
     app_ended = app_go = 0;
+    found = 0;
+    can = 0;
     drop();
     (void)app_page_read(page, &st, sizeof st);
     pick_volume();
-    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again, l_help };
+    *o = (struct ui_lib_ops){ 0, l_title, l_count, l_item, l_open, l_up, l_letters, l_empty, l_msg, l_why, l_home, l_done, l_waits, l_again, l_help, l_find };
     return 1;
 }

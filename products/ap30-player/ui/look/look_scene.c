@@ -500,6 +500,73 @@ void lk_sc_az(struct ui_scene *s, struct ui *u, int at, const uint32_t has[2], i
     if (name && with) (void)n_text(s, K_AZ_WITH, LK_EDGE, y + 34, with, u->ty->label, 0, w - 2 * LK_EDGE, mid, bg);
 }
 
+/* the search: the text, its letters in cells of a row's height, and the first finds under them */
+struct a_find { uint8_t at, kana; };
+static struct ui_box find_box(int at, int wide)
+{
+    int i = at % UI_FIND_KANA, x, y;
+    if (at >= UI_FIND_KANA) i = at - UI_FIND_KANA;
+    x = LK_CELL + i % UI_FIND_COLS * LK_AZ_W;
+    y = LK_BAND + LK_ROW + i / UI_FIND_COLS * LK_ROW;
+    return bx(x, y, x + (1 + wide) * LK_AZ_W - 1, y + LK_ROW - 1);
+}
+static void utf8(unsigned k, char t[4])
+{
+    t[0] = (char)k;
+    t[1] = t[3] = 0;
+    if (k >= 0x800u) { t[0] = (char)(0xE0u | k >> 12); t[1] = (char)(0x80u | (k >> 6 & 63u)); t[2] = (char)(0x80u | (k & 63u)); }
+}
+static void p_find(struct ui *u, const void *a)
+{
+    const struct a_find *z = a;
+    const struct ui_canvas *c = u->c;
+    int base = z->at < UI_FIND_KANA ? 0 : UI_FIND_KANA, wide;
+    for (int i = base; i < (base ? base + 50 : UI_FIND_KANA); i++) {
+        unsigned k = ui_find_key(i, &wide);
+        struct ui_box b = find_box(i, wide);
+        char t[4];
+        if (!k || (k == UI_FIND_OTHER && !z->kana) || b.x0 > c->cx1 || b.x1 < c->cx0 || b.y0 > c->cy1 || b.y1 < c->cy0) continue;
+        utf8(k, t);
+        lk_key(u, b, k == ' ' ? "SPACE" : k != UI_FIND_OTHER ? t : base ? "ABC" : "\xe3\x81\x8b\xe3\x81\xaa", i == z->at, k == ' ' || (k == UI_FIND_OTHER && base));
+    }
+}
+static int d_find(struct ui *u, const void *oa, const void *na, struct ui_box out[2])
+{
+    const struct a_find *o = oa, *n = na;
+    int w;
+    (void)u;
+    if (o->kana != n->kana || (o->at < UI_FIND_KANA) != (n->at < UI_FIND_KANA)) return -1;
+    (void)ui_find_key(o->at, &w);
+    out[0] = find_box(o->at, w);
+    (void)ui_find_key(n->at, &w);
+    out[1] = find_box(n->at, w);
+    return 2;
+}
+void lk_sc_find(struct ui_scene *s, struct ui *u, int at, const char *text, int kana, const struct ui_item *it, int n, int none)
+{
+    int w = u->c->w, rows = at < UI_FIND_KANA ? 4 : 5, y = LK_BAND + (1 + rows) * LK_ROW, x = LK_EDGE;
+    uint16_t bg = lk_ground(u->t), ink = lk_ink(u->t), mid = lk_mid(u->t);
+    ui_node_fill(s, K_GROUND, bx(0, LK_BAND, w - 1, u->c->h - LK_BAND - 1), bg);
+    if (text[0]) x += n_text(s, K_AZ_NAME, x, LK_BAND + 12, text, u->ty->label, 0, w - 2 * LK_EDGE - 4, ink, bg);
+    else (void)n_text(s, K_AZ_WITH, x + 10, LK_BAND + 12, "A song, artist or album", u->ty->label, 0, 0, mid, bg);
+    ui_node_fill(s, K_AZ_COUNT, bx(x + 2, LK_BAND + 5, x + 3, LK_BAND + 18), ink);
+    ui_node_fill(s, K_AZ_RULE, bx(0, LK_BAND + LK_ROW - 1, w - 1, LK_BAND + LK_ROW - 1), ink);
+    struct a_find *z = ui_scene_add(s, K_AZ, bx(LK_CELL, LK_BAND + LK_ROW, LK_CELL + UI_FIND_COLS * LK_AZ_W - 1, y - 1), 0, p_find, d_find, sizeof *z, 0, 0);
+    if (z) *z = (struct a_find){ (uint8_t)at, (uint8_t)(kana != 0) };
+    if (rows == 5) {                             /* (one request for them all, not one each) */
+        char all[3 * 50 + 1];
+        int m = 0, wide;
+        for (int i = UI_FIND_KANA; i < UI_FIND_KANA + 50; i++) {
+            unsigned k = ui_find_key(i, &wide);
+            if (k > UI_FIND_OTHER) { utf8(k, all + m); m += 3; }
+        }
+        ui_text_prefetch(u->ty->label, all);
+    }
+    row_nodes(s, u, it, n, -1, 0, 0, 1 + rows, 0);
+    if (none) (void)n_text(s, K_MSG, LK_EDGE, y + 12, "Nothing found", u->ty->label, 0, 0, mid, bg);
+    ui_node_fill(s, K_RULE, bx(0, y, w - 1, y), ink);
+}
+
 struct a_note { uint8_t why; };
 static void p_note(struct ui *u, const void *a)
 {

@@ -84,6 +84,8 @@ void lk_letters(struct ui *u, const char (*s)[4], int n, int at);
 #define LK_AZ_ROOM (4 * LK_AZ_H)                 /* the room for four rows; fewer stand in its middle */
 struct ui_box lk_az_box(int rows, int row, int col);
 void lk_az_cell(struct ui *u, struct ui_box b, const char *s, int on, int has);
+/* a key of the search: a letter, or (word) what it does */
+void lk_key(struct ui *u, struct ui_box b, const char *s, int on, int word);
 
 /* the equaliser: five bands side by side round a line, each piece a dB; the chosen one turned round */
 #define LK_EQ_BANDS 5

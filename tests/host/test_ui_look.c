@@ -136,15 +136,46 @@ static int letter_of(int name) { return name < 2 ? 0 : name < 50 ? 1 + name / 2 
 static const uint32_t *lletters(void *x, int *names, int *off, const char **unit)
 {
     (void)x;
-    if (!lib_in || !sorted) return 0;
+    if (lib_in != 1 || !sorted) return 0;
     for (int k = 0, n = 0; k < UI_LETTERS; before[k++] = (uint32_t)n) while (n < NAMES && letter_of(n) < k) n++;
     *names = NAMES;
     *off = 1;
     *unit = "song";
     return before;
 }
-static const char *ltitle(void *x) { (void)x; return lib_in ? "Songs" : "Home"; }
-static int lcount(void *x) { (void)x; return lib_in ? NAMES + 1 : lib_none ? 2 : 4; }
+/* the search, as the letters see it: what was typed, and fewer finds with each letter */
+static char typed[32];
+static int find_no;                              /* this image has none */
+static int finds_n(void) { int k = (int)strlen(typed); return !k ? 0 : typed[0] == 'Q' ? 0 : 40 >> k; }
+static int lfind(void *x, unsigned op, int row, const char **text)
+{
+    size_t k = strlen(typed);
+    (void)x; (void)row;
+    *text = typed;
+    if (op == UI_FIND_SHOWS) return lib_in == 2 ? 2 : 0;
+    if (op == UI_FIND_CAN) return !find_no && !lib_in && !lib_none;
+    if (op == UI_FIND_OPEN) { lib_in = 2; lib_left = 0; typed[0] = 0; return 1; }
+    if (op == UI_FIND_ERASE) {
+        if (!k) return 0;
+        while (k && (typed[--k] & 0xC0) == 0x80) { }
+        typed[k] = 0;
+    } else if (op < 0x80u && k < 31u) { typed[k] = (char)op; typed[k + 1] = 0; }
+    else if (op >= 0x800u && k < 29u) { typed[k] = (char)(0xE0u | op >> 12); typed[k + 1] = (char)(0x80u | (op >> 6 & 63u)); typed[k + 2] = (char)(0x80u | (op & 63u)); typed[k + 3] = 0; }
+    return 1;
+}
+/* a font with the kana, each drawn as an H */
+static int kana_font;
+static int kana_glyph(void *x, const struct ui_font *f, uint32_t cp, const struct ui_font **as, const struct ui_glyph **g)
+{
+    (void)x;
+    if (!kana_font || cp < 0x3040u || cp > 0x30FFu || ui_is_stored(f, &f->glyph['H' - 0x20])) return 0;
+    *as = f;
+    *g = &f->glyph['H' - 0x20];
+    return 1;
+}
+static const struct ui_font_ext kana_ext = { kana_glyph, 0, 0 };
+static const char *ltitle(void *x) { (void)x; return lib_in == 2 ? "Search: words" : lib_in ? "Songs" : "Home"; }
+static int lcount(void *x) { (void)x; return lib_in == 2 ? finds_n() : lib_in ? NAMES + 1 : lib_none ? 2 : 4; }
 static void litem(void *x, int i, struct ui_item *it, char *l, unsigned ls, char *v, unsigned vs)
 {
     (void)x;
@@ -175,15 +206,15 @@ static int lmsg(void *x, const char *t[3])
 static int lhome(void *x, int go)
 {
     (void)x;
-    if (go == 2) { int r = lib_left && !lib_in; if (r) lib_in = 1; lib_left = 0; return r; }
+    if (go == 2) { int r = lib_left && !lib_in; if (r) lib_in = lib_left; lib_left = 0; return r; }
     if (!lib_in) return 0;
-    if (go) { lib_left = 1; lib_in = 0; }
+    if (go) { lib_left = lib_in; lib_in = 0; }
     return 1;
 }
 static int ldone(void *x) { (void)x; return !lib_in && lib_none == 2 ? lib_done : -1; }
 static int lagain(void *x, int go, char *v, unsigned vs) { (void)x; if (vs) snprintf(v, vs, "%d of 4,010", lib_done); (void)go; return lib_done & 1; }
 static int lwaits(void *x) { (void)x; return !lib_in && lib_none == 2; }
-static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain, 0 };
+static const struct ui_lib_ops lib = { 0, ltitle, lcount, litem, lopen, lup, lletters, lempty, lmsg, 0, lhome, ldone, lwaits, lagain, 0, lfind };
 static const struct ui_shell_ops ops = { .lib = &lib, .folder_count = fcount, .folder_item = fitem, .folder_open = fopen_, .folder_up = fup, .play_pause = pp };
 
 /* what the look promises of every screen: its four shades and no other colour; under the glass's round corners only areas
@@ -238,7 +269,9 @@ static void shell(int th)
             key = UI_KEY_A;
         }
         if (a.az && key >= UI_KEY_A && rand() % 3) key = 1u + (unsigned)rand() % 4u;     /* (stay in A-Z for a while) */
-        seen |= (a.az ? 1 : 0) | (a.letter ? 2 : 0) | (a.adj ? 4 : 0) | (a.sub == UI_SUB_EQB ? 8 : 0);
+        if (a.find && rand() % 8 == 0) { a.find = 1 + 28; key = UI_KEY_A; }     /* (the key to the kana) */
+        else if (a.find && key >= UI_KEY_A && rand() % 4) key = rand() % 3 ? UI_KEY_A : 1u + (unsigned)rand() % 4u;
+        seen |= (a.find ? a.find > UI_FIND_KANA ? 16 | 32 : 16 : 0) | (a.az ? 1 : 0) | (a.letter ? 2 : 0) | (a.adj ? 4 : 0) | (a.sub == UI_SUB_EQB ? 8 : 0);
         if (rand() % 25 == 0) {                  /* the lists come and go, a reading goes on, the song too */
             if (!lib_in) lib_none = rand() % 2 ? 1 + rand() % 3 : 0;
             lib_done = rand() % 1001;
@@ -246,6 +279,7 @@ static void shell(int th)
             now.playing = rand() % 5 - 1 > 0 ? 1 : rand() % 2 - 1;
             ui_shell_lib_row(&a, 0);
         }
+        if (rand() % 60 == 0) { kana_font ^= 1; ui_font_changed(); a.dirty = UI_DIRTY_ALL; }
         if (rand() % 50 == 0) { lib_kana ^= 1; ui_shell_lib_row(&a, a.sel[UI_SCR_LIB]); }
         if (rand() % 6 == 0) { a.resume_s = (uint8_t)(rand() % 6); ui_shell_event(&a, UI_EV_STATE, 0, ms); }
         else if (rand() % 8 == 0) { now.volume = UI_VOL_ON | (unsigned)rand() % 101u; ui_shell_event(&a, UI_EV_VOLUME, 0, ms); }
@@ -269,8 +303,8 @@ static void shell(int th)
         if (memcmp(px, whole, sizeof px)) printf("step %d key %u scr %d sub %d drawn %d\n", i, key, a.scr, a.sub, k);
         CHECK(!memcmp(px, whole, sizeof px));
     }
-    if (seen != 15) printf("seen %d\n", seen);
-    CHECK(seen == 15);                           /* (it went through them all) */
+    if (seen != 63) printf("seen %d\n", seen);
+    CHECK(seen == 63);                           /* (it went through them all) */
 }
 
 /* Left opens A-Z at the letter the list is at; the arrows go round the ends and over the gap; OK goes, Back stays */
@@ -570,6 +604,61 @@ static void levels(void)
     EV(UI_EV_BACK); CHECK(!a.sub && ui_shell_setting_at(&a, a.sel[UI_SCR_SETTINGS]) == UI_SET_EQ);
 }
 
+/* the search's letters: every key types what it shows, the arrows, the wide ones, the way to the finds and home */
+static void letters_of_search(void)
+{
+    static struct ui_shell a;
+    struct ui_shell_view w;
+    struct ui_shell_ops o = { .lib = &lib };
+#define PRESS(k) (ui_shell_key(&a, k, 1u, 1000), ui_shell_key(&a, k, 4u, 1050))
+#define LOOK() (a.dirty = UI_DIRTY_ALL, ui_shell_view(&a, &w))
+    lib_in = lib_none = lib_left = kana_font = 0;
+    ui_canvas_rows(&c, px, W, H, W);
+    ui_shell_init(&a, &c, 0, 0, 0, &o, &now);
+    now.playing = 0;
+    PRESS(UI_KEY_LEFT);
+    CHECK(a.find == 1 && LOOK() && w.find == 1 && !w.find_text[0] && w.n == 0 && !w.can_find);
+    PRESS(UI_KEY_UP); CHECK(a.find == 31);        /* round above, to the 0 */
+    PRESS(UI_KEY_DOWN); CHECK(a.find == 1);       /* (nothing found yet: no finds to go to) */
+    PRESS(UI_KEY_LEFT); PRESS(UI_KEY_DOWN); PRESS(UI_KEY_DOWN); CHECK(a.find == 29);       /* J, T, and the wide one under it by its second half */
+    PRESS(UI_KEY_LEFT); CHECK(a.find == 27);
+    PRESS(UI_KEY_LEFT); CHECK(a.find == 26);      /* Z */
+    PRESS(UI_KEY_RIGHT); PRESS(UI_KEY_RIGHT); CHECK(a.find == 29);
+    PRESS(UI_KEY_A); CHECK(a.find == 29);         /* (no font with them: the key isn't there, and does nothing) */
+    kana_font = 1;
+    PRESS(UI_KEY_A); CHECK(a.find == 1 + UI_FIND_KANA);
+    for (int base = UI_FIND_KANA; base >= 0; base -= UI_FIND_KANA) {
+        char seen[90][4];
+        int n = 0, wide;
+        for (int i = base; i < base + (base ? 50 : 40); i++) {
+            unsigned k = ui_find_key(i, &wide);
+            if (k <= UI_FIND_OTHER) continue;
+            a.find = (uint8_t)(1 + i);
+            typed[0] = 0;
+            PRESS(UI_KEY_A);
+            CHECK(strlen(typed) == (base ? 3u : 1u));
+            for (int j = 0; j < n; j++) CHECK(strcmp(seen[j], typed));
+            strcpy(seen[n++], typed);
+        }
+        CHECK(n == (base ? 47 : 37));
+    }
+    a.find = 1 + UI_FIND_KANA;
+    kana_font = 0;                               /* the card with the font goes: back to A */
+    CHECK(LOOK() && w.find == 1 && !w.find_kana);
+    strcpy(typed, "AB");
+    CHECK(LOOK() && w.n == 3);
+    a.find = 35;
+    PRESS(UI_KEY_DOWN); CHECK(!a.find && LOOK() && w.n > 3 && !strcmp(w.title, "Search: words") && !w.can_find);
+    PRESS(UI_KEY_B); CHECK(a.find == 35 && lib_in == 2);
+    PRESS(UI_KEY_FN); CHECK(!a.find && !lib_in && LOOK() && w.can_find);
+    PRESS(UI_KEY_FN); CHECK(a.find == 35 && lib_in == 2 && !strcmp(typed, "AB"));
+    PRESS(UI_KEY_B); PRESS(UI_KEY_B); CHECK(a.find && !typed[0]);
+    PRESS(UI_KEY_B); CHECK(!a.find && !lib_in);
+    find_no = 1;
+    PRESS(UI_KEY_LEFT); CHECK(!a.find && !lib_in && LOOK() && !w.can_find);
+    find_no = 0;
+}
+
 int main(void)
 {
     static const char *const t[7] = { "Harbour", "Low Water", "Paper Boats", "Lanterns", "North", "Tin Roof", "Ferry" };
@@ -578,8 +667,10 @@ int main(void)
         item[i] = (struct ui_item){ i == 2 ? UI_ICON_PLAY : i % 9 == 8 ? UI_ICON_FOLDER : UI_ICON_NOTE, i % 11 != 10, label[i], i % 5 ? "3:10" : 0, { 0, 0 } };
     }
     srand(7);
+    ui_font_set_ext(&kana_ext);
     for (int th = 0; th < UI_THEMES; th++) { screens(th); depth = lib_in = lib_none = 0; sorted = 1; shell(th); }
     a_to_z();
+    letters_of_search();
     no_library();
     function_key();
     dim();

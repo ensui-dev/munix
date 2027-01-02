@@ -76,6 +76,12 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         add(&f, sh, UI_KEY_FN, "HOME");
         add(&f, sh, UI_KEY_B, "BACK");
         add(&f, sh, UI_KEY_A, "PRESET");
+    } else if (w.find) {
+        name = "Search";
+        lk_sc_find(sc, u, w.find - 1, w.find_text, w.find_kana, w.it, w.n, w.find_none);
+        add(&f, sh, UI_KEY_FN, "HOME");
+        add(&f, sh, UI_KEY_B, w.find_text[0] ? "ERASE" : "BACK");
+        add(&f, sh, UI_KEY_A, "TYPE");
     } else if (w.az) {
         const struct ui_item *i = w.n ? &w.it[0] : 0;
         (void)ui_put(az, sizeof az, ui_put(az, sizeof az - 4u, 0, name), " A-Z");
@@ -95,6 +101,7 @@ int ui_shell_draw_scene(struct ui_shell *sh, struct ui_scene *sc)
         else lk_sc_list(sc, u, w.it, w.n, w.on_song ? LK_SEL_SONG : w.sel - w.first, w.first, marked(&w), now);
         if (w.can_az) add(&f, sh, UI_KEY_LEFT, "A-Z");     /* (four names don't fit: Back goes, B is one step back everywhere) */
         else if (!w.home) add(&f, sh, UI_KEY_B, "BACK");
+        else if (w.can_find) add(&f, sh, UI_KEY_LEFT, "SEARCH");
         if (w.on_song) add(&f, sh, UI_KEY_A, "OPEN");
         if (w.page) {
             if (w.page_act) add(&f, sh, UI_KEY_A, w.page_act);

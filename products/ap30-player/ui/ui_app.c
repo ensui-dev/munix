@@ -1348,6 +1348,9 @@ int app_main(const struct app_start *st)
             uint32_t t = ui_shell_waits(&sh, sys_time_ms());
             if (t < wait) wait = t;
         }
+        int finds = ops.lib ? ul_find_step(lib_on() && (!ssp || ss.screen_on)) : UL_FIND_DONE;
+        if (finds == UL_FIND_NEWS) { sh.dirty = UI_DIRTY_ALL; wait = 0; }       /* (a key in between comes first) */
+        else if (finds == UL_FIND_LATE && wait > MEM_AGAIN_MS) wait = MEM_AGAIN_MS;
         uint32_t st = ui_shell_time(&sh, sys_time_ms());           /* the volume overlay's end (L-9) */
         if (st < wait) wait = st + 1u;
         if (idle == 1 && pl.state != PL_ST_FAILED) {     /* (L-16's message, when its time comes) */

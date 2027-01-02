@@ -31,6 +31,10 @@ int ul_leaving(void);
 int ul_news(int *row);
 /* the row selected now, as drawn: after a change of the lists it is found again by its identity */
 void ul_seen(int row);
+/* the search goes one step on (some ms): while its list shows (on) call it again and again. UL_FIND_NEWS: draw, and come back at
+   once; UL_FIND_LATE: no memory for it just now; UL_FIND_DONE: nothing to do */
+enum { UL_FIND_DONE = 0, UL_FIND_NEWS, UL_FIND_LATE };
+int ul_find_step(int on);
 /* the playing song changed: the marks are read again with the next rows */
 void ul_track(void);
 /* 1 + the playing song's row in the list that is open, 0: not in it (at: its place among the n songs that play) */

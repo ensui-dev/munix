@@ -471,6 +471,12 @@ struct ui_box lk_az_box(int rows, int row, int col)
     int x = LK_CELL + col * LK_AZ_W, y = LK_BAND + LK_CELL + (LK_AZ_ROOM - rows * LK_AZ_H) / 2 + row * LK_AZ_H;
     return (struct ui_box){ x, y, x + LK_AZ_W - 1, y + LK_AZ_H - 1 };
 }
+void lk_key(struct ui *u, struct ui_box b, const char *s, int on, int word)
+{
+    const struct ui_theme *t = u->t;
+    ui_fill(u->c, b.x0, b.y0, b.x1, b.y1, on ? lk_ink(t) : lk_ground(t));
+    (void)lk_text(u, (b.x0 + b.x1 + 1) / 2, (b.y0 + b.y1 + 1) / 2, s, word ? u->bar->caption : u->ty->label, 0, 0, on ? lk_ground(t) : word ? lk_mid(t) : lk_ink(t), on ? lk_ink(t) : lk_ground(t));
+}
 void lk_az_cell(struct ui *u, struct ui_box b, const char *s, int on, int has)
 {
     const struct ui_theme *t = u->t;

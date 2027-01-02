@@ -248,7 +248,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   Paths an Android player wrote (`/storage/1A2B-3C4D/Music/...`) are taken from the card's top.
 * **Search (`products/ap30-player/search`):** songs, artists and albums with the typed letters anywhere in their name.
   Case, accents, spaces and signs don't count, and kana are alike with and without their marks. An app asks for it
-  (`LIB_SEARCH`, `munix/svc_library.h`); this image has no screen for it yet. In ap30emu with 4,010 songs, 12 hits come
+  (`LIB_SEARCH`, `munix/svc_library.h`); its screen opens with Left at home (UI backlog B-20). In ap30emu with 4,010 songs, 12 hits come
   after 31 to 222 ms, and a search without any takes 0.2 s. Without the part the code is 1,056 bytes smaller.
 * **Bluetooth (`products/ap30-player/bluetooth`):** music on wireless headphones or a speaker. The module is a chip of its own
   that takes its sound from the DAC's analog output ([T36](t36.md)); MUNIX powers it, talks to it over UART1 and decides what plays where.
@@ -430,8 +430,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 16a1a0c0e67d6d3734d912d90d36856834e9a879258e5c0eb562be5d65693c8f. The version before
-this one is 933f228283b8a935c87e9652bde697499d93e863d843d959700e940497acf6ff.
+Image sha256 cb4badc724603cf90269680cc16154d293591e4a96d0f2e4b9b9ce117c90444a. The version before
+this one is 16a1a0c0e67d6d3734d912d90d36856834e9a879258e5c0eb562be5d65693c8f.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

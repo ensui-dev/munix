@@ -39,6 +39,11 @@ struct ui_shell_view {
     int near[UI_NEAR], near_n, near_at;          /* a held key goes by letters: those round the one it is at */
     int page;                                    /* a page its owner fills (ui_page_ops) is open; page_act: what OK does there; page_help: about the row */
     const char *page_act, *page_help[2];
+    int find;                                    /* the search's letters (sh->find); it[]: the first it found */
+    const char *find_text;
+    int find_kana;                               /* the key to those is there */
+    int find_none;                               /* nothing has that text in its name */
+    int can_find;                                /* Left opens the search here */
     int can_az;                                  /* Left opens A-Z here */
     uint32_t epoch;                              /* for ui_scene_begin */
 };
@@ -52,6 +57,14 @@ int ui_shell_commit(struct ui_shell *sh, struct ui_scene *sc);
 #define UI_AZ_ROWS 4                             /* the last: the kana */
 int ui_az_at(int row, int col);
 const char *ui_az_text(int letter, char b[4]);
+
+/* the search's letters: UI_FIND_COLS a row, 4 rows or, from UI_FIND_KANA on, 5 of kana. What stands at a place: a character,
+   UI_FIND_OTHER (to the other letters), 0 nothing; *wide: it takes two places. Drawn at the first of them */
+#define UI_FIND_COLS 10
+#define UI_FIND_KANA 40
+#define UI_FIND_OTHER 1u
+unsigned ui_find_key(int at, int *wide);
+#define UI_FIND_SEEN(at) ((at) < UI_FIND_KANA ? 3 : 2)   /* the finds under them */
 
 /* a look: ui_shell_draw_scene (munix/ui_shell.h), and */
 int ui_shell_rows(struct ui_shell *sh);          /* the rows of a list in view */

@@ -37,6 +37,9 @@ void lk_sc_letters(struct ui_scene *s, struct ui *u, const int *near, int n, int
    there, what goes with it (each may be NULL) and how many there are; name NULL: none */
 void lk_sc_az(struct ui_scene *s, struct ui *u, int at, const uint32_t has[2], int kana, const char *name, const char *with,
               const char *count);
+/* the search: the text typed, its letters (at: ui_find_key's place; kana: the key to those is there), and the first n finds
+   under them; none: nothing has that text */
+void lk_sc_find(struct ui_scene *s, struct ui *u, int at, const char *text, int kana, const struct ui_item *it, int n, int none);
 void lk_sc_volume(struct ui_scene *s, struct ui *u, unsigned vol, const char *out);    /* out: as ui_now's */
 void lk_sc_level(struct ui_scene *s, struct ui *u, const char *say, const char *text, int level);    /* stands on the foot */
 void lk_sc_ask(struct ui_scene *s, struct ui *u, const char *say, const char *why, const char *a, const char *b, int at);

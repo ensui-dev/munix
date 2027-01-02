@@ -206,6 +206,15 @@ static inline int32_t lib_find(const struct lib_list *l, const uint32_t id[2], u
     if (e == APP_OK) *row = m.w[1];
     return e;
 }
+/* the next hits from s->at on into r, n at most; *next: where to go on, LIB_NOROW at the end. How many, or < 0 */
+static inline int32_t lib_search_rows(const struct lib_search *s, uint32_t n, struct lib_row *r, uint32_t *next)
+{
+    sys_msg m = { { LIB_SEARCH, (uint32_t)(uintptr_t)s, (uint32_t)(uintptr_t)r, n * (uint32_t)sizeof *r, 0, 0 } };
+    int32_t e = app_req(APP_CAP_MUSIC, &m);
+    if (e != APP_OK) return e;
+    *next = m.w[2];
+    return (int32_t)m.w[1];
+}
 /* LIB_LETTERS_N, 0 = not sorted by name, < 0 = error */
 static inline int32_t lib_letters(const struct lib_list *l, uint32_t first[LIB_LETTERS_N])
 {
