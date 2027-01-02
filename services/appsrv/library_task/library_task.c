@@ -46,6 +46,7 @@ static void each(void *w, int begin)
 static int may_change(const struct k_task *t) { return lib->conf->may_change(t); }
 static int cant(unsigned format, uint32_t rate, unsigned ch) { return lib->conf->cant ? lib->conf->cant(format, rate, ch) : 0; }
 static int trouble(void) { return lib->conf->trouble ? lib->conf->trouble() : 0; }
+static void checker(struct fsw_checker *c, void *room, uint32_t n) { if (lib->conf->checker) lib->conf->checker(c, room, n); }
 static void changed(void) { appsrv_signal(lib->conf->srv, APP_EV_LIBRARY); }
 static void also(void) { if (lib->also) lib->also(); }
 
@@ -91,7 +92,7 @@ void library_times(struct library_times *t)
 #define WRITE c->write
 #define CARD_WRITE c->card_write
 #endif
-static const struct libapp_ops ops = { take, give, nap, computer, may_create, each, may_write, written, may_change, cant, changed, also, trouble };
+static const struct libapp_ops ops = { take, give, nap, computer, may_create, each, may_write, written, may_change, cant, changed, also, trouble, checker };
 
 static void entry(void *arg)
 {

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * MUNIX syscall numbers, app ABI 1.4 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
+ * MUNIX syscall numbers, app ABI 1.5 (specs architecture.md § 5.3). Shared by the kernel and the apps' libsys.
  * Stable: numbers are only ever appended, never reused. Calling convention (ARMv7-M): SVC #0, the number in r12,
  * arguments in r0-r3, results in r0 (status or value) and r1.
  */
@@ -10,7 +10,7 @@
 
 #include <stdint.h>
 
-#define SYS_ABI_VERSION 0x00010004u     /* major.minor = 1.4 (1.4: memory that is got and given back; 1.3: badges, the frame-buffer lease, the service
+#define SYS_ABI_VERSION 0x00010005u     /* major.minor = 1.5 (1.5: an app's own data, munix/svc_data.h; 1.4: memory that is got and given back; 1.3: badges, the frame-buffer lease, the service
                                            capabilities of munix/svc_*.h; 1.2: the start block's launch data) */
 
 enum {

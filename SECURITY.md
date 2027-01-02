@@ -38,5 +38,12 @@ itself. Use images you built, or from a source you trust. Faults in the manufact
 This is a volunteer project. There is no reward for reports except thanks.
 
 ## How far the protection goes today
-MUNIX is young. The processor has no memory protection unit, so protection against a harmful app depends on checks in software, and not all of
-them are in place. **Only run apps from people you trust.** [docs/bugs.md](docs/bugs.md) lists the faults we know.
+MUNIX is young. The processor has no memory protection unit, so protection against a harmful app depends on checks in software:
+
+* **WebAssembly apps** run in a virtual machine that checks every access. From a card, the music player starts only these.
+* **Checked apps** are native code that the kernel reads before every start and refuses if it could leave its own memory. The music player
+  doesn't start them yet: apps that try to get past the check haven't been tried on a device so far.
+* **Apps built into a firmware** aren't sealed off. So **only install firmware files from people you trust.**
+
+A mistake in one of these checks would be a hole. Songs, covers and fonts are read by parts that aren't sealed off either; damaged ones were
+tried on a computer. [docs/bugs.md](docs/bugs.md) lists the faults we know.

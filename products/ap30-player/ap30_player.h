@@ -74,7 +74,9 @@ void ap30_play_lists(const struct ap30_lists *l);        /* PART_READY or PART_L
 struct apprun;
 struct apprun *ap30_app(void);
 enum { AP30_NEXT_HOME, AP30_NEXT_FILE, AP30_NEXT_AGAIN, AP30_NEXT_STOP };
+struct app_image;
 struct ap30_apps { int (*ended)(uint32_t t_ms); int (*start)(void); int (*leave)(void); };
+extern void (*ap30_app_starts)(const struct app_image *img);     /* a part's, or NULL: every app, before its first instruction */
 void ap30_apps(const struct ap30_apps *a);       /* before the first app */
 void ap30_log(const char *text);
 void ap30_usb_state(int up, int computer);       /* for the clock and the apps' system page */

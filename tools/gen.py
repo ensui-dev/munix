@@ -281,7 +281,7 @@ def check_unit_compat(components) -> list:
     return errors
 
 
-APP_PERMS = ("display", "input", "player", "music", "settings", "system", "font")   # munix/mapp.h MAPP_P_*
+APP_PERMS = ("display", "input", "player", "music", "settings", "system", "font", "data")   # munix/mapp.h MAPP_P_*
 
 
 CONFINED_KIB = (4, 8, 16, 32, 64)
@@ -985,6 +985,10 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         errors.extend(check_fast(meta, cname))
         if not isinstance(meta.get("helper", False), bool):     # for the builder: of no use by itself, it goes when
             errors.append(f"{cname}: helper must be true or false")     # no part that is left requires it
+        if not all(x in meta.get("sources", []) for x in meta.get("helpers", [])):
+            errors.append(f"{cname}: helpers are some of its sources")
+        if "piece" in c:
+            errors.extend(check_piece(c, cname, components))
         if "about" in c:
             errors.extend(check_about(c["about"], cname))
         if "without" in c:
@@ -1172,9 +1176,9 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) or name in seen:
             errors.append(f"product: resource name {name!r} must be 1-15 characters A-Z a-z 0-9 _ . - and unique")
         seen.add(name)
-        kinds = [k for k in ("app", "module", "generated") if k in r]
+        kinds = [k for k in ("app", "module", "piece", "generated") if k in r]
         if len(kinds) != 1:
-            errors.append(f"product: resource {name!r} names exactly one of app, module or generated")
+            errors.append(f"product: resource {name!r} names exactly one of app, module, piece or generated")
         elif "generated" in r:
             # a file a component's [[generated]] rule writes for this product: "<component>:<file>"
             cname, _, gfile = str(r["generated"]).partition(":")
@@ -1187,6 +1191,8 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
             errors.append(f"product: resource {name!r}: no app {r['app']!r} in this product")
         elif "module" in r and r["module"] not in mod_names:
             errors.append(f"product: resource {name!r}: no module {r['module']!r} in this product")
+        elif "piece" in r and not any(type(c.get("piece")) is dict and c["piece"].get("name") == r["piece"] for c in components):
+            errors.append(f"product: resource {name!r}: no piece {r['piece']!r} in this product")
         # arena: the buffer the product places this app into (tools/appfit.py checks the fit at build time);
         # arena_reserve: the bytes of it the product keeps for itself (its guards); arena_pool: the KiB that must be left
         # there for sys_mem_get() (an app with pool = true)
@@ -1210,6 +1216,34 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                   image=image, pins=pins, roles_used=roles_used, irqs=irqs,
                   exceptions={**fallback, **exceptions},
                   dma=dma, buffers=buffers, options=options)
+
+
+def check_piece(c: dict, who: str, components: list) -> list:
+    """[piece]: this component's code is read from the resource store when it is needed (munix/piece.h)"""
+    p, meta, errors = c["piece"], c.get("component", {}), []
+    if type(p) is not dict:
+        return [f"{who}: [piece] is a table with name and entries"]
+    errors += [f"{who}: [piece] has no key {k!r}" for k in sorted(set(p) - {"name", "entries"})]
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,14}", str(p.get("name", ""))):
+        errors.append(f"{who}: [piece] name must be 1-15 characters a-z 0-9 _")
+    elif sum(type(o.get("piece")) is dict and o["piece"].get("name") == p["name"] for o in components) > 1:
+        errors.append(f"{who}: two pieces are called {p['name']!r}")
+    e = p.get("entries")
+    if type(e) is not list or not e or len(set(map(str, e))) != len(e) or \
+            not all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", str(x)) for x in e):
+        errors.append(f"{who}: [piece] entries lists its functions, each once")
+    if meta.get("core", "a") != "a" or meta.get("layer") != "service" or meta.get("origin") != "own":
+        errors.append(f"{who}: a piece is a service of our own on core A")
+    if not meta.get("sources") or not all(str(x).endswith(".c") for x in meta["sources"]):
+        errors.append(f"{who}: a piece is made of C files")
+    if meta.get("fast"):
+        errors.append(f"{who}: a piece has no fast files: it is built small")
+    for k in ("irq", "exception", "pin", "dma", "buffer", "generated"):
+        if c.get(k):
+            errors.append(f"{who}: a piece can't have [[{k}]]: it is not always there")
+    if meta.get("uses"):
+        errors.append(f"{who}: a piece can't use the board's pins: what it works on comes with its arguments")
+    return errors
 
 
 # --------------------------------------------------------------------------
@@ -1420,7 +1454,7 @@ def joined_sources(cfg: Config, comp_dirs: list, root: str, project: str | None 
     """[product] joined = ["<part>", ...]: the C files below JOINED_DIRS of these parts and of all they require, directly or
     through others. Parts that a firmware always has: then no choice changes the list."""
     roots = cfg.product["product"].get("joined", [])
-    who = {}
+    who, pieces = {}, {d for c, d in zip(cfg.components, comp_dirs) if "piece" in c}
     for c, d in zip(cfg.components, comp_dirs):
         for prov in c["component"].get("provides", []) + [c["component"]["name"]]:
             who[prov] = (c["component"], d)
@@ -1433,7 +1467,7 @@ def joined_sources(cfg: Config, comp_dirs: list, root: str, project: str | None 
             continue
         seen.add(meta["name"])
         todo += meta.get("requires", [])
-        if meta.get("core", "a") == "a" and meta.get("layer") != "app" and meta.get("origin") != "third-party":
+        if meta.get("core", "a") == "a" and meta.get("layer") != "app" and meta.get("origin") != "third-party" and d not in pieces:
             files = [os.path.join(d, x) for x in meta.get("sources", [])]
             srcs += [n for n, own in ((logical(f, root, project), project is not None and not _under(f, root)) for f in files)
                      if n.endswith(".c") and (own or n.startswith(JOINED_DIRS))]
@@ -1449,7 +1483,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     out = ["# GENERATED by tools/gen.py. Do not edit.\n"]
     srcs, incs, stamps, rules, generated = [], [], [], [], []
     b_srcs, b_incs, b_ld = [], [], []
-    mods, apps, wasm_apps = [], [], []
+    mods, apps, wasm_apps, pieces = [], [], [], []
     lto = {}                                     # apps whose files are optimised together when they are linked: their fast files
     confined_apps = []
     # module parts (codec-module components without [module], e.g. a third-party table set): no build of their own,
@@ -1513,6 +1547,10 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             b_srcs += [logical(os.path.join(d, x), root, project) for x in meta.get("sources", [])]
             b_incs += [logical(os.path.join(d, x), root, project) for x in meta.get("include", [])]
             b_ld.append(logical(os.path.join(d, meta["ldscript"]), root, project))
+            continue
+        if "piece" in c:                         # its own file in the store; the image knows its headers only
+            pieces.append((c["piece"], [logical(os.path.join(d, x), root, project) for x in meta["sources"]]))
+            incs += [logical(os.path.join(d, x), root, project) for x in meta.get("include", [])]
             continue
         csrcs = [os.path.join(d, s) for s in meta.get("sources", [])]
         cincs = [os.path.join(d, i) for i in meta.get("include", [])]
@@ -1578,6 +1616,13 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     res = cfg.product.get("resource", [])
     out.append("GEN_RES_APPS := " + " ".join(f"{r['name']}:{r['app']}" for r in res if "app" in r) + "\n")
     out.append("GEN_RES_MODS := " + " ".join(f"{r['name']}:{r['module']}" for r in res if "module" in r) + "\n")
+    out.append("GEN_RES_PIECES := " + " ".join(f"{r['name']}:{r['piece']}" for r in res if "piece" in r) + "\n")
+    out.append("GEN_PIECES := " + " ".join(p["name"] for p, _ in pieces) + "\n")
+    helpers = [logical(os.path.join(d, x), root, project) for c, d in zip(cfg.components, comp_dirs) for x in c["component"].get("helpers", [])]
+    for p, psrcs in pieces:
+        psrcs = psrcs + helpers                  # (the linker leaves out what the piece doesn't call)
+        out.append(f"GEN_PIECE_{p['name']}_SRCS := " + " ".join(psrcs) + "\n")
+        out.append(f"GEN_PIECE_{p['name']}_ENTRIES := " + ",".join(p["entries"]) + "\n")
     gens = []
     for r in res:
         if "generated" in r and gen_out is not None:

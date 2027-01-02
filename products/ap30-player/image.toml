@@ -17,7 +17,7 @@ components = ["soc/rknanod", "arch/armv7m", "arch/armv7m/user", "kernel", "kerne
               "coreb/modules/opus", "third_party/rfc6716-celt-tables",
               "coreb/dsp/peq", "services/player", "services/eq",
               "services/library", "boards/ap30/panel", "boards/ap30/screen", "ui/console", "services/input", "services/storage",
-              "services/apps", "kernel/confine", "services/apprun", "services/appmem", "services/appfiles", "services/appsrv/apps", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
+              "services/apps", "kernel/confine", "services/apprun", "services/appmem", "services/appfiles", "services/appsrv/apps", "services/appdata", "services/storage/check", "services/appsrv/data", "products/ap30-player/appdata", "services/cardslot", "services/inflash", "services/res", "services/display", "services/browser", "services/settings",
               "services/cfgstore", "services/power", "services/powerloop", "services/hooks", "services/lend", "services/light", "ui/core",
               "services/appsrv", "services/appsrv/display", "services/appsrv/input", "services/appsrv/player",
               "services/library/index", "services/appsrv/library", "services/appsrv/library_task", "services/appsrv/library_play", "services/appsrv/library_favs", "services/library/playlists", "services/library/search",
@@ -39,6 +39,16 @@ ui_tokens = "products/ap30-player/ui/look/tokens.toml"   # the player's own look
 styles = ["pixel"]
 
 # the UI app lives in the slot's resource store and is read from there at boot
+# loads and saves what apps keep: read when one asks for it
+[[resource]]
+name = "appdata"
+piece = "appdata"
+
+# looks at a card that was pulled out of a computer without ejecting, before anything is written to it
+[[resource]]
+name = "fswcheck"
+piece = "fswcheck"
+
 [[resource]]
 name = "ui.mapp"
 app = "ui"
@@ -84,7 +94,7 @@ name = "large.mfnt"
 generated = "res:large.mfnt"
 
 [image]
-code_base = 0x03052A00                          # 10.5 KiB up, for the app arena: the first stage reads it (vector word 7)
+code_base = 0x03052800                          # 10 KiB up, for the app arena: the first stage reads it (vector word 7)
 code_limit = 0x03084B00                         # the player's sector buffer lies above it (ap30_player_sectors)
 data_limit = 0x03010600                         # the player's folder tables and two stacks are in PMU-SRAM (player.own_tables off)
 

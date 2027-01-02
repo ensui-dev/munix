@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The look at a volume that was not cleanly removed (munix/fswcheck.h), read from the resource store when there is one.
+[component]
+name = "storage-check"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["storage-check"]
+requires = ["fs", "res"]
+sources = ["../fswcheck.c"]
+
+[about]
+title = "Card check"
+text = "Looks over a memory card that wasn't ejected, before anything is written to it."
+
+[piece]
+name = "fswcheck"
+entries = ["fsw_check_start", "fsw_check_own", "fsw_check_step"]

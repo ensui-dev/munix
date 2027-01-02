@@ -55,6 +55,16 @@ int fsw_check_own(struct fsw_check *k, const struct fs_entry *e);
 /* at most `reads` (1 or more) reads of the device. 1: not at the end yet. 0: safe, and w is open. < 0, and the check is
    over: FSW_EDIRTY: not safe; FS_EIO; FSW_ESTALE */
 int fsw_check_step(struct fsw_check *k, uint32_t reads);
+/* the three of them, for a firmware that reads this code from the resource store when a volume needs it (munix/piece.h: services/storage/check,
+   its entries in this order) */
+struct fsw_checker {
+    int (*start)(struct fsw_check *k, struct fsw *w, struct fs_vol *v, uint32_t *buf, uint32_t n);
+    int (*own)(struct fsw_check *k, const struct fs_entry *e);
+    int (*step)(struct fsw_check *k, uint32_t reads);
+};
+#define FSW_CHECKER { fsw_check_start, fsw_check_own, fsw_check_step }       /* as part of the firmware */
+#define FSW_CHECKER_ROOM 2560u                   /* bytes, where the piece fits */
+
 /* the result, for a struct fsw in memory that others use in between: taken after the check, given back to the zeroed w
    before fsw_open. Of a shared volume only: there a new mount makes it worthless (its gen moves). Forget it where
    fsw_close would be called */

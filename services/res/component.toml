@@ -9,7 +9,7 @@ layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
 provides = ["res"]
-sources = ["res.c", "fontfile.c"]
+sources = ["res.c", "piece.c", "fontfile.c"]
 include = ["include"]
 
 # the image's font file (D-039, UI backlog F-5): the Large text sizes the image has no table for, as complete strikes

@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# What apps keep on the card, for apps (munix/svc_data.h). The work itself is the piece of services/appdata.
+[component]
+name = "appsrv-data"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+helper = true
+provides = ["appsrv-data"]
+requires = ["appsrv", "appdata", "lend", "pace", "res", "fs", "sdk-headers"]
+sources = ["data_app.c"]
+include = ["include"]
+
+[about]
+title = "Keeping apps' data"
+text = "Takes what an app wants to keep, and holds a small record while music plays."

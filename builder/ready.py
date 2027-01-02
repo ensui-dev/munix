@@ -279,7 +279,7 @@ def pack(root, bases, out, log=lambda *_: None, projects=()):
             subprocess.run(b.make(rel, "-k"), cwd=b.home, capture_output=True)
             builds.append(_Build(b, tag, r.product, builds[0].known))
         fw = index["firmwares"][b.key(base)] = {"macros": sorted(builds[0].macros), "incs": sorted(set(builds[0].v["GEN_INCS"].replace(builds[0].gen + "/", "GEN/").split())),
-                                         "objects": {}, "apps": {}, "modules": {}, "data": {}, "first": None}
+                                         "objects": {}, "apps": {}, "modules": {}, "pieces": {}, "data": {}, "first": None}
 
         def add(kind, key, needs, data):
             rows = fw[kind].setdefault(key, [])
@@ -295,6 +295,10 @@ def pack(root, bases, out, log=lambda *_: None, projects=()):
             for m in v["GEN_MODULES"].split():
                 n = x.needs([(f"{x.dir}/modules/{m}/obj/{s}.o", s, inc(f"GEN_MOD_{m}_INCS")) for s in v[f"GEN_MOD_{m}_SRCS"].split()])
                 add("modules", m, n, read(f"{x.dir}/modules/{m}.mmod"))
+                embedded.append(n)
+            for p in v["GEN_PIECES"].split():
+                n = x.needs([(f"{x.dir}/pieces/{p}/obj/{s}.o", s, inc("GEN_INCS")) for s in v[f"GEN_PIECE_{p}_SRCS"].split()])
+                add("pieces", p, n, read(f"{x.dir}/pieces/{p}.piece"))
                 embedded.append(n)
             for a in v["GEN_APPS"].split():
                 n = x.needs([(f"{x.dir}/apps/{a}/obj/{s}.o", s, ["-Isdk/include"]) for s in v[f"GEN_APP_{a}_SRCS"].split()])
@@ -317,8 +321,8 @@ def pack(root, bases, out, log=lambda *_: None, projects=()):
             with tempfile.NamedTemporaryFile() as t:
                 subprocess.run([os.environ.get("CROSS", "arm-none-eabi-") + "objcopy", "-g", b.path(f"build/{d}/{d}.elf"), t.name], check=True)
                 fw["first"] = [f"build/{d}/{d}.elf", put(t.read())]
-        log(f"{name}: " + ", ".join(f"{len(fw[k])} {k}" for k in ("objects", "apps", "modules", "data")) + "; in more than one form: "
-            + (", ".join(k for kind in ("objects", "apps", "modules", "data") for k, r in fw[kind].items() if len(r) > 1) or "none"))
+        log(f"{name}: " + ", ".join(f"{len(fw[k])} {k}" for k in ("objects", "apps", "modules", "pieces", "data")) + "; in more than one form: "
+            + (", ".join(k for kind in ("objects", "apps", "modules", "pieces", "data") for k, r in fw[kind].items() if len(r) > 1) or "none"))
     with open(os.path.join(out, INDEX), "w", encoding="utf-8") as f:
         json.dump(index, f, separators=(",", ":"), sort_keys=True)
     # what the checks read: found by letting them run once

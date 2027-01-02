@@ -7,7 +7,7 @@ that apps of any licence can use it; files here never include GPL-2.0-only kerne
 
 | Part | What |
 |---|---|
-| `include/munix/sysno.h` | syscall numbers, app ABI 1.4 (append-only) |
+| `include/munix/sysno.h` | syscall numbers, app ABI 1.5 (append-only) |
 | `include/munix/sys.h` | libsys: inline `SVC #0` wrappers (exit, yield, sleep, time, wait, IPC call, log, memory) |
 | `include/munix/app.h` | the start block `app_main()` gets, capability slots, display and input protocols |
 | `include/munix/svc_*.h` | the services an app may be given (ABI 1.3): player, browser, settings and others |
@@ -50,6 +50,13 @@ A confined app is ordinary C against the same `munix/app.h`; `apps/snake_safe` i
 
 What the check doesn't do: it says nothing about what an app shows. An app can draw a screen that looks like the system's. What
 tells them apart is the Function key: the firmware takes it before any app from a card sees it, and ends the app, also one that hangs.
+
+**Something to keep (ABI 1.5).** With `"data"` among its `perms` an app keeps one record of up to 4,096 bytes on the card: `app_data_load()` at
+the start, `app_data_save()` when something worth keeping has happened (`munix/svc_data.h`). The record belongs to the app's `id` and to this
+very file: another file with the same `id`, a newer version too, gets `APP_DATA_EOTHER` until the firmware has asked the user, which none does
+yet. A power cut leaves the old record or the new one. While music plays, a record of up to 1,024 bytes waits in memory until it pauses (`APP_DATA_HELD`), a
+larger one is refused (`APP_DATA_ELATER`). Saving can fail at any time: no card, a full one, a card
+that wasn't ejected from a computer. So an app goes on without, and tries again at the next occasion. `apps/snake` keeps its best score.
 
 **Memory that goes back (ABI 1.4).** With `pool = true` in its `[app]` table an app starts with what it declares and no more. It
 gets the rest in pieces with `sys_mem_get()`, gives them back with `sys_mem_put()`, and hears by `APP_EV_MEMORY` when somebody

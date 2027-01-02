@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * What a MUNIX app sees at run time (app ABI 1.0-1.4; specs architecture.md § 5.2-5.5, services.md): the start block
+ * What a MUNIX app sees at run time (app ABI 1.0-1.5; specs architecture.md § 5.2-5.5, services.md): the start block
  * its main() gets, the capability slots its permissions fill, and the display and input protocols with inline
  * wrappers over sys_ipc(). The other services (ABI 1.3) are in munix/svc_*.h.
  *
@@ -36,6 +36,7 @@ struct app_start {
 #define APP_CAP_SETTINGS  4u            /* munix/svc_settings.h */
 #define APP_CAP_SYSTEM    5u            /* munix/svc_system.h */
 #define APP_CAP_FONT      6u            /* munix/svc_font.h (2026-12-24, F-006) */
+#define APP_CAP_DATA      7u            /* munix/svc_data.h */
 #define APP_OK            0
 /* sys_wait() bits: each says only "look" (read the status page), not what changed */
 #define APP_EV_INPUT      0x1u          /* input events are queued */

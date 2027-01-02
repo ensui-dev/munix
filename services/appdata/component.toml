@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# What apps keep on the card (munix/appdata.h): read from the resource store when an app loads or saves.
+[component]
+name = "appdata"
+layer = "service"
+helper = true
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["appdata"]
+requires = ["storage", "res"]
+sources = ["appdata.c"]
+include = ["include"]
+
+[about]
+title = "File of apps' data"
+text = "Reads and writes the one file on the memory card that holds what apps keep."
+
+[piece]
+name = "appdata"
+entries = ["appdata_load", "appdata_save"]

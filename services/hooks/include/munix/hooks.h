@@ -16,7 +16,7 @@ struct svc_hook {
     void (*tick)(void *ctx, uint32_t t_ms);      /* about every every_ms; any of the functions may be NULL */
     void (*status)(void *ctx);                   /* the status pages are about to be written */
     void (*stopping)(void *ctx);                 /* once, before the firmware switches off: start nothing new */
-    int (*busy)(void *ctx);                      /* after stopping(): nonzero while a write must still finish */
+    int (*busy)(void *ctx);                      /* before stopping(), shortly, and after it: nonzero while a write must still finish */
     void (*keep)(void *ctx);                     /* after stopping() and the settings: write what has to last, here and now */
     void (*setting)(void *ctx, uint16_t key);    /* a setting changed; in the task that changed it: signal your own */
     void (*card)(void *ctx, int in);             /* 0: the memory card went; whoever keeps places on it (sectors, not

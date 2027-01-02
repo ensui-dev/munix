@@ -45,6 +45,11 @@ FILES = {
 }
 
 
+PIECE = {"p/component.toml": '[component]\nname = "load"\nlayer = "service"\nhelper = true\nprovides = ["load"]\nsources = ["load.c"]\n' + OWN
+         + '[piece]\nname = "load"\nentries = ["load_it"]\n',
+         "free/component.toml": '[component]\nname = "free"\nlayer = "service"\nrequires = ["load"]\n' + OWN, "p/load.c": ""}
+
+
 class Small(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
@@ -63,6 +68,23 @@ class Small(unittest.TestCase):
         with self.assertRaises(core.Refused) as e:
             self.b.resolve(core.Choice("p", without=list(without), **kw))
         return e.exception.reasons
+
+    def test_piece(self):
+        """the system's code in the store (munix/piece.h) is stored with the part that calls it, and goes with it"""
+        for f, t in PIECE.items():
+            os.makedirs(os.path.dirname(os.path.join(self.d, f)), exist_ok=True)
+            with open(os.path.join(self.d, f), "w") as o:
+                o.write(t)
+        p = os.path.join(self.d, "products/p/image.toml")
+        with open(p) as f:
+            t = f.read().replace('"free", ', '"free", "p", ').replace("[options]", '[[resource]]\nname = "load.bin"\npiece = "load"\n[options]')
+        with open(p, "w") as f:
+            f.write(t)
+        r = self.b.resolve(core.Choice("p"), full=False)
+        self.assertIn(("load.bin", "piece", "build/x/pieces/load.piece"), self.b._store(self.b._vars(r, "x"), "x"))
+        r = self.b.resolve(core.Choice("p", without=["free"]), full=False)
+        self.assertEqual({q.name for q in r.removed}, {"free", "load"})
+        self.assertEqual([x["name"] for x in r.product["resource"]], ["m.mmod", "ui.mapp"])
 
     def with_hardware(self, helper=False):
         """the made-up board gets a clock: zeta needs its driver"""

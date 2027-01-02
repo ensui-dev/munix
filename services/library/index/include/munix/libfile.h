@@ -47,8 +47,9 @@ uint32_t lf_size(uint32_t songs);
 int lf_open(struct lf *l, struct fs_dir *dir, struct fs_entry *ent);
 /* before lf_make and lf_remove, with l->w zeroed (munix/fswcheck.h: and a result given back): a volume marked as not
    cleanly removed is looked at. LF_OK: it can be written to, as far as that goes; FSW_EDIRTY: not before a computer has
-   repaired it. turn: between a few reads each, not 0 = stop (FSW_ESTALE); buf: n sectors, 9 or more, for this call */
-int lf_check(struct lf *l, struct fsw_check *k, struct fs_dir *dir, struct fs_entry *ent, uint32_t *buf, uint32_t n, int (*turn)(void));
+   repaired it. turn: between a few reads each, not 0 = stop (FSW_ESTALE); buf: n sectors, 9 or more, for this call.
+   c->start 0: no checker, a volume marked so stays as it is */
+int lf_check(struct lf *l, const struct fsw_checker *c, struct fsw_check *k, struct fs_dir *dir, struct fs_entry *ent, uint32_t *buf, uint32_t n, int (*turn)(void));
 /* after lf_open, whatever it said. want: a size from lf_size; a smaller file is deleted and made anew, as large as there is
    room for. 0: whatever is there will do, or the smallest. LF_OK: io.wr works too; *fresh: the file is new or was emptied,
    so ix_open again, once it is cleared: l->bare. win: nwin sectors, 8-byte aligned, for this call (one at least) */

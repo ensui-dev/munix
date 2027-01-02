@@ -78,6 +78,11 @@ require, are compiled together as well, into one object, `build/<p>/joined/joine
   the compiler's passes for speed. The rest of that app goes without those that make code larger (`APP_ROOM` in the Makefile).
   An **app** (`layer = "app"`) names whole parts in `[app] parts = ["ui/core", …]`, by folder. The SDK's start and memory
   functions and its linker script come by themselves.
+  A **piece** (`[piece]` with `name` and `entries`, its functions; layer `service`, C files only) is code of the system that is needed now
+  and then: it is kept in the resource store ([[resource]] `piece = "<name>"`) and read into lent memory with `piece_load()`
+  (`munix/piece.h`). Its headers are there for everybody, its functions aren't in the image. It has no variables and calls nothing by name that isn't its own, and the build
+  stops when it does (`tools/mkpiece.py`). What the compiler calls by itself (`memcpy`, 64-bit division) comes with each piece: the `helpers` among the
+  `sources` of the chip's start.
   A **core-B component** (`core = "b"`, layer `coreb-exec`, `ldscript = "<file>"`) is compiled
   with `-DMUNIX_CORE_B` and linked into its own ELF (`build/<product>/coreb/coreb_exec.elf`,
   same post-link check). Its binary `coreb_exec.bin` is embedded in the core-A image by an

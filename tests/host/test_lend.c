@@ -30,7 +30,8 @@ static void orders(void)
         int mine = 0, out = 0, waits = 0;
         told = 0;
         for (unsigned k = 0; k < 8; k++) {
-            int t0 = told;
+            int t0 = told, had = mine || out;
+            uint32_t turns = l.turns;
             void *p;
             switch (n >> (2 * k) & 3u) {
             case 0:                              /* the borrower asks (only while it has nothing) */
@@ -57,6 +58,7 @@ static void orders(void)
                 break;
             }
             CHECK(!(mine && out) && depth == 0);
+            CHECK(l.turns == turns + (!had && (mine || out)));
             CHECK(l.who == (mine ? LEND_OWNER : out ? LEND_OUT : LEND_FREE) && l.asked == waits);
         }
     }

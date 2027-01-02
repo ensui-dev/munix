@@ -7,6 +7,7 @@
 #include "munix/coreb_module.h"
 #include "munix/hooks.h"
 #include "munix/library_play.h"
+#include "munix/piece.h"
 #include "munix/settings.h"
 #include "munix/rk_mshc.h"
 #include "munix/extsort.h"
@@ -26,10 +27,19 @@ static int playing(void) { return player_st.out_on && !player_st.paused; }
 static const uint32_t *before(void) { return ap30_settings()->v.res_src; }
 _Static_assert(LIBRARY_PLAY_DEPTH <= SET_RES_DEPTH && LIBRARY_PLAY_WORDS == SET_SRC_WORDS, "what the settings keep of a list");
 
+static void checker(struct fsw_checker *c, void *room, uint32_t bytes)
+{
+    const struct piece *p = piece_load(ap30_slot(), "fswcheck", room, bytes, 3);
+    if (!p) return;
+    c->start = PIECE_FN(p, 0, int (*)(struct fsw_check *, struct fsw *, struct fs_vol *, uint32_t *, uint32_t));
+    c->own = PIECE_FN(p, 1, int (*)(struct fsw_check *, const struct fs_entry *));
+    c->step = PIECE_FN(p, 2, int (*)(struct fsw_check *, uint32_t));
+}
+
 static void start(void)
 {
     static struct library_conf conf = { .prio = 5, .playing = playing, .pace = ap30_pace, .computer = ap30_computer,
-                                         .may_change = ap30_may_change, .cant = player_cant, .trouble = ap30_card_trouble };
+                                         .may_change = ap30_may_change, .cant = player_cant, .trouble = ap30_card_trouble, .checker = checker };
     static const struct library_play_conf play = { &lib, ap30_playing_where, ap30_playing_folder, before };
     static const struct ap30_lists lists = { library_play_open, library_play_rows, library_play_request, library_play_kept,
                                              library_play_waiting };

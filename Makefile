@@ -195,6 +195,28 @@ ASFLAGS += -I$(MOD_DIR)
 $(filter %.S.o,$(OBJS)): $(MOD_FILES)
 endif
 
+# Pieces ([piece], munix/piece.h): the system's own code that is read from the resource store when it is needed. Compiled with the image's
+# headers, so that it doesn't matter where it lies; tools/mkpiece.py refuses what would.
+PIECE_DIR := $(BUILD)/pieces
+comma := ,
+PIECEFLAGS := -fPIE -fvisibility=hidden -fno-jump-tables -fno-builtin -fno-tree-loop-distribute-patterns
+define PIECE_RULES
+PIECE_$(1)_OBJS := $$(patsubst %,$(PIECE_DIR)/$(1)/obj/%.o,$$(GEN_PIECE_$(1)_SRCS))
+$(PIECE_DIR)/$(1)/obj/%.c.o: %.c $(GEN)/config.h $(BUILD)/compiler.txt
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(CFLAGS) $(PIECEFLAGS) $$(INCS) -MMD -MP -c $$< -o $$@
+$(PIECE_DIR)/$(1).elf: $$(PIECE_$(1)_OBJS) tools/piece.ld $(GEN)/sources.mk tools/linkcheck.py
+	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs -Wl,--no-warn-rwx-segments \
+		$$(patsubst %,-Wl$$(comma)-u$$(comma)%,$$(subst $$(comma), ,$$(GEN_PIECE_$(1)_ENTRIES))) \
+		-Wl,-e,0 -Wl,-Map,$(PIECE_DIR)/$(1).map -T $(M)tools/piece.ld $$(PIECE_$(1)_OBJS) -o $$@
+	$$(PYTHON) $(M)tools/linkcheck.py --map $(PIECE_DIR)/$(1).map $$(PIECE_$(1)_OBJS)
+	$$(OBJDUMP) -d $$@ > $(PIECE_DIR)/$(1).lst
+$(PIECE_DIR)/$(1).piece: $(PIECE_DIR)/$(1).elf tools/mkpiece.py tools/mkmod.py
+	$$(PYTHON) $(M)tools/mkpiece.py $$< --entries $$(GEN_PIECE_$(1)_ENTRIES) -o $$@
+-include $$(PIECE_$(1)_OBJS:.o=.d)
+endef
+$(foreach p,$(GEN_PIECES),$(eval $(call PIECE_RULES,$(p))))
+
 # Apps: one ELF per app, compiled against the SDK only (sdk/include: MIT, no kernel or generated headers), linked by
 # sdk/app.ld with the relocations kept, packed by sdk/tools/mkapp.py into $(BUILD)/apps/<file>.mapp. They are not
 # part of the image: they go to the card (/APPS).
@@ -287,9 +309,11 @@ res_name = $(word 1,$(subst :, ,$(1)))
 res_file = $(word 2,$(subst :, ,$(1)))
 RES_FILES = $(foreach r,$(GEN_RES_APPS),$(APP_DIR)/$(call res_file,$(r)).mapp) \
             $(foreach r,$(GEN_RES_MODS),$(MOD_DIR)/$(call res_file,$(r)).mmod) \
+            $(foreach r,$(GEN_RES_PIECES),$(PIECE_DIR)/$(call res_file,$(r)).piece) \
             $(foreach r,$(GEN_RES_GENS),$(call res_file,$(r)))
 RES_ARGS = $(foreach r,$(GEN_RES_APPS),--res $(call res_name,$(r))=$(APP_DIR)/$(call res_file,$(r)).mapp) \
            $(foreach r,$(GEN_RES_MODS),--res $(call res_name,$(r))=$(MOD_DIR)/$(call res_file,$(r)).mmod) \
+           $(foreach r,$(GEN_RES_PIECES),--res $(call res_name,$(r))=$(PIECE_DIR)/$(call res_file,$(r)).piece) \
            $(foreach r,$(GEN_RES_GENS),--res $(call res_name,$(r))=$(call res_file,$(r)))
 
 # an app that names its arena ([[resource]] arena = "<buffer>"): it must fit there, or the build stops (not the boot)

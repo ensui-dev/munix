@@ -13,8 +13,8 @@ sources = ["snake.c"]
 file = "snake"
 name = "Snake"
 id = "org.munix.snake"
-version = "1.0.1"
-perms = ["display", "input"]
+version = "1.1.0"
+perms = ["display", "input", "data"]
 stack = 2048
 
 [about]

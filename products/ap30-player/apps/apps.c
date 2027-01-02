@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /* Apps from the card in the player: the list and the change-over (services/appsrv/apps) run on the folders' task; the main
-   task asks what comes next when an app ends. They get the screen and the keys, nothing else. */
+   task asks what comes next when an app ends. They get the screen, the keys and a record of their own, nothing else. */
 #include "munix/hooks.h"
 #include "munix/kernel.h"
 #include "munix/mapp.h"
@@ -24,7 +24,7 @@ static struct svc_hook hook = { .tick = tick, .every_ms = 100 };
 static SVC_ONCE void start(void)
 {
     static const struct ap30_apps a = { ended, next, leave };
-    appsapp_init(&apps, ap30_browser(), ap30_app(), MAPP_P_DISPLAY | MAPP_P_INPUT, ms);
+    appsapp_init(&apps, ap30_browser(), ap30_app(), MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_DATA, ms);
     hooks_add(&hook);
     ap30_apps(&a);
     ap30_can(SYSI_CAN_APPS);

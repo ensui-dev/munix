@@ -228,7 +228,8 @@ static void base_entry(void *arg)
     app.conf = &app_conf;
     k_confine_arena((uintptr_t)ARENA, ARENA_SIZE);
     brapp_init(&bra, &srv_brs, card ? &cvol : 0, inside ? &ivol : 0);
-    appsapp_init(&apps, &bra, &app, MAPP_P_DISPLAY | MAPP_P_INPUT, now_ms);
+    /* (an app may ask for a place to keep something, as Snake does: nothing here gives it one, and it goes on without) */
+    appsapp_init(&apps, &bra, &app, MAPP_P_DISPLAY | MAPP_P_INPUT | MAPP_P_DATA, now_ms);
     home();
     k_sleep(SCREEN_SHOWN_MS * MS);
     light(1);

@@ -8,6 +8,7 @@ licence = "GPL-2.0-only"
 provides = ["startup", "vectors"]
 sources = ["src/startup.S", "src/vectors.c", "src/libc.c", "src/udivmod.c", "src/crc32.c", "src/gpio.c"]
 include = ["include"]
+helpers = ["src/libc.c", "src/udivmod.c"]      # what the compiler calls by itself: pieces get their own (munix/piece.h)
 
 [on_pc]                         # what of it a test on the PC can use (tools/host_test.py)
 sources = ["src/crc32.c"]

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# What apps from the card keep there (munix/svc_data.h), in the player. Needs "cardslot.files".
+[component]
+name = "ap30-player-appdata"
+layer = "product"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["ap30-player", "ap30-player-apps", "ap30-player-library", "ap30-workram", "appsrv-data", "library-task"]
+sources = ["data.c"]
+include = []
+
+[about]
+title = "Data of apps"
+text = "Lets apps keep something on the memory card, such as a best score."
+
+# the app that runs, a record that waits until the music pauses, and the rest
+[[buffer]]
+name = "ap30_appdata"
+region = "PMUSRAM"
+base = 0x0309FB00
+size = 0x4F0

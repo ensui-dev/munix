@@ -310,14 +310,18 @@ static int open_index(struct libapp *la, struct work *k)
     const struct li_meta *m = (const struct li_meta *)(const void *)k->x.meta;
     return k->x.cur >= 0 && m->serial == la->f.serial && m->sectors == la->f.vsectors;
 }
-/* f's volume, or l's, can be written to as far as its folders go. The check lies in the tags' memory */
+/* f's volume, or l's, can be written to as far as its folders go. The check lies in the tags' memory, its code may
+   in the builder's: builder() is needed again after this */
 static int checked(struct libapp *la, struct work *k, struct lf *l)
 {
-    _Static_assert(sizeof(struct fsw_check) <= 3u * 512u, "it fits there");
+    _Static_assert(sizeof(struct fsw_check) <= 3u * 512u && sizeof k->b >= FSW_CHECKER_ROOM, "both fit there");
+    _Static_assert(__builtin_offsetof(struct work, b) % 8u == 0, "a piece needs that");
+    struct fsw_checker c = { 0, 0, 0 };
     __builtin_memset(&k->w, 0, sizeof k->w);
     fsw_sound_put(&k->w, la->sound);
     l->w = &k->w;
-    int e = lf_check(l, (struct fsw_check *)(void *)k->tag, &k->lw.dir, &k->lw.ent, k->buf, 9, turn);
+    la->ops->checker(&c, &k->b, sizeof k->b);
+    int e = lf_check(l, &c, (struct fsw_check *)(void *)k->tag, &k->lw.dir, &k->lw.ent, k->buf, 9, turn);
     if (!e) la->sound = fsw_sound_get(&k->w);
     return e;
 }
@@ -330,6 +334,20 @@ static void tidy(struct libapp *la, struct work *k)
     k->w.turn_ctx = &k->w;
     k->w.turn = la->ops->each;
     (void)lf_remove(&l, &k->lw.dir, &k->lw.ent, k->buf, 8);      /* (not now: at the next start) */
+}
+
+static void builder(struct libapp *la, struct work *k)
+{
+    struct lb *b = &k->b;
+    __builtin_memset(b, 0, sizeof *b);
+    b->x = &k->x;
+    b->walk = &k->walk;
+    b->buf = k->buf;
+    b->nbuf = WORK_SECTORS;
+    b->nbuf_late = LATE_SECTORS;
+    b->lists = la->q.lists ? lists : 0;
+    b->serial = la->f.serial;
+    b->sectors = la->f.vsectors;
 }
 
 /* with the RAM: to the end, or until it is wanted back */
@@ -358,19 +376,11 @@ static void run(struct libapp *la, struct work *k)
     int have = la->view->x.cur >= 0, tight = 0;
     uint32_t want = 0;                           /* a larger file */
     for (unsigned tries = 0; tries < 4u; tries++) {
-        __builtin_memset(b, 0, sizeof *b);
         walk_ready(la, k);
         lw_init(&k->lw, &k->walk);
         next_of = k->walk.next;
         k->walk.next = next;
-        b->x = &k->x;
-        b->walk = &k->walk;
-        b->buf = k->buf;
-        b->nbuf = WORK_SECTORS;
-        b->nbuf_late = LATE_SECTORS;
-        b->lists = la->q.lists ? lists : 0;
-        b->serial = la->f.serial;
-        b->sectors = la->f.vsectors;
+        builder(la, k);
         if (have && !all && !tries) {
             if (lq_open(&k->x, &k->io, la->f.copy, k->buf)) { if (!over(la)) fail(la, k, LIB_P_WRITE); return; }
             running = b;
@@ -388,6 +398,7 @@ static void run(struct libapp *la, struct work *k)
         if ((!la->f.lba || want) && gate(la, 1)) return;
         la->need = want ? want : LF_MIN;
         e = checked(la, k, &la->f);
+        builder(la, k);
         k->w.turn_ctx = &k->w;
         k->w.turn = la->ops->each;
         int unread = e == FS_EIO && la->at_card;     /* (the check only reads) */

@@ -395,10 +395,11 @@ class Builder:
     def _resources(res, removed):
         apps = {p.manifest["app"]["file"] for p in removed if "app" in p.manifest}
         mods = {p.manifest["module"]["name"] for p in removed if "module" in p.manifest}
+        pieces = {p.manifest["piece"]["name"] for p in removed if "piece" in p.manifest}
         names = {p.name for p in removed}
         keep, drop = [], []
         for r in res:
-            out = r.get("app") in apps or r.get("module") in mods or \
+            out = r.get("app") in apps or r.get("module") in mods or r.get("piece") in pieces or \
                 str(r.get("generated", "")).partition(":")[0] in names
             (drop if out else keep).append(r)
         return keep, drop
@@ -559,6 +560,7 @@ class Builder:
         path = {o: get("objects", key) for o, (key, _) in ready.linked(v, name).items()}
         files = {f"build/{name}/apps/{a}.mapp": get("apps", a) for a in v["GEN_APPS"].split()}
         files |= {f"build/{name}/modules/{m}.mmod": get("modules", m) for m in v["GEN_MODULES"].split()}
+        files |= {f"build/{name}/pieces/{p}.piece": get("pieces", p) for p in v["GEN_PIECES"].split()}
         files |= {p: get("data", p.replace(gen + "/", "GEN/")) for p in (g.partition(":")[2] for g in v["GEN_RES_GENS"].split())}
         if missing:
             raise Refused(["This choice needs parts that nobody has compiled in this form: " + ", ".join(missing) + "."])
@@ -693,6 +695,7 @@ class Builder:
     def _store(self, v, build):
         out = [(n, "app", f"build/{build}/apps/{f}.mapp") for n, f in (x.split(":") for x in v["GEN_RES_APPS"].split())]
         out += [(n, "module", f"build/{build}/modules/{f}.mmod") for n, f in (x.split(":") for x in v["GEN_RES_MODS"].split())]
+        out += [(n, "piece", f"build/{build}/pieces/{f}.piece") for n, f in (x.split(":") for x in v["GEN_RES_PIECES"].split())]
         out += [(n, "data", f) for n, f in (x.split(":", 1) for x in v["GEN_RES_GENS"].split())]
         return out
 
@@ -813,6 +816,7 @@ class Builder:
         for p in res.parts:
             by[("app", p.manifest.get("app", {}).get("file"))] = p.name
             by[("module", p.manifest.get("module", {}).get("name"))] = p.name
+            by[("piece", p.manifest.get("piece", {}).get("name"))] = p.name
         out = {}
         for _, kind, path in self._store(self._vars(res, build), build):
             n = by.get((kind, os.path.splitext(os.path.basename(path))[0]))

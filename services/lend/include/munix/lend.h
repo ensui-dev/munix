@@ -19,6 +19,8 @@ struct lend {
     void (*tell)(void);                          /* the owner's wake-up, called in the borrower's task; may be NULL */
     volatile uint8_t *stop;                      /* the borrower's stop byte, while it has the piece */
     volatile uint8_t who, asked;                 /* LEND_*; the owner waits for it */
+    volatile uint32_t turns;                     /* how often it was handed out, to either. One more than when its last user had it:
+                                                    nobody else did, and what was left in it is still there */
 };
 enum { LEND_FREE = 0, LEND_OWNER, LEND_OUT };
 
@@ -26,6 +28,8 @@ enum { LEND_FREE = 0, LEND_OWNER, LEND_OUT };
    wants the piece: finish the access under way, then lend_back() */
 void *lend_take(struct lend *l, volatile uint8_t *stop);
 void lend_back(struct lend *l);                  /* nothing of it is used from here on */
+/* somebody else who would like to borrow it: its borrower, if there is one, is asked to give it back. Then lend_take() again after a while */
+void lend_ask(struct lend *l);
 /* the owner: the piece, or NULL when it is lent: the borrower has been asked, tell() follows, then ask again */
 void *lend_own(struct lend *l);
 void lend_free(struct lend *l);                  /* the owner needs it no more, or no longer waits for it */

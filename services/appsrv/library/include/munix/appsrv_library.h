@@ -43,6 +43,8 @@ struct libapp_ops {
     int (*trouble)(void);                        /* there is no volume: 0 no card either, 1 a card is in but doesn't answer, 2 it
                                                     answers, without a file system we know, 3 it is in and hasn't been tried yet. Asked again and again: what is known,
                                                     at once; told when it has stayed so for 2 s. May be 0 */
+    void (*checker)(struct fsw_checker *c, void *room, uint32_t bytes);      /* fills *c, or leaves it (then a card marked as not cleanly removed isn't
+                                                    written to); room, 8-byte aligned: its code may be read to there, for this use */
 };
 
 /* the favourites as one of the lists (services/appsrv/library_favs), or whoever keeps some. Any task, under the library's

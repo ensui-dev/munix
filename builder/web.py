@@ -83,7 +83,7 @@ def figures(b, base):
     for p in parts:
         if p.name in linked or p.name in can and p.name in files:
             d = {"id": p.name, "title": p.title, "text": p.text, "licence": p.meta["licence"]}
-            if p.name in files:
+            if p.name not in linked:             # a file of its own
                 d["size"] = files[p.name]
                 if "module" in p.manifest:       # (an app's file takes memory only while it runs, in the apps' own part)
                     with open(b.path("build", out["name"], "modules", p.manifest["module"]["name"] + ".mmod"), "rb") as f:

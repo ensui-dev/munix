@@ -12,6 +12,7 @@ void *lend_take(struct lend *l, volatile uint8_t *stop)
         l->who = LEND_OUT;
         l->stop = stop;
         *stop = 0;
+        l->turns++;
         p = l->p;
     }
     port_crit_exit(k);
@@ -31,6 +32,13 @@ void lend_back(struct lend *l)
     if (tell && l->tell) l->tell();
 }
 
+void lend_ask(struct lend *l)
+{
+    uint32_t k = port_crit_enter();
+    if (l->who == LEND_OUT) *l->stop = 1;
+    port_crit_exit(k);
+}
+
 void *lend_own(struct lend *l)
 {
     void *p = 0;
@@ -39,6 +47,7 @@ void *lend_own(struct lend *l)
         l->asked = 1;
         *l->stop = 1;
     } else {
+        if (l->who != LEND_OWNER) l->turns++;
         l->who = LEND_OWNER;
         l->asked = 0;
         p = l->p;

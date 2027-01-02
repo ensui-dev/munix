@@ -2,9 +2,11 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * Snake: steer with the D-pad, eat the apples, don't hit the wall or yourself. A starts a new game, B quits.
+ * The best score is kept (munix/svc_data.h).
  * Draws only what changes each step (the new head, the old tail, the apple), the apple as a sprite blit.
  */
 #include "munix/app.h"
+#include "munix/svc_data.h"
 
 #define CELL 10
 #define GW 24
@@ -24,6 +26,9 @@ static uint16_t apple;
 static uint32_t score, best, rng = 0x12345678u;
 static uint16_t sprite[CELL * CELL];
 static int over;
+/* what is kept. known: it was loaded, or there was none; before that nothing is saved, or a low score could replace a high one */
+static struct { uint32_t version, best; } kept;
+static int known;
 
 static uint32_t rnd(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return rng; }
 static void cell(uint32_t c, uint16_t col) { app_gfx_fill(ox + (int)(c % GW) * CELL, oy + (int)(c / GW) * CELL, CELL, CELL, col); }
@@ -122,6 +127,24 @@ static void step(void)
     }
 }
 
+static void load(void)
+{
+    int32_t n = app_data_load(&kept, sizeof kept);
+    known = n == APP_DATA_ENONE || (n == (int32_t)sizeof kept && kept.version == 1u);
+    if (n != (int32_t)sizeof kept || kept.version != 1u) kept.best = 0;
+    if (kept.best > best) best = kept.best;
+}
+/* when a game is over, never in one. What didn't work is tried again after the next */
+static void save(void)
+{
+    if (!known) load();
+    if (!known || best <= kept.best) return;
+    uint32_t was = kept.best;
+    kept.version = 1;
+    kept.best = best;
+    if (app_data_save(&kept, sizeof kept) < 0) kept.best = was;
+}
+
 int app_main(const struct app_start *st)
 {
     (void)st;
@@ -134,6 +157,7 @@ int app_main(const struct app_start *st)
     make_sprite();
     app_gfx_fill(0, 0, w, h, BG);
     app_gfx_text(ox + 60, 4, "S N A K E", APP_RGB(120, 255, 120), BG, 1);
+    load();
     new_game();
     uint32_t next = sys_time_ms() + 150u;      /* wrap-safe: compare differences */
     for (;;) {
@@ -148,13 +172,15 @@ int app_main(const struct app_start *st)
             if (e.key == APP_KEY_DOWN) { ndx = 0; ndy = 1; }
             if (e.key == APP_KEY_LEFT) { ndx = -1; ndy = 0; }
             if (e.key == APP_KEY_RIGHT) { ndx = 1; ndy = 0; }
-            if (e.key == APP_KEY_A) new_game();
-            if (e.key == APP_KEY_B) return (int)score;
+            if (e.key == APP_KEY_A) { if (!over) save(); new_game(); next = sys_time_ms() + 150u; }
+            if (e.key == APP_KEY_B) { save(); return (int)score; }
         }
         uint32_t now = sys_time_ms();
         if ((int32_t)(now - next) >= 0) {
-            if (!over)
+            if (!over) {
                 step();
+                if (over) save();
+            }
             uint32_t ms = 150u - (score * 4u < 90u ? score * 4u : 90u);
             next += ms;
             if ((int32_t)(now - next) > 0) next = now;

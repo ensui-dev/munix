@@ -706,8 +706,10 @@ static void iflash_up(void)
 static uint8_t arena_own[(ARENA_SIZE + MEM_STEP - 1u) / MEM_STEP];
 static struct appmem amem;
 static void app_clear(void) { inapp_clear(&ina); }
+void (*ap30_app_starts)(const struct app_image *img);
 static uint32_t app_started(const struct app_image *img, struct k_task *t)
 {
+    if (ap30_app_starts) ap30_app_starts(img);
     uint32_t g = appsrv_grant(&srv, t, img->h.perms) | appsrv_grant(&srv_brs, t, img->h.perms);  /* (the fonts are on
                                                     srv_brs) */
     appsrv_set_front(&srv, t);
@@ -925,14 +927,15 @@ static void drop_power(void)
 /* before the power goes: the volume, the settings and the place kept, as paused: a player switched on never starts the
    music by itself (nor after a crash; after a plain reset it does go on, from the last saved place) */
 /* Before the power goes: the write under way ends. Most take milliseconds; one may take as long as the card driver allows (3 s) */
-static void writes_end(void)
+static void writes_end(int most_ms)
 {
-    for (int i = 0; hooks_busy() && i < 3200; i++) { k_sleep(1u * MS); k_wd_checkin(); }
+    for (int i = 0; hooks_busy() && i < most_ms; i++) { k_sleep(1u * MS); k_wd_checkin(); }
 }
 
 static void keep_all(void)
 {
     uint32_t t = now_ms();
+    writes_end(1000);                            /* what had to wait for the music */
     hooks_stopping();                            /* the services start no new writes */
     for (int i = 0; !resume_track(t) && i < 30; i++) {       /* a song just begun; else the one before it stays stored */
         k_sleep(10u * MS);
@@ -945,7 +948,7 @@ static void keep_all(void)
     }
     if (settings_flush(&set, t) < 0) log_msg("SETTINGS: NOT SAVED");
     hooks_keep();                                /* the optional parts' */
-    writes_end();
+    writes_end(3200);
 }
 
 /* the music down, then the DAC and the amplifier, so that nothing clicks when their supply goes. The player's task may be in
@@ -971,7 +974,7 @@ static void battery_off(const char *why)
     else {
         log_msg("NOT SAVED: THE CELL IS TOO LOW");               /* (saved at the warning) */
         hooks_stopping();                        /* but a write that runs is not cut off */
-        writes_end();
+        writes_end(3200);
     }
     k_sleep(300u * MS);
     base_screen("BATTERY EMPTY", "");

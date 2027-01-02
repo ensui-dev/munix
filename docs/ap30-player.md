@@ -143,6 +143,17 @@ grown from T23 (the UI as an app), which stays the test of the app path.
     Below 10 % the light is only tried: two seconds after the last step the player asks whether to keep it, and
     without an answer the old brightness comes back after 15 s. Keeping it takes Left and then A.
     Highest volume has the same sheet.
+* **Apps from the card can keep something** (since 2027-01-02), one record of up to 4,096 bytes each, such as Snake's best score
+  (`munix/svc_data.h`). All of them are in one file, `.munix/APPDATA.DAT`, 288 KB, made when the first app saves; there is room for 32 apps.
+  * While music plays the card isn't written to. A record of up to 1,024 bytes waits in memory and is written once the music pauses, or
+    when the player switches off. If the player crashes before, it is lost; the one before it is still there.
+  * A power cut at any write leaves the old record or the new one (host test, FAT32 and exFAT).
+  * A card that wasn't ejected from a computer isn't written to, so nothing is saved there.
+  * Another file with the same app id doesn't get the record. Asking the user whether it may isn't built yet.
+  * ap30emu, FAT32: saved and there again after a restart; saved after a pause; saved when switching off, which took 0.13 s longer. With music
+    playing nothing was written and the sound had the same samples. Not tried on a device yet.
+* **Code that is seldom needed isn't always in memory** (since 2027-01-02): the part that saves for apps, and the look at a card that wasn't
+  ejected, are read from the firmware's own files when they are used ([building.md](building.md)).
 * **Switching off** with music playing: it fades out, then the mute line, the DAC's output, the amplifier and the DAC's supply go
   down in this order, and only then the power (`PLAYER_OFF`, `munix/player.h`). In ap30emu 0.14 s, about 0.8 s before the power
   goes. Before, the amplifier was still on at that moment (M-090). To be compared by ear on the device. A cut by holding Power
@@ -211,6 +222,7 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   **126 KB later that day** (129,280 bytes), for the Bluetooth screens: the emergency store for the settings, used when the internal flash
   can't be read, needs 2 KB instead of 8, and stacks moved to PMU-SRAM. The UI app is linked with optimisation over
   its whole code (`[app] lto`, [M10b](m10b.md)).
+  **125.8 KB on 2027-01-02** (128,768 bytes): half a KB went to the code, which starts at 0x03052800, for apps that keep something.
 * **Letters beyond ASCII:** the image's font file also has the Latin letters with marks (é, ã, š, ł) and signs such as ’ “ €
   in the player's own letters, at each text size. Japanese and everything else comes from a font file on the card or the
   internal storage.
@@ -447,8 +459,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 6e2e597097fe6de2259bc5d50d6794b3d56a95d77ee7c36a969a2af34b10a2ae. The version before
-this one is 07346e30d1572adf6ed7770fa4588aed967d243363d09b813fd121d21b36d598.
+Image sha256 8489f35a220e1c66d859fa3f6a687253e6b63c04af281798a7330fd38cbb416e. The version before
+this one is 6e2e597097fe6de2259bc5d50d6794b3d56a95d77ee7c36a969a2af34b10a2ae.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

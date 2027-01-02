@@ -36,7 +36,7 @@ class ResHost(unittest.TestCase):
         cls.tmp = tempfile.mkdtemp(prefix="munix-res-")
         cls.exe = os.path.join(cls.tmp, "test_res")
         subprocess.run([HOSTCC, "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
-                        "-fno-sanitize-recover=all", "-Iservices/res/include", "-Isoc/rknanod/include", "services/res/res.c",
+                        "-fno-sanitize-recover=all", "-Iservices/res/include", "-Isoc/rknanod/include", "services/res/res.c", "services/res/piece.c",
                         "soc/rknanod/src/crc32.c", "tests/host/test_res.c", "-o", cls.exe], cwd=ROOT, check=True)
 
     @classmethod
@@ -53,6 +53,22 @@ class ResHost(unittest.TestCase):
         r = subprocess.run([self.exe, disk, str(slot), *names], capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return [ln.split() for ln in r.stdout.splitlines()]
+
+    def test_piece(self):
+        def piece(n=2, magic=0x4345504D, size=None, more=600):
+            b = struct.pack("<5I", magic, 0, n, 33, 101) + bytes(more)
+            return b[:4] + struct.pack("<I", len(b) if size is None else size) + b[8:]
+        d = self.disk(image([("good", piece()), ("magic", piece(magic=1)), ("size", piece(size=8)), ("tiny", b"MPEC"),
+                             ("big", piece(more=8000))]), name="p.bin")
+        out = self.run_(d, 0x2000, "piece:2:good", "piece:3:good", "piece:1:good", "piece:2:magic", "piece:2:size", "piece:2:tiny",
+                        "piece:2:big", "piece:2:gone")
+        self.assertEqual(out[1:-1], [["good", "620", "33", "101"], ["good", "none"], ["good", "none"], ["magic", "none"],
+                                     ["size", "none"], ["tiny", "none"], ["big", "none"], ["gone", "none"]])
+        with open(d, "r+b") as f:                # one bit of it changed
+            at = f.read().index(piece()[:20])
+            f.seek(at + 300)
+            f.write(b"\1")
+        self.assertEqual(self.run_(d, 0x2000, "piece:2:good")[1], ["good", "none"])
 
     def test_read_back(self):
         d = self.disk(image(self.RES))

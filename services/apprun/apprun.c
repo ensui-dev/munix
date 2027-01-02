@@ -49,6 +49,7 @@ static int module(const struct apprun_src *s, struct app_image *img)
     img->h.flags = h.flags & MAPP_F_FULLSCREEN;
     __builtin_memcpy(img->h.id, h.id, sizeof img->h.id);
     __builtin_memcpy(img->h.name, h.name, sizeof img->h.name);
+    __builtin_memcpy(img->h.sha256, h.sha256, sizeof img->h.sha256);
     return APP_LOAD_OK;
 }
 

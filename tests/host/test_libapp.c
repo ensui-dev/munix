@@ -148,7 +148,9 @@ static uint32_t alsos;
 static void o_also(void) { alsos++; CHECK(!la.taken); }     /* it may lock the index itself */
 static int no_volume;                            /* why there is none */
 static int o_trouble(void) { CHECK(!vol.clusters && !la.taken); return no_volume; }
-static const struct libapp_ops lops = { o_take, o_give, o_nap, o_computer, o_may_create, o_each, o_may_write, o_wrote, o_change, o_cant, o_changed, o_also, o_trouble };
+static int no_checker;                           /* its code could not be read */
+static void o_checker(struct fsw_checker *c, void *room, uint32_t n) { CHECK(n >= FSW_CHECKER_ROOM); memset(room, 0xA5, n); if (!no_checker) *c = (struct fsw_checker)FSW_CHECKER; }
+static const struct libapp_ops lops = { o_take, o_give, o_nap, o_computer, o_may_create, o_each, o_may_write, o_wrote, o_change, o_cant, o_changed, o_also, o_trouble, o_checker };
 
 static struct k_task me;
 static k_msg_t m;
@@ -320,6 +322,19 @@ static void __attribute__((unused)) card_index(uint32_t songs)
     card_bad = home_bad = 0;
     CHECK(ask(LIB_UPDATE, 0, 0, 0, 0) == APP_OK && run(50) < 50 && card_writes && !writes);
     good(songs);
+
+    what = "card: marked as not cleanly removed";
+    for (no_checker = 1; no_checker >= 0; no_checker--) {        /* nobody can look at it: the home's turn. Looked at: written to */
+        memcpy(img, empty, img_n);
+        memcpy(hd, nothome, hd_n);
+        start();
+        if (vol.type == FS_EXFAT) img[(size_t)vol.start * 512u + 106u] |= 2u; else img[(size_t)vol.fat_lba * 512u + 7u] &= (uint8_t)~8u;
+        start();
+        CHECK(run(50) < 50 && (card_writes > 0) == !no_checker && (writes > 0) == no_checker && la.at_card == !no_checker);
+        good(songs);
+    }
+    no_checker = 0;
+    memcpy(hd, nothome, hd_n);
 
     what = "card: it can't be written to";
     memcpy(img, empty, img_n);

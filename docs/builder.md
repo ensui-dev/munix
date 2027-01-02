@@ -62,7 +62,7 @@ need more once another is gone, for example memory they shared; so a proposal is
 
 ## Two ways to the same image
 Parts that are files of their own (codec modules, apps in the resource store) can be left out without compiling again:
-`tools/mkimage.py` joins what is there. The tests check that the joined image and the compiled one are the same file.
+`tools/mkimage.py` joins what is there. The system's own code in the store (`[piece]`) comes and goes with the parts that call it. The tests check that the joined image and the compiled one are the same file.
 A part linked into the firmware needs a build, or a folder of ready-made parts.
 
 ## Ready-made parts

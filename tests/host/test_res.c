@@ -5,12 +5,14 @@
  * sector offset, as on the internal flash.
  *   test_res DISK SLOT_LBA NAME...    per name: "NAME SIZE CRC32" of the loaded bytes, or "NAME ERR"; first line
  *                                     "open RESULT COUNT"
+ *   NAME = "piece:N:NAME"             piece_load with N entries wanted: "NAME SIZE ENTRY..." or "NAME none"; also with too little
+ *                                     room, and where it may not lie: "WRONG" if that gives one
  */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "munix/res.h"
+#include "munix/piece.h"
 
 static FILE *disk;
 static unsigned reads, sectors;
@@ -43,6 +45,20 @@ int main(int argc, char **argv)
     int r = res_open(&s, rd, 0, (uint32_t)strtoul(argv[2], 0, 0), sect);
     printf("open %d %u\n", r, r ? 0u : s.count);
     for (int i = 3; i < argc; i++) {
+        if (!strncmp(argv[i], "piece:", 6)) {
+            static _Alignas(8) uint8_t room[4096];
+            const char *name = strchr(argv[i] + 6, ':') + 1;
+            uint32_t n = (uint32_t)atoi(argv[i] + 6);
+            const struct piece *p = piece_load(&s, name, room + 4, sizeof room - 8u, n);
+            if (p || piece_load(&s, name, room, 504, n)) { printf("WRONG\n"); continue; }
+            p = piece_load(&s, name, room, sizeof room, n);
+            if (!p) { printf("%s none\n", name); continue; }
+            printf("%s %u", name, p->bytes);
+            for (uint32_t k = 0; k < n; k++) printf(" %u", (unsigned)(PIECE_FN(p, k, uintptr_t) - (uintptr_t)p));
+            if (piece_load(&s, name, room, ((p->bytes + 511u) & ~511u) - 8u, n)) printf(" WRONG");
+            printf("\n");
+            continue;
+        }
         struct res_blob b;
         int e = r ? r : res_find(&s, argv[i], &b, sect);
         if (e) { printf("%s %d\n", argv[i], e); continue; }

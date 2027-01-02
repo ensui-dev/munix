@@ -12,6 +12,7 @@
  * e.g. 121 = out of bounds, 124 = stack exhausted), + 1 no module, + 2 the module does not load.
  */
 #include "munix/app.h"
+#include "munix/svc_data.h"
 #include "munix/mapp.h"
 #include "wasm.h"
 
@@ -145,6 +146,23 @@ static int h_mem_info(struct wasm_vm *v, const uint64_t *a, uint64_t *r)
     return WASM_OK;
 }
 
+static int h_data_load(struct wasm_vm *v, const uint64_t *a, uint64_t *r)
+{
+    uint32_t n = (uint32_t)a[1];
+    void *p;
+    if (n > APP_DATA_MAX) n = APP_DATA_MAX;
+    p = wasm_mem(v, (uint32_t)a[0], n);
+    *r = (uint32_t)(p ? app_data_load(p, n) : SYS_EFAULT);
+    return WASM_OK;
+}
+static int h_data_save(struct wasm_vm *v, const uint64_t *a, uint64_t *r)
+{
+    uint32_t n = (uint32_t)a[1];
+    const void *p = n > APP_DATA_MAX ? 0 : wasm_mem(v, (uint32_t)a[0], n);
+    *r = (uint32_t)(n > APP_DATA_MAX ? APP_DATA_ELARGE : p ? app_data_save(p, n) : SYS_EFAULT);
+    return WASM_OK;
+}
+
 static const struct wasm_host base_fns[] = {
     { "abi", ":i", h_abi }, { "exit", "i:", h_exit }, { "yield", ":", h_yield }, { "sleep", "i:", h_sleep },
     { "time_us", ":I", h_time_us }, { "time_ms", ":i", h_time_ms }, { "wait", "iii:i", h_wait },
@@ -155,6 +173,7 @@ static const struct wasm_host display_fns[] = {
     { "gfx_blit", "iiiii:i", h_gfx_blit },
 };
 static const struct wasm_host input_fns[] = { { "input_get", "i:i", h_input_get } };
+static const struct wasm_host data_fns[] = { { "data_load", "ii:i", h_data_load }, { "data_save", "ii:i", h_data_save } };
 
 static void log_err(const char *what, int e)
 {
@@ -169,14 +188,16 @@ int app_main(const struct app_start *st)
 {
     if (!st->arg || !st->arg_len) { log_s("VM: NO MODULE"); return FAILED(1); }
     /* the host functions this module may import: its permissions decide */
-    static struct wasm_host fns[16];
-    _Static_assert(sizeof base_fns + sizeof display_fns + sizeof input_fns <= sizeof fns, "the list of host functions");
+    static struct wasm_host fns[18];
+    _Static_assert(sizeof base_fns + sizeof display_fns + sizeof input_fns + sizeof data_fns <= sizeof fns, "the list of host functions");
     unsigned nf = 0;
     for (unsigned i = 0; i < sizeof base_fns / sizeof base_fns[0]; i++) fns[nf++] = base_fns[i];
     if (st->perms & MAPP_P_DISPLAY)
         for (unsigned i = 0; i < sizeof display_fns / sizeof display_fns[0]; i++) fns[nf++] = display_fns[i];
     if (st->perms & MAPP_P_INPUT)
         fns[nf++] = input_fns[0];
+    if (st->perms & MAPP_P_DATA)
+        for (unsigned i = 0; i < sizeof data_fns / sizeof data_fns[0]; i++) fns[nf++] = data_fns[i];
     /* the module's memory, as much as its container says it needs (0: a page), and the VM's own working memory behind it: from
        the heap when the system gave one, else a piece of the pool of just this size */
     const struct mapp_header *mh = (const struct mapp_header *)(st->arg - sizeof *mh);

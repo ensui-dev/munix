@@ -271,9 +271,40 @@ class GenChecks(unittest.TestCase):
                             ([{"name": "m", "module": "wav"}], "no module 'wav'"),
                             ([{"name": "a b", "app": "x"}], "resource name"),
                             ([{"name": "x", "app": "x"}, {"name": "x", "app": "x"}], "unique"),
-                            ([{"name": "z"}], "exactly one of app, module or generated")):
+                            ([{"name": "z"}], "exactly one of app, module, piece or generated")):
             p["resource"] = bad
             self.assertGenError([app], needle, product=p)
+
+    def test_piece(self):
+        def part(piece=None, name="rare", **kw):
+            c = comp(name, **{k: v for k, v in kw.items() if k not in ("layer", "sources", "fast", "uses")})
+            c["component"].update({"layer": "service", "sources": ["r.c"], "include": ["include"],
+                                   **{k: v for k, v in kw.items() if k in ("layer", "sources", "fast", "uses")}})
+            c["piece"] = {"name": "rare", "entries": ["r_open", "r_do"]} if piece is None else piece
+            return c
+        p = copy.deepcopy(PRODUCT)
+        p["resource"] = [{"name": "rare", "piece": "rare"}]
+        mk = gen.emit_sources_mk(self.resolve([part()], product=p), ["services/rare"], ".")
+        for line in ("GEN_RES_PIECES := rare:rare", "GEN_PIECES := rare", "GEN_PIECE_rare_SRCS := services/rare/r.c",
+                     "GEN_PIECE_rare_ENTRIES := r_open,r_do", "GEN_SRCS := ", "GEN_INCS := services/rare/include"):
+            self.assertIn(line + "\n", mk)
+        help_ = comp("start")
+        help_["component"].update(sources=["a.S", "libc.c"], helpers=["libc.c"])
+        mk = gen.emit_sources_mk(self.resolve([part(), help_], product=p), ["services/rare", "soc/x"], ".")
+        self.assertIn("GEN_PIECE_rare_SRCS := services/rare/r.c soc/x/libc.c\n", mk)
+        self.assertIn("GEN_SRCS := soc/x/a.S soc/x/libc.c\n", mk)
+        help_["component"]["helpers"] = ["b.c"]
+        self.assertGenError([help_], "helpers are some of its sources")
+        p["product"]["joined"] = ["rare"]        # (joined with what is always there it would be in the image)
+        self.assertNotIn("GEN_JOINED_SRCS", gen.emit_sources_mk(self.resolve([part()], product=p), ["services/rare"], "."))
+        self.assertGenError([comp("a")], "no piece 'rare'", product={**PRODUCT, "resource": p["resource"]})
+        for bad, needle in ((part({"name": "Rare", "entries": ["a"]}), "name must be"), (part({"name": "r", "entries": []}), "lists its functions"),
+                            (part({"name": "r", "entries": ["a", "a"]}), "each once"), (part({"name": "r", "entries": ["a b"]}), "each once"),
+                            (part({"name": "r", "entries": ["a"], "size": 1}), "no key 'size'"), (part("r"), "is a table"),
+                            (part(layer="kernel"), "a service of our own"), (part(sources=["r.S"]), "made of C files"), (part(fast=["r.c"]), "no fast files"),
+                            (part(buffer=[{"name": "b", "region": "PMUSRAM", "size": 8}]), "can't have [[buffer]]"), (part(uses=["led"]), "board's pins")):
+            self.assertGenError([bad], needle)
+        self.assertGenError([part(), part(name="other")], "two pieces are called 'rare'")
 
     def test_app_lto(self):
         app = comp("app-x")
@@ -329,7 +360,7 @@ class GenChecks(unittest.TestCase):
             p["resource"] = [{"name": "large.mfnt", "generated": bad}]
             self.assertGenError([res], needle, product=p)
         p["resource"] = [{"name": "x", "generated": "res:large.mfnt", "app": "x"}]
-        self.assertGenError([res], "exactly one of app, module or generated", product=p)
+        self.assertGenError([res], "exactly one of app, module, piece or generated", product=p)
 
     def test_image_data_limit_override_into_loader_area(self):
         p = copy.deepcopy(PRODUCT)
@@ -692,7 +723,7 @@ class RelinkOnFewerSources(unittest.TestCase):
     def test_every_link_rule_needs_the_list(self):
         with open(os.path.join(ROOT, "Makefile"), encoding="utf-8") as f:
             rules = [line for line in f if line.rstrip().endswith("tools/linkcheck.py") and ":" in line]
-        self.assertEqual(len(rules), 4, rules)      # the firmware, core B, its modules, apps
+        self.assertEqual(len(rules), 5, rules)      # the firmware, core B, its modules, pieces, apps
         for r in rules:
             self.assertIn("$(GEN)/sources.mk", r)
 

@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Copyright (c) the MUNIX contributors */
 /*
- * libsys: the calls a MUNIX app makes (app ABI 1.4, munix/sysno.h). Inline wrappers around SVC #0: the number goes
+ * libsys: the calls a MUNIX app makes (app ABI 1.5, munix/sysno.h). Inline wrappers around SVC #0: the number goes
  * in r12, arguments in r0-r3, results come back in r0 (status or value) and r1. r2, r3, r12 and the flags are
  * clobbered, as for any function call.
  *

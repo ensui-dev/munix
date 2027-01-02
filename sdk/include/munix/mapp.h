@@ -54,6 +54,8 @@
 #define MAPP_P_SYSTEM     0x20u         /* power.control: battery, USB, power-off, screen policy, kept state */
 #define MAPP_P_FONT       0x40u         /* fonts.read: glyphs from the system's font files (any app; F-006) */
 
+#define MAPP_P_DATA       0x80u         /* data.own: one record of its own on the card (any app; munix/svc_data.h) */
+
 #define MAPP_STACK_MIN    1024u
 #define MAPP_ID_LEN       32u
 #define MAPP_NAME_LEN     16u
