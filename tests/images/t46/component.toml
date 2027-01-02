@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# T46: cycles of loads and stores next to other instructions, and of one FLAC frame in the player's own decoder; runs by itself.
+[component]
+name = "t46"
+layer = "test"
+origin = "own"
+licence = "GPL-2.0-only"
+requires = ["startup", "vectors", "kernel", "port-cpu", "port-soc", "vop", "panel", "console", "input", "clk",
+            "testlog", "autorun"]
+sources = ["main.c", "rows.S", "flac_here.c"]
+include = [".", "../../../coreb/include", "../../../coreb/modules/flac"]
+uses = ["powerhold", "backlight", "bt_power"]
+
+# a load / store target in SYSRAM1, the code's bank, past the image's code
+[[buffer]]
+name = "t46_s1"
+region = "SYSRAM1"
+base = 0x0308F000
+size = 0x100

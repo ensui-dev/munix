@@ -30,7 +30,9 @@
 #define HOT
 #endif
 
+#ifndef MAX_BLOCK                                /* (smaller for a test that runs it on core A: tests/images/t46) */
 #define MAX_BLOCK 8192u
+#endif
 #define MAX_CH 2u
 #define INBUF 4096u
 #define MAX_SEEK 96u
