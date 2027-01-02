@@ -2,15 +2,34 @@
 <!-- Copyright (c) the MUNIX contributors -->
 # Writing a firmware with MUNIX
 
-A firmware is a folder with three files. The smallest complete one in this repository is
-[products/stopwatch](../products/stopwatch/): a stopwatch with a settings page, keys, battery level and switching off, in
-about 160 lines of its own. It has no storage, no sound, no USB and no apps, and nothing of them is in its image.
+Your firmware lives in a folder, and a repository, of its own. MUNIX lies inside it, at one exact commit:
+```
+mkdir myfirmware && cd myfirmware && git init
+git submodule add https://github.com/ensui-dev/munix munix
+python3 munix/tools/new_project.py .
+make
+```
+That is a complete firmware: it starts, shows a number and counts up with A. `make` writes `build/myfirmware/MYFIRMWA.IMG`.
+It needs `arm-none-eabi-gcc`, `make` and Python 3.11 or newer.
 
-| File | Says |
+| File or folder | Holds |
 |---|---|
-| `image.toml` | the board, the components in the image, the image's name, options |
-| `component.toml` | what your code needs (`requires`), your sources, your large buffers |
-| `main.c` | your firmware, from `firmware_start()` on |
+| `Makefile` | one line: `include munix/project.mk` |
+| `image.toml` | the board, the parts in the image, its name, options; `munix`, the oldest MUNIX it works with; `main`, the part that is its own program |
+| `parts/<name>/` | your own parts, each with a `component.toml`: what it needs (`requires`), its sources, its large buffers |
+| `parts/<name>/main.c` | your program, from `firmware_start()` on |
+| `apps/<name>/` | your own apps, if you have any ([sdk/README.md](../sdk/README.md)) |
+| `tests/host/` | tests that run on a PC: `make test` |
+| `munix/` | MUNIX. You change nothing in it |
+
+**Names.** A path in a manifest starts at your folder or at MUNIX's: `parts/clock` is yours, `services/input` is MUNIX's, and
+nobody writes `munix/` or `../`. The same path in both is an error, so a name means one thing. Parts name other parts, never
+files of theirs. What you may use of MUNIX's parts stands in their `include` folders, in `sdk/` and in the format of the manifests.
+
+Your firmware carries a driver for everything its board has, used or not; the new project lists them.
+
+A longer example in this repository is [products/stopwatch](../products/stopwatch/): a settings page, keys, battery level and
+switching off, in about 160 lines of its own. It is older than this layout and lies in MUNIX's own folder.
 
 ## What you write
 ```c
@@ -75,11 +94,21 @@ A part can also start itself: with `SVC_PART(name, stage, start)` in one of its 
 when its component is in the image. The AP30 player's USB storage mode is such a part ([usb.c](../products/ap30-player/usb/usb.c)):
 without its lines in `image.toml` the player is 9 KB of code and 19 KB of fixed memory smaller, and nothing else changes.
 
+## Tests on the PC
+A test is a C program whose `main()` returns 0, and a small file beside it that names the parts it uses. `make test` builds
+and runs them all, with every warning and with the compiler's checks for bad memory use:
+```toml
+# tests/host/clock.toml
+[test]
+sources = ["clock.c"]
+parts = ["parts/clock", "services/settings", "services/cfgstore", "soc/rknanod"]
+```
+`kit = ["app"]` stands in for the device's answers to an app. What else the file can say is at the top of
+[tools/host_test.py](../tools/host_test.py).
+
 ## Build it
-```
-make PRODUCT=products/stopwatch/image.toml
-```
-The build stops with a reason when a part is missing, two parts want the same pin, interrupt or memory, or the image
+`make` in your folder; `make PRODUCT=tests/images/x/image.toml` builds another image of yours. In MUNIX's own folder it is
+`make PRODUCT=products/stopwatch/image.toml`. The build stops with a reason when a part is missing, two parts want the same pin, interrupt or memory, or the image
 doesn't fit ([building.md](building.md)).
 
 ## Not good enough yet
@@ -88,4 +117,5 @@ Found by writing the stopwatch; each is work on MUNIX, not something a firmware 
 * The settings of the stopwatch are lost when it is switched off: keeping them needs storage, which it leaves out.
 
 ## State
-The stopwatch runs in ap30emu; it has not been run on a device.
+The new project and the stopwatch run in ap30emu; neither has been run on a device. A test makes a new project, and builds it,
+at every change of MUNIX.

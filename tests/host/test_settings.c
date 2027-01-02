@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
 /*
- * services/settings on the host (tools/tests/test_settings_host.py): defaults on a fresh store, a round trip of every
+ * services/settings on the host (tests/host/test_settings.toml): defaults on a fresh store, a round trip of every
  * field, invalid values fixed one field at a time, the write policy (quiet time, minimum gap, the play position on
  * events and every minute, nothing during a transition, flush), test keys kept, a read-only store.
  */

@@ -28,7 +28,7 @@ class UiBtHost(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
             exe = os.path.join(tmp, "t")
             base = [CC, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O1", "-g", "-no-pie"]
-            rest = ["-Itests/host/app_shim", "-I" + UI, "-Iui/core/include", "-Iui/scene/include", "-I" + UI + "screens/include", "-I" + UI + "shell/include",
+            rest = ["-Itests/kit/app", "-I" + UI, "-Iui/core/include", "-Iui/scene/include", "-I" + UI + "screens/include", "-I" + UI + "shell/include",
                     "-I" + UI + "look/include", "-Isdk/include", "-I" + os.path.join(tmp, "include"),
                     "tests/host/test_ui_bt.c", UI + "ui_bt.c", UI + "look/look.c", UI + "look/look_scene.c", UI + "look/shell_look.c",
                     UI + "shell/shell.c", UI + "screens/player.c", "ui/core/text.c", "ui/core/widgets.c", "ui/scene/scene.c",

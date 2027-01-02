@@ -9,9 +9,8 @@ name = "app-wasmvm"
 layer = "app"
 origin = "own"
 licence = "MIT"
-sources = ["vm.c", "wasm.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
+sources = ["vm.c", "wasm.c"]
 include = ["."]
-ldscript = "../../sdk/app.ld"
 
 [about]
 title = "WebAssembly apps"

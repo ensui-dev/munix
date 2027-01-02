@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+#
+# The letters of a font file, kept in an app's own memory as they are needed.
+[component]
+name = "ui-glyphs"
+layer = "service"
+origin = "own"
+licence = "GPL-2.0-only"
+provides = ["ui-glyphs"]
+requires = ["ui-core"]
+sources = ["glyph_cache.c"]
+fast = ["glyph_cache.c"]
+include = ["include"]

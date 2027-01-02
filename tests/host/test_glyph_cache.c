@@ -10,7 +10,7 @@
 #include <string.h>
 #include "munix/fontfile.h"
 #include "munix/svc_font.h"
-#include "glyph_cache.h"
+#include "munix/glyph_cache.h"
 #include "munix/ui_fonts_gen.h"
 
 static FILE *fh, *fhi;

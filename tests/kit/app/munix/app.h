@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) the MUNIX contributors */
-/* In place of sdk/include/munix/app.h for an app's part on the host: its requests go to the test (app_req). The words of a
+/* In place of sdk/include/munix/app.h when an app runs on a PC as a test: its requests go to the test (app_req). The words of a
    message have 32 bits, so the test is linked -no-pie and only static data is handed over. */
 #ifndef MUNIX_APP_H
 #define MUNIX_APP_H

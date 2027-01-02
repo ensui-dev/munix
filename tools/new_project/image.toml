@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: @LICENCE@
+[product]
+name = "@NAME@"
+version = "0.1.0"
+munix = "@MUNIX@"               # the oldest MUNIX it works with
+main = "@NAME@"                 # the part that is the firmware's own program
+board = "boards/@BOARD@/board.toml"
+components = ["soc/rknanod", "arch/armv7m", "kernel", "kernel/clock", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",
+              "soc/rknanod/clk", "soc/rknanod/coreclk", "soc/rknanod/pwm", "soc/rknanod/dmac", "soc/rknanod/system",
+              # the drivers of all the board has: a firmware carries them, used or not
+              "soc/rknanod/mshc", "soc/rknanod/i2c", "soc/rknanod/i2s", "soc/rknanod/uart", "soc/rknanod/usb", "drivers/cs43198",
+              "boards/@BOARD@/radio",
+              "boards/@BOARD@/base", "boards/@BOARD@/panel", "boards/@BOARD@/screen", "ui/console", "services/input", "services/display",
+              "services/power", "services/powerloop", "ui/core", "ui/scene", "ui/pages",
+              "parts/@NAME@"]
+image = "@FILE@.IMG"
+mkimage_flags = "--forbid-storage"    # it can't write to the card or the internal storage
+ui_tokens = "ui/theme/tokens.toml"
+
+[ui]                            # what of the themes and letters it needs (docs/new-firmware.md in MUNIX)
+name = "@NAME@"
+themes = ["dark"]
+styles = ["smooth"]
+large_text = false
+chars = { hero = "0123456789", heading = "" }
+scene = { nodes = 16, arena = 512 }
+
+[image]
+data_limit = 0x03010000

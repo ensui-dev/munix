@@ -9,6 +9,9 @@ provides = ["startup", "vectors"]
 sources = ["src/startup.S", "src/vectors.c", "src/libc.c", "src/udivmod.c", "src/crc32.c", "src/gpio.c"]
 include = ["include"]
 
+[on_pc]                         # what of it a test on the PC can use (tools/host_test.py)
+sources = ["src/crc32.c"]
+
 [about]
 title = "Chip start"
 text = "The first steps after power on, and basic helpers. Every firmware on this chip needs it."

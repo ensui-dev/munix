@@ -104,6 +104,10 @@ services/power/     power manager: screen off, pocket control, idle timeout, the
 services/res/       the slot's resource store (UI app, codec modules, fonts), read from the internal flash
 services/display/   display service: full frame buffer in the panel's native order, DMA flushes paced at the panel period
 services/usb/       USB mass storage, read-only (M13a): descriptors, Bulk-Only Transport, SCSI, loader-reboot command
+project.mk          what a firmware in a folder of its own includes (docs/new-firmware.md); tools/new_project.py makes an empty one
+tools/host_test.py  tests on the PC that name the parts they use (tests/host/*.toml), also for a firmware of its own
+tests/kit/          stand-ins for the SDK, for app code that a test runs on the PC
+tools/datafile.py   finds a data file: in the project first, then in MUNIX
 tools/gen.py        TOML manifests -> config.h, linker script, memory/licence reports, NOTICE (+ conflict and provenance checks)
 tools/uidraft.py    UI drafts: every screen and component from a tokens file on a board's panel (size, shape), all themes
 tools/strokefont.py MUNIX Sans: the stroke renderer (smooth / pixel), previews, and ui/core's font tables (per product and board)

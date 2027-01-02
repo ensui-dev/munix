@@ -15,7 +15,7 @@
  *      settings_flush (power-off, low battery): everything pending, at once.
  * Keys are part of the on-disk format: append-only, a number is never reused (storage.md § Settings keys). Test
  * images use keys below 0x0100; this service keeps them untouched (the store keeps unknown keys).
- * Portable C over cfgstore, no kernel calls (host-tested: tools/tests/test_settings_host.py).
+ * Portable C over cfgstore, no kernel calls (host-tested: tests/host/test_settings.toml).
  */
 #ifndef MUNIX_SETTINGS_H
 #define MUNIX_SETTINGS_H

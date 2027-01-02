@@ -7,7 +7,7 @@ name = "app-stuck-vm"
 layer = "app"
 origin = "own"
 licence = "MIT"
-sources = ["../stuck_safe/stuck.c", "../../sdk/src/libc.c"]
+sources = ["../stuck_safe/stuck.c"]
 
 [app]
 file = "stuckvm"

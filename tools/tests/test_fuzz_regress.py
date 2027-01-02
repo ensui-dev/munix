@@ -17,7 +17,7 @@ CC = os.environ.get("HOSTCC") or shutil.which("cc") or shutil.which("gcc") or sh
 REGRESS = os.path.join(ROOT, "tests", "host", "fuzz_regress")
 OTHERS = {                                       # no codec module: its flags and sources beside the replay's
     "font": ["-DGC_HOST", "-DGC_CHECK", "-Iservices/appsrv/font/include", "-Iservices/appsrv/include", "-Iservices/res/include",
-             "-Isdk/include", "-Ikernel/include", "-Iui/core/include", "-Iui/glyphs", "tests/host/fuzz_font.c",
+             "-Isdk/include", "-Ikernel/include", "-Iui/core/include", "-Iui/glyphs/include", "tests/host/fuzz_font.c",
              "services/res/fontfile.c", "services/appsrv/font/font_app.c", "ui/glyphs/glyph_cache.c", "ui/core/text.c"],
 }
 

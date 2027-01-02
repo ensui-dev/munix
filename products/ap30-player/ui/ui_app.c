@@ -16,7 +16,7 @@
 #include "munix/svc_settings.h"
 #include "munix/svc_system.h"
 #include "munix/svc_theme.h"
-#include "glyph_cache.h"
+#include "munix/glyph_cache.h"
 #include "munix/ui.h"
 #include "munix/ui_themefile.h"
 #include "munix/ui_shell_view.h"

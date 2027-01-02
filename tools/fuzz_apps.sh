@@ -82,7 +82,7 @@ PY
         cp -f tests/host/fuzz_regress/font/*.mfnt "$W/seeds/"
         "$CLANG" -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -DGC_HOST -DGC_CHECK \
             -Iservices/appsrv/font/include -Iservices/appsrv/include -Iservices/res/include -Isdk/include \
-            -Ikernel/include -Iui/core/include -Iui/glyphs tests/host/fuzz_font.c services/res/fontfile.c \
+            -Ikernel/include -Iui/core/include -Iui/glyphs/include tests/host/fuzz_font.c services/res/fontfile.c \
             services/appsrv/font/font_app.c ui/glyphs/glyph_cache.c ui/core/text.c -o "$W/fuzz"
         maxlen=131072
     elif [ "$t" = cfg ] || [ "$t" = favs ]; then

@@ -72,6 +72,12 @@ require, are compiled together as well, into one object, `build/<p>/joined/joine
   loses with it, for people who choose parts; nothing of it goes into the image.
   Optional `[without]`: what a product changes besides its component list when it leaves this component out:
   `stored`, files of the image's store that nobody reads then, and `ui`, `[ui]` keys. The builder ([builder.md](builder.md)) applies it.
+  Optional `[in_app]`: the `sources` and `include` an app gets that names this part. Optional `[on_pc]`: those a test on the PC
+  gets ([tools/host_test.py](../tools/host_test.py)). Without them it is all of the part's.
+  Optional `fast`: those of its sources that an app with `lto = true` compiles with all
+  the compiler's passes for speed. The rest of that app goes without those that make code larger (`APP_ROOM` in the Makefile).
+  An **app** (`layer = "app"`) names whole parts in `[app] parts = ["ui/core", …]`, by folder. The SDK's start and memory
+  functions and its linker script come by themselves.
   A **core-B component** (`core = "b"`, layer `coreb-exec`, `ldscript = "<file>"`) is compiled
   with `-DMUNIX_CORE_B` and linked into its own ELF (`build/<product>/coreb/coreb_exec.elf`,
   same post-link check). Its binary `coreb_exec.bin` is embedded in the core-A image by an
@@ -84,8 +90,17 @@ require, are compiled together as well, into one object, `build/<p>/joined/joine
   `version` its version: MUNIX and `kernel/VERSION` are the kernel's.
   A product with a `first_stage` may also start its code higher (`code_base`, 256-byte aligned): `mkimage.py`
   writes the address into reserved word 7 of the main image's vector table, where the first stage reads it.
+  `munix = "<version>"` is the oldest MUNIX it works with, and `main = "<part>"` the part that is its own program: the build
+  stops when either isn't so.
   `[product] joined = ["<part>", …]`: see [One object for what is always there](#one-object-for-what-is-always-there).
   The room below goes to a NOLOAD buffer marked `across = true`, which may run on into the next memory.
+
+## A firmware in its own folder
+[new-firmware.md](new-firmware.md) says how to make one. For the build there are then two folders: the firmware's, where make
+runs, and MUNIX's (`$(M)` in the Makefile). Every name in what `gen.py` writes is the same as it would be in MUNIX's own folder:
+`kernel/…` and never `munix/kernel/…`. So the same parts give the same image wherever they lie, except for the firmware's name in
+its header. Make looks for a name in the firmware's folder first and then in MUNIX's. A data file that a manifest names, such as a
+font's drawing, is looked up the same way; when both have it, the firmware's is taken and the build says so.
 
 ## The folder on the card
 A firmware keeps its fonts, themes, apps and the library's index in one folder in the root of the card and of the internal

@@ -7,8 +7,7 @@ name = "app-appmenu"
 layer = "app"
 origin = "own"
 licence = "MIT"
-sources = ["appmenu.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
-ldscript = "../../sdk/app.ld"
+sources = ["appmenu.c"]
 
 [app]
 file = "appmenu"

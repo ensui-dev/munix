@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /* The UI app's glyph cache. See glyph_cache.h. */
 #include <stdint.h>
-#include "glyph_cache.h"
+#include "munix/glyph_cache.h"
 #include "munix/svc_font.h"
 
 #define HDR ((uint32_t)sizeof(struct fnt_glyph))

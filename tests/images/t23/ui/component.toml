@@ -7,16 +7,16 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_bench.c", "../../../../products/ap30-player/ui/ui_library.c", "../../../../products/ap30-player/ui/ui_bt.c", "../../../../ui/glyphs/glyph_cache.c", "../../../../ui/core/text.c", "../../../../ui/core/widgets.c", "../../../../ui/core/themefile.c",
-           "../../../../ui/scene/scene.c", "../../../../ui/scene/nodes.c", "../../../../products/ap30-player/ui/shell/shell.c",
-           "../../../../products/ap30-player/ui/look/look.c", "../../../../products/ap30-player/ui/look/look_scene.c", "../../../../products/ap30-player/ui/look/shell_look.c", "../../../../products/ap30-player/ui/screens/player.c",
-           "../../../../services/image/jpeg.c",
-           "../../../../sdk/src/crt0.c", "../../../../sdk/src/libc.c"]
-include = [".", "../../../../ui/core/include", "../../../../ui/glyphs", "../../../../products/ap30-player/ui/screens/include", "../../../../ui/scene/include",
-           "../../../../products/ap30-player/ui/shell/include", "../../../../products/ap30-player/ui/look/include", "../../../../services/image/include"]
-ldscript = "../../../../sdk/app.ld"
+sources = ["ui_bench.c", "../../../../products/ap30-player/ui/ui_library.c", "../../../../products/ap30-player/ui/ui_bt.c",
+           "../../../../products/ap30-player/ui/shell/shell.c", "../../../../products/ap30-player/ui/look/look.c",
+           "../../../../products/ap30-player/ui/look/look_scene.c", "../../../../products/ap30-player/ui/look/shell_look.c",
+           "../../../../products/ap30-player/ui/screens/player.c"]
+fast = ["../../../../products/ap30-player/ui/look/look_scene.c"]
+include = [".", "../../../../products/ap30-player/ui/screens/include", "../../../../products/ap30-player/ui/shell/include",
+           "../../../../products/ap30-player/ui/look/include"]
 
 [app]
+parts = ["ui/core", "ui/glyphs", "ui/scene", "services/image"]
 file = "ui"
 name = "UI"
 id = "org.munix.ui"
@@ -24,6 +24,7 @@ version = "1.0.0"
 perms = ["display", "input", "player", "music", "settings", "system", "font"]
 fullscreen = true
 stack = 6144
+lto = true                      # as the player's own
 pool = true                     # what the arena has left: the cover decoder, the packed cover, the letters of a font file
 
 [about]

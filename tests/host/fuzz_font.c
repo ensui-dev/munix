@@ -34,7 +34,7 @@
 #include "munix/fontfile.h"
 #include "munix/appsrv_font.h"
 #include "munix/ui_font.h"
-#include "glyph_cache.h"
+#include "munix/glyph_cache.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 

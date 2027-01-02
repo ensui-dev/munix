@@ -13,6 +13,11 @@ origin = "own"
 licence = "MIT"
 provides = ["ui-core"]
 sources = ["text.c", "widgets.c", "themefile.c", "card.c"]
+fast = ["text.c", "widgets.c"]  # they draw every point: an app compiles them for speed (docs/building.md)
+include = ["include"]
+
+[in_app]                        # an app takes its letters and theme from the font and theme services, not from built-in tables
+sources = ["text.c", "widgets.c", "themefile.c"]
 include = ["include"]
 
 [[generated]]

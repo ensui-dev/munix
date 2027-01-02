@@ -11,4 +11,5 @@ licence = "GPL-2.0-only"
 provides = ["jpeg"]
 requires = []
 sources = ["jpeg.c"]
+fast = ["jpeg.c"]
 include = ["include", "."]

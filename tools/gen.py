@@ -37,7 +37,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 LAYERS = ("hal", "kernel", "soc-driver", "device-driver", "board", "service",
           "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "product", "sdk")
@@ -474,6 +474,39 @@ def _under(path, d):
     return path == d or path.startswith(d + os.sep)
 
 
+def logical(path, root, project=None):
+    """A path as the build names it: from MUNIX's folder, or from the project's when it lies there. MUNIX may lie inside the
+    project: then its files are MUNIX's all the same, and no name says where it lies."""
+    if project is None or _under(path, root):
+        return os.path.relpath(path, root)
+    if not _under(path, project):
+        raise GenError([f"{path} lies neither in the project nor in MUNIX"])
+    return os.path.relpath(path, project)
+
+
+def locate(name, root, project=None):
+    """The file or folder behind such a name: the project's or MUNIX's. In both, it is an error: a name means one thing."""
+    ours = os.path.join(root, name)
+    if project is None:
+        return ours
+    if os.path.isabs(name) or os.path.normpath(name).split(os.sep)[0] == "..":
+        raise GenError([f"{name!r} leaves the project's folder: name a part instead"])
+    theirs = os.path.join(project, name)
+    if os.path.exists(theirs) and not _under(theirs, root):
+        if os.path.exists(ours):
+            raise GenError([f"{name!r} is in the project and in MUNIX: give the project's another name"])
+        return theirs
+    return ours
+
+
+def placed(command, root, project=None):
+    """A command for make: in a project, $(M) stands before every file of MUNIX (the Makefile knows where that is)."""
+    if project is None:
+        return command
+    return " ".join("$(M)" + w if not w.startswith("-") and os.path.exists(os.path.join(root, w))
+                    and not os.path.exists(os.path.join(project, w)) else w for w in command.split())
+
+
 def load_registry(root):
     """third_party/APPROVED.toml -> {name: entry}. A missing file = empty registry."""
     path = os.path.join(root, REGISTRY_PATH)
@@ -778,6 +811,12 @@ def check_prio(entry: dict, who: str, keys: tuple) -> list:
     return errors
 
 
+def check_fast(meta: dict, cname: str) -> list[str]:
+    fast = meta.get("fast", [])
+    ok = isinstance(fast, list) and all(x in meta.get("sources", []) for x in fast)
+    return [] if ok else [f"{cname}: fast names files of its own sources"]
+
+
 def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
     errors: list[str] = []
     s = soc.get("soc", {})
@@ -938,6 +977,7 @@ def resolve(soc: dict, board: dict, components: list, product: dict) -> Config:
                     errors.append(f"{cname}: [module] id must be four characters A-Z a-z 0-9 _")
         if meta.get("layer") == "app":
             errors.extend(check_app_manifest(c, cname))
+        errors.extend(check_fast(meta, cname))
         if not isinstance(meta.get("helper", False), bool):     # for the builder: of no use by itself, it goes when
             errors.append(f"{cname}: helper must be true or false")     # no part that is left requires it
         if "about" in c:
@@ -1177,7 +1217,8 @@ SEMVER = re.compile(r"(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?")
 def kernel_version() -> str:
     """the kernel's version (D-024): kernel/VERSION, one SemVer line"""
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "kernel", "VERSION")
-    v = open(p).read().strip()
+    with open(p, encoding="utf-8") as f:
+        v = f.read().strip()
     if not SEMVER.fullmatch(v):
         raise SystemExit(f"kernel/VERSION: {v!r} is not a SemVer version")
     return v
@@ -1189,6 +1230,21 @@ def product_version(cfg: "Config") -> str:
     if not SEMVER.fullmatch(v):
         raise SystemExit(f"product: version {v!r} is not a SemVer version")
     return v
+
+
+def check_own_lines(product, components):
+    """[product] munix = the oldest MUNIX this firmware works with; main = the part that is its own program"""
+    p, errors = product.get("product", {}), []
+    if "munix" in p:
+        want, have = SEMVER.fullmatch(str(p["munix"])), kernel_version()
+        if not want:
+            errors.append(f"product: munix {p['munix']!r} is not a SemVer version")
+        elif [int(x) for x in SEMVER.fullmatch(have).groups()[:3]] < [int(x) for x in want.groups()[:3]]:
+            errors.append(f"product: it needs MUNIX {p['munix']} or newer, this is {have}")
+    if "main" in p and not any(c.get("component", {}).get("name") == p["main"] and c["component"].get("layer") == "product"
+                               for c in components):
+        errors.append(f"product: main = {p['main']!r} isn't a part of this image with layer \"product\"")
+    return errors
 
 
 def product_title(cfg: "Config") -> str:
@@ -1331,7 +1387,7 @@ def emit_stack_rule(root: str) -> str:
 JOINED_DIRS = ("services/", "products/")
 
 
-def joined_sources(cfg: Config, comp_dirs: list, root: str) -> list:
+def joined_sources(cfg: Config, comp_dirs: list, root: str, project: str | None = None) -> list:
     """[product] joined = ["<part>", ...]: the C files below JOINED_DIRS of these parts and of all they require, directly or
     through others. Parts that a firmware always has: then no choice changes the list."""
     roots = cfg.product["product"].get("joined", [])
@@ -1349,13 +1405,15 @@ def joined_sources(cfg: Config, comp_dirs: list, root: str) -> list:
         seen.add(meta["name"])
         todo += meta.get("requires", [])
         if meta.get("core", "a") == "a" and meta.get("layer") != "app" and meta.get("origin") != "third-party":
-            files = [os.path.relpath(os.path.join(d, x), root) for x in meta.get("sources", [])]
-            srcs += [f for f in files if f.endswith(".c") and f.startswith(JOINED_DIRS)]
+            files = [os.path.join(d, x) for x in meta.get("sources", [])]
+            srcs += [n for n, own in ((logical(f, root, project), project is not None and not _under(f, root)) for f in files)
+                     if n.endswith(".c") and (own or n.startswith(JOINED_DIRS))]
     return sorted(srcs)
 
 
 def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | None = None,
-                    gen_out: str | None = None, product_path: str | None = None) -> str:
+                    gen_out: str | None = None, product_path: str | None = None,
+                    project: str | None = None) -> str:
     """Sources and include dirs for make. Third-party sources and include dirs
     are compiled from vendor_out/<name>/, a copy of the vendored tree with its
     patch series applied (rules emitted here), never from third_party/."""
@@ -1363,7 +1421,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     srcs, incs, stamps, rules, generated = [], [], [], [], []
     b_srcs, b_incs, b_ld = [], [], []
     mods, apps, wasm_apps = [], [], []
-    lto = []                                     # apps whose files are optimised together when they are linked
+    lto = {}                                     # apps whose files are optimised together when they are linked: their fast files
     confined_apps = []
     # module parts (codec-module components without [module], e.g. a third-party table set): no build of their own,
     # their sources and include dirs go into each module that requires them
@@ -1380,7 +1438,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
         if meta.get("layer") == "app":
             # an app: its own ELF and container (sdk/tools/mkapp.py), copied to the card, never in the image
             app = c["app"]
-            rel = lambda x: os.path.relpath(os.path.join(d, x), root)  # noqa: E731
+            rel = lambda x: logical(os.path.join(d, x), root, project)  # noqa: E731
             flags = [f"--name '{app['name']}'", f"--id {app['id']}", f"--version {app.get('version', '1.0.0')}"]
             if app.get("vm") == "wasm":
                 flags.append("--wasm")
@@ -1401,7 +1459,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             entry = (app["file"], [rel(x) for x in meta.get("sources", [])], [rel(x) for x in meta.get("include", [])],
                      rel(meta["ldscript"]) if meta.get("ldscript") else "", " ".join(flags))
             if app.get("lto"):
-                lto.append(app["file"])
+                lto[app["file"]] = [rel(x) for x in meta.get("fast", [])]
             (wasm_apps if app.get("vm") == "wasm" else confined_apps if app.get("confined") else apps).append(entry)
             continue
         if meta.get("core", "a") == "b" and meta.get("layer") in ("codec-module", "dsp-module"):
@@ -1409,23 +1467,23 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             if "module" not in c:
                 continue                                # a module part: built into the modules that require it
             mod = c["module"]
-            rel = lambda x: os.path.relpath(os.path.join(d, x), root)  # noqa: E731
+            rel = lambda x: logical(os.path.join(d, x), root, project)  # noqa: E731
             dsp = meta["layer"] == "dsp-module"
             msrcs = [rel(x) for x in meta.get("sources", [])]
             mincs = [rel(x) for x in meta.get("include", [])]
             for req in meta.get("requires", []):
                 if req in parts:
                     pm, pd = parts[req]
-                    msrcs += [os.path.relpath(os.path.join(pd, x), root) for x in pm.get("sources", [])]
-                    mincs += [os.path.relpath(os.path.join(pd, x), root) for x in pm.get("include", [])]
+                    msrcs += [logical(os.path.join(pd, x), root, project) for x in pm.get("sources", [])]
+                    mincs += [logical(os.path.join(pd, x), root, project) for x in pm.get("include", [])]
             mods.append((mod["name"], msrcs, mincs, rel(meta["ldscript"]),
                          mod["id"] if dsp else ",".join(mod["formats"]), "dsp" if dsp else "decoder"))
             continue
         if meta.get("core", "a") == "b":
             # core B: own ELF, own link script; own code only (no vendoring)
-            b_srcs += [os.path.relpath(os.path.join(d, x), root) for x in meta.get("sources", [])]
-            b_incs += [os.path.relpath(os.path.join(d, x), root) for x in meta.get("include", [])]
-            b_ld.append(os.path.relpath(os.path.join(d, meta["ldscript"]), root))
+            b_srcs += [logical(os.path.join(d, x), root, project) for x in meta.get("sources", [])]
+            b_incs += [logical(os.path.join(d, x), root, project) for x in meta.get("include", [])]
+            b_ld.append(logical(os.path.join(d, meta["ldscript"]), root, project))
             continue
         csrcs = [os.path.join(d, s) for s in meta.get("sources", [])]
         cincs = [os.path.join(d, i) for i in meta.get("include", [])]
@@ -1434,23 +1492,23 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             vbuild = os.path.join(vendor_out, os.path.basename(meta["vendor_dir"].rstrip("/")))
             rebase = lambda p: os.path.join(vbuild, os.path.relpath(p, vdir))  # noqa: E731
             csrcs, cincs = [rebase(p) for p in csrcs], [rebase(p) for p in cincs]
-            stamp = os.path.relpath(os.path.join(vbuild, ".applied"), root)
-            deps = [os.path.relpath(os.path.join(vdir, *r.split("/")), root)
+            stamp = logical(os.path.join(vbuild, ".applied"), root, project)
+            deps = [logical(os.path.join(vdir, *r.split("/")), root, project)
                     for r in vendor_files(vdir)]
             stamps.append(stamp)
             rules.append(f"{stamp}: {' '.join(_mk_path(x) for x in deps)}\n"
-                         f"\t$(PYTHON) tools/gen.py --apply-vendor "
-                         f"{os.path.relpath(vdir, root)} {os.path.relpath(vbuild, root)}\n")
+                         "\t$(PYTHON) " + placed(f"tools/gen.py --apply-vendor {logical(vdir, root, project)} "
+                                                 f"{logical(vbuild, root, project)}", root, project) + "\n")
             if csrcs:
-                rules.append(" ".join(os.path.relpath(x, root) for x in csrcs) + f": {stamp} ;\n")
-        srcs += [os.path.relpath(x, root) for x in csrcs]
-        incs += [os.path.relpath(x, root) for x in cincs]
+                rules.append(" ".join(logical(x, root, project) for x in csrcs) + f": {stamp} ;\n")
+        srcs += [logical(x, root, project) for x in csrcs]
+        incs += [logical(x, root, project) for x in cincs]
         # files a component's tool writes per product (e.g. ui/core's font tables, generated from the product's UI
         # tokens and in its board's frame-buffer order): built into <gen>/<component>/, then compiled like sources
         for g in c.get("generated", []):
             if gen_out is None:
                 break
-            gdir = os.path.relpath(os.path.join(gen_out, meta["name"]), root)
+            gdir = logical(os.path.join(gen_out, meta["name"]), root, project)
             prod = cfg.product["product"]
             subst = {"out": gdir, "board": prod["board"], "tokens": prod.get("ui_tokens", "ui/theme/tokens.toml"),
                      # an image with its own font file keeps some sizes only there: both commands know it
@@ -1464,16 +1522,16 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
                             for f in g["files"]):
                 continue
             outs = [os.path.join(gdir, f) for f in g["files"]]
-            deps = [os.path.relpath(os.path.join(root, x), root) for x in g.get("deps", [])] + \
+            deps = [logical(locate(x, root, project), root, project) for x in g.get("deps", [])] + \
                    [subst["board"], subst["tokens"]] + ([product_path] if "{ui}" in g["command"] and subst["ui"] else [])
             rules.append(f"{' '.join(outs)} &: {' '.join(_mk_path(x) for x in deps)}\n"
-                         f"\t$(PYTHON) {g['command'].format(**subst)}\n")
+                         f"\t$(PYTHON) {placed(g['command'].format(**subst), root, project)}\n")
             generated += outs
             srcs += [os.path.join(gdir, f) for f in g.get("compile", [])]
             incs += [os.path.join(gdir, i) for i in g.get("include", [])]
     out.append(emit_stack_rule(root))
     out.append("GEN_SRCS := " + " ".join(srcs) + "\n")
-    joined = joined_sources(cfg, comp_dirs, root)
+    joined = joined_sources(cfg, comp_dirs, root, project)
     if joined:
         out.append("GEN_JOINED_SRCS := " + " ".join(joined) + "\n")
     out.append("GEN_INCS := " + " ".join(incs) + "\n")
@@ -1491,7 +1549,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
     for r in res:
         if "generated" in r and gen_out is not None:
             cname, _, gfile = str(r["generated"]).partition(":")
-            gens.append(f"{r['name']}:{os.path.relpath(os.path.join(gen_out, cname, gfile), root)}")
+            gens.append(f"{r['name']}:{logical(os.path.join(gen_out, cname, gfile), root, project)}")
     out.append("GEN_RES_GENS := " + " ".join(gens) + "\n")
     bsize = {b.name: b.size for b in cfg.buffers}
     out.append("GEN_RES_FITS := " + " ".join(f"{r['name']}:{r['app']}:{bsize[r['arena']] - r.get('arena_reserve', 0)}"
@@ -1527,7 +1585,7 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
         out.append(f"GEN_APP_{name}_LD := {ald}\n")
         out.append(f"GEN_APP_{name}_FLAGS := {aflags}\n")
         if name in lto:
-            out.append(f"GEN_APP_{name}_LTO := 1\n")
+            out.append(f"GEN_APP_{name}_LTO := 1\nGEN_APP_{name}_FAST := " + " ".join(lto[name]) + "\n")
     out += rules
     return "".join(out)
 
@@ -1643,19 +1701,66 @@ def load_debt(root):
     return load_toml(path) if os.path.exists(path) else {}
 
 
-def load_product(path, root):
+def expand_app(c, d, root, project=None):
+    """An app names whole parts, by folder as image.toml does: [app] parts = ["ui/core", ...]. It gets the files the part has for
+    apps ([in_app] in its component.toml, or all of them), and the SDK's start and memory functions without asking."""
+    meta, app = c.get("component", {}), c.get("app")
+    if meta.get("layer") != "app" or not isinstance(app, dict):
+        return c
+    rel = lambda base, xs: [os.path.relpath(os.path.join(base, x), d) for x in xs]  # noqa: E731
+    srcs, incs, named = list(meta.get("sources", [])), list(meta.get("include", [])), []
+    fast = list(meta.get("fast", []))
+    for name in app.get("parts", []):
+        pd = locate(name, root, project)
+        part = load_toml(os.path.join(pd, "component.toml"))
+        pm = part["component"]
+        if "GPL-2.0-only" in str(pm.get("licence")) and "GPL-2.0-only" not in str(meta.get("licence")):
+            raise GenError([f"{meta.get('name')}: {name} is {pm.get('licence')}: an app that holds it can't be {meta.get('licence')}"])
+        if pm.get("origin") == "third-party" and vendor_patches(os.path.join(root, pm["vendor_dir"])):
+            raise GenError([f"{meta.get('name')}: {name}: a patched vendored tree inside an app is not supported yet"])
+        named.append((part, pd))
+        own = part.get("in_app", pm)
+        srcs += rel(pd, own.get("sources", []))
+        incs += rel(pd, own.get("include", []))
+        if wrong := check_fast(pm, pm.get("name", name)):
+            raise GenError(wrong)
+        fast += rel(pd, [x for x in pm.get("fast", []) if x in own.get("sources", [])])
+    sdk = os.path.join(root, "sdk", "src")
+    if not any(_under(os.path.join(d, x), sdk) for x in srcs):
+        srcs += rel(sdk, ["libc.c"] if app.get("vm") == "wasm" else ["crt0.c", "libc.c"])
+    meta = dict(meta, sources=srcs, include=incs, fast=fast)
+    if not app.get("vm") and not app.get("confined"):
+        meta.setdefault("ldscript", rel(root, ["sdk/app.ld"])[0])
+    return dict(c, component=meta, app={k: v for k, v in app.items() if k != "parts"}, app_parts=named)
+
+
+def with_app_parts(components, comp_dirs):
+    """The image's components and those that only its apps name: their licences, origins and notices count as well."""
+    comps, dirs = list(components), list(comp_dirs)
+    have = {os.path.normpath(d) for d in dirs}
+    for c in components:
+        for part, d in c.get("app_parts", []):
+            if os.path.normpath(d) not in have:
+                have.add(os.path.normpath(d))
+                comps.append(part)
+                dirs.append(d)
+    return comps, dirs
+
+
+def load_product(path, root, project=None):
     product = load_toml(path)
     p = product.get("product", {})
-    if p.get("test") and not _under(os.path.abspath(path), os.path.join(os.path.abspath(root), "tests")):
+    home = root if project is None else project
+    if p.get("test") and not _under(os.path.abspath(path), os.path.join(os.path.abspath(home), "tests")):
         raise GenError([f"{path}: [product] test = true is only for images in tests/"])
-    if _under(os.path.abspath(path), os.path.join(os.path.abspath(root), "tests")):
+    if _under(os.path.abspath(path), os.path.join(os.path.abspath(home), "tests")):
         p["kind"] = "test"
-    board_path = os.path.join(root, p["board"])
+    board_path = locate(p["board"], root, project)
     board = load_toml(board_path)
     soc_name = board["board"]["soc"]
     soc = load_toml(os.path.join(root, "soc", soc_name, "soc.toml"))
-    comp_dirs = [os.path.join(root, d) for d in p.get("components", [])]
-    components = [load_toml(os.path.join(d, "component.toml")) for d in comp_dirs]
+    comp_dirs = [locate(d, root, project) for d in p.get("components", [])]
+    components = [expand_app(load_toml(os.path.join(d, "component.toml")), d, root, project) for d in comp_dirs]
     return soc, board, components, product, comp_dirs
 
 
@@ -1678,6 +1783,7 @@ def main(argv=None):
     ap.add_argument("--out", help="output directory")
     ap.add_argument("--notice", help="NOTICE output (default: <out>/NOTICE.generated)")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--project", help="the folder of a firmware that lies outside MUNIX (docs/new-firmware.md)")
     ap.add_argument("--hash-vendor", metavar="DIR", help="print the tree hash of a vendored tree")
     ap.add_argument("--apply-vendor", nargs=2, metavar=("DIR", "DEST"),
                     help="copy a vendored tree to DEST and apply its patches/")
@@ -1691,11 +1797,14 @@ def main(argv=None):
             return 0
         if not args.product or not args.out:
             ap.error("a product manifest and --out are required")
-        soc, board, comps, product, dirs = load_product(args.product, args.root)
+        soc, board, comps, product, dirs = load_product(args.product, args.root, args.project)
         cfg = resolve(soc, board, comps, product)
-        errors = check_provenance(comps, dirs, args.root, load_registry(args.root))
+        errors = check_own_lines(product, comps)
+        every, every_dir = with_app_parts(comps, dirs)
+        errors += [e for c in every[len(comps):] for e in check_manifest_provenance(c["component"])]
+        errors += check_provenance(every, every_dir, args.root, load_registry(args.root))
         with open(os.path.join(args.root, "NOTICE"), encoding="utf-8") as f:
-            errors += notice_missing(f.read(), comps)
+            errors += notice_missing(f.read(), every)
         found, devices = hardware.check(soc, board, comps, dirs, product, load_debt(args.root))
         errors += found
         if errors:
@@ -1708,6 +1817,7 @@ def main(argv=None):
         print(f"gen: error: {e}", file=sys.stderr)
         return 1
     os.makedirs(args.out, exist_ok=True)
+    whole = replace(cfg, components=every)
     sections = os.path.relpath(os.path.join(args.root, "soc", soc["soc"]["name"], "ld",
                                             os.path.basename(product["product"].get("sections", "sections.ld"))),
                                args.root)
@@ -1716,12 +1826,12 @@ def main(argv=None):
     write_if_changed(os.path.join(args.out, "image.ld"), emit_linker(cfg, sections))
     write_if_changed(os.path.join(args.out, "sources.mk"),
                      emit_sources_mk(cfg, dirs, args.root, vendor_out, args.out,
-                                     os.path.relpath(args.product, args.root)))
+                                     logical(args.product, args.root, args.project), args.project))
     write_if_changed(os.path.join(args.out, "devices.txt"), devices)
     write_if_changed(os.path.join(args.out, "memory.txt"), emit_memory_report(cfg))
-    write_if_changed(os.path.join(args.out, "licences.txt"), emit_licences(cfg))
+    write_if_changed(os.path.join(args.out, "licences.txt"), emit_licences(whole))
     write_if_changed(args.notice or os.path.join(args.out, "NOTICE.generated"),
-                     emit_notice(cfg, args.root))
+                     emit_notice(whole, args.root))
     return 0
 
 

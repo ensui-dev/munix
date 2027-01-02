@@ -9,8 +9,7 @@ name = "app-corrupt"
 layer = "app"
 origin = "own"
 licence = "MIT"
-sources = ["corrupt.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
-ldscript = "../../sdk/app.ld"
+sources = ["corrupt.c"]
 
 [app]
 file = "corrupt"

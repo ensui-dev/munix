@@ -2,6 +2,7 @@
 # Copyright (c) the MUNIX contributors
 [product]
 name = "stopwatch"
+main = "stopwatch"
 version = "0.1.0-dev"
 board = "boards/ap30/board.toml"
 components = ["soc/rknanod", "arch/armv7m", "kernel", "kernel/clock", "soc/rknanod/kport", "soc/rknanod/vop", "soc/rknanod/adc",

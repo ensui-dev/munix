@@ -18,7 +18,7 @@ include = ["include"]
 [[generated]]
 files = ["large.mfnt"]
 command = "tools/fontfile.py build --board {board} --tokens {tokens} {stored} {ui} --stroke ui/fonts/munix-sans.strokes --out {out}/large.mfnt"
-deps = ["tools/fontfile.py", "tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix", "ui/fonts/munix-sans.marks"]
+deps = ["tools/fontfile.py", "tools/datafile.py", "tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix", "ui/fonts/munix-sans.marks"]
 
 [about]
 title = "Stored parts"

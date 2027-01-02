@@ -11,16 +11,13 @@ name = "app-ui"
 layer = "app"
 origin = "own"
 licence = "GPL-2.0-only"
-sources = ["ui_app.c", "ui_library.c", "ui_bt.c", "../../../ui/glyphs/glyph_cache.c", "../../../ui/core/text.c", "../../../ui/core/widgets.c", "../../../ui/core/themefile.c",
-           "../../../ui/scene/scene.c", "../../../ui/scene/nodes.c", "shell/shell.c",
-           "look/look.c", "look/look_scene.c", "look/shell_look.c", "screens/player.c",
-           "../../../services/image/jpeg.c",
-           "../../../sdk/src/crt0.c", "../../../sdk/src/libc.c"]
-include = ["../../../ui/core/include", "../../../ui/glyphs", "screens/include", "../../../ui/scene/include",
-           "shell/include", "look/include", "../../../services/image/include"]
-ldscript = "../../../sdk/app.ld"
+sources = ["ui_app.c", "ui_library.c", "ui_bt.c", "shell/shell.c", "look/look.c", "look/look_scene.c", "look/shell_look.c",
+           "screens/player.c"]
+fast = ["look/look_scene.c"]
+include = ["screens/include", "shell/include", "look/include"]
 
 [app]
+parts = ["ui/core", "ui/glyphs", "ui/scene", "services/image"]
 file = "ui"
 name = "UI"
 id = "org.munix.ui"

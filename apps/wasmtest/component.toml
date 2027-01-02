@@ -8,7 +8,7 @@ name = "app-wasmtest"
 layer = "app"
 origin = "own"
 licence = "MIT"
-sources = ["wasmtest.c", "../../sdk/src/libc.c"]
+sources = ["wasmtest.c"]
 
 [app]
 file = "wasmtest"

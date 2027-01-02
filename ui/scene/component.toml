@@ -14,4 +14,5 @@ helper = true
 provides = ["ui-scene"]
 requires = ["ui-core"]
 sources = ["scene.c", "nodes.c"]
+fast = ["scene.c"]
 include = ["include"]

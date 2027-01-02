@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (c) the MUNIX contributors
+[test]
+sources = ["test_settings.c"]
+parts = ["services/settings", "services/cfgstore", "soc/rknanod"]

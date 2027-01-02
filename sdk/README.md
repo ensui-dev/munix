@@ -17,7 +17,9 @@ that apps of any licence can use it; files here never include GPL-2.0-only kerne
 | `app.ld` | link script: code + read-only data at 0, data + bss at 0x40000000 |
 | `tools/mkapp.py` | app ELF (linked with `--emit-relocs`) → `.mapp` |
 
-An app is a component with `layer = "app"` and an `[app]` table (see `apps/hello/component.toml`); listed in a
+An app is a component with `layer = "app"` and an `[app]` table (see `apps/hello/component.toml`). It lists its own files only; the
+start code and the linker script come by themselves, and `parts = ["ui/core", …]` adds whole parts of MUNIX or of your firmware.
+Listed in a
 product, it is built to `build/<product>/apps/<file>.mapp`. Copy that to the microSD, to the top or into any folder there. Apps link no C
 library and no libgcc: no 64-bit division (use `sys_time_ms()`), no floating point helpers.
 

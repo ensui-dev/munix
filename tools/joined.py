@@ -66,15 +66,27 @@ def elsewhere(d, group):
     return part[0] == "soc" and part[-1] == "first"
 
 
-def uses(sources, out):
+def trees(munix):
+    """(folder, where its names begin): MUNIX's own places and, for a project beside it, all of the project."""
+    for place in PLACES:
+        yield os.path.join(munix, place), munix
+    if munix:
+        for x in sorted(os.listdir(".")):
+            if os.path.isdir(x) and not x.startswith(".") and x not in ("build", "tests", "docs") and \
+                    os.path.realpath(x) != os.path.realpath(munix):
+                yield x, ""
+
+
+def uses(sources, out, munix=""):
     group = {os.path.normpath(x) for x in sources}
     names = set()
-    for place in PLACES:
+    for place, base in trees(munix):
         for r, dirs, files in os.walk(place):
-            dirs[:] = sorted(x for x in dirs if not elsewhere(os.path.join(r, x), group))
+            dirs[:] = sorted(x for x in dirs if not elsewhere(os.path.relpath(os.path.join(r, x), base or "."), group)
+                             and not (munix and os.path.realpath(os.path.join(r, x)) == os.path.realpath(munix)))
             for f in files:
-                p = os.path.normpath(os.path.join(r, f))
-                if p in group or not f.endswith(KINDS):
+                p = os.path.join(r, f)
+                if os.path.relpath(p, base or ".") in group or not f.endswith(KINDS):
                     continue
                 with open(p, encoding="utf-8", errors="replace") as h:
                     s = h.read()
@@ -131,6 +143,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="what", required=True)
     u = sub.add_parser("uses")
     u.add_argument("--out", required=True)
+    u.add_argument("--munix", default="", help="MUNIX's folder, when the build runs in a project's")
     u.add_argument("source", nargs="+")
     w = sub.add_parser("wrap")
     for a in ("--src", "--obj", "--uses", "--nm", "--out"):
@@ -141,7 +154,7 @@ def main(argv=None):
     c.add_argument("--alone", nargs="+", required=True)
     a = ap.parse_args(argv)
     if a.what == "uses":
-        uses(a.source, a.out)
+        uses(a.source, a.out, a.munix)
     elif a.what == "wrap":
         wrap(a.src, a.obj, a.uses, a.nm, a.out)
     else:

@@ -36,6 +36,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datafile  # noqa: E402
 import strokefont  # noqa: E402
 
 BUILTIN = set(range(0x20, 0x7F)) | {0x00B7, 0x2026, 0x2212, 0x2013}   # the image's own (D-023)
@@ -230,7 +231,7 @@ def build(args):
         need = strokefont.stored_fonts(t, args.stored)
         letters = set()                          # the pixel sizes that also get the letters beyond ASCII
         if t["font"].get("marks"):
-            f.load_marks(t["font"]["marks"])
+            f.load_marks(datafile.find(t["font"]["marks"]))
             sizes = {k: r for lg in (False, True) for k, r in strokefont.role_fonts(t, lg).items()}
             drawn = {size for _, size in f.marks}    # (the marks are drawn for the bold weight)
             letters = {k for k, r in sizes.items() if k[0] == "pixel" and k[1] in drawn and k[2] and strokefont.made_chars(t, r) is None}
