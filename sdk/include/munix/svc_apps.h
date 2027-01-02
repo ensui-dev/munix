@@ -40,7 +40,7 @@ enum app_why {
     APP_WHY_NOT_APP,                             /* no .mapp inside, or one only the firmware may bring (a service) */
     APP_WHY_CUT,                                 /* shorter or longer than its own sizes: a copy that broke off */
     APP_WHY_KIND,                                /* a module for the VM, and this image has none */
-    APP_WHY_NEWER,                               /* built for a newer MUNIX, or for one this isn't compatible with */
+    APP_WHY_NEWER,                               /* built for a newer MUNIX, for a much older one, or for one this isn't compatible with */
     APP_WHY_BIG,                                 /* needs more memory than there is */
     APP_WHY_ASKS,                                /* wants something apps from a file don't get */
     APP_WHY_BARE,                                /* native code that nothing would keep in its own memory: never run from a file */
@@ -58,16 +58,18 @@ enum {
 #define APP_ITEM_VM  2u                          /* a module: runs in the VM */
 #define APP_ITEM_CONFINED 4u                     /* native code that is checked. Neither: native code, which no file may bring */
 
-struct app_item {                                /* 44 bytes */
+#define APP_VERSION_LEN MAPP_APPVER_LEN
+struct app_item {                                /* 72 bytes */
     char name[MAPP_NAME_LEN + 1];                /* ASCII; the file's name when the app has none */
     uint8_t why;                                 /* enum app_why. OK: its first sector says so; the rest is checked at its start */
     uint8_t vol;                                 /* 0 the microSD, 1 the internal volume, as BRS_ROOT's */
     uint8_t how;                                 /* APP_ITEM_* */
     uint32_t cluster, size;                      /* the system's: where it lies; its length */
-    uint32_t perms, version;                     /* MAPP_P_* it asks for; major << 16 | minor << 8 | patch */
+    uint32_t perms;                              /* MAPP_P_* it asks for */
     uint32_t gen, changes;                       /* the system's: the volume as it was listed */
+    char version[APP_VERSION_LEN];               /* to be shown as it is: printable, without spaces; "" when the file has none such */
 };
-_Static_assert(sizeof(struct app_item) == 44, "size as documented");
+_Static_assert(sizeof(struct app_item) == 72, "size as documented");
 
 #if !defined(__wasm__)
 /* how many are listed, or < 0 */

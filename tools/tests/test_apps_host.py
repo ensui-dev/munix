@@ -27,7 +27,7 @@ ARMFLAGS = ["-mcpu=cortex-m3", "-mthumb", "-Os", "-std=c11", "-ffreestanding", "
             "-ffunction-sections", "-fdata-sections", "-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
 SYS_ABI = mkapp.sdk_abi()
 ARENA = 0x4000
-HDR = 128
+HDR = 160
 
 
 def ok_rc(out):
@@ -191,7 +191,7 @@ class AppsHost(unittest.TestCase):
         self.assertEqual(self.place(patched(40, "<I", code_size + 1, False))[0], -1, "entry outside the code")
         self.assertEqual(self.place(patched(36, "<I", 512, False))[0], -1, "stack below the minimum")
         self.assertEqual(self.place(patched(44, "<I", nrel + 1, False))[0], -1, "sizes disagree with the file")
-        self.assertEqual(self.place(patched(4, "<H", 2, False))[0], -1, "container version")
+        self.assertEqual(self.place(patched(4, "<H", 1, False))[0], -1, "container version")
 
     # ---- a module for the VM (container type 2) -------------------------------------------------------------------
     def check(self, blob, abi=SYS_ABI):
@@ -205,13 +205,13 @@ class AppsHost(unittest.TestCase):
     def test_wasm_container(self):
         module = b"\0asm\x01\0\0\0" + bytes([1, 4, 1, 0x60, 0, 0])          # one type, 14 bytes
         m = mkapp.build_wasm(module, "Mod", "org.munix.test.mod", "1.0.0", ["display"])
-        self.assertEqual(struct.unpack_from("<HH", m, 4), (1, 2))              # version 1, type 2
+        self.assertEqual(struct.unpack_from("<HH", m, 4), (2, 2))              # version 2, type 2
         rc, info = self.check(m)
         self.assertEqual((rc, info["type"], info["entry"]), (0, 2, len(module)))
-        self.assertEqual(m[128:128 + len(module)], module)
-        self.assertEqual(len(m) - 128, 16, "padded to 4 bytes")
+        self.assertEqual(m[160:160 + len(module)], module)
+        self.assertEqual(len(m) - 160, 16, "padded to 4 bytes")
         bad = bytearray(m)
-        bad[130] ^= 1
+        bad[162] ^= 1
         self.assertEqual(self.check(bytes(bad))[0], -3, "hash")
         self.assertEqual(self.check(m, SYS_ABI - 1)[0], -2, "ABI")
         bad = bytearray(m)
@@ -277,12 +277,13 @@ class AppsHost(unittest.TestCase):
 
     def test_mkapp_header(self):
         m = self.mapp
-        (magic, ver, typ, abi, flags, perms, appver) = struct.unpack_from("<IHHIIII", m, 0)
-        self.assertEqual((magic, ver, typ, abi, flags, perms, appver),
-                         (0x5050414D, 1, 1, SYS_ABI, 0, 1, 1 << 16 | 2 << 8 | 3))
+        (magic, ver, typ, abi, flags, perms, spare) = struct.unpack_from("<IHHIIII", m, 0)
+        self.assertEqual((magic, ver, typ, abi, flags, perms, spare),
+                         (0x5050414D, 2, 1, SYS_ABI, 0, 1, 0))
         self.assertEqual(m[48:80].rstrip(b"\0"), b"org.munix.test.reloc")
         self.assertEqual(m[80:96].rstrip(b"\0"), b"Reloc test")
         self.assertEqual(m[96:128], hashlib.sha256(m[HDR:]).digest())
+        self.assertEqual(m[128:160].rstrip(b"\0"), b"1.2.3")
         self.assertEqual(mkapp.build(self.elf_blob, "Reloc test", "org.munix.test.reloc", "1.2.3", ["display"], 1024),
                          m, "reproducible")
 

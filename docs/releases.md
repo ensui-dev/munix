@@ -5,7 +5,7 @@
 Two projects are released from this repository, each with its own goals and its own version number:
 * **MUNIX**: the kernel, its SDK, the services and modules, and the builder that makes a firmware out of them. It is
   for everyone who wants a firmware of their own;
-* **namix**, the AP30 player: a firmware built with MUNIX, the proof that the parts are good enough for a complete product.
+* **[namix](https://namix.ensui.dev)**, the AP30 player: a firmware built with MUNIX, the proof that the parts are good enough for a complete product.
   The firmware itself is called **namixOS** (D-046).
 
 What a second firmware could use belongs to MUNIX; what only this player needs stays in `products/ap30-player/`.

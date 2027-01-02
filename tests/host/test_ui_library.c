@@ -448,7 +448,7 @@ static void apps_run(void)
     key(UI_KEY_B);
     mem_no = 0;
     for (unsigned i = 0; i < sizeof a / sizeof a[0]; i++) {
-        ap[i] = (struct app_item){ .why = a[i].why, .vol = i == 2, .cluster = 100u + i, .size = 2000, .version = 1u << 16 | 2u << 8, .perms = MAPP_P_DISPLAY | MAPP_P_INPUT, .how = i == 4 ? APP_ITEM_CONFINED : APP_ITEM_VM };
+        ap[i] = (struct app_item){ .why = a[i].why, .vol = i == 2, .cluster = 100u + i, .size = 2000, .version = "1.2.0", .perms = MAPP_P_DISPLAY | MAPP_P_INPUT, .how = i == 4 ? APP_ITEM_CONFINED : APP_ITEM_VM };
         strcpy(ap[i].name, a[i].n);
     }
     ap_n = 6;
@@ -469,12 +469,23 @@ static void apps_run(void)
     CHECK(!strcmp(lops.title(0), "Mines") && lops.count(0) == 6 && SEL() == 0);
     CHECK(lops.side(0, 0, 0, &nm) == 1 && !strcmp(nm, "Abacus") && lops.side(0, 1, 0, &nm) == 2 && !strcmp(nm, "Mines") && !lops.side(0, 6, 0, &nm));
     static const char *const uses[6][2] = { { "Files", "None" }, { "Screen", "Yes" }, { "Music", "No" }, { "Settings", "No" },
-                                            { "Stored on", "Player" }, { "Version", "1.2" } };
+                                            { "Stored on", "Player" }, { "Version", "1.2.0" } };
     for (int i = 0; i < 6; i++) {
         row(i, &it, l, v);
         CHECK(!strcmp(l, uses[i][0]) && !strcmp(v, uses[i][1]) && it.enabled & 1u && lops.help(0, i, t) == 1 && t[0][0]);
     }
     CHECK(!strcmp(t[0], "The app takes up 2 KB."));
+    static const struct { const char *ver, *l, *v, *t0, *t1; } vers[] = {    /* whole in the row, or also above the size; none: the size */
+        { "1.0.20270102", "Version", "1.0.20270102", "1.0.20270102", "The app takes up 2 KB." },
+        { "2027.1.2", "Version", "2027.1.2", "The app takes up 2 KB.", "" }, { "", "Size", "2 KB", "The app takes up 2 KB.", "" },
+        { "1234567890.1234567890.12-beta+7", "Version", "1234567890.1234567890.12-beta+7", "1234567890.1234567890.12-beta+7", "The app takes up 2 KB." } };
+    for (int i = 0; i < 4; i++) {
+        memset(app[1].version, 0, sizeof app[1].version);
+        memcpy(app[1].version, vers[i].ver, strlen(vers[i].ver));
+        row(5, &it, l, v);
+        CHECK(!strcmp(l, vers[i].l) && !strcmp(v, vers[i].v) && lops.help(0, 5, t) == 1 && !strcmp(t[0], vers[i].t0) && !strcmp(t[1], vers[i].t1));
+    }
+    memcpy(app[1].version, "1.2.0", 6);          /* (as the screen has it) */
     static const struct { uint32_t p; const char *v, *t0, *t1; } scr[] = {   /* the screen and the keys: what it asks for */
         { 0, "No", "It shows nothing.", "" }, { MAPP_P_DISPLAY, "Yes", "It has the whole screen.", "" },
         { MAPP_P_INPUT, "No", "It shows nothing, but it gets", "the keys while it runs." },

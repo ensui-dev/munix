@@ -6,7 +6,7 @@
 The ELF is linked by sdk/app.ld (code + rodata at 0, data + bss at 0x40000000) with --emit-relocs, so its
 relocation sections are kept. Container (sdk/include/munix/mapp.h):
 
-    struct mapp_header (128 bytes) | code image | data image | relocation words
+    struct mapp_header (160 bytes) | code image | data image | relocation words
 
 Only absolute word relocations (R_ARM_ABS32, R_ARM_TARGET1) need the loader: each pointer word is rewritten to an
 offset in its target image and listed with two flags (word in the data image? points into the data image?). PC-
@@ -26,7 +26,8 @@ import struct
 import sys
 
 MAPP_MAGIC = 0x5050414D
-MAPP_VERSION = 1
+MAPP_VERSION = 2
+HEAD = "<IHHIIIIIIIIII32s16s32s32s"
 MAPP_TYPE_APP = 1
 MAPP_TYPE_WASM = 2
 MAPP_TYPE_SERVICE = 3
@@ -105,12 +106,19 @@ def read_elf(blob: bytes):
     return secs, syms
 
 
-def parse_version(v: str) -> int:
-    m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", v)
-    if not m or any(int(x) > 255 for x in m.groups()[1:]) or int(m.group(1)) > 0xFFFF:
-        raise AppError(f"version {v!r}: want MAJOR.MINOR.PATCH (minor, patch <= 255)")
-    a, b, c = (int(x) for x in m.groups())
-    return a << 16 | b << 8 | c
+VERSION = re.compile(r"([0-9]+)\.([0-9]+)(?:\.([0-9]+))?((?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)")
+VERSION_MAX = 31
+
+
+def version_text(v: str) -> str:
+    """a version as it is kept and shown (D-052): 1.2 is 1.2.0, 1.2-beta is 1.2.0-beta; the numbers may have any size"""
+    m = VERSION.fullmatch(v)
+    if not m:
+        raise AppError(f"version {v!r}: want two or three numbers, such as 1.2 or 1.2.0, and -beta or the like if you wish")
+    out = f"{m[1]}.{m[2]}.{m[3] or '0'}{m[4]}"
+    if len(out) > VERSION_MAX:
+        raise AppError(f"version {out!r} has {len(out)} characters, at most {VERSION_MAX}")
+    return out
 
 
 def build(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(), stack: int = 2048,
@@ -213,10 +221,10 @@ def build(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perms=(),
         dimg.append(0)
     bss_size = (bss_size + 3) & ~3
     body = bytes(code) + bytes(dimg) + b"".join(struct.pack("<I", r) for r in sorted(rels))
-    hdr = struct.pack("<IHHIIIIIIIIII32s16s32s", MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_SERVICE if service else MAPP_TYPE_APP, abi,
-                      (F_FULLSCREEN if fullscreen else 0) | (F_POOL if pool else 0), pbits, parse_version(version), len(code), len(dimg),
-                      bss_size, stack, eoff, len(rels), app_id.encode(), name.encode(), hashlib.sha256(body).digest())
-    assert len(hdr) == 128
+    hdr = struct.pack(HEAD, MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_SERVICE if service else MAPP_TYPE_APP, abi,
+                      (F_FULLSCREEN if fullscreen else 0) | (F_POOL if pool else 0), pbits, 0, len(code), len(dimg),
+                      bss_size, stack, eoff, len(rels), app_id.encode(), name.encode(), hashlib.sha256(body).digest(), version_text(version).encode())
+    assert len(hdr) == 160
     return hdr + body
 
 
@@ -276,10 +284,10 @@ def build_confined(blob: bytes, name: str, app_id: str, version: str = "1.0.0", 
         if p not in PERMS:
             raise AppError(f"unknown permission {p!r} (known: {', '.join(PERMS)})")
         pbits |= PERMS[p]
-    return struct.pack("<IHHIIIIIIIIII32s16s32s", MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_CONFINED, sdk_abi() if abi is None else abi,
-                       (F_FULLSCREEN if fullscreen else 0) | code_bits << 8 | data_bits << 16, pbits, parse_version(version), len(code),
+    return struct.pack(HEAD, MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_CONFINED, sdk_abi() if abi is None else abi,
+                       (F_FULLSCREEN if fullscreen else 0) | code_bits << 8 | data_bits << 16, pbits, 0, len(code),
                        len(dimg), bss_size, stack, entry[0]["value"], len(rels), app_id.encode(), name.encode(),
-                       hashlib.sha256(body).digest()) + body
+                       hashlib.sha256(body).digest(), version_text(version).encode()) + body
 
 
 def wasm_need(blob: bytes, heap: int) -> int:
@@ -345,9 +353,9 @@ def build_wasm(blob: bytes, name: str, app_id: str, version: str = "1.0.0", perm
     if len(blob) > IMAGE_MAX:
         raise AppError(f"too big: {len(blob)} bytes (at most {IMAGE_MAX})")
     body = blob + b"\0" * (-len(blob) % 4)
-    hdr = struct.pack("<IHHIIIIIIIIII32s16s32s", MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_WASM, abi,
-                      F_FULLSCREEN if fullscreen else 0, pbits, parse_version(version), len(body), 0, wasm_need(blob, heap), STACK_MIN,
-                      len(blob), 0, app_id.encode(), name.encode(), hashlib.sha256(body).digest())
+    hdr = struct.pack(HEAD, MAPP_MAGIC, MAPP_VERSION, MAPP_TYPE_WASM, abi,
+                      F_FULLSCREEN if fullscreen else 0, pbits, 0, len(body), 0, wasm_need(blob, heap), STACK_MIN,
+                      len(blob), 0, app_id.encode(), name.encode(), hashlib.sha256(body).digest(), version_text(version).encode())
     return hdr + body
 
 

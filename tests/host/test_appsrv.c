@@ -858,6 +858,9 @@ int main(int argc, char **argv)
           strcmp(ss->product, "0.2.3-alpha.1") == 0 && SYSI_STATUS_HAS(ss->size, name) && strcmp(ss->name, "my player") == 0);
     sysapp_versions(&sya, "0.1.0-a-very-long-pre-release", 0, 0);   /* cut to fit, NUL-terminated */
     CHECK(strlen(ss->kernel) == 15 && ss->product[0] == 0 && ss->name[0] == 0);
+    CHECK(SYSI_STATUS_HAS(ss->size, product_version) && strcmp(ss->kernel_version, "0.1.0-a-very-long-pre-release") == 0 && !ss->product_version[0]);
+    sysapp_versions(&sya, "0.1.0", "x", "2027.12.31-beta.1+build.20270102");   /* 32: one more than fits */
+    CHECK(strcmp(ss->product, "2027.12.31-beta") == 0 && strcmp(ss->product_version, "2027.12.31-beta.1+build.2027010") == 0);
     m = msg(SYSI_POLICY, 60, 80, 0, 0, 0);
     CHECK(call(&srv, &app, APP_CAP_SYSTEM, &m) == APP_OK && pol_off == 60 && pol_bl == 80);
     m = msg(SYSI_POLICY, 60, 101, 0, 0, 0);

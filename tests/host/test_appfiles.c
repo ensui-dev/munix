@@ -66,6 +66,7 @@ int main(int argc, char **argv)
             printf("%u: %u|%s, wanted %s|%s\n", i, f[i].why, f[i].name, line, name);
             bad++;
         }
+        CHECK(f[i].name[0] != '=' || !strcmp(f[i].version, f[i].name + 1));   /* (an app called =X says it is version X) */
         if (f[i].why == APP_WHY_OK) {            /* it loads, whole and unchanged, and the loader takes it */
             FILE *w = fopen(path, "rb");
             size_t len = fread(want, 1, 1u << 20, w);
@@ -76,7 +77,7 @@ int main(int argc, char **argv)
             CHECK(appfiles_load(&v, &f[i], mem, arena) == (int32_t)len && !memcmp(mem, want, len));
             CHECK(largest <= 64);
             CHECK(app_place(mem, arena, (uint32_t)len, SYS_ABI_VERSION, &im) == APP_LOAD_OK);
-            CHECK(im.h.perms == f[i].perms && im.h.app_version == f[i].version);
+            CHECK(im.h.perms == f[i].perms && (!f[i].version[0] || !strcmp(im.h.app_version, f[i].version)));
             /* a buffer one sector short, a card that fails, one that is swapped at any read */
             uint32_t whole = ((uint32_t)len + 511u) & ~511u;
             CHECK(appfiles_load(&v, &f[i], mem, whole) == (int32_t)len);

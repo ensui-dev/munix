@@ -23,6 +23,10 @@ Listed in a
 product, it is built to `build/<product>/apps/<file>.mapp`. Copy that to the microSD, to the top or into any folder there. Apps link no C
 library and no libgcc: no 64-bit division (use `sys_time_ms()`), no floating point helpers.
 
+**Its version.** `version = "1.2.0"` in `[app]`: [SemVer](https://semver.org) is recommended, a third number that isn't there is 0, and
+dates and large numbers are fine. The whole rule is in [new-firmware.md](../docs/new-firmware.md#version-numbers). Files made before
+MUNIX kept versions as text (container version 1) have to be built again.
+
 **Apps from a card: checked, or in the VM.** This chip has no memory protection unit. A firmware therefore starts an app from
 a card only if it can't leave its own memory, in one of two ways:
 

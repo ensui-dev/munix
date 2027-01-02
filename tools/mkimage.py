@@ -321,6 +321,14 @@ def bcd(v: int) -> int:
             return out
 
 
+HEADER_NUMBER_MAX = 9999        # four BCD digits for each number of the version: the format is the loader's, not ours
+
+
+def header_version(text: str) -> tuple:
+    """two or three numbers as the header can hold them"""
+    return tuple(min(int(x), HEADER_NUMBER_MAX) for x in (text.split(".") + ["0"])[:3])
+
+
 def make_header(stage3_len: int, size: int, date: datetime.date, version=(0, 0, 1),
                 vendor="MUNIX", model="MUNIX image", res=None) -> bytes:
     h = bytearray(HEADER_SIZE)
@@ -645,7 +653,10 @@ def cmd_build(a):
         cb, cd, db, dd, bb, bsz = split_sections(secs, FIRST_BASE)
     stage3 = make_stage3(cb, cd, db, dd, bb, bsz)
     date = datetime.date.fromisoformat(a.date) if a.date else None
-    version = tuple(int(x) for x in a.version.split("."))
+    version = header_version(a.version)
+    if ".".join(map(str, version)) != a.version:
+        print(f"mkimage: note: {a.version} stands in the image header as {'.'.join(map(str, version))}, which holds three numbers up to "
+              f"{HEADER_NUMBER_MAX}; the firmware's code has the whole version (MUNIX_PRODUCT_VERSION)")
     resources = main_res
     for spec in a.res or []:
         name, _, path = spec.partition("=")

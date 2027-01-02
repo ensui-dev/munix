@@ -24,7 +24,7 @@ static struct app_item it[APPS_MAX];
 static int n, at, top, w, h;             /* apps, the one chosen, the first one shown */
 static uint32_t left_out, unread;
 static const char *const whys[] = { "", "CAN'T BE READ", "NOT AN APP", "FILE IS CUT", "NOT FOR THIS SYSTEM",
-                                    "NEEDS A NEWER MUNIX", "TOO BIG", "NOT ALLOWED" };
+                                    "FOR ANOTHER MUNIX", "TOO BIG", "NOT ALLOWED" };
 
 struct line { char s[44]; int n; };
 static void put(struct line *l, const char *s) { while (*s && l->n < 43) l->s[l->n++] = *s++; l->s[l->n] = 0; }
@@ -53,7 +53,7 @@ static void row(int i)
     while (l.n < 18) put(&l, " ");
     if (it[i].why < sizeof whys / sizeof *whys && it[i].why) put(&l, whys[it[i].why]);
     else {
-        num(&l, it[i].version >> 16); put(&l, "."); num(&l, it[i].version >> 8 & 255u); put(&l, "."); num(&l, it[i].version & 255u);
+        put(&l, it[i].version);
         if (it[i].vol) put(&l, "  INTERNAL");
     }
     app_gfx_text(X0 + 4, y, l.s, !it[i].why || bg == SEL ? FG : DIM, bg, 1);

@@ -17,7 +17,7 @@
 #include <stdint.h>
 
 #define MAPP_MAGIC        0x5050414Du   /* "MAPP" */
-#define MAPP_VERSION      1u
+#define MAPP_VERSION      2u
 #define MAPP_TYPE_APP     1u
 #define MAPP_TYPE_WASM    2u            /* a WebAssembly module for the VM (M11b): the code image is the module padded
                                            to 4 bytes, `entry` its exact length; bss_size: the bytes of its
@@ -57,6 +57,7 @@
 #define MAPP_STACK_MIN    1024u
 #define MAPP_ID_LEN       32u
 #define MAPP_NAME_LEN     16u
+#define MAPP_APPVER_LEN   32u             /* an app's version as text, its NUL included */
 
 struct mapp_header {
     uint32_t magic;
@@ -64,7 +65,7 @@ struct mapp_header {
     uint32_t abi;                       /* app ABI the app was built for (SYS_ABI_VERSION, major.minor) */
     uint32_t flags;                     /* MAPP_F_* */
     uint32_t perms;                     /* MAPP_P_* it asks for */
-    uint32_t app_version;               /* the app's own version, major << 16 | minor << 8 | patch */
+    uint32_t reserved;                  /* 0 */
     uint32_t code_size, data_size;      /* bytes in the file, multiples of 4 */
     uint32_t bss_size;
     uint32_t stack_size;                /* bytes, multiple of 8, at least MAPP_STACK_MIN */
@@ -73,7 +74,8 @@ struct mapp_header {
     char id[MAPP_ID_LEN];               /* reverse-DNS id, NUL-padded */
     char name[MAPP_NAME_LEN];           /* shown in the launcher, NUL-padded */
     uint8_t sha256[32];                 /* of code image | data image | relocation words */
+    char app_version[MAPP_APPVER_LEN];  /* the app's own version as it is shown ("1.2.0", "2027.1.2-beta"), NUL-padded */
 };
-_Static_assert(sizeof(struct mapp_header) == 128, "mapp header size");
+_Static_assert(sizeof(struct mapp_header) == 160, "mapp header size");
 
 #endif

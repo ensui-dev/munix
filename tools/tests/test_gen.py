@@ -549,13 +549,33 @@ class CoreB(unittest.TestCase):
         self.assertIn("GEN_APPS := \n", mk)
         self.assertTrue(any("[app] vm" in e for e in self.errors([self.app_comp(vm="lua")])))
 
+    def test_version_rule(self):
+        """D-052; an app's version is read again by sdk/tools/mkapp.py, which has to say the same"""
+        sys.path.insert(0, os.path.join(ROOT, "sdk", "tools"))
+        import mkapp
+        for v, out in (("1.2", "1.2.0"), ("1.2-beta", "1.2.0-beta"), ("1.2.3", "1.2.3"), ("1.0.20270102", "1.0.20270102"), ("0.0", "0.0.0"),
+                       ("2027.01.02", "2027.01.02"), ("2027.12.31-beta.1", "2027.12.31-beta.1"), ("1.2+7", "1.2.0+7"), ("1.2.3-a+b", "1.2.3-a+b"),
+                       ("1." + "9" * 27, "1." + "9" * 27 + ".0")):
+            self.assertEqual((gen.version_text(v, "x"), mkapp.version_text(v)), (out, out))
+        for v in ("1", "", "1.", "1.2.", "1.2.3.4", "v1.2", "1.2 ", "1.2-", "1.2_b", "1.\u0662", "1.2\n", "1." + "9" * 28):
+            with self.assertRaises(gen.GenError, msg=v):
+                gen.version_text(v, "x")
+            with self.assertRaises(mkapp.AppError, msg=v):
+                mkapp.version_text(v)
+        with self.assertRaises(gen.GenError):
+            gen.version_text(1.10, "x")
+        self.assertEqual(gen.version_numbers("2027.01.02-b"), gen.version_numbers("2027.1.2"))
+        self.assertLess(gen.version_numbers("1.9.0"), gen.version_numbers("1.10.0"))
+
     def test_app_manifest_checked(self):
         def errs(c):
             return self.errors([c])
         self.assertTrue(any("[app] file" in e for e in errs(self.app_comp(file="Too-Long-Name"))))
         self.assertTrue(any("[app] name" in e for e in errs(self.app_comp(name="x" * 17))))
         self.assertTrue(any("[app] id" in e for e in errs(self.app_comp(id="hello"))))
-        self.assertTrue(any("[app] version" in e for e in errs(self.app_comp(version="1.0"))))
+        self.assertTrue(any("version" in e for e in errs(self.app_comp(version="1"))))
+        self.assertTrue(any("in quotes" in e for e in errs(self.app_comp(version=1.0))))
+        self.resolve([self.app_comp(version="1.0")])
         self.assertTrue(any("permission" in e for e in errs(self.app_comp(perms=["network"]))))
         self.assertTrue(any("[app] stack" in e for e in errs(self.app_comp(stack=1000))))
         c = self.app_comp()

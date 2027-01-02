@@ -27,8 +27,8 @@ def confined(name, bad=False):
     """nops and a branch to itself; bad: with a store through r1 in it"""
     code = b"\x00\xbf" * 7 + b"\xfe\xe7"
     code = (b"\x08\x60" + code[2:] if bad else code) + b"\x00\xbf" * 7 + b"\xfe\xe7"
-    return struct.pack("<IHHIIIIIIIIII32s16s32s", mkapp.MAPP_MAGIC, 1, mkapp.MAPP_TYPE_CONFINED, mkapp.sdk_abi(), 12 << 8 | 13 << 16, 1, 0x10000,
-                       len(code), 0, 0, 1024, 1, 0, ("org.example." + name.lower()).encode(), name.encode(), hashlib.sha256(code).digest()) + code
+    return struct.pack(mkapp.HEAD, mkapp.MAPP_MAGIC, mkapp.MAPP_VERSION, mkapp.MAPP_TYPE_CONFINED, mkapp.sdk_abi(), 12 << 8 | 13 << 16, 1, 0,
+                       len(code), 0, 0, 1024, 1, 0, ("org.example." + name.lower()).encode(), name.encode(), hashlib.sha256(code).digest(), b"1.2.0-beta") + code
 
 
 INC = ["kernel/confine/include", "services/appsrv/apps/include", "services/appsrv/include", "services/appsrv/browser/include", "services/apprun/include",

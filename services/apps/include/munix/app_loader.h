@@ -42,7 +42,7 @@ struct app_image {
 };
 
 /* a container of either type at `file` (len bytes): magic, version, ABI, sizes against len, SHA-256 of the body;
-   *h gets a copy of the header. For a VM module (MAPP_TYPE_WASM) the module is file + 128, h->entry bytes. */
+   *h gets a copy of the header. For a VM module (MAPP_TYPE_WASM) the module is file + sizeof *h, h->entry bytes. */
 int app_check(const void *file, uint32_t len, uint32_t abi, struct mapp_header *h);
 /* the file (len bytes) lies at the start of the arena, which is 8-byte aligned; abi = the system's
    SYS_ABI_VERSION. On success *img describes the laid-out app. */

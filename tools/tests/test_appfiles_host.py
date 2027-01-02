@@ -23,16 +23,16 @@ OK, READ, NOT_APP, CUT, KIND, NEWER, BIG, ASKS = range(8)
 ARENA = 65536
 
 
-def app(name, code=3000, data=400, bss=100, stack=1024, perms=3, abi=0x00010003, kind=1, magic=0x5050414D, version=1, nrel=0):
+def app(name, code=3000, data=400, bss=100, stack=1024, perms=3, abi=0x00010003, kind=1, magic=0x5050414D, version=2, nrel=0, ver=b"1.2.3"):
     code, data = code & ~3, data & ~3
     body = fsimage.data(len(name) + code, code + data + 4 * nrel)
-    head = struct.pack("<IHHIIIIIIIIII", magic, version, kind, abi, 0, perms, 0x10203, code, data, bss, stack, 1, nrel)
-    return head + b"org.example".ljust(32, b"\0") + name.encode("latin-1").ljust(16, b"\0") + hashlib.sha256(body).digest() + body
+    head = struct.pack("<IHHIIIIIIIIII", magic, version, kind, abi, 0, perms, 0, code, data, bss, stack, 1, nrel)
+    return head + b"org.example".ljust(32, b"\0") + name.encode("latin-1").ljust(16, b"\0") + hashlib.sha256(body).digest() + ver.ljust(32, b"\0") + body
 
 
 def full(name, start, more=0):
     """an app that needs exactly the arena, with a start block of `start` bytes, or `more` than that"""
-    return app(name, bss=((ARENA - 1024 - start) & ~7) - 128 - 3000 - 400 + more)
+    return app(name, bss=((ARENA - 1024 - start) & ~7) - 160 - 3000 - 400 + more)
 
 
 @unittest.skipUnless(CC and shutil.which("mkfs.fat"), "needs a host C compiler and mkfs.fat")
@@ -104,7 +104,8 @@ class AppFilesHost(unittest.TestCase):
             ("newer.mapp", app("Newer", abi=0x00010063), 0), ("other.mapp", app("Other", abi=0x00020000), 0),
             ("older.mapp", app("Older", abi=0x00010000), 0),
             ("asks.mapp", app("Asks", perms=0x13), 0), ("font.mapp", app("Font", perms=0x43), 0),
-            ("magic.mapp", app("X", magic=1), 0), ("v2.mapp", app("X", version=2), 0), ("short.mapp", snake[:100], 0),
+            ("magic.mapp", app("X", magic=1), 0), ("v0.mapp", app("X", version=0), 0),
+            ("v1.mapp", app("V1 app", version=1), 0), ("short.mapp", snake[:100], 0),
             ("empty.mapp", b"", 0), ("huge.mapp", app("Huge", code=80000), 0),
             ("reloc.mapp", app("Relocations", code=50000, nrel=4000), 0), ("noname.mapp", app(""), 0),
             ("odd.mapp", app("a\x01\xe9b"), 0), ("._snake.mapp", snake, 0), ("readme.txt", snake, 0),
@@ -115,7 +116,18 @@ class AppFilesHost(unittest.TestCase):
              (OK, "noname", app("")), (OK, "Older", app("Older", abi=0x00010000)), (NEWER, "Other", None),
              (BIG, "Over", over), (BIG, "Relocations", None), (NOT_APP, "short", None),
              (OK, "Sixteen letters!", app("Sixteen letters!")),
-             (OK, "Snake", snake), (OK, "Snake", snake), (NOT_APP, "svc", None), (NOT_APP, "v2", None)])
+             (OK, "Snake", snake), (OK, "Snake", snake), (NOT_APP, "svc", None), (NOT_APP, "v0", None),
+             (NEWER, "V1 app", None)])
+
+    def test_versions(self):
+        """What goes to the screen as the version: what the file says, or nothing. An app called =X has to be listed with version X."""
+        good = ["1.2.0", "2027.01.02", "1.0.20270102", "1.2.0-beta.1", "1.0.0+b7"]
+        bad = [b"", b"1" * 32, b"1.0\x1b[2J", b"1.0 ", b"1.\xe90", b"1.0%s", b"1.0\x7f"]
+        files = [(f"g{i}.mapp", app("=" + v, ver=v.encode()), 0) for i, v in enumerate(good)]
+        files += [(f"b{i}.mapp", app("=", code=3000 + 4 * i, ver=v), 0) for i, v in enumerate(bad)]
+        want = [(OK, "=", app("=", code=3000 + 4 * i, ver=v)) for i, v in enumerate(bad)]
+        self.run_on(self.fat32(files), want + [(OK, "=" + v, app("=" + v, ver=v.encode())) for v in sorted(good)])
+        self.run_on(self.fat32([("l.mapp", app("Long", ver=b"1" * 31), 0)]), [(OK, "Long", app("Long", ver=b"1" * 31))])
 
     def test_full_list(self):
         names = ["Echo", "alfa", "Golf", "Bravo", "delta", "Charlie", "foxtrot"]

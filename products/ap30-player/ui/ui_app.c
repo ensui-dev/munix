@@ -428,7 +428,8 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     (void)c;
     static const char *const labs[] = { "Kernel", "Firmware", "Uptime", "Battery", "Voltage", "Underruns",
                                         "Skipped files", "Read errors" };
-    int has = ssp && SYSI_STATUS_HAS(ss.size, read_errs);
+    int has = ssp && SYSI_STATUS_HAS(ss.size, read_errs), whole = ssp && SYSI_STATUS_HAS(ss.size, product_version);
+    const char *kv = whole ? ss.kernel_version : has ? ss.kernel : "", *pv = whole ? ss.product_version : has ? ss.product : "";
     const char *name = ssp && SYSI_STATUS_HAS(ss.size, name) ? ss.name : "";    /* (the firmware's own; it may have none) */
     if (i == UI_ABOUT_NAME) return (int)ui_put(v, vs, 0, name);
     if (i < 0 || i >= (int)(sizeof labs / sizeof labs[0])) return 0;
@@ -438,10 +439,10 @@ static int f_about(void *c, int i, char *l, unsigned ls, char *v, unsigned vs)
     k = 0;
     v[0] = 0;
     switch (i) {
-    case 0: k = ui_put(v, vs, k, "MUNIX "); k = ui_put(v, vs, k, has && ss.kernel[0] ? ss.kernel : "?"); break;
+    case 0: k = ui_put(v, vs, k, "MUNIX "); k = ui_put(v, vs, k, kv[0] ? kv : "?"); break;
     case 1:
         if (name[0]) { k = ui_put(v, vs, k, name); k = ui_put(v, vs, k, " "); }
-        k = ui_put(v, vs, k, has && ss.product[0] ? ss.product : "?");
+        k = ui_put(v, vs, k, pv[0] ? pv : "?");
         break;
     case 2: {
         uint32_t t = ssp ? ss.uptime_s : 0u;

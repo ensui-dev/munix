@@ -202,18 +202,25 @@ static int apps_enter(int row)
 /* what an app uses, and where it is: always the same rows, so that apps can be compared. Only for apps that can be opened: those get
    the screen and the keys at most, and one that asks for anything else isn't opened (APP_WHY_ASKS), so the rest is a No for all */
 enum { I_FILES, I_SCREEN, I_MUSIC, I_SETTINGS, I_PLACE, I_VERSION, I_N };
+static void kb(char *t, unsigned n, uint32_t bytes)
+{
+    cat_year(t, n, (bytes + 1023u) / 1024u);
+    cat(t, n, " KB");
+}
 static void info_item(int i, char *l, unsigned ls, char *v, unsigned vs)
 {
     static const char row[I_N][2][10] = { { "Files", "None" }, { "Screen", "Yes" }, { "Music", "No" }, { "Settings", "No" },
                                           { "Stored on", "Card" }, { "Version", "" } };
     const struct app_item *a = &app[info - 1];
     if (i >= I_N) return;
+    if (i == I_VERSION) {                        /* (without a valid version, its size stands in the row) */
+        cat(l, ls, a->version[0] ? row[i][0] : "Size");
+        if (a->version[0]) cat(v, vs, a->version);
+        else kb(v, vs, a->size);
+        return;
+    }
     cat(l, ls, row[i][0]);
     cat(v, vs, i == I_PLACE && a->vol ? "Player" : i == I_SCREEN && !(a->perms & MAPP_P_DISPLAY) ? "No" : row[i][1]);
-    if (i != I_VERSION) return;
-    cat_year(v, vs, a->version >> 16);
-    cat(v, vs, ".");
-    cat_year(v, vs, a->version >> 8 & 255u);
 }
 static void info_help(int i, const char *t[2])
 {
@@ -235,8 +242,12 @@ static void info_help(int i, const char *t[2])
     if (i != I_VERSION) return;
     m1[0] = 0;
     cat(m1, sizeof m1, "The app takes up ");
-    cat_year(m1, sizeof m1, (app[info - 1].size + 1023u) / 1024u);
-    cat(m1, sizeof m1, " KB.");
+    kb(m1, sizeof m1, app[info - 1].size);
+    cat(m1, sizeof m1, ".");
+    if (app[info - 1].version[8]) {              /* more than the row has room for: whole, above it */
+        t[0] = app[info - 1].version;
+        t[1] = m1;
+    }
 }
 /* ui_lib_ops side */
 static int l_side(void *c, int i, int go, const char **name)

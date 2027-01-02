@@ -79,17 +79,19 @@ void sysapp_app(struct sysapp *a, const char *id, unsigned idlen)
     a->app_id = h ? h : 1u;
 }
 
-static void text16(char *d, const char *s)
+static void text(char *d, unsigned n, const char *s)
 {
     unsigned i = 0;
-    for (; s && s[i] && i < 15u; i++) d[i] = s[i];
+    for (; s && s[i] && i < n - 1u; i++) d[i] = s[i];
     d[i] = 0;
 }
 void sysapp_versions(struct sysapp *a, const char *kernel, const char *name, const char *product)
 {
-    text16(a->page.kernel, kernel);
-    text16(a->page.name, name);
-    text16(a->page.product, product);
+    text(a->page.kernel, sizeof a->page.kernel, kernel);
+    text(a->page.name, sizeof a->page.name, name);
+    text(a->page.product, sizeof a->page.product, product);
+    text(a->page.kernel_version, sizeof a->page.kernel_version, kernel);
+    text(a->page.product_version, sizeof a->page.product_version, product);
 }
 
 void sysapp_update(struct sysapp *a, const struct sysapp_now *n)

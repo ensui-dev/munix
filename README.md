@@ -11,7 +11,7 @@ theme, an app) is a separate component that a product's manifest chooses.
 
 Status (2026-12-27): **every milestone up to M7 has passed on a device** (build tooling, kernel core, core B, display, input,
 storage, audio out), and so have M10 (apps from the microSD), M11 (protection without an MPU) and M12b (the settings
-store). [namix](docs/ap30-player.md), the AP30 player, puts it together: folders, WAV, FLAC, MP3, DSD and Opus without gaps, covers, an EQ,
+store). [namix](https://namix.ensui.dev), the AP30 player ([how it is built](docs/ap30-player.md)), puts it together: folders, WAV, FLAC, MP3, DSD and Opus without gaps, covers, an EQ,
 themes. It has been in daily use on a device since 2026-12-26. Still to run on the device in full:
 M8a, M8b, M12a and the last part of M13a; [docs/device_queue.md](docs/device_queue.md) lists them in order, and the
 records are in [tests/results/](tests/results/).

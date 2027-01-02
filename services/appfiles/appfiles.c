@@ -13,9 +13,20 @@ static int order(const char *a, const char *b)
     return low((unsigned char)*a) - low((unsigned char)*b);
 }
 
+/* the version as the file says it, or "" with anything in it that isn't between '+' and 'z': it goes to the screen. d is all 0 */
+static void version(char *d, const char *s)
+{
+    for (unsigned k = 0; s[k]; k++) {
+        unsigned c = (uint8_t)s[k];
+        if (k == APP_VERSION_LEN - 1u || c - '+' > (unsigned)('z' - '+')) { d[0] = 0; return; }
+        d[k] = (char)c;
+    }
+}
+
 static unsigned judge(const struct appfiles *a, const struct mapp_header *h, uint32_t size)
 {
-    if (size < sizeof *h || h->magic != MAPP_MAGIC || h->version != MAPP_VERSION) return APP_WHY_NOT_APP;
+    if (size < sizeof *h || h->magic != MAPP_MAGIC || !h->version) return APP_WHY_NOT_APP;
+    if (h->version != MAPP_VERSION) return APP_WHY_NEWER;
     int vm = h->type == MAPP_TYPE_WASM;
     if (h->type == MAPP_TYPE_CONFINED) {
         uint32_t k = h->flags >> 16 & 31u;
@@ -53,7 +64,7 @@ static void add(struct appfiles *a, struct fs_vol *v, unsigned vol, uint32_t gen
         if (h->type == MAPP_TYPE_WASM) f.how |= APP_ITEM_VM;
         if (h->type == MAPP_TYPE_CONFINED) f.how |= APP_ITEM_CONFINED;
         f.perms = h->perms;
-        f.version = h->app_version;
+        if (h->version == MAPP_VERSION) version(f.version, h->app_version);
     }
     if (!k)
         for (; k < MAPP_NAME_LEN && e->name[k] && e->name[k] != '.'; k++)

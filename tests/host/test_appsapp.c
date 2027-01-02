@@ -106,7 +106,7 @@ int main(int argc, char **argv)
     CHECK(req(&run.task, APPS_LIST, at, 10) == APP_OK && !bra.pic_sect_lba && m.w[1] == 9 && m.w[2] == 0 && m.w[3] == 0);
     CHECK(!strcmp(it[0].name, "Asks") && it[0].why == APP_WHY_ASKS && !strcmp(it[1].name, "Broken") && it[1].why == 0);
     CHECK(!strcmp(it[2].name, "Inside") && it[2].vol == 1 && !strcmp(it[3].name, "Large") && it[3].why == APP_WHY_BIG);
-    CHECK(!strcmp(it[4].name, "Snake") && it[4].vol == 0 && it[4].version == 0x10203);
+    CHECK(!strcmp(it[4].name, "Snake") && it[4].vol == 0 && !strcmp(it[4].version, "1.2.3"));
     CHECK(req(&run.task, THM_LIST, 0, 0) == 77 && chained == 1 && req(&run.task, 60, 0, 0) == SYS_EINVAL && chained == 2);
     CHECK(req(&run.task, APPS_LIST, at, 2) == APP_OK && m.w[1] == 2 && m.w[2] == 7);
     CHECK(req(&run.task, APPS_LIST, at, 0) == SYS_EINVAL && req(&run.task, APPS_LIST, at, APPS_MAX + 1u) == SYS_EINVAL);
@@ -232,9 +232,9 @@ int main(int argc, char **argv)
     {   /* the module lies behind the VM's bss, whole, on a sector's boundary; what the arena has left is the pool */
         uint32_t lo = (uint32_t)(uintptr_t)arena;
         CHECK(!memcmp((void *)st_seen.arg, "\0asm\1\0\0\0", 8) && st_seen.arg_len == 6008 && st_seen.perms == MAPP_P_DISPLAY);
-        CHECK(((st_seen.arg - 128u) & 511u) == 0 && st_seen.arg >= lo + 128u + 10000u + 8088u && st_seen.arg + 6008u < st_seen.heap_base);
+        CHECK(((st_seen.arg - 160u) & 511u) == 0 && st_seen.arg >= lo + 160u + 10000u + 8088u && st_seen.arg + 6008u < st_seen.heap_base);
         CHECK(pool_seen >= 65536u + APPRUN_VM_WORK);
-        for (uint32_t k = lo + 128u + 10000u; k < st_seen.arg - 128u; k += 4u) if (*(uint32_t *)(uintptr_t)k) { CHECK(!"bss"); break; }
+        for (uint32_t k = lo + 160u + 10000u; k < st_seen.arg - 160u; k += 4u) if (*(uint32_t *)(uintptr_t)k) { CHECK(!"bss"); break; }
     }
     CHECK(appsapp_ended(&a, 0) == APPS_NEXT_HOME && apprun_start(&run) == 0);
     /* a list that lies: native code called a module, a module called native */

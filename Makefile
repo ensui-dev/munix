@@ -214,7 +214,7 @@ $(APP_DIR)/$(1).elf: $$(APP_$(1)_OBJS) $$(GEN_APP_$(1)_LD) $(GEN)/sources.mk too
 	$$(PYTHON) $(M)tools/linkcheck.py --map $(APP_DIR)/$(1).map $$(if $$(GEN_APP_$(1)_LTO),--lto $(APP_DIR)/$(1).) $$(APP_$(1)_OBJS)
 	$$(SIZE) $$@
 	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
-$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h tools/stackcheck.py kernel/include/munix/kernel.h
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf $(GEN)/sources.mk sdk/tools/mkapp.py sdk/include/munix/sysno.h tools/stackcheck.py kernel/include/munix/kernel.h
 	$$(PYTHON) $(M)sdk/tools/mkapp.py $$< $$(GEN_APP_$(1)_FLAGS) -o $$@
 	$$(PYTHON) $(M)tools/stackcheck.py --lst $(APP_DIR)/$(1).lst --app $$@ $$(GEN_CALL_WORDS)
 -include $$(APP_$(1)_OBJS:.o=.d)
@@ -236,7 +236,7 @@ $(APP_DIR)/$(1)/wobj/%.c.o: %.c $(BUILD)/compiler.txt
 $(APP_DIR)/$(1).wasm: $$(WAPP_$(1)_OBJS)
 	$$(WASMLD) --no-entry --export=__heap_base -z stack-size=8192 --initial-memory=65536 --max-memory=65536 \
 		--gc-sections -O2 --strip-debug --compress-relocations $$(WAPP_$(1)_OBJS) -o $$@
-$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).wasm sdk/tools/mkapp.py sdk/include/munix/sysno.h
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).wasm $(GEN)/sources.mk sdk/tools/mkapp.py sdk/include/munix/sysno.h
 	$$(PYTHON) $(M)sdk/tools/mkapp.py $$< $$(GEN_WAPP_$(1)_FLAGS) -o $$@
 -include $$(WAPP_$(1)_OBJS:.o=.d)
 endef
@@ -256,7 +256,7 @@ $(APP_DIR)/$(1)/cobj/%.c.o: %.c sdk/tools/confine.py $(BUILD)/compiler.txt
 $(APP_DIR)/$(1).elf: $$(CAPP_$(1)_OBJS) sdk/confined.ld
 	$$(CC) $$(ARCHFLAGS) -nostdlib -nostartfiles -Wl,--gc-sections -Wl,--emit-relocs -Wl,--no-warn-rwx-segments -T $(M)sdk/confined.ld $$(CAPP_$(1)_OBJS) -o $$@
 	$$(OBJDUMP) -d $$@ > $(APP_DIR)/$(1).lst
-$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf sdk/tools/mkapp.py sdk/include/munix/sysno.h
+$(APP_DIR)/$(1).mapp: $(APP_DIR)/$(1).elf $(GEN)/sources.mk sdk/tools/mkapp.py sdk/include/munix/sysno.h
 	$$(PYTHON) $(M)sdk/tools/mkapp.py $$< $$(GEN_CAPP_$(1)_FLAGS) -o $$@
 -include $$(CAPP_$(1)_OBJS:.o=.d)
 endef

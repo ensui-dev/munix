@@ -46,7 +46,7 @@ struct sys_status {
     uint8_t battery_pct, charging, low, usb, screen_on, pad;
     uint32_t uptime_s;
     /* appended 2026-12-24 (still version 1: fields are only ever appended; size says which are there) */
-    char kernel[16], product[16];       /* the versions (SemVer, D-024), NUL-terminated */
+    char kernel[16], product[16];       /* the versions, NUL-terminated, cut after 15 characters: see kernel_version */
     uint32_t read_errs;                 /* storage read errors since boot (both devices) */
     uint32_t can;                       /* SYSI_CAN_*: what this image can do; fixed from the start (appended 2026-12-26) */
     uint8_t resume_in_s, pad3[3];       /* USB power arrived while music played: the output is silent for some seconds, so
@@ -57,6 +57,7 @@ struct sys_status {
                                            its version alone. The kernel's name is MUNIX (appended 2026-12-28) */
     uint8_t light, pad4[3];             /* the brightness that shows now, in percent: on trial or not, 0 dark (no event of
                                            its own; appended 2026-12-28) */
+    char kernel_version[32], product_version[32];   /* the versions whole (SemVer, D-052), NUL-terminated (appended 2027-01-02) */
 };
 #define SYSI_STATUS_HAS(page_size, field) ((page_size) >= offsetof(struct sys_status, field) + sizeof(((struct sys_status *)0)->field))
 

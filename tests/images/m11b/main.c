@@ -394,7 +394,8 @@ struct app_ent {
     uint32_t cluster, size;
     uint8_t contiguous, ok;
     char name[MAPP_NAME_LEN + 1];
-    uint32_t version, perms, flags, code, data, bss, stack;
+    char version[MAPP_APPVER_LEN];
+    uint32_t perms, flags, code, data, bss, stack;
     const char *why;                            /* why it cannot start, from the header check */
     uint8_t death, ran;                         /* last run */
     uint8_t type;                               /* MAPP_TYPE_APP or MAPP_TYPE_WASM (runs in the VM) */
@@ -430,7 +431,7 @@ static void read_header(struct app_ent *a)
     for (unsigned i = 0; i < MAPP_NAME_LEN; i++)
         a->name[i] = h->name[i] >= ' ' && h->name[i] <= '~' ? h->name[i] : 0;
     a->name[MAPP_NAME_LEN] = 0;
-    a->version = h->app_version;
+    for (unsigned i = 0; i < MAPP_APPVER_LEN; i++) a->version[i] = i < MAPP_APPVER_LEN - 1u ? h->app_version[i] : 0;
     a->perms = h->perms;
     a->flags = h->flags;
     a->code = h->code_size;
@@ -768,8 +769,7 @@ static void draw(void)
         while (l.n < 18) l_str(&l, " ");
         if (a->type == MAPP_TYPE_WASM) l_str(&l, "VM ");
         if (a->ok || a->name[0]) {
-            l_dec(&l, a->version >> 16, 1); l_str(&l, "."); l_dec(&l, (a->version >> 8) & 255u, 1); l_str(&l, ".");
-            l_dec(&l, a->version & 255u, 1);
+            l_str(&l, a->version);
         }
         while (l.n < 25) l_str(&l, " ");
         l_dec(&l, (a->size + 1023u) / 1024u, 3); l_str(&l, " ");

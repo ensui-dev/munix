@@ -157,7 +157,10 @@ class OwnLines(unittest.TestCase):
         self.assertEqual(self.check(), [])
         self.assertEqual(self.check(munix="0.0.1", main="own"), [])
         self.assertIn("or newer", self.check(munix="99.0.0")[0])
-        self.assertIn("SemVer", self.check(munix="new")[0])
+        self.assertIn("two or three numbers", self.check(munix="new")[0])
+        self.assertEqual(self.check(munix="0.0", version="1.2"), [])
+        self.assertIn("in quotes", self.check(munix=0.1)[0])
+        self.assertIn("in quotes", self.check(version=1.10)[0])
         self.assertEqual(len(self.check(main="kernel") + self.check(main="gone")), 2)
 
 

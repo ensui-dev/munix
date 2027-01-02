@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: @LICENCE@
 [product]
 name = "@NAME@"
-version = "0.1.0"
+version = "0.1.0"               # SemVer, if you can: docs/new-firmware.md in MUNIX, "Version numbers"
 munix = "@MUNIX@"               # the oldest MUNIX it works with
 main = "@NAME@"                 # the part that is the firmware's own program
 board = "boards/@BOARD@/board.toml"

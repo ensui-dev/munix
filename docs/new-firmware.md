@@ -124,6 +124,28 @@ parts = ["parts/clock", "services/settings", "services/cfgstore", "soc/rknanod"]
 `kit = ["app"]` stands in for the device's answers to an app. What else the file can say is at the top of
 [tools/host_test.py](../tools/host_test.py).
 
+## Version numbers
+This is the rule for everything built on MUNIX: firmwares, apps, libraries and tools, ours and yours. **Please use
+[SemVer](https://semver.org):** `major.minor.patch`. Major goes up when something that worked before no longer does, minor for
+something new, patch for a repair. It is a recommendation: the build looks at the form, not at what the numbers mean.
+
+| You write | It is kept and shown as | |
+|---|---|---|
+| `"1.2"` | 1.2.0 | a third number that isn't there is 0 |
+| `"1.2-beta"` | 1.2.0-beta | `-beta`, `-rc.1` and, for a build, `+7` may follow |
+| `"2027.1.2"`, `"1.0.20270102"` | as written | a date is fine, and a number may be as large as you like |
+| `"2027.01.02"` | as written | counts the same as 2027.1.2. Strict SemVer has no zeros in front |
+
+It applies to `version` in `[product]` and in an app's `[app]`, and to `munix`, the oldest MUNIX a firmware works with. Three
+things are errors:
+* no quotes: without them TOML takes 1.10 for the number 1.1;
+* one number alone, or more than three;
+* more than 31 characters in all.
+
+The header of an `.IMG` has room for numbers up to 9999. That format comes with the boot loader. A larger number is written there
+as 9999, with a note from the build; nothing in MUNIX reads it. Your code has the whole version as
+`MUNIX_PRODUCT_VERSION`, and apps get it from the system service (`product_version` in `munix/svc_system.h`).
+
 ## Build it
 `make` in your folder; `make PRODUCT=tests/images/x/image.toml` builds another image of yours. In MUNIX's own folder it is
 `make PRODUCT=products/stopwatch/image.toml`. The build stops with a reason when a part is missing, two parts want the same pin, interrupt or memory, or the image

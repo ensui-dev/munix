@@ -98,6 +98,10 @@ A new file takes the licence of the files beside it. GPL-2.0-only files are cove
 application exception (COPYING); by contributing to them you agree that your contribution is
 covered by it too. SDK files must not include GPL kernel headers.
 
+## Version numbers
+MUNIX and everything built on it should use [SemVer](https://semver.org), and a third number that isn't there counts as 0. How a
+version is written, and what the build refuses: [new-firmware.md](docs/new-firmware.md#version-numbers).
+
 ## Clean-room rules
 Do not copy or transliterate code from vendor firmware images, decompilations or the
 Rockchip SDK. Work from the specifications, the TRM/datasheets and the Arm architecture

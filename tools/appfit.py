@@ -16,7 +16,7 @@ import argparse
 import struct
 import sys
 
-HDR = 128                    # sizeof(struct mapp_header), munix/mapp.h
+HDR = 160                    # sizeof(struct mapp_header), munix/mapp.h
 APP_START = 36               # sizeof(struct app_start) on the target (munix/app.h; checked in services/apps)
 MAPP_MAGIC = 0x5050414D
 MAPP_TYPE_APP = 1

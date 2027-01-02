@@ -31,6 +31,11 @@ class SecondSlot(unittest.TestCase):
     def probes(size):                            # as the loader does it: 16 steps of 1 MiB
         return [((size + 0x104000) >> 20) + i for i in range(16)]
 
+    def test_header_version(self):
+        for text, want in (("1.2.3", (1, 2, 3)), ("1.2", (1, 2, 0)), ("2027.1.2", (2027, 1, 2)), ("1.0.20270102", (1, 0, 9999))):
+            self.assertEqual(mk.header_version(text), want)
+            mk.make_header(512, 1 << 16, datetime.date(2027, 1, 2), version=want)
+
     def test_rule(self):
         for size in (0x2000, 0xDFA000, 0xDFC000, 0xE00000, 0x1B90000, 0x1CFC000, 0x1DFC000):
             self.assertEqual(mk.reaches_fw2(size), 30 in self.probes(size), hex(size))
