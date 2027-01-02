@@ -100,7 +100,10 @@ enum {                                  /* lib_row.why. More may follow: a numbe
     LIB_N_FORMAT = 1,                   /* a format the player has no decoder for */
     LIB_N_SOUND,                        /* a sampling rate or a number of channels that it can't play */
 };
-enum { LIB_S_SONGS = 1, LIB_S_ARTISTS = 2, LIB_S_ALBUMS = 4 };
+/* what to look for; and, to show first what people mean as a rule: only names with a word that begins with the text (in the name or
+   in its reading), or only the others that have it. Both or neither: all. A player from before these two takes no notice of
+   them and gives all each time: an app on a card that asks for one and then the other finds every name twice there */
+enum { LIB_S_SONGS = 1, LIB_S_ARTISTS = 2, LIB_S_ALBUMS = 4, LIB_S_BEGINS = 8, LIB_S_WITHIN = 16 };
 struct lib_search {                     /* 40 bytes */
     char text[32];                      /* UTF-8, ended by a zero: found anywhere in a name. Letters, digits, kana and other
                                            scripts count, 24 at most; case, accents, spaces and signs don't ("qxzv" is

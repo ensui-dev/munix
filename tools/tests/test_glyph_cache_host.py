@@ -98,6 +98,7 @@ class GlyphCacheHost(unittest.TestCase):
                                  [" ".join(x) for x in zip(out[-2].split()[0::2], out[-2].split()[1::2])])
                     self.assertEqual(stats["bad"], "0", r.stdout[-2000:])
                     self.assertIn("again 3 whole 1 early 0 gaps 250 500 1000", out)
+                    self.assertIn("wrong lengths 1", out)
                     self.assertGreater(int(stats["evicted"]), 0, out[-2])   # more glyphs than the cache holds
                     self.assertGreater(int(stats["hits"]), 0, out[-2])
                     self.assertEqual(out[-1], "changed 1 refetched 1 unchanged 1")

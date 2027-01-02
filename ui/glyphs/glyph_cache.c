@@ -208,8 +208,10 @@ static void fetch(struct gc *c, unsigned s, const uint32_t *cps, uint32_t n)
         if (r || !done) return;
         c->fetches++;
         uint32_t at = 0;
+        if (bytes > sizeof fetch_buf) bytes = sizeof fetch_buf;
         for (uint32_t i = 0; i < done && at + HDR <= bytes; i++) {
             const struct fnt_glyph *g = (const struct fnt_glyph *)(const void *)(fetch_buf + at);
+            if (g->len & 3u || g->len > bytes - at - HDR) { c->failed = 1; return; }     /* (not a record: nothing of it is taken) */
             insert(c, g, s);
             at += HDR + g->len;
         }

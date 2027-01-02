@@ -255,9 +255,12 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   With 4,010 songs in ap30emu, three lists, one of 2,000 songs, add 3 s to the 21 s of a first reading.
   Paths an Android player wrote (`/storage/1A2B-3C4D/Music/...`) are taken from the card's top.
 * **Search (`products/ap30-player/search`):** songs, artists and albums with the typed letters anywhere in their name.
-  Case, accents, spaces and signs don't count, and kana are alike with and without their marks. An app asks for it
-  (`LIB_SEARCH`, `munix/svc_library.h`); its screen opens with Left at home (UI backlog B-20). In ap30emu with 4,010 songs, 12 hits come
-  after 31 to 222 ms, and a search without any takes 0.2 s. Without the part the code is 1,056 bytes smaller.
+  Case, accents, spaces and signs don't count, and kana are alike with and without their marks. Names with a word that begins
+  with the letters come first, then those that have them further on. An app searches with `LIB_SEARCH`
+  (`munix/svc_library.h`) and asks for the two groups with `LIB_S_BEGINS` and `LIB_S_WITHIN`. The screen opens with Left at
+  home (UI backlog B-20). Before the groups came, in ap30emu with 4,010 songs, 12 hits took 31 to 222 ms and a search
+  without any 0.2 s; each group is a search of its own. Without the part the code was 1,056 bytes smaller; the groups took
+  168 more.
 * **Bluetooth (`products/ap30-player/bluetooth`):** music on wireless headphones or a speaker. The module is a chip of its own
   that takes its sound from the DAC's analog output ([T36](t36.md)); MUNIX powers it, talks to it over UART1 and decides what plays where.
   * Settings > Bluetooth: on and off, looking for devices, connecting, forgetting. Up to 12 devices are listed.
@@ -438,8 +441,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 13d6b8cdbc81a5fb7b9749f2fc85fcf8e71c56fcaef4619101d88be26dd77896. The version before
-this one is 8923eb112acbbb009ccd0b3b5a41fba8c462822c7ff0861ee3d75fa25dac74da.
+Image sha256 5ce6d73f5ce52a48d40b26d3b3bddafd56a92175d07189bfbbc00d98648266f6. The version before
+this one is 13d6b8cdbc81a5fb7b9749f2fc85fcf8e71c56fcaef4619101d88be26dd77896.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

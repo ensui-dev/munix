@@ -9,12 +9,15 @@
 
 /* the next character that counts, 0: the end. More are alike here than where names are sorted: signs, spaces and
    accents that stand alone don't count. Kana come without their marks from col_next */
-static uint32_t next(struct col_walk *w, int signs)
+static uint32_t next(struct col_walk *w, int signs, int *start)
 {
     uint32_t c;
     while ((c = col_next(w)) != 0) {
         uint32_t v = c & 0xFFFFFFu;
-        if (c >> 24 == 0 && !signs && !(v > '0' && v <= '9' + 1)) continue;      /* (col_next's signs are one up) */
+        if (c >> 24 == 0 && !signs && !(v > '0' && v <= '9' + 1)) {              /* (col_next's signs are one up) */
+            if (v != '\'' + 1 && v != 0x2019 + 1) *start = 1;                    /* (It's; but 'Hollows' after a space) */
+            continue;
+        }
         if (v >= 0x300 && v < 0x370) continue;
         break;
     }
@@ -26,22 +29,26 @@ uint32_t ls_text(struct ls_text *k, const char *s)
     for (k->signs = 0; ; k->signs = 1) {
         struct col_walk w = { (const uint8_t *)s, 0, 0, 0 };
         while (*w.p == ' ') w.p++;
-        for (k->n = 0; k->n < LS_MOST && (k->c[k->n] = next(&w, k->signs)) != 0; k->n++) { }
+        for (k->n = 0; k->n < LS_MOST && (k->c[k->n] = next(&w, k->signs, &(int){ 0 })) != 0; k->n++) { }
         if (k->n || k->signs) return k->n;
     }
 }
 
-static int has(const struct ls_text *k, const char *s)
+/* 2: a word of s begins with it; 1: it is somewhere else in s (any: whichever comes first); 0 */
+static int has(const struct ls_text *k, const char *s, int any)
 {
     struct col_walk w = { (const uint8_t *)s, 0, 0, 0 };
-    for (uint32_t c; (c = next(&w, k->signs)) != 0;) {
+    int start = 1, got = 0, no;
+    for (uint32_t c; (c = next(&w, k->signs, &start)) != 0; start = 0) {
         if (c != k->c[0]) continue;
         struct col_walk v = w;
         uint32_t i = 1;
-        while (i < k->n && next(&v, k->signs) == k->c[i]) i++;
-        if (i == k->n) return 1;
+        while (i < k->n && next(&v, k->signs, &no) == k->c[i]) i++;
+        if (i < k->n) continue;
+        got = 1 + start;
+        if (start || any) break;
     }
-    return 0;
+    return got;
 }
 
 /* whose text lies at `place`: the last song whose title isn't behind it brought it. 1 = *h; 0: a genre, "Various
@@ -81,22 +88,38 @@ int ls_next(struct lib_reader *q, const struct ls_text *k, unsigned kinds, uint3
     static const uint8_t bit[] = { [LIB_R_SONG] = LS_SONGS, [LIB_R_ARTIST] = LS_ARTISTS, [LIB_R_ALBUM] = LS_ALBUMS };
     uint32_t end = lq_meta(q)->songs && k->n ? q->x->part[LI_TEXTS].bytes / 4u : 0, i = *at;
     uint32_t name = LIB_NOROW;                   /* where the name in front lies; its reading may follow */
-    while (i < end) {
+    unsigned which = kinds & (LS_BEGINS | LS_WITHIN);
+    int had = 0;                                 /* 1: it has the letters, but no word of it begins with them; its reading may */
+    while (i < end || had) {
         union { uint32_t w[TAGS_LIB_TEXT / 4u]; char s[TAGS_LIB_TEXT]; } t;
-        uint32_t n = 0, w, from = i;
-        do {
-            if (i % 128u == 0) {
-                if (!*sectors) { *at = name != LIB_NOROW ? name : from; return 0; }
-                --*sectors;
-            }
-            if (lq_get(q, LI_TEXTS, i++, &w, 4)) return LQ_EIO;
-            if (n < TAGS_LIB_TEXT / 4u) t.w[n++] = w;
-        } while (!((w - 0x01010101u) & ~w & 0x80808080u) && i < end);    /* (until a byte of it is zero) */
-        t.s[n * 4u - 1u] = 0;
-        int reading = t.s[0] == LI_READING;
-        if (reading) { from = name; name = LIB_NOROW; }
-        else name = from;
-        if (from == LIB_NOROW || !has(k, t.s)) continue;     /* (a reading whose name was found: once is enough) */
+        uint32_t n = 0, w = 0, from = i;
+        int reading = 0, got;
+        if (i < end) {
+            do {
+                if (i % 128u == 0) {
+                    if (!*sectors) { *at = name != LIB_NOROW ? name : from; return 0; }
+                    --*sectors;
+                }
+                if (lq_get(q, LI_TEXTS, i++, &w, 4)) return LQ_EIO;
+                if (n < TAGS_LIB_TEXT / 4u) t.w[n++] = w;
+            } while (!((w - 0x01010101u) & ~w & 0x80808080u) && i < end);    /* (until a byte of it is zero) */
+            t.s[n * 4u - 1u] = 0;
+            reading = t.s[0] == LI_READING;
+        }
+        if (had && !reading) {                   /* the name in front has none: this text is the next one's */
+            i = from;
+            from = name;
+            got = 1;
+        } else {
+            if (reading && name == LIB_NOROW) continue;          /* (its name was found: once is enough) */
+            got = has(k, t.s, !which);
+            if (reading) { from = name; got |= had; }
+            else if (which && got == 1) { name = from; had = 1; continue; }
+            else if (!got) { name = from; continue; }
+        }
+        name = LIB_NOROW;
+        had = 0;
+        if (!got || (which && !(which & (got > 1 ? LS_BEGINS : LS_WITHIN)))) continue;
         int e = whose(q, from, h);
         if (e < 0) return e;
         if (e && (kinds & bit[h->kind])) { *at = i; return 1; }

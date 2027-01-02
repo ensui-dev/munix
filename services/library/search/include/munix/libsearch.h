@@ -7,6 +7,8 @@
  * its texts lie in the order in which the songs were read, each song's title before the names it brought, so one pass
  * finds everything and a place in it leads back to its song in a few reads. The hits come in that order: folder by folder.
  * Genres and the artist "Various artists" are not found.
+ * LS_BEGINS gives only names with a word that begins with the letters, LS_WITHIN only the others: a word begins after a
+ * space or a sign, but not after an apostrophe in a word ("It's"). A name and its reading count as one.
  *
  * No state: a search goes on from where the last call stopped, and a new one just begins. Portable C, no kernel calls
  * (host-tested: tools/tests/test_libsearch_host.py).
@@ -21,7 +23,7 @@ struct ls_text { uint32_t n, c[LS_MOST]; int signs; };      /* signs: they count
 /* what to look for, UTF-8; returns k->n: 0 for nothing but spaces */
 uint32_t ls_text(struct ls_text *k, const char *s);
 
-enum { LS_SONGS = 1, LS_ARTISTS = 2, LS_ALBUMS = 4 };
+enum { LS_SONGS = 1, LS_ARTISTS = 2, LS_ALBUMS = 4, LS_BEGINS = 8, LS_WITHIN = 16 };      /* LIB_S_* */
 struct ls_hit { uint32_t kind, num; };           /* LIB_R_SONG, _ARTIST or _ALBUM, and its number (lib_row.num) */
 /* the next hit from *at on (0: the start), at most *sectors of texts further: 1 = *h, 0 = none so far or no more, and *at
    is LIB_NOROW at the end; LQ_EIO. *sectors: what is left of it */

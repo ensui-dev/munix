@@ -43,6 +43,7 @@ static int32_t io_info(uint32_t s, uint32_t w[5])
 }
 static int requests;
 static int fail_n;                               /* that many requests fail: the file can't be read just now */
+static uint32_t lie;                             /* 1..3: the reply's last record has a wrong length; 4: more bytes than there are */
 static int32_t io_glyphs(uint32_t s, const uint32_t *cps, uint32_t n, void *out, uint32_t size, uint32_t *bytes,
                          uint32_t *done)
 {
@@ -56,8 +57,11 @@ static int32_t io_glyphs(uint32_t s, const uint32_t *cps, uint32_t n, void *out,
         int r = ff_glyph(f, s, cps[k], (uint8_t *)out + used, size - used);
         if (r < 0) return -3;
         if (r == 0) break;
+        if (lie && lie < 4u) ((struct fnt_glyph *)(void *)((uint8_t *)out + used))->len = (uint16_t)(lie == 1u ? 0xFFFCu : lie == 2u ? (uint32_t)r - 14u : (uint32_t)r - 12u);
         used += (uint32_t)r;
+        if (lie) { k++; break; }
     }
+    if (lie == 4u) { used = size + 64u; k = n; }
     *bytes = used;
     *done = k;
     return 0;
@@ -214,6 +218,30 @@ int main(int argc, char **argv)
         (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
         ok = ok && !gcache.wants && requests > r0 && !memcmp(a, b, sizeof a);
         printf("lent %d\n", ok);
+        if (!ok) bad++;
+    }
+    {   /* a reply with a wrong length in it: nothing of it is taken, and the text is whole once the replies are right again (M-220) */
+        static const char kana[] = "\xe3\x81\x82\xe3\x81\x84\xe3\x81\x86";   /* あいう */
+        int ok = 1;
+        memset(a, 0, sizeof a);
+        ui_font_set_ext(&ref_ext);
+        (void)ui_text(&ca, 2, 4, kana, fonts[0], 0xFFFF);
+        ui_font_set_ext(gc_ext(&gcache));
+        for (lie = 1; lie <= 4; lie++) {
+            gc_lend(&gcache, 0, 0);
+            gc_lend(&gcache, ring, sizeof ring);     /* (empty) */
+            gcache.failed = 0;
+            (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
+            if (lie < 4u && (!gcache.failed || gcache.nrec)) { ok = 0; printf("length %u: failed %d, %u kept\n", lie, (int)gcache.failed, (unsigned)gcache.nrec); }
+        }
+        lie = 0;
+        gc_lend(&gcache, 0, 0);
+        gc_lend(&gcache, ring, sizeof ring);
+        gcache.failed = 0;
+        memset(b, 0, sizeof b);
+        (void)ui_text(&cb, 2, 4, kana, fonts[0], 0xFFFF);
+        ok = ok && !gcache.failed && !memcmp(a, b, sizeof a);
+        printf("wrong lengths %d\n", ok);
         if (!ok) bad++;
     }
     {   /* reads that fail for a while (M-069): boxes, then the text drawn again until it is whole; the gaps grow */

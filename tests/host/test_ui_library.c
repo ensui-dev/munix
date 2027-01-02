@@ -157,6 +157,11 @@ static int32_t t_put(void *p, uint32_t n) { (void)n; mem_out -= p == (void *)poo
 #define apps_last t_last
 /* the search: every name with the text in it, folder by folder; a hundred names a call */
 static int no_search, finds;
+static int begins(const char *s, const char *t)  /* a word of s begins with t (the names here have letters, digits and spaces) */
+{
+    for (const char *p = s; (p = strcasestr(p, t)) != 0; p++) if (p == s || p[-1] == ' ') return 1;
+    return 0;
+}
 static int32_t t_search(const struct lib_search *q, uint32_t max, struct lib_row *r, uint32_t *next)
 {
     struct lib_row one;
@@ -177,7 +182,9 @@ static int32_t t_search(const struct lib_search *q, uint32_t max, struct lib_row
         }
         if (k == 3) { at = LIB_NOROW; break; }
         srv_row(&l, i, &one);
-        if (q->kinds & of[k].kind && strcasestr(one.text, q->text)) r[n++] = one;
+        uint32_t g = q->kinds & (LIB_S_BEGINS | LIB_S_WITHIN);
+        if (q->kinds & of[k].kind && strcasestr(one.text, q->text) &&
+            (!g || g == (LIB_S_BEGINS | LIB_S_WITHIN) || (g == LIB_S_BEGINS) == begins(one.text, q->text))) r[n++] = one;
     }
     *next = at;
     return (int32_t)n;
@@ -253,30 +260,32 @@ static void found_all(const char *text)
 {
     struct ui_item it;
     char l[64], v[UI_VAL_MAX];
-    int n = 0, names = 0, more = 0;
-    for (int pass = 0; pass < 2; pass++)
+    int n = 0, more = 0;
+    for (int pass = 0; pass < 4 && !(n == 48 && more); pass++) {     /* names, then songs, with a word that begins with it; then the others */
+        int top = pass & 1 ? 48 : (n + 49) / 2;
+        if (pass == 2 && more) continue;
         for (int k = 0; k < 3; k++) {
             struct lib_list a = { k == 0 ? LIB_L_ARTISTS : k == 1 ? LIB_L_ALBUMS : LIB_L_SONGS, (uint8_t)vol, srv.vol[vol].c_lists, 0, 0 };
             struct lib_row r;
-            if ((k == 2) != pass) continue;
-            for (uint32_t i = 0; i < srv_len(&a); i++) {
+            if ((k == 2) != (pass & 1)) continue;
+            for (uint32_t i = 0; text[0] && i < srv_len(&a); i++) {
                 srv_row(&a, i, &r);
-                if (!text[0] || !strcasestr(r.text, text)) continue;
-                if (pass ? n == 48 : names == 24) { more = 1; break; }
+                if (!strcasestr(r.text, text) || begins(r.text, text) != (pass < 2)) continue;
+                if (n == top) { more = 1; break; }
                 row(n, &it, l, v);
                 CHECK(!strcmp(l, r.text) && !strcmp(v, k == 0 ? "Artist" : k == 1 ? "Album" : r.text2));
                 n++;
-                names += !pass;
             }
         }
+    }
     CHECK(lops.count(0) == n + more);
     if (more) { row(n, &it, l, v); CHECK(!(it.enabled & 1u) && !strncmp(l, "More", 4)); }
 }
 static void steps(void)
 {
     int k = 0, e;
-    while ((e = ul_find_step(1)) == UL_FIND_NEWS && ++k < 200) { sh.dirty = UI_DIRTY_ALL; draw(); }
-    CHECK(e == UL_FIND_DONE && k < 200);
+    while ((e = ul_find_step(1)) == UL_FIND_NEWS && ++k < 400) { sh.dirty = UI_DIRTY_ALL; draw(); }
+    CHECK(e == UL_FIND_DONE && k < 400);
 }
 static const char *typed(void) { const char *t; (void)lops.find(0, UI_FIND_SHOWS, 0, &t); return t; }
 static void type(const char *s)                  /* by the keys, from wherever the chosen letter is */
@@ -345,6 +354,15 @@ static void find_run(void)
     key(UI_KEY_B);
     CHECK(!sh.find && SEL() == 2 && !strcmp(lops.title(0), "Home"));
     key(UI_KEY_LEFT);
+    type("2");                                   /* some begin with it, others have it further on, more than fit */
+    steps();
+    found_all("2");
+    key(UI_KEY_B);
+    type("99");                                  /* few of both: the ones that begin with it come first, and all are there */
+    steps();
+    found_all("99");
+    key(UI_KEY_B);
+    key(UI_KEY_B);
     type("ARTIST");                              /* too many: names first, with room for songs, and the last row says so */
     steps();
     found_all("ARTIST");

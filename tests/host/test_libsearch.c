@@ -57,8 +57,48 @@ static int in(const uint32_t *k, uint32_t nk, const char *s)
     return 0;
 }
 
+/* does a word of s begin with it? Another way: from each place that a sign stands before, as if the name began there */
+static int sign_at(const char *p, uint32_t l)
+{
+    char one[5] = { 0 };
+    uint32_t c[8];
+    memcpy(one, p, l);
+    int keep = signs;
+    signs = 0;
+    int is = all_chars(one, c) && !chars(one, c) && !(l == 2 && (uint8_t)p[0] >= 0xCC && (uint8_t)p[0] < 0xCE);
+    signs = keep;
+    return is || *p == ' ';
+}
+static int begins(const uint32_t *k, uint32_t nk, const char *s)
+{
+    uint32_t c[200];
+    int start = 1;
+    for (const char *p = s; *p;) {
+        uint32_t l = 1;
+        while (((uint8_t)p[l] & 0xC0) == 0x80) l++;
+        if (start && chars(p, c) >= nk && !memcmp(c, k, nk * 4u)) return 1;
+        if (signs) return 0;
+        if (*p != '\'' && memcmp(p, "\xE2\x80\x99", l < 3 ? l : 3)) start = sign_at(p, l);
+        p += l;
+    }
+    return 0;
+}
+/* the name at `place` with its reading: 2, 1, 0 as the search's own */
+static int level(const uint32_t *k, uint32_t nk, uint32_t place)
+{
+    const char *s = txt(place), *t = s + (strlen(s) / 4u + 1u) * 4u;
+    int read = place + strlen(s) / 4u + 1u < x.part[LI_TEXTS].bytes / 4u && *t == LI_READING;
+    if (begins(k, nk, s) || (read && begins(k, nk, t + 1))) return 2;
+    return in(k, nk, s) || (read && in(k, nk, t + 1));
+}
+
 static uint8_t want_hit[3][MAXN];
 static uint32_t hits, texts_read, most_slice;
+static int wanted(unsigned kinds, int l)
+{
+    unsigned w = kinds & (LS_BEGINS | LS_WITHIN);
+    return l && (!w || (w & (l > 1 ? LS_BEGINS : LS_WITHIN)));
+}
 /* everything `s` finds, `slice` sectors at a time, is what is there, each once, songs in their order */
 static void search(const char *s, unsigned kinds, uint32_t slice)
 {
@@ -69,9 +109,9 @@ static void search(const char *s, unsigned kinds, uint32_t slice)
     CHECK(ls_text(&k, s) == (nk < LS_MOST ? nk : LS_MOST));
     if (nk > LS_MOST) nk = LS_MOST;
     memset(want_hit, 0, sizeof want_hit);
-    for (uint32_t i = 0; nk && i < m.songs; i++) want_hit[0][i] = (kinds & LS_SONGS) && in(c, nk, txt(lr_title(rec(i))));
-    for (uint32_t i = 0; nk && i < m.artists; i++) want_hit[1][i] = (kinds & LS_ARTISTS) && i != m.various && in(c, nk, txt(nam(LI_ARTISTS, i)->text & LR_TITLE_MAX));
-    for (uint32_t i = 0; nk && i < m.albums; i++) want_hit[2][i] = (kinds & LS_ALBUMS) && in(c, nk, txt(nam(LI_ALBUMS, i)->text & LR_TITLE_MAX));
+    for (uint32_t i = 0; nk && i < m.songs; i++) want_hit[0][i] = (kinds & LS_SONGS) && wanted(kinds, level(c, nk, lr_title(rec(i))));
+    for (uint32_t i = 0; nk && i < m.artists; i++) want_hit[1][i] = (kinds & LS_ARTISTS) && i != m.various && wanted(kinds, level(c, nk, nam(LI_ARTISTS, i)->text & LR_TITLE_MAX));
+    for (uint32_t i = 0; nk && i < m.albums; i++) want_hit[2][i] = (kinds & LS_ALBUMS) && wanted(kinds, level(c, nk, nam(LI_ALBUMS, i)->text & LR_TITLE_MAX));
     begin();
     hits = texts_read = most_slice = 0;
     while (at != LIB_NOROW) {
@@ -122,7 +162,11 @@ static void volumes(int rounds)
         search("", 7, 100);
         search("   ", 7, 100);
         search("a", 7, 1000);
-        for (int k = 0; k < 25; k++) { some(s); search(s, k % 4 ? 7u : 1u + rnd(7), k % 3 ? 1u + rnd(9) : 1000u); }
+        for (int k = 0; k < 25; k++) { some(s); search(s, (k % 4 ? 7u : 1u + rnd(7)) | rnd(4) * LS_BEGINS, k % 3 ? 1u + rnd(9) : 1000u); }
+        some(s);                                 /* both groups together are what is found without them */
+        uint32_t n[3];
+        for (unsigned g = 0; g < 3; g++) { search(s, 7u | g * LS_BEGINS, 1u + rnd(9)); n[g] = hits; }
+        CHECK(n[0] == n[1] + n[2]);
     }
 }
 static void named(void)                          /* what counts as the same */
@@ -144,6 +188,30 @@ static void named(void)                          /* what counts as the same */
         search(t[i].find, LS_SONGS, 100);
         if (hits != (uint32_t)t[i].yes) printf("%s in %s\n", t[i].find, t[i].title);
         CHECK(hits == (uint32_t)t[i].yes);
+    }
+    static const struct { const char *title, *reading, *find; unsigned group; } g[] = {
+        { "The Lanterns", "", "l", LS_BEGINS }, { "Blue Hour", "", "h", LS_BEGINS }, { "Blue Hour", "", "our", LS_WITHIN }, { "Blue Hour", "", "blueh", LS_BEGINS },
+        { "Blue Hour", "", "eh", LS_WITHIN }, { "Song (Live)", "", "l", LS_BEGINS }, { "Kel-V", "", "v", LS_BEGINS }, { "QM/DT", "", "d", LS_BEGINS },
+        { "It's", "", "s", LS_WITHIN }, { "It\xE2\x80\x99s", "", "s", LS_WITHIN }, { "'Hollows'", "", "h", LS_BEGINS }, { "My 'Hollows'", "", "h", LS_BEGINS },
+        { "Rock 'n' Roll", "", "n", LS_BEGINS }, { "Salsa", "", "sa", LS_BEGINS }, { "aab", "", "ab", LS_WITHIN }, { "xab ab", "", "ab", LS_BEGINS },
+        { "B2", "", "2", LS_WITHIN }, { "中村", "なかむら", "な", LS_BEGINS }, { "渡辺", "わたなべ", "な", LS_WITHIN }, { "中なか", "", "な", LS_WITHIN },
+        { "中村な", "なかむら", "な", LS_BEGINS }, { "中村な", "らむ", "な", LS_WITHIN }, { "!!!", "", "!", LS_BEGINS }, { "a!", "", "!", LS_WITHIN } };
+    for (unsigned i = 0; i < sizeof g / sizeof *g; i++) {
+        clear();
+        for (int after = 0; after < 2; after++) {        /* with another name behind it, and as the last one */
+            struct file *f = add_file(0, after ? "g.mp3" : "f.mp3");
+            strcpy(f->t.text.title, g[i].title);
+            strcpy(f->t.text.sort[0], g[i].reading);
+        }
+        volume();
+        card(2000, 2000);
+        CHECK(build(0) == LB_OK);
+        load();
+        for (uint32_t slice = 1; slice < 4u; slice++) for (unsigned w = LS_BEGINS; w <= LS_WITHIN; w *= 2u) {
+            search(g[i].find, LS_SONGS | w, slice);
+            if (hits != (w == g[i].group ? 2u : 0u)) printf("%s in %s: %u in group %u\n", g[i].find, g[i].title, hits, w);
+            CHECK(hits == (w == g[i].group ? 2u : 0u));
+        }
     }
     clear();                                     /* an empty card */
     volume();
@@ -199,7 +267,15 @@ static void cost(int albums)
         printf("the first %u after %u reads; ", n, nrd - r0);
         r0 = nrd;
         while (at != LIB_NOROW) (void)ls_next(&q, &k, 7, &at, &left, &h);
-        printf("%u more to the end\n", nrd - r0);
+        printf("%u more to the end", nrd - r0);
+        for (unsigned w = LS_BEGINS; w <= LS_WITHIN; w *= 2u) {
+            begin();
+            r0 = nrd;
+            n = at = 0;
+            while (at != LIB_NOROW) n += ls_next(&q, &k, 7u | w, &at, &left, &h) > 0;
+            printf("; %s: %u, %u reads", w == LS_BEGINS ? "begin with it" : "the others", n, nrd - r0);
+        }
+        puts("");
     }
 }
 

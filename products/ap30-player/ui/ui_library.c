@@ -297,13 +297,16 @@ int ul_apps_back(int *row)
 
 /* ---- search: the text typed, and the first FIND_ROWS songs, artists and albums with it in their name ---------------- */
 #define FIND_ROWS 48u                            /* (more than anyone looks through: another letter is quicker) */
-#define FIND_NAMES 24u                           /* artists and albums come first, and leave room for the songs */
 #define FIND_STEP 3u                             /* asked for at once: a screenful of the letters' (a key waits for no more) */
 static struct lib_row *found;                    /* borrowed while the list shows; NULL: not now */
-static struct { struct lib_search q; uint8_t run, more, n, old; } fi;     /* run: 1 looks for artists and albums, 2 for songs, 0 done;
-                                                    more: than fit; old: rows of the last text, shown until this one's are there */
+static struct { struct lib_search q; uint8_t run, more, n, old, top; } fi;    /* run: 1 looks for artists and albums with a word that
+                                                    begins with the text, 2 for such songs, 3 and 4 for the others that have
+                                                    it, 0 done; more: than fit; old: rows of the last text, shown until this
+                                                    one's are there; top: where this run ends (find_top) */
 static int ready(int v);
 static void find_len(void) { top()->len = (fi.n > fi.old ? fi.n : fi.old) + (uint32_t)(!fi.run && fi.more); }
+/* artists and albums take half of the room there is, and leave the rest for the songs */
+static void find_top(void) { fi.top = (uint8_t)(fi.run & 1u ? (fi.n + FIND_ROWS + 1u) / 2u : FIND_ROWS); }
 static void find_again(void)
 {
     if (fi.old < fi.n) fi.old = fi.n;
@@ -312,6 +315,7 @@ static void find_again(void)
     fi.q.volume = top()->l.volume;
     fi.run = fi.q.text[0] != 0;
     if (!fi.run) fi.old = 0;
+    find_top();
     find_len();
 }
 static const struct lib_row *find_row(uint32_t i)
@@ -322,29 +326,32 @@ int ul_find_step(int on)
 {
     if (!on || !in_find()) {                     /* (its memory goes back; looked for again when the list shows) */
         if (!found) return UL_FIND_DONE;
-        (void)sys_mem_put(found, FIND_ROWS * (uint32_t)sizeof *found);
+        (void)sys_mem_put(found, (FIND_ROWS + 1u) * (uint32_t)sizeof *found);
         found = 0;
         if (in_find()) find_again();
         return UL_FIND_DONE;
     }
     if (!fi.run) return UL_FIND_DONE;
     if (!found) {
-        found = sys_mem_get(FIND_ROWS * (uint32_t)sizeof *found, SYS_MEM_ASK);
+        found = sys_mem_get((FIND_ROWS + 1u) * (uint32_t)sizeof *found, SYS_MEM_ASK);
         if (!found) return UL_FIND_LATE;
-        for (unsigned i = 0; i < FIND_ROWS; i++) found[i] = (struct lib_row){ 0 };
+        for (unsigned i = 0; i <= FIND_ROWS; i++) found[i] = (struct lib_row){ 0 };
     }
-    uint32_t room = (fi.run == 1 ? FIND_NAMES : FIND_ROWS) - fi.n, at = LIB_NOROW;
-    fi.q.kinds = fi.run == 1 ? LIB_S_ARTISTS | LIB_S_ALBUMS : LIB_S_SONGS;
+    uint32_t room = fi.top - fi.n + 1u, at = LIB_NOROW;     /* (one more than fits: then there are more) */
+    fi.q.kinds = (fi.run & 1u ? LIB_S_ARTISTS | LIB_S_ALBUMS : LIB_S_SONGS) | (fi.run < 3 ? LIB_S_BEGINS : LIB_S_WITHIN);
     int32_t n = lib_search_rows(&fi.q, room < FIND_STEP ? room : FIND_STEP, found + fi.n, &at);
     if (n == SYS_ESTATE) stale = 1;
     if (n < 0) { fi.run = 0; n = 0; }
     fi.n = (uint8_t)(fi.n + n);
     fi.q.at = at;
-    if (fi.run && (at == LIB_NOROW || (uint32_t)n == room)) {
-        if (at != LIB_NOROW) fi.more = 1;
-        fi.run = fi.run == 1 ? 2 : 0;
+    if (fi.n > fi.top) { fi.n = fi.top; fi.more = 1; at = LIB_NOROW; }
+    if (fi.run && at == LIB_NOROW) {
+        fi.run = (uint8_t)((fi.run + 1u) % 5u);
+        if (fi.run == 3 && fi.more) fi.run = 4;  /* (artists or albums that begin with it had no room: no others either) */
         fi.q.at = 0;
+        find_top();
     }
+    if (fi.n == FIND_ROWS && fi.more) fi.run = 0;
     if (!fi.run) fi.old = 0;
     find_len();
     return UL_FIND_NEWS;
