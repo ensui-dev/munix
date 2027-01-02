@@ -49,7 +49,7 @@ class Small(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
-        for n in ("gen", "mkimage", "appfit", "mkmod", "hardware", "stackcheck"):
+        for n in ("gen", "datafile", "mkimage", "appfit", "mkmod", "hardware", "stackcheck"):
             os.makedirs(os.path.join(self.d, "tools"), exist_ok=True)
             shutil.copy(os.path.join(ROOT, "tools", n + ".py"), os.path.join(self.d, "tools"))
         shutil.copy(os.path.join(ROOT, "NOTICE"), self.d)
@@ -236,7 +236,7 @@ class Project(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.home, self.munix = t.name, os.path.join(t.name, "munix")
-        for n in ("gen", "mkimage", "appfit", "mkmod", "hardware", "stackcheck"):
+        for n in ("gen", "datafile", "mkimage", "appfit", "mkmod", "hardware", "stackcheck"):
             os.makedirs(os.path.join(self.munix, "tools"), exist_ok=True)
             shutil.copy(os.path.join(ROOT, "tools", n + ".py"), os.path.join(self.munix, "tools"))
         shutil.copy(os.path.join(ROOT, "NOTICE"), self.munix)

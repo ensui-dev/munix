@@ -17,8 +17,8 @@ include = ["include"]
 # for the slot's resource store; and the letters with marks, where the tokens name their file ([font] marks)
 [[generated]]
 files = ["large.mfnt"]
-command = "tools/fontfile.py build --board {board} --tokens {tokens} {stored} {ui} --stroke ui/fonts/munix-sans.strokes --out {out}/large.mfnt"
-deps = ["tools/fontfile.py", "tools/datafile.py", "tools/strokefont.py", "ui/fonts/munix-sans.strokes", "ui/fonts/munix-sans.pixfix", "ui/fonts/munix-sans.marks"]
+command = "tools/fontfile.py build --board {board} --tokens {tokens} {stored} {ui} --stroke tokens --out {out}/large.mfnt"
+deps = ["tools/fontfile.py", "tools/datafile.py", "tools/strokefont.py"]
 
 [about]
 title = "Stored parts"

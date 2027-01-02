@@ -13,10 +13,10 @@ import sys
 import tomllib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datafile  # noqa: E402
 import strokefont  # noqa: E402
 from gen import display_insets as gen_insets  # noqa: E402  (the same corner insets as config.h)
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ICONS = "FNPSGLVM"                                # = enum ui_icon order; the sprites add C (cursor) last
 ROLES = strokefont.ROLES
 COLOURS = ["bg", "surface", "window", "select", "text", "text_dim", "accent", "on_accent", "divider", "border_out",
@@ -58,7 +58,12 @@ def gen(tokens, board, ui=None):
     c = [hdr, "#include <stdint.h>\n#include \"munix/ui.h\"\n#include \"munix/ui_fonts_gen.h\"\n#include \"munix/ui_theme_gen.h\"\n"]
     # icons: modern (smooth, rendered from strokes) and retro sprites (1 bit), in the board's order
     isz = int(lst["icon"])
-    ic = strokefont.Font(os.path.join(ROOT, "ui", "fonts", "munix-icons.strokes"))
+    drawn, art = datafile.of(t, "icons", "source"), datafile.of(t, "icons", "sprites")
+    ic, spr = strokefont.Font(drawn), sprites(art)
+    for path, have, want in ((drawn, ic.glyphs, ICONS), (art, spr, ICONS + "C")):
+        lack = [ch for ch in want if ch not in have]
+        if lack:
+            raise SystemExit(f"{path}: no icon {', '.join(lack)} (all of {' '.join(want)} are needed)")
     entries = []
     for ch in ICONS + "C":
         if ch == "C":                            # no modern cursor: an empty glyph
@@ -84,7 +89,6 @@ def gen(tokens, board, ui=None):
                                f"modern icons, {bsz} px (the menu's tiles)")
     h.append(hl)
     c.append(cl)
-    spr = sprites(os.path.join(ROOT, "ui", "theme", "sprites.txt"))
     k = max(1, isz // 8)                         # the 8 x 8 art at a whole scale that fits the icon box (16 px: 2)
     ssz = 8 * k
     entries = []
@@ -195,7 +199,7 @@ def gen(tokens, board, ui=None):
     disp = tomllib.load(open(board, "rb")).get("board", {}).get("display", {})
     ins = gen_insets(disp)
     name, have = t["ui"]["name"], t["ui"]["styles"]
-    f = strokefont.Font(os.path.join(ROOT, "ui", "fonts", "munix-sans.strokes"))
+    f = strokefont.Font(datafile.of(t, "font", "source"))
     for (style, size, bold), using in strokefont.role_fonts(t).items():
         room = int(disp.get("w", 0)) - 2 * int(cont["margin"])
         if "hero" in using and room > 0 and sum(f.glyph(ch, size, style, bold)[0] for ch in name) > room:

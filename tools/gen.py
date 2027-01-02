@@ -39,6 +39,9 @@ import sys
 import tomllib
 from dataclasses import dataclass, field, replace
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datafile  # noqa: E402
+
 LAYERS = ("hal", "kernel", "soc-driver", "device-driver", "board", "service",
           "coreb-exec", "app-runtime", "codec-module", "dsp-module", "app", "test", "product", "sdk")
 
@@ -1524,6 +1527,10 @@ def emit_sources_mk(cfg: Config, comp_dirs: list, root: str, vendor_out: str | N
             outs = [os.path.join(gdir, f) for f in g["files"]]
             deps = [logical(locate(x, root, project), root, project) for x in g.get("deps", [])] + \
                    [subst["board"], subst["tokens"]] + ([product_path] if "{ui}" in g["command"] and subst["ui"] else [])
+            look = locate(subst["tokens"], root, project)
+            if "{tokens}" in g["command"] and os.path.exists(look):      # the drawings those name are inputs too
+                with open(look, "rb") as f:
+                    deps += [logical(x, root, project) for x in datafile.all_of(tomllib.load(f))]
             rules.append(f"{' '.join(outs)} &: {' '.join(_mk_path(x) for x in deps)}\n"
                          f"\t$(PYTHON) {placed(g['command'].format(**subst), root, project)}\n")
             generated += outs

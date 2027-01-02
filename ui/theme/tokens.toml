@@ -7,6 +7,8 @@
 
 [font]
 source = "ui/fonts/munix-sans.strokes"   # MUNIX Sans (D-027); both styles are rendered from it
+# [icons] source and sprites, likewise: the drawings of the smooth and of the 8 x 8 icons. Left out: MUNIX's. Any of these
+# can be a file of your own project (docs/new-firmware.md)
 
 [grid]
 unit = 4                       # every size and position below is a multiple of it, except type sizes and hairlines

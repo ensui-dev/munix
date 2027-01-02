@@ -224,10 +224,10 @@ def build(args):
                              "descent": desc, "line_h": asc + desc, "mask_bits": 0}, recs))
             print(f"noto {size} px: {len(recs)} glyphs")
     if args.stroke:                              # the image's own font at sizes it has no table for (D-039)
-        f = strokefont.Font(args.stroke)
         if not args.tokens:
             raise SystemExit("--stroke needs --tokens (the sizes come from the type tokens)")
         t = strokefont.ui_tokens(args.tokens, args.ui)
+        f = strokefont.Font(args.stroke if args.stroke != "tokens" else datafile.of(t, "font", "source"))
         need = strokefont.stored_fonts(t, args.stored)
         letters = set()                          # the pixel sizes that also get the letters beyond ASCII
         if t["font"].get("marks"):
@@ -281,7 +281,7 @@ def main(argv=None):
     b.add_argument("--noto")
     b.add_argument("--sizes", default="11,13,17")
     b.add_argument("--chars")
-    b.add_argument("--stroke")
+    b.add_argument("--stroke", help="the drawing; `tokens`: the one the tokens' [font] source names")
     b.add_argument("--stored", action="store_true", help="with --stroke: the sizes of the tokens' type.stored too")
     b.add_argument("--tokens")
     b.add_argument("--ui", help="with --stroke: the product's manifest (its [ui] section)")

@@ -73,6 +73,24 @@ scene = { nodes = 16, arena = 512 }                 # RAM for what is on the scr
 The roles are caption, body, label, title, heading and hero; one that isn't named has every character. A character that
 isn't there shows as an empty box. The first theme named is the one a new player starts with. For the stopwatch this section saves 37 KB.
 
+## Your own letters, icons and colours
+`ui_tokens` in `image.toml` names the file with your look: colours, sizes, distances, and the drawings it is made from.
+Start from a copy of [ui/theme/tokens.toml](../ui/theme/tokens.toml). The drawings are text files in your own folder:
+```toml
+[font]
+source = "look/letters.strokes"   # every size and both styles are made from it
+marks = "look/letters.marks"      # letters with marks (é, ã); optional
+
+[icons]
+source = "look/icons.strokes"     # the smooth icons
+sprites = "look/icons.txt"        # the 8 x 8 ones
+```
+What you leave out is MUNIX's, and so is a file that only MUNIX has. Start from
+[munix-sans.strokes](../ui/fonts/munix-sans.strokes), [munix-icons.strokes](../ui/fonts/munix-icons.strokes) and
+[sprites.txt](../ui/theme/sprites.txt): each says at its top how it is written. A font needs at least a `?`, which stands
+for every character it doesn't have; icons have to be complete. The build says what is missing, and makes everything again
+when a drawing changes.
+
 ## The folder on the card
 A firmware with storage has one hidden folder on the card, `.munix`. `"storage.folder" = ".myplayer"` under `[options]` in
 `image.toml` gives it a name of its own ([building.md](building.md) says when to share it).
