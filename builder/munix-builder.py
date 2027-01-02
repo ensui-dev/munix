@@ -11,6 +11,7 @@
 
     munix-builder.py pack   FIRMWARE ... --out FOLDER   compile once, so that choices can be joined without a compiler
 
+A firmware in a folder of its own: start it there, or give --project FOLDER. FIRMWARE can be left out when there is only one.
 show, choose and image take --without PART,PART and --name NAME; show and choose take --save CHOICE.toml.
 """
 import argparse
@@ -49,7 +50,7 @@ def print_limits(limits, before=None, out=print):
 
 
 def get_choice(b, a):
-    c = core.load_choice(a.what) if a.what.endswith(".toml") and not a.what.endswith("image.toml") else \
+    c = core.load_choice(a.what) if a.what and a.what.endswith(".toml") and not a.what.endswith("image.toml") else \
         core.Choice(b.find_base(a.what))
     if a.without:
         c.without = list(dict.fromkeys(c.without + [x.strip() for x in a.without.split(",") if x.strip()]))
@@ -59,7 +60,7 @@ def get_choice(b, a):
 
 
 def need_base(b, base):
-    name = os.path.basename(os.path.dirname(b.find_base(base)))
+    name = b.build_name(b.find_base(base))
     if not b.is_built(name):
         print(f"Measuring {name}: building it once, this can take a minute ...", file=sys.stderr, flush=True)
         b.build_base(base)
@@ -75,7 +76,7 @@ def cmd_parts(b, a):
     need_base(b, base)
     parts = b.parts(b.gen.load_toml(b.path(base)))
     opt, files = b.optional(base), b.file_sizes(base)
-    linked = b.linked(os.path.basename(os.path.dirname(base)), parts)
+    linked = b.linked(b.build_name(base), parts)
     print(f"{'part':<30} {'storage':>9} {'memory':>9}  can be left out")
     for p in sorted(parts, key=lambda p: (opt[p.name] is not None, p.name)):
         code, data = linked.get(p.name, (0, 0))
@@ -84,7 +85,7 @@ def cmd_parts(b, a):
         ans = "comes with others" if p.follows else "yes" if why is None else \
             "no: " + why[0] + (f" (+{len(why) - 1} more)" if len(why) > 1 else "")
         print(f"{p.title:<30} {size(store) if store else '-':>9} {size(code + data) if code + data else '-':>9}  {ans}")
-    code, data = b.together(os.path.basename(os.path.dirname(base)))
+    code, data = b.together(b.build_name(base))
     if code:
         print(f"{'(parts compiled together)':<30} {size(code):>9} {size(code + data):>9}  no: this firmware always has them")
     print("\nstorage: in the firmware slot. memory: taken all the time, code included; '-' = none, or not known apart.\n"
@@ -180,6 +181,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Choose the parts of a firmware built on the MUNIX kernel and build its image.",
                                  epilog=__doc__.partition("\n\n")[2], formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=os.path.dirname(HERE), help=argparse.SUPPRESS)
+    ap.add_argument("--project", metavar="FOLDER", help="the folder of a firmware outside MUNIX (default: this one, if it has an image.toml)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("firmwares").set_defaults(fn=cmd_firmwares)
     p = sub.add_parser("pack", help="compile firmwares once, so that choices can be joined without a compiler")
@@ -189,7 +191,7 @@ def main(argv=None):
     p.set_defaults(fn=cmd_pack)
     for n, fn in (("parts", cmd_parts), ("show", cmd_show), ("choose", cmd_choose), ("image", cmd_image)):
         p = sub.add_parser(n)
-        p.add_argument("what", metavar="FIRMWARE|CHOICE.toml" if n != "parts" else "FIRMWARE")
+        p.add_argument("what", nargs="?", metavar="FIRMWARE|CHOICE.toml" if n != "parts" else "FIRMWARE")
         p.set_defaults(fn=fn)
         if n != "parts":
             p.add_argument("--without", metavar="PART,PART")
@@ -200,7 +202,12 @@ def main(argv=None):
             p.add_argument("--out", metavar="FILE", help="copy the image there")
     a = ap.parse_args(argv)
     try:
-        a.fn(core.Builder(a.root), a)
+        here, munix = os.path.realpath("."), os.path.realpath(a.root)
+        if a.project is None and os.path.isfile("image.toml") and os.path.commonpath([here, munix]) != munix:
+            a.project = "."
+        elif a.project and not os.path.isdir(a.project):
+            raise core.Refused([f"{a.project} is not a folder."])
+        a.fn(core.Builder(a.root, a.project), a)
         return 0
     except core.Refused as e:
         print("This can't be built:", file=sys.stderr)

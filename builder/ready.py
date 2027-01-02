@@ -220,6 +220,8 @@ def joined(out, stacks):
 def pack(b, bases, out, log=lambda *_: None):
     """b: core.Builder on the repository. out: a new folder."""
     import core
+    if b.project:
+        raise core.Refused(["Ready-made parts of a firmware outside MUNIX's folder can't be made yet."])
     if os.path.exists(out) and os.listdir(out):
         raise core.Refused([f"{out} isn't empty"])
     os.makedirs(os.path.join(out, "ready"), exist_ok=True)
@@ -239,7 +241,7 @@ def pack(b, bases, out, log=lambda *_: None):
             return f.read()
     bases = [b.find_base(x) for x in bases]
     for base in bases:
-        name = os.path.basename(os.path.dirname(base))
+        name = b.build_name(base)
         log(f"{name}: building")
         if not b.is_built(name):
             b.build_base(base)

@@ -15,11 +15,21 @@ builder/munix-builder.py pack   <firmware> ... --out DIR     compile once, to jo
 ```
 Start it with `python3 -I`. The first use builds the firmware once, to measure it.
 
+## A firmware in its own folder
+Start the builder in that folder ([new-firmware.md](new-firmware.md)), or name it with `--project FOLDER`. It then works on the
+`image.toml` there, with the parts of both folders, and builds into that folder's `build/`. With only one firmware there,
+its name can be left out:
+```
+python3 -I munix/builder/munix-builder.py parts
+python3 -I munix/builder/munix-builder.py image --without mod-opus --out MY.IMG
+```
+The part that `main` names in `[product]` can't be left out. `pack` doesn't work on such a firmware yet.
+
 ## A choice is a file
 ```toml
 [choice]
 name = "my-player"
-base = "products/<firmware>/image.toml"
+base = "products/<firmware>/image.toml"    # in a folder of its own: "image.toml"
 without = ["mod-opus"]
 ```
 It can be kept, shared and built again. The same choice, source, compiler and `SOURCE_DATE_EPOCH` give the same image.

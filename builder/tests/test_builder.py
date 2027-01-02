@@ -230,6 +230,72 @@ class Small(unittest.TestCase):
         self.assertEqual({x.state for x in self.b.limits(r)}, {core.UNKNOWN})
 
 
+class Project(unittest.TestCase):
+    """a firmware in a folder of its own, with MUNIX inside it"""
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.home, self.munix = t.name, os.path.join(t.name, "munix")
+        for n in ("gen", "mkimage", "appfit", "mkmod", "hardware", "stackcheck"):
+            os.makedirs(os.path.join(self.munix, "tools"), exist_ok=True)
+            shutil.copy(os.path.join(ROOT, "tools", n + ".py"), os.path.join(self.munix, "tools"))
+        shutil.copy(os.path.join(ROOT, "NOTICE"), self.munix)
+        for f, text in FILES.items():
+            self.put("munix/" + f, text)
+        self.put("munix/.git", "gitdir: ../.git/modules/munix\n")
+        self.put("image.toml", '[product]\nname = "a-name-of-20-letters"\nmain = "own"\nboard = "boards/b/board.toml"\n'
+                               'components = ["a", "z", "parts/own", "parts/docs"]\n')
+        self.put("parts/own/component.toml", '[component]\nname = "own"\nlayer = "product"\nrequires = ["a"]\n' + OWN)
+        self.put("parts/docs/component.toml", '[component]\nname = "docs"\nlayer = "service"\n' + OWN)
+        self.b = core.Builder(self.munix, self.home)
+
+    def put(self, name, text):
+        p = os.path.join(self.home, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+
+    def why(self, *without, **kw):
+        with self.assertRaises(core.Refused) as e:
+            self.b.resolve(core.Choice("image.toml", without=list(without), **kw))
+        return e.exception.reasons
+
+    def test_only_its_own_firmware(self):
+        self.assertEqual(list(self.b.bases()), ["image.toml"])
+        self.assertEqual(self.b.find_base(), "image.toml")
+        self.assertEqual(self.b.build_name("image.toml"), os.path.basename(self.home))      # as the Makefile calls it
+        with self.assertRaises(core.Refused):
+            self.b.find_base("p")                 # MUNIX's own
+        self.put("products/two/image.toml", '[product]\nname = "two"\n')
+        with self.assertRaises(core.Refused) as e:
+            self.b.find_base()
+        self.assertEqual(e.exception.reasons, ["Say which firmware. There are: a-name-of-20-letters, two"])
+
+    def test_parts_of_both(self):
+        r = self.b.resolve(core.Choice("image.toml", without=["zeta", "docs"]))
+        self.assertEqual([(p.name, p.dir) for p in r.parts], [("alpha", "a"), ("own", "parts/own")])
+        self.assertEqual(r.choice.name, "a-name-of-20-lett-custom")     # the longest name fits the image's header
+        self.assertEqual(self.why("own"), ["own can't be left out: it is this firmware's own program."])
+        self.assertEqual(self.why("alpha"), ["Alpha can't be left out: zeta needs it.", "Alpha can't be left out: own needs it."])
+        self.assertIn("belongs to a firmware", self.why(name="p")[0])  # a folder below build/ that one of MUNIX's can need
+
+    def test_a_name_taken_twice(self):
+        self.put("a/component.toml", "")
+        self.assertIn("is in the project and in MUNIX", self.why()[0])
+
+    def test_what_a_build_is_made_of(self):
+        """a change in either folder counts, a part called docs too; what git and make keep there doesn't"""
+        now = lambda: core.Builder(self.munix, self.home).source_id()  # noqa: E731
+        first = now()
+        for n in ("build/x", "munix/build/x", ".git/HEAD", "munix/.git"):
+            self.put(n, "changed")
+            self.assertEqual(now(), first, n)
+        for n in ("parts/docs/x.c", "image.toml", "munix/a/x.c"):
+            self.put(n, "changed")
+            self.assertNotEqual(now(), first, n)
+            first = now()
+
+
 class ThisRepository(unittest.TestCase):
     def test_a_driver_left_out_is_named(self):
         """so that the build's hardware rule takes it for a choice, not for one that was forgotten"""
@@ -290,6 +356,38 @@ class Real(unittest.TestCase):
     def sha(path):
         with open(path, "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
+
+    def test_a_folder_of_its_own(self):
+        """an empty firmware beside MUNIX: the builder and a plain `make` give the same file, and a part of it can go"""
+        import subprocess
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import new_project
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(ROOT)) as top:
+            d = os.path.join(top, "small")
+            new_project.make(d)
+            os.remove(os.path.join(d, "Makefile"))        # (its one line names munix/, and here MUNIX lies elsewhere)
+            os.makedirs(os.path.join(d, "parts", "extra"))
+            with open(os.path.join(d, "parts", "extra", "component.toml"), "w") as f:
+                f.write('[component]\nname = "extra"\nlayer = "service"\nsources = ["extra.c"]\n' + OWN)
+            with open(os.path.join(d, "parts", "extra", "extra.c"), "w") as f:
+                f.write('const char extra_text[] = "extra";\n')
+            with open(os.path.join(d, "image.toml")) as f:
+                text = f.read()
+            with open(os.path.join(d, "image.toml"), "w") as f:
+                f.write(text.replace('"parts/small"]', '"parts/small", "parts/extra"]'))
+            b = core.Builder(ROOT, d)
+            b.build_base("small")
+            image = b.path("build", "small", "SMALL.IMG")
+            linked = lambda n: "LOAD build/" + n + "/obj/parts/extra/extra.c.o" in open(b.path("build", n, n + ".map")).read()  # noqa: E731
+            self.assertTrue(linked("small"))
+            first = self.sha(image)
+            os.remove(image)
+            subprocess.run(["make", "-f", os.path.join(ROOT, "project.mk")], cwd=d, check=True, capture_output=True)
+            self.assertEqual(self.sha(image), first)
+            r = b.resolve(core.Choice("small", without=["extra"]))
+            self.assertTrue(os.path.isfile(b.build(r)))
+            self.assertFalse(linked("small-custom"))
+            self.assertTrue(all(x.state == core.MEASURED for x in b.limits(r)[:3]))
 
     def test_joined_is_compiled(self):
         b = core.Builder(ROOT)

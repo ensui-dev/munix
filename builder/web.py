@@ -48,12 +48,12 @@ def figures(b, base):
     base = b.find_base(base)
     res = b.resolve(core.Choice(base, "figures"))
     b.build_base(base)
-    v = b._vars(res, os.path.basename(os.path.dirname(base)))
+    v = b._vars(res, b.build_name(base))
     files = b.file_sizes(base)
     stored = {n for n, _, _ in b._store(v, "x")}
     parts = [p for p in res.parts if not p.follows]
     alone = b.optional(base)
-    names = [p.name for p in parts if p.layer not in ("app", "codec-module") and p.dir.rstrip("/") != os.path.dirname(base)]
+    names = [p.name for p in parts if p.layer not in ("app", "codec-module") and not b.is_main(p, res.product, base)]
     can, needs = choosable(b, base, names, {p.name for p in parts if alone[p.name] is None})
     linked = [n for n in names if n in can]
     if len(linked) > MOST:

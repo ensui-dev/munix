@@ -42,6 +42,7 @@ NAME = re.compile(r"[a-z][a-z0-9-]{0,23}")       # with "MUNIX " it fits the ima
 STAMP = ".builder-stamp.json"
 JOBS = min(4, os.cpu_count() or 1)              # compilers at once: quick, and the computer stays usable
 SKIP_DIRS = {"build", ".git", "__pycache__", "docs", "builder"}
+SKIP_OWN = {"build", ".git", "__pycache__"}       # in a project: its parts may be called what they like
 
 
 class Refused(Exception):
@@ -62,7 +63,7 @@ class TooLarge(Refused):
 @dataclass
 class Part:
     name: str
-    dir: str                                     # relative to the root
+    dir: str                                     # its name in the build: from MUNIX's folder, or the project's
     manifest: dict
     title: str = ""
     text: str = ""
@@ -188,8 +189,11 @@ def save_choice(path, choice):
 
 
 class Builder:
-    def __init__(self, root):
+    def __init__(self, root, project=None):
+        """root: MUNIX. project: the folder of a firmware that lies outside it (docs/new-firmware.md)."""
         self.root = os.path.abspath(root)
+        self.project = os.path.abspath(project) if project else None
+        self.home = self.project or self.root      # where make runs: the firmware's image.toml, and build/
         self.gen = _tool(self.root, "gen")
         self.mkimage = _tool(self.root, "mkimage")
         self.appfit = _tool(self.root, "appfit")
@@ -197,37 +201,67 @@ class Builder:
         self.hardware = _tool(self.root, "hardware")
         self.stackcheck = _tool(self.root, "stackcheck")
         self._source, self._headers = None, {}
-        self.ready = ready.Ready.at(self.root)     # compiled parts beside the manifests: join them, compile nothing
+        self.ready = None if project else ready.Ready.at(self.root)     # compiled parts beside the manifests: join them, compile nothing
 
     def path(self, *p):
-        return os.path.join(self.root, *p)
+        """a file of the firmware's own folder, or one the build makes"""
+        return os.path.join(self.home, *p)
+
+    def file(self, name):
+        """the file or folder behind a name in the build: MUNIX's or the project's (tools/gen.py locate)"""
+        if os.path.normpath(name).split(os.sep)[0] == "build":
+            return self.path(name)
+        try:
+            return self.gen.locate(name, self.root, self.project)
+        except self.gen.GenError as e:
+            raise Refused(e.errors) from None
+
+    def build_name(self, image):
+        """the folder below build/ that an image.toml gets (the Makefile's NAME)"""
+        return os.path.basename(os.path.dirname(image)) or os.path.basename(self.home)
+
+    def _load(self, image):
+        """tools/gen.py's load_product for an image.toml"""
+        try:
+            return self.gen.load_product(image, self.root, self.project)
+        except self.gen.GenError as e:
+            raise Refused(e.errors) from None
 
     # ---- what there is --------------------------------------------------------------------------------------------
 
     def bases(self):
         """the firmwares a choice can start from: products/*/image.toml, less the ones another one uses as its first
-        stage"""
+        stage; in a project also the image.toml at its top"""
         found, first = {}, set()
         top = self.path("products")
-        for d in sorted(os.listdir(top)) if os.path.isdir(top) else []:
-            rel = f"products/{d}/image.toml"
+        names = [f"products/{d}/image.toml" for d in sorted(os.listdir(top))] if os.path.isdir(top) else []
+        for rel in (["image.toml"] if self.project else []) + names:
             if os.path.isfile(self.path(rel)):
                 p = self.gen.load_toml(self.path(rel)).get("product", {})
                 found[rel] = p
                 first.add(p.get("first_stage"))
         return {k: v for k, v in found.items() if k not in first}
 
-    def find_base(self, name):
-        for rel, p in self.bases().items():
-            if name in (rel, p.get("name"), os.path.dirname(rel)):
+    def find_base(self, name=None):
+        """name: as its image.toml or the folder is called; without one, the only firmware there is"""
+        bases = self.bases()
+        if name is None and len(bases) == 1:
+            return next(iter(bases))
+        for rel, p in bases.items():
+            if name and name in (rel, p.get("name"), os.path.dirname(rel)):
                 return rel
-        raise Refused([f"There is no firmware called {name}. There are: "
-                       + ", ".join(p.get("name", k) for k, p in self.bases().items())])
+        raise Refused([(f"There is no firmware called {name}." if name else "Say which firmware.") + " There are: "
+                       + (", ".join(p.get("name", k) for k, p in bases.items()) or "none")])
+
+    def is_main(self, part, product, base):
+        """the firmware's own program: [product] main names it; an image.toml without that line has it in its own folder"""
+        main = product["product"].get("main")
+        return part.name == main if main else part.layer == "product" and part.dir.rstrip("/") == os.path.dirname(base)
 
     def parts(self, product):
         out = []
         for d in product.get("product", {}).get("components", []):
-            m = self.gen.load_toml(self.path(d, "component.toml"))
+            m = self.gen.load_toml(os.path.join(self.file(d), "component.toml"))
             about = m.get("about", {})
             name = m["component"]["name"]
             out.append(Part(name, d, m, str(about.get("title", name)), str(about.get("text", ""))))
@@ -239,18 +273,18 @@ class Builder:
         """Apply a choice and check it with the build's own rules. full: provenance and licences too."""
         base = self.find_base(choice.base)
         product = self.gen.load_toml(self.path(base))
-        choice = Choice(base, choice.name or product["product"]["name"] + "-custom", list(dict.fromkeys(choice.without)))
+        choice = Choice(base, choice.name or product["product"]["name"][:17] + "-custom", list(dict.fromkeys(choice.without)))
         reasons = []
         if not NAME.fullmatch(choice.name):
             reasons.append(f"The name {choice.name!r} won't do: 1 to 24 characters a-z, 0-9 and -, a letter first.")
-        elif choice.name in {os.path.basename(os.path.dirname(b)) for b in self._image_dirs()}:
-            reasons.append(f"The name {choice.name} belongs to a firmware of the repository: choose another.")
+        elif choice.name in {self.build_name(b) for b in self._image_dirs()}:
+            reasons.append(f"The name {choice.name} belongs to a firmware that is there already: choose another.")
         parts = self.parts(product)
         known = {p.name: p for p in parts}
         for n in choice.without:
             if n not in known:
                 reasons.append(f"{n} is not in this firmware, so it can't be left out.")
-            elif known[n].layer == "product" and known[n].dir.rstrip("/") == os.path.dirname(base):
+            elif self.is_main(known[n], product, base):
                 reasons.append(f"{known[n].title} can't be left out: it is this firmware's own program.")
             elif n in product["product"].get("joined", []):
                 reasons.append(f"{known[n].title} can't be left out: this firmware always has it.")
@@ -278,15 +312,18 @@ class Builder:
             f = os.path.join(d, "image.toml")
             with open(f, "w", encoding="utf-8") as o:
                 o.write(to_toml(product))
-            soc, board, comps, prod, dirs = self.gen.load_product(f, self.root)
+            soc, board, comps, prod, dirs = self._load(f)
         cfg = None
         try:
             cfg = self.gen.resolve(soc, board, comps, prod)
             errs = self._hardware(soc, board, comps, prod, dirs)[0]
             if full:
-                errs += self.gen.check_provenance(comps, dirs, self.root, self.gen.load_registry(self.root))
-                with open(self.path("NOTICE"), encoding="utf-8") as o:
-                    errs += self.gen.notice_missing(o.read(), comps)
+                every, where = self.gen.with_app_parts(comps, dirs)     # (parts that only an app names count too)
+                errs += self.gen.check_own_lines(prod, comps)
+                errs += [e for c in every[len(comps):] for e in self.gen.check_manifest_provenance(c["component"])]
+                errs += self.gen.check_provenance(every, where, self.root, self.gen.load_registry(self.root))
+                with open(os.path.join(self.root, "NOTICE"), encoding="utf-8") as o:
+                    errs += self.gen.notice_missing(o.read(), every)
             if errs:
                 raise self.gen.GenError(errs)
         except self.gen.GenError as e:
@@ -301,9 +338,10 @@ class Builder:
 
     def _image_dirs(self):
         out = list(self.bases())
-        for top in ("products", "tests/images"):
-            if os.path.isdir(self.path(top)):
-                out += [f"{top}/{d}/image.toml" for d in os.listdir(self.path(top))]
+        for home in {self.home, self.root}:      # (a project's first stage can be one of MUNIX's)
+            for top in ("products", "tests/images"):
+                if os.path.isdir(os.path.join(home, top)):
+                    out += [f"{top}/{d}/image.toml" for d in os.listdir(os.path.join(home, top))]
         return out
 
     def headers(self, comps, dirs):
@@ -403,15 +441,17 @@ class Builder:
             return self.ready.source
         if self._source is None:
             h = hashlib.sha256()
-            for d, dirs, files in os.walk(self.root):
-                dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS)
-                for n in sorted(files):
-                    f = os.path.join(d, n)
-                    if os.path.islink(f) or not os.path.isfile(f):
-                        continue
-                    with open(f, "rb") as o:
-                        data = o.read()
-                    h.update(f"{os.path.relpath(f, self.root)}\0{len(data)}\0".encode() + data)
+            for top, skip in [(self.root, SKIP_DIRS)] + ([(self.project, SKIP_OWN)] if self.project else []):
+                h.update(b"\0")
+                for d, dirs, files in os.walk(top):
+                    dirs[:] = sorted(x for x in dirs if x not in skip and os.path.join(d, x) != (self.project and self.root))
+                    for n in sorted(files):
+                        f = os.path.join(d, n)     # (.git is a file where MUNIX is a submodule)
+                        if n == ".git" or os.path.islink(f) or not os.path.isfile(f):
+                            continue
+                        with open(f, "rb") as o:
+                            data = o.read()
+                        h.update(f"{os.path.relpath(f, top)}\0{len(data)}\0".encode() + data)
             try:
                 gcc = os.environ.get("CROSS", "arm-none-eabi-") + "gcc"
                 h.update(subprocess.run([gcc, "--version"], capture_output=True).stdout)
@@ -441,8 +481,9 @@ class Builder:
             if os.path.exists(f):
                 os.remove(f)
         before = self.source_id()
+        rules = [] if os.path.isfile(self.path("Makefile")) else ["-f", os.path.relpath(os.path.join(self.root, "project.mk"), self.home)]
         try:
-            r = subprocess.run(["make", f"-j{JOBS}", f"PRODUCT={product}"], cwd=self.root, capture_output=True, text=True)
+            r = subprocess.run(["make", *rules, f"-j{JOBS}", f"PRODUCT={product}"], cwd=self.home, capture_output=True, text=True)
         except OSError as e:
             raise Refused([f"make could not be started: {e.strerror}"])
         if r.returncode:
@@ -467,13 +508,13 @@ class Builder:
         def read(p):
             if p in made:
                 return made[p]
-            with open(self.path(p), "rb") as f:
+            with open(self.file(p), "rb") as f:
                 return f.read()
         return "image.ld", read
 
     def _assemble(self, product, name):
         """What `make` does, from ready-made parts: build/<name>/ gets the program, its map and the files it stores."""
-        soc, board, comps, prod, dirs = self.gen.load_product(self.path(product), self.root)
+        soc, board, comps, prod, dirs = self._load(self.path(product))
         cfg = self.gen.resolve(soc, board, comps, prod)
         errs, devices = self._hardware(soc, board, comps, prod, dirs)
         if errs:
@@ -586,7 +627,7 @@ class Builder:
 
     def build_base(self, base):
         base = self.find_base(base)
-        self._make(base, os.path.basename(os.path.dirname(base)))
+        self._make(base, self.build_name(base))
 
     def build(self, res, advise=True, image=True):
         """compile the choice, or join it from ready-made parts; returns the image's path"""
@@ -617,7 +658,7 @@ class Builder:
 
     def _vars(self, res, build):
         """the build's own list of what goes into the image (gen.py's sources.mk), for the files in build/<build>"""
-        text = self.gen.emit_sources_mk(res.cfg, res.dirs, self.root, None, self.path("build", build, "gen"))
+        text = self.gen.emit_sources_mk(res.cfg, res.dirs, self.root, None, self.path("build", build, "gen"), project=self.project)
         return dict(re.findall(r"^(GEN_\w+) := ?(.*)$", text, re.M))
 
     def _store(self, v, build):
@@ -628,12 +669,12 @@ class Builder:
 
     def _elfs(self, v, build):
         first = v["GEN_FIRST"].strip()
-        fd = os.path.basename(os.path.dirname(first)) if first else ""
+        fd = self.build_name(first) if first else ""
         return f"build/{build}/{build}.elf", f"build/{fd}/{fd}.elf" if first else None
 
     def join(self, res, out, build=None):
         """Make the image with tools/mkimage.py alone from the parts of the base's build (default) or of `build`."""
-        build = build or os.path.basename(os.path.dirname(res.choice.base))
+        build = build or self.build_name(res.choice.base)
         v = self._vars(res, build)
         elf, first = self._elfs(v, build)
         args = ["build", "--elf", self.path(elf), "--out", os.path.abspath(out),
@@ -654,7 +695,7 @@ class Builder:
         """What each limit has left, from the finished build of the choice or of its base. Storage, memory taken all
         the time and memory taken while something is open are separate limits. image: the choice's finished image, if there
         is one already; without it the storage is found by putting one together."""
-        base = os.path.basename(os.path.dirname(res.choice.base))
+        base = self.build_name(res.choice.base)
         own = self.is_built(res.choice.name) and self._built_manifest(res)
         build, joined = (res.choice.name, True) if own else (base, self.joinable(res))
         im, m = res.cfg.image, self.mkimage
@@ -738,7 +779,7 @@ class Builder:
     def file_sizes(self, base):
         """{part name: bytes in the slot} of the parts that are files of their own"""
         res = self.resolve(Choice(base, "check", []), full=False)
-        build = os.path.basename(os.path.dirname(res.choice.base))
+        build = self.build_name(res.choice.base)
         by = {}
         for p in res.parts:
             by[("app", p.manifest.get("app", {}).get("file"))] = p.name
