@@ -8,6 +8,7 @@ name = "soc-rknanod-uart"
 layer = "soc-driver"
 origin = "own"
 licence = "GPL-2.0-only"
+helper = true
 provides = ["uart"]
 requires = ["port-soc", "kernel"]
 drives = ["uart1"]

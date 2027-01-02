@@ -8,6 +8,7 @@ name = "board-ap30-radio"
 layer = "board"
 origin = "own"
 licence = "GPL-2.0-only"
+helper = true
 provides = ["radio"]
 requires = ["uart", "port-soc", "board"]
 drives = ["bluetooth"]

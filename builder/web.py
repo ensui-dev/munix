@@ -34,8 +34,8 @@ def choosable(b, base, names, can):
             users = [n for n in names if n in can]
             if not _goes(b, base, [q, *users]):
                 continue
-            for w in users:                     # (all others stay out: only w can be the one that wants q)
-                if not _goes(b, base, [q, *(n for n in users if n != w)]):
+            for w in users:                     # (all others stay out but what w is known to need: only q can be missing)
+                if not _goes(b, base, [q, *(n for n in users if n != w and n not in needs.get(w, []))]):
                     needs.setdefault(w, []).append(q)
             can.add(q)
             found = True

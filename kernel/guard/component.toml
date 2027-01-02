@@ -10,5 +10,6 @@ origin = "own"
 licence = "GPL-2.0-only"
 provides = ["kernel-guard"]
 requires = ["kernel"]
+helper = true                                    # of no use alone: a product's part says what it watches
 sources = ["src/guard.c"]
 include = ["include"]

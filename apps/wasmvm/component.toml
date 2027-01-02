@@ -13,6 +13,10 @@ sources = ["vm.c", "wasm.c", "../../sdk/src/crt0.c", "../../sdk/src/libc.c"]
 include = ["."]
 ldscript = "../../sdk/app.ld"
 
+[about]
+title = "WebAssembly apps"
+text = "Runs apps made as WebAssembly. Every memory access is checked: an app reaches only its own memory and what it was lent."
+
 [app]
 file = "wasmvm"
 name = "WebAssembly VM"

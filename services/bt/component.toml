@@ -8,6 +8,7 @@ name = "service-bt"
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
+helper = true
 provides = ["bt"]
 sources = ["bt.c", "known.c"]
 include = ["include"]

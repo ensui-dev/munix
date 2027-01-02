@@ -8,6 +8,7 @@ name = "service-btsound"
 layer = "service"
 origin = "own"
 licence = "GPL-2.0-only"
+helper = true
 provides = ["btsound"]
 requires = ["bt", "sdk-headers"]
 sources = ["btsound.c"]

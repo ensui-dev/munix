@@ -221,6 +221,10 @@ class Choosable(unittest.TestCase):
         self.assertEqual(can, {"a", "b", "c"})
         self.assertEqual({k: sorted(v) for k, v in needs.items()}, {"a": ["b", "c"], "b": ["c"]})
 
+    def test_needs_only_its_own(self):
+        can, needs = self.offered({"watch": ["helper"], "lists": ["songs"]}, ["helper", "songs", "watch", "lists"])
+        self.assertEqual((can, needs), ({"helper", "songs", "watch", "lists"}, {"watch": ["helper"], "lists": ["songs"]}))
+
     def test_needed_by_the_firmware(self):
         can, needs = self.offered({"a": ["b"]}, ["a", "b"], base=["b"])
         self.assertEqual((can, needs), ({"a"}, {}))
