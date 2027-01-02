@@ -10,7 +10,7 @@
  * (tools/gen_mp3_tables.py). No code from any other decoder.
  *
  * Integer only (Cortex-M3, no FPU): spectral values Q26, transform kernels Q30 / Q31, 64-bit accumulation in the
- * transforms for now (the hot paths will move to 32-bit kernels and the SoC's IMDCT / SYNTH accelerators later).
+ * transforms for now (the SoC's IMDCT / SYNTH accelerators aren't used).
  *
  * Gapless: a Xing / Info frame is not audio; its LAME extension gives the encoder delay and padding, and the decoder
  * trims delay + 529 samples (its own filterbank delay) at the start and the padding at the end.

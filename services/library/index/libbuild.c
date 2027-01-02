@@ -259,6 +259,7 @@ static __attribute__((noinline)) int old_song(struct lb *b, struct old *o, const
 }
 
 /* ---- songs */
+static uint32_t final_at(const struct lb *b, uint32_t ents);
 struct songs { struct ix_s rec, text; struct run file, ents, refs; uint32_t n; };
 
 /* where everything goes: worked out from the count and the card's room alone, so the same again when a saved state goes on */
@@ -495,8 +496,10 @@ static int name_entry(struct lb *b, struct songs *o, unsigned kind, uint64_t h, 
 }
 
 /* is there room for one more song with four new names, and for all the parts to come? */
+static uint32_t sort_room(const struct lb *b, uint32_t n, uint32_t ents);
 static int fits(const struct lb *b, const struct songs *o, uint32_t n)
 {
+    if (!sort_room(b, b->kinds[ARTIST] + 2u, o->ents.n + 4u)) return 0;
     uint32_t all = (o->text.end - b->w.part[LI_TEXTS].at) * 512u, ents = o->ents.n + 4u;
     uint32_t need = 5u * 64u + (different(b, o->ents.n) + 4u) * NAME_BYTES + (n + 1u) * SONG_BYTES + REST_BYTES;
     return n < b->cap && ents <= b->ents_cap && all > need && o->text.bytes < all - need &&
@@ -607,6 +610,7 @@ static __attribute__((noinline)) int songs(struct lb *b, struct songs *o, int al
     b->m.songs = n;
     b->m.left_out = total - n;
     b->ents = o->ents.n;
+    b->fin_at = final_at(b, b->ents);            /* (layout's was for the most there could be) */
     o->n = n;
     if (n != saved && (e = save(b, o, AT_SONGS)) != LB_OK) return e;
     if ((e = run_end(b, &o->file, COL_KEY)) != LB_OK || (e = run_end(b, &o->refs, sizeof(struct refs))) != LB_OK || (e = run_end(b, &o->ents, sizeof(struct ent))) != LB_OK ||
@@ -680,10 +684,25 @@ static int name_out(void *ctx, uint32_t row, uint32_t num, const uint8_t *key)
     return ix_err(ix_put(&n->out, &o, sizeof o));
 }
 
-static void sort_begin(struct lb *b, const struct xs_io *io)
+/* n: how many at most. An area has room for an entry a song. Artists can be more, for a song may bring two (M-203): then the two
+   areas are one, and the other lies behind the names' entries. 0: no room for it */
+static uint32_t final_at(const struct lb *b, uint32_t ents)      /* the entries' final numbers: at the end of the scratch space */
 {
-    xs_begin(&b->s, io, b->scratch, b->scratch + b->sort_area, b->sort_area, b->buf, extra(b));
+    return (b->save_at ? b->save_at : b->scratch + b->scratch_n) - (ents + 255u) / 256u;
+}
+static uint32_t sort_room(const struct lb *b, uint32_t n, uint32_t ents)
+{
+    uint32_t need = xs_sectors(n), from = b->ents_at + (ents + 31u) / 32u, to = final_at(b, ents);
+    if (need <= b->sort_area) return b->scratch + b->sort_area;
+    return need <= 2u * b->sort_area && from <= to && need <= to - from ? from : 0;
+}
+static int sort_begin(struct lb *b, const struct xs_io *io, uint32_t n)
+{
+    uint32_t second = sort_room(b, n, b->ents), need = xs_sectors(n);
+    if (!second) return LB_EROOM;
+    xs_begin(&b->s, io, b->scratch, second, need > b->sort_area ? need : b->sort_area, b->buf, extra(b));
     forget(b);
+    return LB_OK;
 }
 
 /* the names of a kind in order, or the songs by title */
@@ -695,8 +714,8 @@ static __attribute__((noinline)) int names(struct lb *b, const struct xs_io *io,
     const struct nm_io no = { name_more, name_cmp, name_out, &o };
     uint8_t key[XS_KEY];
     char s[TAGS_LIB_TEXT];
-    int e;
-    sort_begin(b, io);
+    int e = sort_begin(b, io, titles ? n : b->kinds[kind]);
+    if (e) return e;
     for (uint32_t i = 0; i < n; i++) {
         uint32_t place;
         uint64_t h = 0;
@@ -783,7 +802,8 @@ static int look(struct lb *b, unsigned r, uint32_t bufn, uint32_t i, int albums,
 static int sort_songs(struct lb *b, const struct xs_io *io, unsigned order)
 {
     uint32_t x = extra(b);
-    sort_begin(b, io);
+    int e = sort_begin(b, io, b->m.songs);
+    if (e) return e;
     for (uint32_t i = 0; i < b->m.songs; i++) {
         struct whose w;
         struct lib_song s;
@@ -913,8 +933,8 @@ static __attribute__((noinline)) int by_file(struct lb *b, const struct xs_io *i
 {
     struct ix_s out;
     uint32_t n = b->m.songs, x = extra(b);
-    int e;
-    sort_begin(b, io);
+    int e = sort_begin(b, io, n);
+    if (e) return e;
     for (uint32_t i = 0; i < n; i++) {
         const struct lib_rec *r = get(b, 0, x, ix_part_sector(&b->w, LI_SONGS), i, sizeof *r);
         if (!r) return b->err;

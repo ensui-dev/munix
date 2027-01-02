@@ -823,6 +823,27 @@ int main(int argc, char **argv)
     }
     CHECK(second > 3);
     alike = 1;
+    what = "more artists' entries than songs";   /* (M-203) */
+    for (int n = 50; n <= 10000; n = n * 3 / 2 < 2000 ? n * 3 / 2 : n < 10000 ? 10000 : n + 1)
+        for (int o = 0; o < 4; o++) {
+            uint32_t size = n == 10000 ? LF_MIN : ((uint32_t)n + (uint32_t)n / 8u + 749u) / 750u * 1024u;
+            uint32_t least = size - 1u - 2u * LF_COPY(size);
+            card(LF_COPY(size), o & 1 ? least : n == 10000 ? 4u * least : 6000u);
+            clear();
+            for (int i = 0; i < n; i++) {
+                char t[40];
+                snprintf(t, sizeof t, "f%d.mp3", i);
+                struct tags_lib *l = &add_file(0, t)->t.text;
+                snprintf(l->title, 64, "t%d", i);
+                snprintf(l->artist, 64, "artist %d", o & 2 ? i * 37 % 50 : i);
+                snprintf(l->album_artist, 64, "band %d", o & 2 ? i * 41 % 60 : i);
+                snprintf(l->album, 64, "al %d", i % 90);
+            }
+            volume();
+            CHECK(build(0) == LB_OK);
+            verify();
+            CHECK(b.kinds[0] > m.songs && m.left_out <= (o & 1 && n < 10000 ? (uint32_t)n / 10u : 0u));
+        }
     what = "the internal volume's size";
     card(128, 128);
     tidy(100, 12, 0);

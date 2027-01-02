@@ -52,7 +52,7 @@ int eq_set_block(const void *block, uint32_t len)
  * M-180 peaking bands take less and shelves about as much.
  * 30 % keeps five bands at 44.1 and 48 kHz; the player may give less for a costlier decoder (env->dsp_permille:
  * Opus 24 %, four bands). With more bands than fit at the current rate, the bands with the smallest gain are left out
- * (eq_st.skipped). DSD leaves no time (env->heavy): no bands. */
+ * (eq_st.skipped). DSD128 leaves no time (env->heavy): no bands. */
 #define EQ_BUDGET_PERMILLE 300u
 #define EQ_FIXED_PERMILLE 24u
 #define EQ_CYCLES 54u
@@ -101,7 +101,7 @@ int eq_params(const struct player_dsp_env *env, void *out, uint32_t max)
         b[used++] = b[i];
     }
     p->nbands = used;
-    /* the preamp makes room for the bands' boosts; a stream that leaves no time for any band (DSD: env->heavy)
+    /* the preamp makes room for the bands' boosts; a stream that leaves no time for any band (DSD128: env->heavy)
        gets none either, so it is not made quieter for an EQ that does not run (ap30emu: Loudness took 5.1 dB off
        an Opus file) */
     p->pre = used || (pre && !env->heavy) ? eq_preamp(pre) : PEQ_ONE;

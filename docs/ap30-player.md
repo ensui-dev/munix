@@ -26,7 +26,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   The stage is a part of the store too (`peq.mmod`), read into core B's memory each time core B starts. Without it the music plays
   without the EQ, and the setting says "failed". Beside stereo FLAC with more than
   16 bits above 96 kHz there is time for one band, as long as the chip's FLAC filter (HIFIACC) works; if it fails, the EQ goes off
-  for such files, in the middle of a song too (M-187). For DSD it is always off.
+  for such files, in the middle of a song too (M-187). Beside DSD64 there is time for two
+  bands; for DSD128 it is off.
 * **The power manager** (`services/power`, as T15):
   * Power's short press switches the screen off and on; held alone for 2 s it switches the player off (below; the
     hardware's own cut comes at about 8 s and saves nothing);
@@ -168,8 +169,9 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   96; blocks of 8,192 samples and order 32 throughout among them) play without gaps and exact from the first sample. If the filter
   stops answering, one block (4,096 samples in the test) is silent and the CPU decodes from there on; the heaviest files can then
   drop out (M-186). The player itself has not been run on a device with the filter on.
-* **Known limit (M-201): DSD128 drops out.** Core B at 100 MHz decodes it more slowly than it plays (M12a's device run: 98 %, with
-  underruns). DSD64 plays, at 86 %.
+* **DSD (M-201):** DSD64 takes 58 % of core B at 100 MHz, 84 % with two bands of the EQ, and DSD128 83 %; none of them has a gap in
+  ap30emu. On the device (the M12a image, 2027-01-01): 59 % and 84 to 85 %, no underrun, also with the EQ; clean to the ear (listened to with the EQ flat). With
+  the filters before, DSD64 took 86 % and DSD128 dropped out.
 
 * **Memory watch (`products/ap30-player/guard`, since 2026-12-30):** `kernel/guard` looks at the player's code, read-only data
   and vector table, 4 KiB every 100 ms, and at every task's record each time. Damage ends in a restart that goes on with
@@ -426,8 +428,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 d3e084aca1c253641de46141cd7a2cf29db8cf345c5e46cceb9b6628aa4c4fa5. The version of 8e4d7b4
-(2027-01-01) is aba1dbc4f2751dda54b3b8ba1dce7320c883d526d52f0e637e701c711264f8cf; its own page named an older sum by mistake.
+Image sha256 736bac0e7eb9dd9511b5249f22a0f72df0fd1fc5cf3ed2a2ee72f7c51f5b7fd7. The version of f475d31
+(2027-01-01) is bd422ed9d63b6f9e570b13d6e9a8edead5d2d4c39724d1d0d4a60e494a783df3; its own page named an older sum by mistake.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

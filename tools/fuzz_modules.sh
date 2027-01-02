@@ -119,9 +119,10 @@ for m in $MODS; do
     w=$OUT/$m
     mkdir -p "$w/seeds" "$w/corpus"
     case $m in
-        wav) ext=wav ;; flac) ext=flac ;; mp3) ext=mp3 ;; dsd) ext='d?f' ;; opus) ext=opus ;; *) ext='*' ;;
+        wav) ext=wav ;; flac) ext=flac ;; mp3) ext=mp3 ;; dsd) ext='dsf dff' ;; opus) ext=opus ;;
+        *) echo "no seed files known for $m" >&2; exit 2 ;;
     esac
-    cp "$OUT"/seedsrc/*."$ext" "$w/seeds/" 2>/dev/null || true
+    for x in $ext; do cp "$OUT"/seedsrc/*."$x" "$w/seeds/"; done      # none there: cp fails, and the run stops (M-207)
     "$CLANG" -std=c11 -g -O1 -fwrapv -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
         $build tests/host/fuzz_module.c -o "$w/fuzz_$m"
     echo "== $m: ${SECS} s"

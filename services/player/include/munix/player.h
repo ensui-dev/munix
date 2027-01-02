@@ -46,7 +46,7 @@ struct player_mod { const uint8_t *start, *end; uint32_t size; };
 struct player_dsp_env {
     uint32_t fs;                                /* the output rate */
     uint32_t coreb_hz;                          /* core B's clock */
-    int heavy;                                  /* 1: core B decodes DSD and has little time left (design review A5) */
+    int heavy;                                  /* 1: core B has no time left beside the decoder (DSD128) */
     uint32_t dsp_permille;                      /* the share of core B the stages may take, chosen by the player from
                                                    the decoder's cost (Opus: less); 0: the stage's own default */
 };
@@ -67,7 +67,7 @@ struct player_dsp {
 /* player_stats.dsp_off: why the stages run less than chosen. The app ABI's PL_DSPOFF_* (munix/svc_player.h) are the
    same numbers, checked where both are seen (the player's app service) */
 #define PLAYER_DSPOFF_NONE   0u                 /* all that is chosen runs */
-#define PLAYER_DSPOFF_FORMAT 1u                 /* this file's format leaves no time for them (DSD) */
+#define PLAYER_DSPOFF_FORMAT 1u                 /* this file's format leaves no time for them (DSD128) */
 #define PLAYER_DSPOFF_BUDGET 2u                 /* some left out for time (a costlier decoder: Opus; a high rate) */
 #define PLAYER_DSPOFF_MISSING 3u                /* a stage couldn't be loaded, whatever is chosen */
 /* for the app servers: stage i's id, its settings' size and whether it runs (PL_DSP_ON); -1 past the last */

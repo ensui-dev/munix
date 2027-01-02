@@ -48,7 +48,7 @@ enum { PL_OPEN_OK = 0, PL_OPEN_VOLUME,  /* its volume can't be read */
        PL_OPEN_FOLDER };                /* the folder can't be read */
 /* struct pl_status dsp_off: why the EQ runs fewer bands than chosen for the file playing, or none */
 enum { PL_DSPOFF_NONE = 0,              /* the chosen bands run (or none are chosen) */
-       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD, and stereo FLAC with more
+       PL_DSPOFF_FORMAT,                /* this format leaves core B no time for them (today DSD128, and stereo FLAC with more
                                            than 16 bits above 96 kHz while HIFIACC is off or failed) */
        PL_DSPOFF_BUDGET,                /* some left out for time (a costlier decoder, today Opus; a high rate) */
        PL_DSPOFF_MISSING };             /* core B's half couldn't be loaded: none runs, whatever is chosen */

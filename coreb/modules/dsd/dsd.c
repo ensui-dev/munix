@@ -2,7 +2,7 @@
 /* Copyright (c) the MUNIX contributors */
 /*
  * DSD decoder module (core B; include/munix/coreb_module.h): DSF and DSDIFF files to PCM at 88.2 kHz (96 kHz for
- * the 48 kHz family), the rate the AP30 produces exactly (MUNIX specs audio.md: 176.4 kHz runs 0.68 % fast).
+ * the 48 kHz family), a rate the AP30 produces exactly (MUNIX specs audio.md).
  *
  * File formats, from their published specifications:
  *   DSF (Sony, "DSF File Format Specification" 1.01), little-endian: a "DSD " chunk (28 bytes), a "fmt " chunk
@@ -17,24 +17,24 @@
  *   Accepted: raw DSD (DST-compressed DSDIFF is refused), 1-2 channels, 64 or 128 x 44.1 / 48 kHz. DSD256 is
  *   refused until its cost is measured (docs/design_review.md A5).
  *
- * Conversion (filters from tools/dsdfilt.py, dsd_coef.h; Kaiser-window designs, 110 dB, flat to 20 kHz, nothing
- * aliased into 0 .. 20 kHz): per channel
- *   S1: the 1-bit stream through a 152-tap (DSD64) or 136-tap (DSD128) FIR decimating by 16, to 176.4 kHz (DSD64)
- *       or 352.8 kHz (DSD128). Computed with byte tables: tab[k][b] is the filter's response to the 8 bits of byte b
- *       at distance k bytes, so an output is one table lookup per 8 taps and no multiply. The tables are built at
- *       open() for the stream's bit order.
- *   S2 (DSD128 only): half-band, 27 taps (7 multiplies after folding), 352.8 -> 176.4 kHz.
- *   S3: half-band, 35 taps (9 multiplies), 176.4 -> 88.2 kHz.
+ * Conversion (filters from tools/dsdfilt.py, dsd_coef.h: flat to 20 kHz, what aliases into 0 .. 20 kHz 110 dB down or
+ * more; the tool's head says why they are so short): per channel
+ *   S1: the 1-bit stream through a 76-tap (DSD64) or 156-tap (DSD128) FIR decimating by 16 or 32, to 176.4 kHz. Computed
+ *       with byte tables, the filter's response to the 8 bits of a byte at each distance, so an output is one table
+ *       entry per 8 taps and no multiply. A byte counts in five outputs; its shares in them lie together in the table, so
+ *       it is looked up once and read in a row. The tables are built at open() for the stream's bit order.
+ *   S2: half-band, 23 taps (6 multiplies after folding), 176.4 -> 88.2 kHz.
+ *   EQ: 7 taps (4 multiplies) at 88.2 kHz, for the treble S1 and S2 take off.
  * Gain: a stream of all ones is full scale (int32 range); SA-CD's 0 dB (50 % modulation) is -6 dBFS, its
  * allowed peaks (+3 dB) are -3 dBFS, so nothing clips. Output: int32 per sample, MSB-aligned.
  *
  * Gapless: a stream gives exactly its sample count / decimation frames, and output frame k is the filters' output
- * after k frames of input, so the output lags the music by the chain's delay (11 frames for DSD64, 13 for DSD128,
- * ~0.13 ms). When the executive says a stream continues the previous one (module ABI 1.3, svc->continues) and the
+ * after k frames of input, so the output lags the music by the chain's delay (10 frames,
+ * ~0.12 ms). When the executive says a stream continues the previous one (module ABI 1.3, svc->continues) and the
  * previous one ended cleanly at the same rate and channel count, the filters keep their state: the delayed tail of
  * the previous file comes out at the start of this one and the join is sample-exact (only bytes past the last whole
  * output frame, < 4 x m per channel, are dropped). Otherwise the filters start from DSD silence (the idle pattern
- * 0x69): a stream starts with the filters' rise from silence, and the last ~0.13 ms of a file that nothing continues
+ * 0x69): a stream starts with the filters' rise from silence, and the last ~0.12 ms of a file that nothing continues
  * stays in the filters.
  *
  * All state is in this module's data slot.
@@ -46,40 +46,36 @@
 #define HOT __attribute__((optimize("O2")))
 #define OUT_MAX 256u                            /* output frames per decode step */
 #define M_MAX 2u                                /* DSD128 */
-#define NT1 (DSD_S1_TAPS_1 / 8u)                /* byte tables, DSD64 */
-#define NT2 (DSD_S1_TAPS_2 / 8u)
-#define NT_MAX (NT1 > NT2 ? NT1 : NT2)
+#define REACH 5u                                /* outputs of S1 a byte counts in */
+#define NB(m) (2u * (m))                        /* S1: new bytes per output */
+#define NT(m) (REACH * NB(m))                   /* S1's taps in bytes */
 #define BYTES_MAX (OUT_MAX * 4u * M_MAX)        /* input bytes per channel per step: 4 x m per output frame */
-#define H1 (NT_MAX - 1u)                        /* byte history kept in front of the new bytes */
+#define H1 (NT(M_MAX) - 1u)                     /* byte history kept in front of the new bytes */
 #define H2 (DSD_S2_TAPS - 1u)
-#define H3 (DSD_S3_TAPS - 1u)
+#define H3 (DSD_EQ_TAPS - 1u)
 #define NSIDE2 (sizeof dsd_s2_side / sizeof dsd_s2_side[0])
-#define NSIDE3 (sizeof dsd_s3_side / sizeof dsd_s3_side[0])
 #define STAGE 8192u                             /* one DSF block group (2 x 4096) or interleaved DSDIFF bytes */
-/* the chain's delay in output frames, rounded (worked in tenths of a frame): S1 delays (taps - 1) / 2 bits (32 or
- * 64 bits a frame), a half-band (taps - 1) / 2 samples (2 or 4 a frame). DSD64 10.9 -> 11, DSD128 12.8 -> 13. */
-#define DELAY64 (((DSD_S1_TAPS_1 - 1u) * 5u / 32u + (H3 / 2u) * 5u + 5u) / 10u)
-#define DELAY128 (((DSD_S1_TAPS_2 - 1u) * 5u / 64u + (H2 / 2u) * 10u / 4u + (H3 / 2u) * 5u + 5u) / 10u)
+/* the chain's delay in output frames, rounded (worked in tenths of a frame): S1 delays (taps - 1) / 2 bits (32 x m
+ * bits a frame), the half-band (taps - 1) / 2 samples (2 a frame), EQ 3: 9.7 */
+#define DELAY(taps, m) ((((taps) - 1u) * 5u / (32u * (m)) + (H2 / 2u) * 5u + (H3 / 2u) * 10u + 5u) / 10u)
 #define WARM 48u                                /* output frames decoded and dropped before a seek target */
 #define SILENCE 0x69u                           /* DSD idle pattern: equal ones and zeros, nothing below 300 kHz */
 #define BASE44 2822400u
 #define BASE48 3072000u
 
-_Static_assert(DSD_S2_TAPS % 4u == 3u && DSD_S3_TAPS % 4u == 3u, "half-band lengths");
-_Static_assert(NSIDE2 == (DSD_S2_TAPS + 1u) / 4u && NSIDE3 == (DSD_S3_TAPS + 1u) / 4u, "half-band sides");
-_Static_assert(DSD_S1_TAPS_1 % 8u == 0u && DSD_S1_TAPS_2 % 8u == 0u, "S1 in whole bytes");
-_Static_assert(DELAY64 == 11u && DELAY128 == 13u, "the delays documented above");
-_Static_assert(WARM > 2u * (DELAY128 + 1u), "warm-up covers the filters' memory");
+_Static_assert(DSD_S2_TAPS % 4u == 3u && NSIDE2 == (DSD_S2_TAPS + 1u) / 4u, "half-band length and side");
+_Static_assert(DSD_S1_TAPS_1 == 8u * NT(1u) && DSD_S1_TAPS_2 == 8u * NT(2u), "S1 in whole outputs' bytes");
+_Static_assert(DELAY(DSD_S1_TAPS_1, 1u) == 10u && DELAY(DSD_S1_TAPS_2, 2u) == 10u, "the delay documented above");
+_Static_assert(WARM > 2u * (10u + 1u), "warm-up covers the filters' memory");
 
 static const struct coreb_svc *svc;
-static int32_t tab[NT_MAX][256];
+static int32_t tab[256u * NT(M_MAX)];           /* [byte * NT(m) + place among the new bytes, 0 the newest, * REACH + output] */
 static uint8_t inb[2][H1 + BYTES_MAX];
-static int32_t b1[2][H2 + OUT_MAX * 4u];      /* DSD128: S1 output, 352.8 kHz */
-static int32_t b2[2][H3 + OUT_MAX * 2u];      /* S3 input, 176.4 kHz */
+static int32_t b1[2][H2 + OUT_MAX * 2u];        /* S2 input, 176.4 kHz */
 static uint8_t stage[STAGE];
-static int32_t y[OUT_MAX];                      /* S3's output of one channel (the executive's stack is 4 KiB) */
+static int32_t b2[2][H3 + OUT_MAX];             /* EQ input, 88.2 kHz */
 
-static uint8_t is_dsf, lsb_first, channels, m, nt;
+static uint8_t is_dsf, lsb_first, channels, m;
 static uint8_t tab_m, tab_lsb;                  /* what tab[] was built for (0 = nothing yet) */
 static uint32_t block;                          /* DSF: bytes per channel per block */
 static uint32_t data_start;                     /* stream offset of the first data byte */
@@ -114,6 +110,7 @@ static void build_tables(void)
     if (tab_m == m && tab_lsb == lsb_first)
         return;
     /* byte k back from the newest holds bits at taps 8k .. 8k + 7, its last bit in time at tap 8k */
+    const unsigned nb = NB(m), nt = NT(m);
     for (unsigned k = 0; k < nt; k++)
         for (unsigned b = 0; b < 256u; b++) {
             int32_t s = 0;
@@ -122,7 +119,7 @@ static void build_tables(void)
                 int32_t c = h[8u * k + 7u - j];
                 s += bit ? c : -c;
             }
-            tab[k][b] = s;
+            tab[b * nt + k % nb * REACH + k / nb] = s;
         }
     tab_m = m;
     tab_lsb = lsb_first;
@@ -283,7 +280,6 @@ static int dsd_open(const struct coreb_svc *s, struct coreb_stream_info *info)
         return COREB_DEC_EFORMAT;
     }
     m = (uint8_t)mul;
-    nt = (uint8_t)(m == 1u ? NT1 : NT2);
     int carry = ended_clean && svc->abi >= 0x00010003u && svc->continues && svc->continues() && m == prev_m &&
                 channels == prev_ch && rate == prev_rate;
     ended_clean = 0;
@@ -367,46 +363,60 @@ static int take_bytes(uint32_t n)
     return 1;
 }
 
-/* S1: n outputs, 2 bytes per output; in = the newest byte of the first output's window */
-#define LK(k) t[(k) * 256 + in[-(k)]]
-static HOT void s1_run(const uint8_t *in, int32_t *o, uint32_t n)
+/* S1: n outputs of nb = NB(m) bytes each; in = the first output's first (oldest) new byte. a0 .. a3: what the bytes so
+ * far give to the next outputs; it starts REACH - 1 outputs early, on the history, to fill them */
+#define ADD5(b, place) do { const int32_t *p_ = tab + (b) * (nb * REACH) + (place) * REACH; \
+    a0 += p_[0]; a1 += p_[1]; a2 += p_[2]; a3 += p_[3]; a4 += p_[4]; } while (0)
+static inline __attribute__((always_inline)) void s1_loop(const uint8_t *in, int32_t *o, uint32_t n, const unsigned nb)
 {
-    const int32_t *t = &tab[0][0];
-    if (nt == NT1) {
-        for (uint32_t j = 0; j < n; j++, in += 2)
-            o[j] = LK(0) + LK(1) + LK(2) + LK(3) + LK(4) + LK(5) + LK(6) + LK(7) + LK(8) + LK(9) + LK(10) +
-                   LK(11) + LK(12) + LK(13) + LK(14) + LK(15) + LK(16) + LK(17) + LK(18);
-    } else {
-        for (uint32_t j = 0; j < n; j++, in += 2)
-            o[j] = LK(0) + LK(1) + LK(2) + LK(3) + LK(4) + LK(5) + LK(6) + LK(7) + LK(8) + LK(9) + LK(10) +
-                   LK(11) + LK(12) + LK(13) + LK(14) + LK(15) + LK(16);
+    int32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0;
+    in -= (REACH - 1u) * nb;
+    const int32_t *end = o + n;
+    for (unsigned k = 0; k < REACH - 1u; k++, in += nb) {
+        for (unsigned i = 0; i < nb; i++) ADD5(in[i], nb - 1u - i);
+        a0 = a1; a1 = a2; a2 = a3; a3 = a4; a4 = 0;
     }
+    do {
+        if (nb == 4u) { ADD5(in[0], 3u); ADD5(in[1], 2u); ADD5(in[2], 1u); ADD5(in[3], 0u); }
+        else { ADD5(in[0], 1u); ADD5(in[1], 0u); }
+        in += nb;
+        *o++ = a0;
+        a0 = a1; a1 = a2; a2 = a3; a3 = a4; a4 = 0;
+    } while (o != end);
 }
-_Static_assert(NT1 == 19u && NT2 == 17u, "s1_run's unrolled sums follow dsd_coef.h");
+static HOT __attribute__((noinline)) void s1_run(const uint8_t *in, int32_t *o, uint32_t n)
+{
+    if (m == 1u) s1_loop(in, o, n, NB(1u));
+    else s1_loop(in, o, n, NB(2u));
+}
 
 /* half-band decimation by 2: n outputs from x[0 .. 2n + taps - 2] (taps = 4 * NS - 1), the taps unrolled */
 #define HB_TAP(t) acc += (int64_t)side[t] * (w[-(2 * (t) + 1)] + w[2 * (t) + 1])
-static HOT void hb7(const int32_t *x, int32_t *o, uint32_t n)
+#define HB_MID(w) (((int64_t)(w)[0] << (DSD_HB_Q - 1)) + ((int64_t)1 << (DSD_HB_Q - 1)))      /* the middle tap is 1/2 */
+static HOT void hb6(const int32_t *x, int32_t *o, uint32_t n)
 {
     const int32_t *side = dsd_s2_side;
     for (uint32_t i = 0; i < n; i++, x += 2) {
-        const int32_t *w = x + 13;
-        int64_t acc = (int64_t)DSD_S2_CENTRE * w[0] + ((int64_t)1 << (DSD_HB_Q - 1));
-        HB_TAP(0); HB_TAP(1); HB_TAP(2); HB_TAP(3); HB_TAP(4); HB_TAP(5); HB_TAP(6);
+        const int32_t *w = x + 11;
+        int64_t acc = HB_MID(w);
+        HB_TAP(0); HB_TAP(1); HB_TAP(2); HB_TAP(3); HB_TAP(4); HB_TAP(5);
         o[i] = (int32_t)(acc >> DSD_HB_Q);
     }
 }
-static HOT void hb9(const int32_t *x, int32_t *o, uint32_t n)
+_Static_assert(NSIDE2 == 6u, "hb6 follows dsd_coef.h");
+
+/* the correction, Q28 in; int32 full scale out, saturated, every `step`th place */
+static HOT void eq_run(const int32_t *x, const int32_t *q, int32_t *o, uint32_t step, uint32_t n)
 {
-    const int32_t *side = dsd_s3_side;
-    for (uint32_t i = 0; i < n; i++, x += 2) {
-        const int32_t *w = x + 17;
-        int64_t acc = (int64_t)DSD_S3_CENTRE * w[0] + ((int64_t)1 << (DSD_HB_Q - 1));
-        HB_TAP(0); HB_TAP(1); HB_TAP(2); HB_TAP(3); HB_TAP(4); HB_TAP(5); HB_TAP(6); HB_TAP(7); HB_TAP(8);
-        o[i] = (int32_t)(acc >> DSD_HB_Q);
+    for (uint32_t i = 0; i < n; i++, x++, o += step) {
+        int64_t acc = (int64_t)q[0] * x[3] + (int64_t)q[1] * (x[2] + x[4]) + (int64_t)q[2] * (x[1] + x[5]) +
+                      (int64_t)q[3] * (x[0] + x[6]) + ((int64_t)1 << (DSD_EQ_Q - 1));
+        int32_t v = (int32_t)(acc >> DSD_EQ_Q);
+        v = v > 0x0FFFFFFF ? 0x0FFFFFFF : v < -0x10000000 ? -0x10000000 : v;
+        *o = (int32_t)((uint32_t)v << 3);
     }
 }
-_Static_assert(NSIDE2 == 7u && NSIDE3 == 9u, "hb7 / hb9 follow dsd_coef.h");
+_Static_assert(DSD_EQ_TAPS == 7u, "eq_run follows dsd_coef.h");
 
 /* n output frames (n <= OUT_MAX) into out; 0 = the input ended early */
 static HOT int run(int32_t *out, uint32_t n)
@@ -415,22 +425,12 @@ static HOT int run(int32_t *out, uint32_t n)
     if (!take_bytes(nb))
         return 0;
     for (unsigned c = 0; c < channels; c++) {
-        if (m == 1u) {
-            s1_run(&inb[c][H1 + 1u], &b2[c][H3], 2u * n);
-        } else {
-            s1_run(&inb[c][H1 + 1u], &b1[c][H2], 4u * n);
-            hb7(b1[c], &b2[c][H3], 2u * n);
-            for (unsigned i = 0; i < H2; i++) b1[c][i] = b1[c][4u * n + i];
-        }
-        hb9(b2[c], y, n);
-        int32_t *d = out + c;
-        for (uint32_t i = 0; i < n; i++, d += channels) {   /* Q28 -> int32 full scale, saturated */
-            int32_t v = y[i];
-            v = v > 0x0FFFFFFF ? 0x0FFFFFFF : v < -0x10000000 ? -0x10000000 : v;
-            *d = (int32_t)((uint32_t)v << 3);
-        }
+        s1_run(&inb[c][H1], &b1[c][H2], 2u * n);
+        hb6(b1[c], &b2[c][H3], n);
+        eq_run(b2[c], m == 1u ? dsd_eq_1 : dsd_eq_2, out + c, channels, n);
         for (unsigned i = 0; i < H1; i++) inb[c][i] = inb[c][nb + i];
-        for (unsigned i = 0; i < H3; i++) b2[c][i] = b2[c][2u * n + i];
+        for (unsigned i = 0; i < H2; i++) b1[c][i] = b1[c][2u * n + i];
+        for (unsigned i = 0; i < H3; i++) b2[c][i] = b2[c][n + i];
     }
     return 1;
 }

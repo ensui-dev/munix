@@ -270,7 +270,7 @@ static int ncat;
 static int slot_owner[2] = { -1, -1 };          /* catalog index in each slot */
 static uint32_t playing_fmt;                    /* format of the stream core B decodes now (from its SEGMENT) */
 static volatile int dsp_dirty;                  /* a stage's settings changed: send its parameters to core B */
-static int dsp_heavy;                           /* core B decodes DSD: little time left (design review A5) */
+static int dsp_heavy;                           /* core B decodes DSD128, or such a FLAC: no time left (design review A5) */
 static uint32_t dsp_permille;                   /* the share of core B the stages may take; 0: their own default */
 #define DSP_PERMILLE_OPUS 240u                  /* Opus: 24 % (four EQ bands at 48 kHz, ap30emu: 23.4 %) */
 static uint8_t dsp_ok;                          /* bit per placed stage */
@@ -1710,7 +1710,9 @@ static void handle_event(const struct coreb_rec *r)
         last_seg_id = r->w[0];
         last_seg_at = r->w[1];
         playing_fmt = tk_fmt(t);
-        {   /* DSD takes most of core B (at 100 MHz: DSD64 86 % on the device): the stages are told, the EQ stays off. So does
+        {   /* DSD128 in stereo takes most of core B (83 % at 100 MHz in ap30emu): the stages are told, the EQ stays off. It is
+               known by its 16 file bytes per output frame; DSD64, or one channel, has 8, takes 58 % and leaves the EQ its
+               usual share (two bands at 88.2 kHz). Too much as well:
                FLAC with 24 bits above 96 kHz on the CPU (65-84 % at 192 kHz). With HIFIACC it takes 37-46 % there, the EQ's
                one band 32-35 % (ap30emu), until the block fails (the main loop looks).
                Opus leaves less than the PCM formats (ap30emu at 100 MHz: 34 % at 88 kbit/s, 44 % at 257, 48 % at 513,
@@ -1718,7 +1720,8 @@ static void handle_event(const struct coreb_rec *r)
                which keeps that file near 85 % with the EQ's four bands */
             fast_flac = playing_fmt == FMT_FLAC && COREB_SEG_RATE(r->w[5]) > 96000u && COREB_SEG_BITS(r->w[5]) > 16u &&
                         COREB_SEG_CH(r->w[5]) > 1u;
-            int heavy = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF ||
+            int dsd = playing_fmt == FMT_DSF || playing_fmt == FMT_DFF;
+            int heavy = (dsd && (!r->w[3] || tk[t].size / r->w[3] > 11u)) ||
                         (fast_flac && (cfg->accel_mode != COREB_ACC_HIFI || CB->hifi_fails));
             uint32_t pm = playing_fmt == FMT_OPUS ? DSP_PERMILLE_OPUS : 0u;
             if (heavy != dsp_heavy || pm != dsp_permille) { dsp_heavy = heavy; dsp_permille = pm; dsp_dirty = 1; }
