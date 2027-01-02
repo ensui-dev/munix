@@ -16,6 +16,9 @@ void firmware_start(uint32_t core_hz);
 enum { SYS_END_NONE = 0, SYS_END_WATCHDOG = 0x10, SYS_END_FAULT = 0x20, SYS_END_IRQ = 0x30, SYS_END_CORRUPT = 0x40 };
 struct system_last { uint32_t boots, code, phase; };   /* boots: 1 after switching on; code: SYS_END_* | detail */
 const struct system_last *system_last(void);
+/* goes up when a warning of the watchdog has ended well. The warning switched the amplifier off: whoever owns the sound
+   switches it on again now, and not before, or the restart would be heard */
+extern volatile uint32_t system_hushed;
 /* a note for that record: what the firmware is doing (any number) */
 void system_phase(uint32_t phase);
 

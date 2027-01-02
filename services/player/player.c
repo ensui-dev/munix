@@ -1581,6 +1581,20 @@ static void unmute_new(void)
     unmute_armed = 0;
     dac_mute(player_st.muted);
 }
+/* the amplifier's line was switched off by somebody else (player_cfg.hushed): on again behind the DAC's own mute, which goes
+   only if the music was to be heard. The value is taken after the fade and before the line, so a warning in between counts
+   as a new one */
+static uint32_t hushed_seen;
+static void amp_again(void)
+{
+    int heard = player_st.out_on && !player_st.paused && !dac_quiet && !unmute_at_seg && !unmute_armed;
+    if (dac_up) dac_fade();
+    hushed_seen = *cfg->hushed;
+    if (!dac_up) return;                         /* (the next start switches the line on) */
+    gpio_write(BOARD_PIN_AMP_ENABLE, 1);
+    k_sleep(10u * MS);
+    if (heard) dac_mute(player_st.muted);
+}
 static int fmt_wait;                             /* core B waits for GO at fmt_rate once the ring has played out */
 static uint32_t fmt_rate;
 static uint32_t last_seg_id, last_end_id;        /* an underrun counts only while a started stream has not ended */
@@ -2943,6 +2957,7 @@ void player_task(void *arg)
     for (;;) {
         if (cmd_off) off_now();
         if (cmd_out) output_cmd();
+        if (cfg->hushed && *cfg->hushed != hushed_seen) amp_again();
         /* events from core B */
         struct coreb_rec r;
         /* in the order core B posted them: an event may make a call, which queues the events it finds before its reply;

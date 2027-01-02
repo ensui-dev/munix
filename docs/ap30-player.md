@@ -55,6 +55,8 @@ grown from T23 (the UI as an app), which stays the test of the app path.
   Play starts it). After a fault, a watchdog restart or a loss of power it is always paused. No start is louder than level 81 (-20 dB): a
   higher stored volume comes down to it, and the listener chooses more again. It holds through a reset and through switching off. A kept store also keeps its theme: the player's
   default (blue) seeds only a fresh one.
+* **A hang:** when a part of the player stands still, the watchdog warns first and restarts the player 1.3 s later. The warning
+  switches the amplifier off, so the restart can't be heard (M-210). If everything goes on after all, the sound comes back.
 * **Card swaps:** the microSD can be pulled and put back (or swapped) at any time, with or without USB. Out: every
   card read fails at once, one already waiting for data within about 4 ms (ap30emu, M-029: the driver looks at card
   detect meanwhile), the player holds its place (CARD OUT), the browser ends the app's
@@ -428,8 +430,8 @@ version 1), redrawn each second while it is open. The image header carries the p
 ## Build
 `SOURCE_DATE_EPOCH=1795564800 make PRODUCT=products/ap30-player/image.toml` gives `build/ap30-player/AP30PLAY.IMG`.
 
-Image sha256 736bac0e7eb9dd9511b5249f22a0f72df0fd1fc5cf3ed2a2ee72f7c51f5b7fd7. The version of f475d31
-(2027-01-01) is bd422ed9d63b6f9e570b13d6e9a8edead5d2d4c39724d1d0d4a60e494a783df3; its own page named an older sum by mistake.
+Image sha256 0fb33a0e0f25f1936efd86da094bcc8b5a93145e07c1062f02860203718b69e3. The version before
+this one is 736bac0e7eb9dd9511b5249f22a0f72df0fd1fc5cf3ed2a2ee72f7c51f5b7fd7.
 
 ## Runs
 2026-12-27, an earlier build with the kept settings (sha256 8f3002c9...), the same owner and card: theme, key actions and

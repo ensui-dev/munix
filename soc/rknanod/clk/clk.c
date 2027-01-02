@@ -114,6 +114,7 @@ int rk_clk_set(const struct rk_clk_cfg *c, uint32_t *lock_ticks)
     cpu_dsb();
     while (!(CRU_REG(CRU_APLL_CON1) & CON1_LOCK)) {
         if (port_now() - t0 > 5000u * TICKS_PER_US) {
+            CRU_REG(CRU_APLL_CON1) = RK_MASKED(CON1_PD, CON1_PD);      /* (the chip stays on the crystal) */
             GRF_REG(GRF_INTER_CON0) = RK_MASKED(RESP_SYS_BITS, 0u);
             return RK_CLK_ENOLOCK;
         }

@@ -39,8 +39,10 @@ void k_corrupt_report(uint32_t what, uintptr_t where)   /* the kernel found its 
     end(SYS_END_CORRUPT | what);
 }
 
+volatile uint32_t system_hushed;
 static void warned_back(void)                    /* kicked again in time: no end, and the next warning counts too */
 {
+    system_hushed++;                             /* (only now: with the amplifier on again earlier, the restart would be heard) */
     note(SYS_END_NONE);
     REG32(NVIC_ICPR(0)) = 1u << 8;
     REG32(NVIC_ISER(0)) = 1u << 8;
@@ -48,6 +50,7 @@ static void warned_back(void)                    /* kicked again in time: no end
 
 void rk_irq8_handler(void)
 {
+    board_amp_off();                             /* as in end(): without a kick the chip restarts from here on its own */
     note(SYS_END_WATCHDOG);
     REG32(NVIC_ICER(0)) = 1u << 8;               /* asserted until the next kick */
     rk_kport_wd_warned(warned_back);

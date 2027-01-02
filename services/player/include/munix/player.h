@@ -119,6 +119,9 @@ struct player_cfg {
     uint8_t repeat;                             /* what follows a song at first: PLAYER_REPEAT_*, anything else is LIST */
     void (*log)(const char *line);              /* log lines (may be NULL) */
     void (*phase)(uint32_t p);                  /* breadcrumbs for a reset record (may be NULL) */
+    const volatile uint32_t *hushed;            /* goes up after somebody else has switched the amplifier's line off (the
+                                                   watchdog's warning): still running, the player switches it on again,
+                                                   without a click. NULL: nobody does */
     int resume_paused;                          /* with a resume point: come back paused there (Play starts it) */
     uint32_t resume_hash, resume_frame;         /* start at this track (player_name_hash of its name) and frame
                                                    instead of the first file; 0 = from the start (M11 "reboot to
